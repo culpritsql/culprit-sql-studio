@@ -1829,6 +1829,7 @@ keys = [
   "outbox.only_copy",
   "outbox.quarantined",
   "outbox.recovery_required",
+  "outbox.sample_too_large",
   "outbox.source_unconfirmed",
   "outbox.storage",
   "outbox.unsupported_format",

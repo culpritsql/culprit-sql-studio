@@ -40,6 +40,14 @@ pub fn is_unusable(error: &culprit_model::Error) -> bool {
     is_lost(error) || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
 }
 
+/// Such an object never fits, so its error isn't the one of a queue that is full for now.
+pub fn too_large(bytes: u64, limit: u64) -> culprit_model::Error {
+    let count = |bytes: u64| culprit_model::format::count(bytes as f64);
+    let message = culprit_model::message!("outbox.sample_too_large", bytes = count(bytes), limit = count(limit));
+    culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, message)
+        .with_detail(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
+}
+
 /// Every request since then failed.
 #[derive(Clone, Debug)]
 pub struct ArchiveSilence {
@@ -137,9 +145,11 @@ where
 {
     let batches =
         manifest.batches.iter().filter(|batch| only.is_none_or(|stream| stream == batch.stream)).collect::<Vec<_>>();
-    if batches.iter().map(|batch| batch.bytes).sum::<u64>() > budget.bytes
-        || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows
-    {
+    let bytes = batches.iter().map(|batch| batch.bytes).sum::<u64>();
+    if bytes > budget.bytes {
+        return Err(locate_error!(too_large(bytes, budget.bytes)));
+    }
+    if batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > budget.rows {
         return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut output = vec![];

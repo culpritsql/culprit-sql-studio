@@ -1,11 +1,11 @@
 use super::*;
-use crate::collector::outbox::queue_room;
+use crate::collector::{delivery::recovery::too_large, outbox::queue_room};
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
-    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
@@ -594,7 +594,7 @@ impl CaptureStore {
         let checksum = restored_checksum(&input.parent, &input.source, input.investigation.as_ref(), &encoded)?;
         let pending = installation != InputInstallation::EvidenceOnly;
         if encoded.len() > MAX_RESTORED_INPUT_BYTES {
-            return Err(if pending { too_large() } else { locate_error!(problem(OutboxProblem::Capacity)) });
+            return Err(locate_error!(too_large(encoded.len() as u64, MAX_RESTORED_INPUT_BYTES as u64)));
         }
         let parent_json = encode(&input.parent)?;
         let source_json = encode(&input.source)?;
@@ -647,14 +647,9 @@ impl CaptureStore {
 /// Whoever waits for room has to get it at some time.
 fn admit_restored(room: &QueueRoom, body: Space) -> Result<()> {
     if !room.could_admit(Entrant::Restored, body) {
-        return Err(too_large());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     room.admit(Entrant::Restored, body)
-}
-
-/// The same error as for an object of the archive that is more than its reader may take at once.
-fn too_large() -> Error {
-    locate_error!(DeliveryProblem::Capacity.error())
 }
 
 fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {

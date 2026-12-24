@@ -247,21 +247,72 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
     assert!(json.is_none());
 }
 
-/// The start goes on without such a sample. For evidence of an earlier incident it is the journal's own limit.
-#[tokio::test]
-async fn a_sample_with_more_rows_than_the_journal_keeps_is_an_object_that_is_too_large() {
+/// Rows that take exactly this many bytes in the queue.
+async fn sample_of(bytes: usize) -> (Fixture, RestoredInput) {
     let mut fixture = Fixture::new().await;
     let (_, native) = fixture.native(vec![activity("42")], 0).await;
-    let mut large = fixture.recovered(&native).await;
-    let (_, row) = large.rows.remove(0);
-    let copies = u32::try_from(MAX_RESTORED_INPUT_BYTES / serde_json::to_vec(&row).unwrap().len() + 1).unwrap();
-    large.rows = (0..copies).map(|ordinal| (ordinal, row.clone())).collect();
-    let SourceObservation::Activity { snapshot, .. } = &mut large.source.observation else { panic!("no activity") };
-    (snapshot.native_rows, snapshot.observations) = (copies, copies);
-    let pending = fixture.files.restore_diagnostic_input(large.clone()).unwrap_err();
-    assert_eq!(pending.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    let evidence = fixture.files.cache_diagnostic_evidence(large).unwrap_err();
-    assert_eq!(evidence.detail, Some(ErrorDetail::Outbox(OutboxProblem::Capacity)));
+    let mut sample = fixture.recovered(&native).await;
+    let (_, row) = sample.rows.remove(0);
+    let rows = |lengths: &[usize]| {
+        lengths
+            .iter()
+            .enumerate()
+            .map(|(ordinal, length)| {
+                let TelemetryRecord::Activity(mut observation) = row.record.clone() else { panic!() };
+                observation.command = Some("C".repeat(*length));
+                let record = TelemetryRecord::Activity(observation);
+                (ordinal as u32, ExportedRecord::new(&sample.source, &row.capture, record).unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    const LONGEST: usize = 60;
+    let size = |rows: &[(u32, ExportedRecord)]| serde_json::to_vec(rows).unwrap().len();
+    // The later rows have longer ordinals.
+    let mut lengths = vec![1; bytes / (size(&rows(&[1])) + 8)];
+    let mut missing = bytes - size(&rows(&lengths));
+    for length in &mut lengths {
+        let more = missing.min(LONGEST - *length);
+        (*length, missing) = (*length + more, missing - more);
+    }
+    assert_eq!(missing, 0);
+    let rows = rows(&lengths);
+    assert_eq!(size(&rows), bytes);
+    let count = u32::try_from(rows.len()).unwrap();
+    sample.rows = rows;
+    let SourceObservation::Activity { snapshot, .. } = &mut sample.source.observation else { panic!("no activity") };
+    (snapshot.native_rows, snapshot.observations, snapshot.coverage.records) = (count, count, count);
+    (fixture, sample)
+}
+
+/// The start goes on without such a sample, and a question without such evidence. It never fits, so nobody waits.
+#[tokio::test]
+async fn a_sample_with_more_bytes_than_the_queue_takes_back_is_an_object_that_is_too_large() {
+    for (bytes, fits) in
+        [(MAX_RESTORED_INPUT_BYTES - 1, true), (MAX_RESTORED_INPUT_BYTES, true), (MAX_RESTORED_INPUT_BYTES + 1, false)]
+    {
+        let (fixture, sample) = sample_of(bytes).await;
+        for evidence in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut cold = Files::create_remote(
+                crate::collector::capture::test_capture_admission(),
+                &directory.path().join("outbox"),
+                OutboxLimits::default(),
+                fixture.store.id(),
+            )
+            .unwrap();
+            cold.recover().unwrap();
+            let restored = if evidence {
+                cold.cache_diagnostic_evidence(sample.clone())
+            } else {
+                cold.restore_diagnostic_input(sample.clone())
+            };
+            assert_eq!(restored.is_ok(), fits, "{bytes} {evidence} {restored:?}");
+            if let Err(error) = restored {
+                assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+                assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
+            }
+        }
+    }
 }
 
 #[tokio::test]

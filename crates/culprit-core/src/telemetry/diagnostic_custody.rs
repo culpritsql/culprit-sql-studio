@@ -1,9 +1,9 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
 use super::{
     BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, FocusedAnalysis,
-    Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
-    diagnostic_original_source_kind,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticOriginalCondition, DiagnosticSourceKind,
+    Error, FocusedAnalysis, Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription,
+    TelemetryRecord, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
@@ -134,6 +134,16 @@ pub fn source_read_result_focus<'a>(
         return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
     };
     Ok(focus.retains_result_rows().then_some(focus.as_ref()))
+}
+
+/// Query Store returns every query, statement and plan of its interval, which can be many megabytes. Only the row of a
+/// failed query can start an incident, so a diagnosis takes no other row back from the archive.
+pub fn takes_back_incident_rows_only(source: &CollectionDescription) -> bool {
+    diagnostic_original_source_kind(source) == Some(DiagnosticSourceKind::QueryHistory)
+}
+
+pub fn takes_back(source: &CollectionDescription, row: &TelemetryRecord) -> bool {
+    !takes_back_incident_rows_only(source) || DiagnosticOriginalCondition::from_record(source, row).is_some()
 }
 
 pub fn source_read_retains_rows(

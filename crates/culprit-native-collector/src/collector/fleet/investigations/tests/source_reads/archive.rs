@@ -1,0 +1,96 @@
+//! An archive beside the queue, and a queue that keeps no copy of what nobody holds.
+
+use super::*;
+use crate::collector::delivery::{
+    object_store::{ObjectRecoveryStore, files::FileObjects},
+    recovery::{RecoveryStore as _, stage_and_commit},
+};
+use crate::collector::outbox::Outbox;
+use culprit_core::evidence::CommittedRange;
+use culprit_evidence::delivery::{contract::Contract, mutations::Fence};
+use culprit_model::plan::digest;
+use culprit_protocol::DiagnosticLifecycle;
+use std::collections::BTreeMap;
+
+pub(super) struct Archive {
+    _directory: tempfile::TempDir,
+    contract: Contract,
+    pub store: ObjectRecoveryStore,
+    pub owner: Fence,
+}
+
+impl Archive {
+    pub async fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let contract =
+            Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"archive-contract")).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
+        let owner = store.acquire().await.unwrap();
+        Self { _directory: directory, contract, store, owner }
+    }
+
+    /// The archive has this one sample, and nothing that was made of it.
+    pub async fn commit(&self, runtime: &Runtime, observation: &str) -> CommittedRange {
+        let delivery = runtime.fixture.outbox.delivery();
+        let prepared = delivery.prepare(observation, self.contract.clone(), vec![]).await.unwrap();
+        stage_and_commit(&self.store, &self.owner, None, &prepared).await.unwrap()
+    }
+
+    /// The archive has every sample. What nobody held at that moment has left the queue.
+    pub async fn acknowledge(&self, runtime: &mut Runtime) -> BTreeMap<String, CommittedRange> {
+        super::recovery::archive_ready(runtime, &self.store, &self.owner, &self.contract).await
+    }
+
+    /// The archive has every sample, and the queue keeps only what somebody still holds.
+    pub async fn take_over(&self, runtime: &mut Runtime) -> BTreeMap<String, CommittedRange> {
+        let archived = self.acknowledge(runtime).await;
+        for range in archived.values() {
+            runtime.fixture.outbox.delivery().evict(range).await.unwrap();
+        }
+        archived
+    }
+
+    /// Diagnoses everything that waits, with the archive beside it.
+    pub async fn analyze(&self, runtime: &mut Runtime) -> u32 {
+        let policies = runtime.policies();
+        analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, Some(&self.store))
+            .await
+            .unwrap()
+    }
+
+    /// Asks the next question and diagnoses its answer.
+    pub async fn answer(&self, runtime: &mut Runtime) {
+        let job = runtime.take_focus().await;
+        let result = runtime.try_execute_from(&job, Some(&self.store)).await.unwrap();
+        assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }), "{:?}", result.event);
+        runtime.finish(result.outcome).await;
+        assert_eq!(self.analyze(runtime).await, 1);
+        runtime.reconcile().await;
+    }
+
+    /// A new process with the same queue and the same archive.
+    pub async fn restart(&mut self, runtime: Runtime) -> Runtime {
+        let source = runtime.fixture.backend.activity.source.clone();
+        let mut runtime = super::recovery::restart(runtime, 0).await;
+        self.owner = self.store.acquire().await.unwrap();
+        let sequence = self.store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
+        runtime.fixture.outbox.begin_remote_epoch(&self.owner, sequence).await.unwrap();
+        runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
+        runtime
+    }
+}
+
+pub(super) async fn has_left(runtime: &Runtime, observation: &str) -> bool {
+    runtime.fixture.outbox.delivery().eviction_candidate(observation).await.unwrap().is_none()
+}
+
+/// The open incidents, in the order in which they began.
+pub(super) async fn open_incidents(outbox: &Outbox) -> Vec<DiagnosticEpisode> {
+    let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    let mut open = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
+    assert!(open.iter().all(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved));
+    open.sort_by(|a, b| a.id.cmp(&b.id));
+    open
+}

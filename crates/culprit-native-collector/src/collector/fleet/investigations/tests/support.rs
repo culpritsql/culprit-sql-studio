@@ -951,7 +951,7 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),
         },
-        budget: CollectionBudget { page_rows: 32, ..Default::default() },
+        budget: CollectionBudget { page_rows: if frame.records.len() > 500 { 500 } else { 32 }, ..Default::default() },
     };
     let mut lease = outbox
         .reserve_saved(

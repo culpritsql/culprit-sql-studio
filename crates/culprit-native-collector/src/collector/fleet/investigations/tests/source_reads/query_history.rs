@@ -42,7 +42,10 @@ async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations
     let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
     fixture_with(Frame { source, records }, fence).await
 }
-async fn fixture_with(frame: Frame, fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
+pub(super) async fn fixture_with(
+    frame: Frame,
+    fence: Option<&culprit_evidence::delivery::mutations::Fence>,
+) -> Harness {
     let mut fixture = match fence {
         Some(fence) => Harness::with_archived_query_history(frame, fence).await,
         None => Harness::with_query_history(frame).await,
@@ -60,7 +63,7 @@ async fn fixture_with(frame: Frame, fence: Option<&culprit_evidence::delivery::m
     receipt.scope = RecipeCostScope::NativeRead(execution);
     fixture
 }
-async fn working_episode(runtime: &Runtime) -> DiagnosticEpisode {
+pub(super) async fn working_episode(runtime: &Runtime) -> DiagnosticEpisode {
     runtime
         .fixture
         .outbox
@@ -93,7 +96,7 @@ async fn replay_episode(
     revision.episode.clone()
 }
 
-async fn retired_episode(
+pub(super) async fn retired_episode(
     outbox: &crate::collector::outbox::Outbox,
     original: &DiagnosticEpisode,
 ) -> (DiagnosticEvidenceRef, DiagnosticEpisode) {
@@ -378,7 +381,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
 }
 
 /// The same interval, with a second plan of the failed query. Each plan opens its own incident.
-fn two_failed_plans() -> Frame {
+pub(super) fn two_failed_plans() -> Frame {
     let (source, mut records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
     let (mut plan, mut runtime) = (None, None);
     for record in &records {

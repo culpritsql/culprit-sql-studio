@@ -4,6 +4,7 @@ use super::recovery::RecoveryStore;
 pub use super::recovery::verify_reference;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::RangeManifest;
+use culprit_core::telemetry::diagnostic_custody::{takes_back, takes_back_incident_rows_only};
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -77,9 +78,10 @@ pub async fn load_diagnostic_evidence(
     if range.manifest_digest() != advertised_digest || capture_reference(range.manifest())? != reference.capture_ref() {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.reopened_capture_matches"));
     }
-    let cacheable = BuiltinCaptureFiles::cacheable(&range.manifest().source, range.manifest().investigation.as_ref())?;
-    let focus = BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?;
-    let (rows, _) = read_positions(store, range.manifest(), (!cacheable).then_some(reference.stream), focus).await?;
+    let source = &range.manifest().source;
+    let cacheable = BuiltinCaptureFiles::cacheable(source, range.manifest().investigation.as_ref())?;
+    let whole = cacheable && !takes_back_incident_rows_only(source);
+    let (rows, _) = read_positions(store, range.manifest(), (!whole).then_some(reference.stream)).await?;
     // A validated range has one batch per stream. EOF authenticates the entire selected batch before its
     // exact receipt position is returned, including when the requested row occurs near the start.
     let record = rows
@@ -206,8 +208,7 @@ async fn input_body(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
 ) -> Result<Vec<(u32, ExportedRecord)>> {
-    let focus = BuiltinCaptureFiles::result_focus(&manifest.source, manifest.investigation.as_ref())?;
-    let (rows, references) = read_positions(store, manifest, None, focus).await?;
+    let (rows, references) = read_positions(store, manifest, None).await?;
     if !references.coverage(true, Some(&manifest.source)).complete {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.input.reference_coverage_complete"));
     }
@@ -515,7 +516,7 @@ async fn read_rows(
     manifest: &RangeManifest,
     only: Option<TelemetryStream>,
 ) -> Result<Vec<ExportedRecord>> {
-    let (rows, _) = read_positions(store, manifest, only, None).await?;
+    let (rows, _) = read_positions(store, manifest, only).await?;
     Ok(rows.into_iter().map(|(_, row)| row).collect())
 }
 
@@ -525,15 +526,16 @@ async fn read_positions(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &RangeManifest,
     only: Option<TelemetryStream>,
-    focus: Option<&SourceReadFocus>,
 ) -> Result<(Vec<(u32, ExportedRecord)>, culprit_core::telemetry::ObservationReferences)> {
+    let source = &manifest.source;
+    let focus = BuiltinCaptureFiles::result_focus(source, manifest.investigation.as_ref())?;
     let mut references = culprit_core::telemetry::ObservationReferences::default();
     let rows = super::recovery::read_positions(
         store,
         manifest,
         only,
         super::recovery::PositionBudget { bytes: MAX_DIAGNOSTIC_RECOVERY_BYTES, rows: MAX_DIAGNOSTIC_EPISODES * 2 },
-        |row| focus.is_none_or(|focus| BuiltinCaptureFiles::retains_record(focus, row)),
+        |row| takes_back(source, row) && focus.is_none_or(|focus| BuiltinCaptureFiles::retains_record(focus, row)),
         |row| references.record(row),
     )
     .await?;

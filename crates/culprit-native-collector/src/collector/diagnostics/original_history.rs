@@ -66,7 +66,7 @@ async fn reconcile_originals(
                 Ok(()) => reconciled.extend(
                     pointers.iter().map(|pointer| (pointer.group_key.clone(), Some(pointer.reference.clone()))),
                 ),
-                Err(error) if is_unusable(&error) || too_large(&error) => {
+                Err(error) if is_unusable(&error) => {
                     for pointer in &pointers {
                         reconciled.remove(&pointer.group_key);
                     }
@@ -76,11 +76,6 @@ async fn reconcile_originals(
         }
     }
     outbox.complete_original_history(&input.parent.capture.observation_id, reconciled, witness).await
-}
-
-/// Evidence that doesn't fit into the queue once never does.
-fn too_large(error: &Error) -> bool {
-    error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Capacity))
 }
 
 fn deferred(error: Error) -> Error {
