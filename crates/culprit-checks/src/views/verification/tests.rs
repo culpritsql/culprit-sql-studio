@@ -175,8 +175,8 @@ fn a_new_finding_is_one_the_earlier_scan_would_have_shown() {
     assert!(pair(&[], &[new.clone(), new]).new_ones().is_empty(), "two findings share the name");
 }
 
-/// A report lists the worst cases of a check. One that lost its place to a worse case isn't fixed, and one that gets it
-/// back isn't new.
+/// A report lists the worst cases of a check. One that lost its place to a worse case isn't fixed. One that climbs onto
+/// the list isn't new, but the reader hasn't seen it yet.
 #[test]
 fn a_finding_that_a_full_list_left_out_is_still_there() {
     let known = about_table("orders");
@@ -197,8 +197,9 @@ fn a_finding_that_a_full_list_left_out_is_still_there() {
 
     let back = Pair { unlisted: [left_out(), Vec::new()], ..pair(&[], std::slice::from_ref(&known)) };
     assert!(back.new_ones().is_empty());
-    let asked = back.verify(&[known.id.as_str()], None).findings.remove(0);
-    assert_eq!(asked.status, VerifyStatus::StillPresent);
+    let (status, note) = back.first();
+    assert_eq!(status, VerifyStatus::StillPresent);
+    assert!(note.contains("didn't list it"), "{note}");
 }
 
 /// Two findings under one name can't tell which of them is left.

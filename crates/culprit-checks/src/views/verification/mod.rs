@@ -120,7 +120,8 @@ fn concerns_queries<Facts>(finding: &Finding<Facts>) -> bool {
 }
 
 impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
-    /// An empty selection means all actionable findings in the earlier scan, in report order.
+    /// An empty selection means all actionable findings in the earlier scan, in report order, then those that it left
+    /// off a full list and that the later scan lists.
     pub fn verify(&self, ids: &[String], absence_problem: impl Fn(&Finding<Facts>) -> Option<String>) -> Verification {
         let word = || self.word(ids, &absence_problem);
         let mut outcome = word();
@@ -133,7 +134,11 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
         let before = self.before.by_id();
         let after = self.after.by_id();
         let targets: Vec<_> = if ids.is_empty() {
-            self.before.findings.iter().filter(|f| f.is_actionable()).map(|f| f.id.as_str()).collect()
+            let listed = self.before.findings.iter().filter(|f| f.is_actionable());
+            let climbed = self.after.findings.iter().filter(|f| {
+                f.is_actionable() && !before.contains_key(f.id.as_str()) && self.before.coverage.is_unlisted(&f.id)
+            });
+            listed.chain(climbed).map(|f| f.id.as_str()).collect()
         } else {
             ids.iter().map(String::as_str).collect()
         };

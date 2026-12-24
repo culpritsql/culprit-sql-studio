@@ -63,6 +63,7 @@ impl PriorFinding {
             impact: String::new(),
             db_time_share: None,
             was: None,
+            note: None,
             also: Vec::new(),
             detail: None,
             count_since: None,

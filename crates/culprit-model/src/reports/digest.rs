@@ -211,7 +211,7 @@ pub struct DigestChanges {
     /// Active then, gone or stopped now.
     pub fixed: Vec<DigestFinding>,
     /// Active both times, more severe now. Findings that count events since startup (lock escalations) are in `again`
-    /// instead: they turn High when the count grew.
+    /// instead: they turn High when the count grew. Also those that only now have a place on a full list, with a `note`.
     pub worse: Vec<DigestFinding>,
     /// Active both times, and what it counts since startup (lock escalations) happened again in between: each item's
     /// `count_since` says how many times.
@@ -243,6 +243,9 @@ pub struct DigestFinding {
     pub impact: String,
     /// The severity it had in the previous digest, for a finding that got worse.
     pub was: Option<Severity>,
+    /// In `since.worse` only: why its earlier severity isn't known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// In `top` only: the titles of the other active findings about the same query, table or index.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,

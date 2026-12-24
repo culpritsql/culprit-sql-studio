@@ -68,9 +68,9 @@ fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
     assert_eq!(changes.fixed[0].impact, "shared impact");
 }
 
-/// The earlier report found it too, but its list was full.
+/// The earlier report found it too, but its list was full. So it isn't new, but the reader hasn't seen it yet.
 #[test]
-fn a_finding_that_gets_its_place_on_the_list_back_is_not_new() {
+fn a_finding_that_climbs_onto_the_list_is_worse_and_not_new() {
     let [back, new] = [evidence("back"), evidence("new")];
     let assessment = CheckAssessment {
         check: back.check.clone(),
@@ -85,6 +85,9 @@ fn a_finding_that_gets_its_place_on_the_list_back_is_not_new() {
     let inputs = [projected(&back), projected(&new)];
     let changes = prior.changes(&inputs, &inputs.iter().collect::<Vec<_>>(), 3, |_| false, |_, _, _| None);
     assert_eq!(changes.new.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["test:new"]);
+    let [climbed] = changes.worse.as_slice() else { panic!("{:?}", changes.worse) };
+    assert_eq!((climbed.id.as_str(), climbed.was), ("test:back", None));
+    assert!(climbed.note.as_deref().is_some_and(|note| note.contains("didn't list it")), "{climbed:?}");
 }
 
 #[test]
@@ -146,6 +149,7 @@ fn a_baseline_keeps_recovery_evidence_but_never_carries_prior_display_details() 
         db_time_share: Some(0.35),
         impact: "35%".into(),
         was: None,
+        note: None,
         also: Vec::new(),
         count: None,
         count_since: None,

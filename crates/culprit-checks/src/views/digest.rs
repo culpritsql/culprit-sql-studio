@@ -134,10 +134,15 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                 .collect(),
             worse: active
                 .iter()
-                .filter(|input| input.event_count.is_none())
                 .filter_map(|input| {
+                    if self.unlisted.contains(&input.evidence.id) {
+                        let note = Some(t!("model.verify.listed_again"));
+                        return Some(DigestFinding { note, ..finding_item(input, None) });
+                    }
                     let prior = previous.get(input.evidence.id.as_str())?;
-                    (prior.actionability.is_actionable() && input.evidence.severity > prior.severity)
+                    (input.event_count.is_none()
+                        && prior.actionability.is_actionable()
+                        && input.evidence.severity > prior.severity)
                         .then(|| finding_item(input, Some(prior.severity)))
                 })
                 .take(top)
@@ -560,6 +565,7 @@ fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severi
         db_time_share: evidence.impact.db_time_share,
         impact: input.display_impact.to_string(),
         was,
+        note: None,
         also: Vec::new(),
         count: input.event_count,
         count_since: None,
