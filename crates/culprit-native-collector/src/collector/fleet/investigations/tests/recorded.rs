@@ -1,29 +1,38 @@
 use super::{
     runtime::Runtime,
-    source_reads::query_history::retired_episode,
+    source_reads::{
+        query_history::retired_episode,
+        recovery::{archive_ready, cold_start},
+    },
     support::{Frame, Harness, seal},
 };
 use crate::capture_fixtures::clickhouse::clickhouse_incident_capture;
 use crate::collector::{
+    delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
 };
 use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInvestigation, ClickHouseObservation};
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
+use culprit_evidence::delivery::{contract::Contract, mutations::Fence};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
-    CollectionBudget, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    CollectionBudget, CollectionTarget, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use tokio_util::sync::CancellationToken;
 
 async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
+    incident_beside(None).await
+}
+
+async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
     let (source, records) = clickhouse_incident_capture();
     let original = Frame { source: source.clone(), records };
-    let mut harness = Harness::new(1).await;
+    let mut harness = Harness::with_recovery_store(1, archive).await;
     harness.inventory.targets[0].schedules[0].collection =
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
     let mut recipe = RecipeDescriptor {
@@ -123,6 +132,36 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
         }
     }
     assert!(captured, "archive replay retains the capture linked to the original failed execution");
+}
+
+/// A machine that lost its queue has the answer only in the archive, and still owes its diagnosis. That reads the failed
+/// execution again, which nothing else has brought back.
+#[tokio::test]
+async fn a_restored_answer_is_diagnosed_and_ends_no_process_when_its_execution_is_gone() {
+    for gone in [false, true] {
+        let blobs = std::sync::Arc::new(MemoryBlobs::default());
+        let contract =
+            Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"schema")).unwrap();
+        let store = ObjectRecoveryStore::create(blobs.clone(), contract.clone()).await.unwrap();
+        let owner = store.acquire().await.unwrap();
+        let (mut runtime, parent, policies) = incident_beside(Some(&owner)).await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!("no answer") };
+        let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
+        let range = |capture: &culprit_model::CaptureIdentity| &archived[&capture.observation_id].manifest().range_id;
+        let directory = tempfile::tempdir().unwrap();
+        let mut cold = cold_start(directory.path(), &store, &owner, range(&result.capture)).await;
+        if gone {
+            blobs.lose(&format!("ranges/{}.json", range(&parent.capture)));
+        }
+        drain_pending(&mut cold, &policies, &CancellationToken::new(), Some(&store)).await.unwrap();
+        let refused = [(("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1)];
+        assert_eq!(cold.delivery().refused_diagnoses(), refused.into_iter().filter(|_| gone).collect());
+        let input = cold.diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+        let state = cold.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+        assert_ne!(state, crate::collector::outbox::DiagnosticInputState::Pending);
+    }
 }
 
 #[tokio::test]

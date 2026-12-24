@@ -297,6 +297,18 @@ async fn analyze_known(
         return Ok(None);
     }
     if let Some(intent) = input.investigation_intent()?
+        && let DiagnosticFocus::RecordedExecution { focus } = &intent.focus
+    {
+        let Some((source, row)) =
+            resolve_evidence(outbox, &input.connection, &focus.parent, recovery, cancellation).await?
+        else {
+            return Ok(None);
+        };
+        if !intent.matches_parent_record(&source, &row) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+    }
+    if let Some(intent) = input.investigation_intent()?
         && let Some(owner) = &intent.shared_owner
     {
         let Some((source, row)) = resolve_evidence(outbox, &input.connection, owner, recovery, cancellation).await?

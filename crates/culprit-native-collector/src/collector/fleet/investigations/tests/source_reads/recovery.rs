@@ -323,9 +323,14 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
 }
 
 /// A new queue after the old one was lost. As at every start, the last diagnosis comes back before the waiting answer.
-async fn cold_start(directory: &Path, store: &ObjectRecoveryStore, owner: &Fence, answer: &str) -> Outbox {
+pub(in crate::collector::fleet::investigations::tests) async fn cold_start(
+    directory: &Path,
+    store: &ObjectRecoveryStore,
+    owner: &Fence,
+    answer: &str,
+) -> Outbox {
     let heads = store.diagnostic_heads(None, 10).await.unwrap().heads;
-    let [head] = heads.as_slice() else { panic!("one database") };
+    assert!(!heads.is_empty());
     let mut cold = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &directory.join("outbox"),
@@ -334,7 +339,9 @@ async fn cold_start(directory: &Path, store: &ObjectRecoveryStore, owner: &Fence
     )
     .unwrap();
     cold.recover().await.unwrap();
-    cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
+    for head in &heads {
+        cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
+    }
     let answer = load_diagnostic_input(store, answer).await.unwrap();
     cold.restore_diagnostic_input("saved-source", answer, store).await.unwrap();
     let high_sequence = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
