@@ -1,9 +1,12 @@
-use super::{Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid, operational_point};
-use crate::evidence::NativeProjection;
+use super::{
+    DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid,
+    operational_point,
+};
 use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
 use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation};
+use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
-use culprit_model::locate_error;
+use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
@@ -70,14 +73,23 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
     Ok(compiler::incident(report, &point.key))
 }
 
-fn page(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
+/// The follow-up names the poll that it belongs to. That isn't always the one that opened the incident.
+fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Explanation> {
+    let &super::SelectedReport { original, position, first, .. } = selected;
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let rows = observations
         .into_iter()
         .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
-    incident::waiter(&rows, &outcome, &point.key)
+    let source = original.source();
+    let parent = PageWaitActivityEvidence::declared_parent(source);
+    let first = first.filter(|first| parent.as_ref() == Some(first.original()));
+    let activity = first.map(super::activity::recorded).transpose()?;
+    let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
+    let poll = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
+    let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), poll, EngineAccess::admitted(owner))?;
+    Ok(incident::waiter(report, &point.key))
 }
 
 /// A focused answer can only be the single authenticated row in the selected original.
@@ -183,6 +195,19 @@ impl IncidentSample<'_> {
     }
 }
 
+impl super::IncidentExplanations<'_> {
+    /// What the activity poll itself recorded about a wait that no follow-up has explained.
+    pub(super) fn recorded_wait(
+        first: &NativeProjection<'_>,
+        waiter: &ActivityObservation,
+        episode: &DiagnosticEpisode,
+    ) -> Result<Explanation> {
+        let DiagnosticSignal::Mssql(signal) = &episode.signal else { return Ok(Explanation::default()) };
+        let activity = super::activity::recorded(first)?;
+        incident::unexplained(&activity.frame()?, waiter, signal, episode.lifecycle, episode.issue.as_ref())
+    }
+}
+
 impl super::SelectedReport<'_, '_> {
     /// The ancestry check has already bound the report, focus and observation together
     /// through the native report owner. Select only the required report reader here.
@@ -198,7 +223,7 @@ impl super::SelectedReport<'_, '_> {
                 request_memory(original, position, engine.owner(), engine.roster())
             }
             NativeDiagnosticReport::CompilationAdmission { .. } => compilation(original, position),
-            NativeDiagnosticReport::PageWait { .. } => page(original, position),
+            NativeDiagnosticReport::PageWait { .. } => page(self, engine.owner()),
             NativeDiagnosticReport::PageWaitWriters { .. } => writers(original, position, engine.owner()),
             NativeDiagnosticReport::PageTaskHolders { .. } => holders(original, position),
         }

@@ -7,17 +7,22 @@ use super::super::{
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
 use super::{holders, kind_message, object_detail, writers};
-use crate::request_work::participant::RequestParticipant;
+use crate::{
+    diagnostic_signal::MssqlDiagnosticSignal, page_wait_blocking::participation,
+    request_work::participant::RequestParticipant,
+};
 use culprit_model::{
     Engine, Result, SourceOutcome,
     derived_diagnosis::DerivedCausalRoleKind,
-    i18n::{Message, ReportText},
-    locate_error,
+    i18n::{Message, MessageValue, ReportText},
+    locate_error, message,
+    wait_resources::WaitResourceKind,
 };
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
-    NativeReadContext,
-    activity::{ActivityLock, RequestPoint, RequestSession},
+    DiagnosticLifecycle, NativeReadContext,
+    activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint, RequestSession},
+    collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
 };
 use serde::Serialize;
@@ -25,12 +30,7 @@ use serde::Serialize;
 type PageIncident<'a, N, L> = IncidentExplanation<RequestParticipant<'a, RequestPoint<N, L>>>;
 
 /// A retained waiting request explains the sampled page. It does not by itself establish an owner.
-pub fn waiter<Q, N: culprit_protocol::activity::NativeSessionDetails, L: ActivityLock>(
-    observations: &[&super::PageWaitObservation<RequestPoint<N, L>>],
-    source: &SourceOutcome,
-    key: &str,
-) -> Result<IncidentExplanation<Q>> {
-    let report = super::explain_observations::<_, _, ()>(observations, Some(source), None)?;
+pub fn waiter<Q>(report: super::PageWaitReport, key: &str) -> IncidentExplanation<Q> {
     let mut explanation = report
         .entries
         .iter()
@@ -38,7 +38,51 @@ pub fn waiter<Q, N: culprit_protocol::activity::NativeSessionDetails, L: Activit
         .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
         .unwrap_or_default();
     explanation.add_limits(report.limitations);
-    Ok(explanation)
+    explanation
+}
+
+/// Only the activity poll has seen this wait. It names who waited for what, and never a cause.
+pub fn unexplained<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
+    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+    waiter: &RequestPoint<N, L>,
+    signal: &MssqlDiagnosticSignal,
+    lifecycle: DiagnosticLifecycle,
+    issue: Option<&DiagnosticAnalysisIssue>,
+) -> Result<IncidentExplanation<Q>> {
+    let MssqlDiagnosticSignal::PageWait { resource, .. } = signal else { return Ok(IncidentExplanation::default()) };
+    let blocking = participation(frame, &waiter.key, false)?;
+    let mut details = vec![];
+    super::render_blocking(&blocking, &mut details);
+    if waiter.statement_identity.is_none() {
+        details.push(message!("view.page_waits.no_statement"));
+    }
+    let end = match (issue, lifecycle) {
+        (Some(DiagnosticAnalysisIssue::NativeContextGone), _) => "unseen",
+        (_, DiagnosticLifecycle::Resolved) => "seen",
+        _ => "open",
+    };
+    details.push(message!("view.page_waits.unexplained.cause", end = MessageValue::keyword(end)));
+    let wait = waiter.request_wait();
+    let measured = wait.and_then(|wait| wait.native_type.as_deref().zip(wait.elapsed_ms));
+    let victim_summary = measured.map(|(native, elapsed)| {
+        message!(
+            "view.page_waits.unexplained.wait",
+            kind = MessageValue::keyword(match resource.kind {
+                WaitResourceKind::MemoryPage => "memory",
+                _ => "storage",
+            }),
+            session = waiter.key.session.id.as_str(),
+            time = MessageValue::Duration(elapsed.get() as f64),
+            page = MessageValue::name(&resource.native.id),
+            wait = native
+        )
+    });
+    Ok(IncidentExplanation {
+        victim_summary,
+        mechanism: Some(Message::paragraph(details)),
+        action: Some(message!("view.page_waits.unexplained.action")),
+        ..IncidentExplanation::default()
+    })
 }
 
 pub fn writers<'a, N: RequestSession, L: ActivityLock>(

@@ -5,7 +5,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
+use culprit_protocol::activity::{ActivityLock, ActivityWaitOwner, NativeSessionDetails, RequestPoint};
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -76,13 +76,13 @@ pub type PageWaitBlockingContext =
 pub type PageWaitBlockingParticipation = culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,
-    culprit_protocol::activity::ActivityWaitOwner,
+    ActivityWaitOwner,
 >;
 
 pub type PageWaitReport = culprit_mssql_portable::reports::page_waits::PageWaitReport<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,
-    culprit_protocol::activity::ActivityWaitOwner,
+    ActivityWaitOwner,
 >;
 
 pub type PageWaitRecordedIncident =
@@ -94,7 +94,7 @@ pub type PageWaitRecordedRequest =
 pub type PageWaitExplanation = culprit_mssql_portable::reports::page_waits::PageWaitExplanation<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,
-    culprit_protocol::activity::ActivityWaitOwner,
+    ActivityWaitOwner,
 >;
 
 impl From<&MssqlPageTaskWait> for PageWaitTaskReference {
@@ -338,6 +338,9 @@ fn render<Request: PageWaitRequest>(
 }
 
 fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<Message>) {
+    details.extend(blocking.reported_owners.iter().filter_map(ActivityWaitOwner::session).map(|named| {
+        message!("view.page_waits.blocking.named", session = named.id.as_str(), login = named.generation.as_str())
+    }));
     if !blocking.contexts.is_empty()
         && let Some(basis) = &blocking.basis
     {

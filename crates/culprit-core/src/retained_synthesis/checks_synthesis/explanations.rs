@@ -36,6 +36,8 @@ struct SelectedReport<'a, 'r> {
     input: ReportInput<'a, 'r>,
     original: &'a NativeProjection<'a>,
     position: usize,
+    /// The capture that opened the incident.
+    first: Option<&'a NativeProjection<'a>>,
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -112,7 +114,8 @@ impl<'a> IncidentExplanations<'a> {
                 _ => ReportInput::Original(OriginalObservation::select(original, position)?),
             },
         };
-        Ok(Some(SelectedReport { input, original, position }))
+        let first = self.originals.resolve(&episode.first)?.map(|(original, _)| original);
+        Ok(Some(SelectedReport { input, original, position, first }))
     }
 
     fn explain(
@@ -123,6 +126,7 @@ impl<'a> IncidentExplanations<'a> {
     ) -> Result<Explanation> {
         #[cfg(test)]
         self.explanation_started.get_or_init(|| ());
+        let unexplained = report.is_none();
         let mut explanation = match report {
             Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
             None => Explanation::default(),
@@ -130,11 +134,15 @@ impl<'a> IncidentExplanations<'a> {
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
         if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
-            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record
-                && let Some(commit) =
+            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
+                if unexplained {
+                    explanation.merge_followup(Self::recorded_wait(basis, actor, episode)?);
+                }
+                if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
-            {
-                explanation.merge_followup(commit);
+                {
+                    explanation.merge_followup(commit);
+                }
             }
         }
         deduplicate(&mut explanation.candidates)?;
