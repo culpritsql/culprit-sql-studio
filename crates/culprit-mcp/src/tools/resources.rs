@@ -1,8 +1,7 @@
 //! Bounded observed-resource lookup delegates to the same configured evidence reader and cumulative action owner.
 
-use super::warehouse::{arguments, check};
+use super::warehouse::{arguments, check, check_paging};
 use super::*;
-use culprit_model::error::Error;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow};
 use tokio_util::sync::CancellationToken;
@@ -52,24 +51,13 @@ impl CulpritMcp {
     ) -> ToolResult<Disclosed<Value>> {
         let args: ResourcesArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(PAGE_ROWS);
-        if !(1..=PAGE_ROWS).contains(&page_rows) || args.after.is_some() && args.as_of.is_none() {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
-        }
+        check_paging(args.after.is_some(), args.as_of.as_deref())?;
         let request = PublishedResourceRequest {
             as_of: args.as_of.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
             window: args.window,
             after: args.after,
             page_rows,
         };
-        if request.as_of.len() > 64
-            || request.window.as_ref().is_some_and(|window| window.from.len() > 64 || window.until.len() > 64)
-        {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
-        }
         request.validate().map_err(ToolFailure::InvalidArguments)?;
         let delegation = self.warehouse_delegation(RESOURCES_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;

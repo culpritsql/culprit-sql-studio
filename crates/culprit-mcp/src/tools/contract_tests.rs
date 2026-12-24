@@ -1399,15 +1399,7 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
-    let legacy = validate_argument(
-        full.roster()
-            .require(&culprit_portable_roster::engine_ids::POSTGRES)
-            .unwrap()
-            .spec()
-            .validate_session_id("invalid session"),
-    )
-    .unwrap_err()
-    .into_error();
+    let legacy = arguments::wrong("session", culprit_model::t!("mcp.error.argument.session")).into_error();
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 

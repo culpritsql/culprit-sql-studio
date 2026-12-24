@@ -530,29 +530,81 @@ async fn malformed_values_are_not_returned_or_audited() {
     let f = fixture("invalid-values");
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let s = server(&f, Options::default());
-    for (tool, mut args, audited_connection) in [
-        ("findings", json!({"category": PRIVATE}), None),
-        ("findings", json!({"connection":PRIVATE, "window":PRIVATE}), None),
-        ("plan_insights", json!({"connection":PRIVATE}), None),
-        ("scan", json!({"window": PRIVATE}), None),
-        ("dashboard", json!({"window": "91d"}), None),
-        ("waits", json!({"seconds": PRIVATE}), None),
-        ("query_progress", json!({"session":PRIVATE}), Some("replay-demo")),
-        ("mark", json!({"text":PRIVATE,"at":PRIVATE}), None),
-        ("events", json!({"since":PRIVATE}), None),
-        ("cloud_metrics", json!({"until":PRIVATE}), None),
-        ("what_changed", json!({"since":PRIVATE}), None),
-        ("verify", json!({"finding_ids":PRIVATE}), None),
-        ("run_query", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
-        ("explain", json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}), Some("replay-demo")),
-        ("explain", json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}), None),
-        ("plan_insights", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
+    for (tool, mut args, audited_connection, said) in [
+        (
+            "findings",
+            json!({"category": PRIVATE}),
+            None,
+            "`category` can't be used. Choose one of these: indexes, queries, maintenance, configuration, posture.",
+        ),
+        (
+            "findings",
+            json!({"connection":PRIVATE, "window":PRIVATE}),
+            None,
+            "`window` can't be used. \"[redacted]\" isn't a window: write it as 6h, 90m, 2d or 1d12h.",
+        ),
+        ("plan_insights", json!({"connection":PRIVATE}), None, "Pass query_id or sql"),
+        ("scan", json!({"window": PRIVATE}), None, "`window` can't be used"),
+        (
+            "dashboard",
+            json!({"window": "91d"}),
+            None,
+            "`window` can't be used. \"[redacted]\" is longer than the 90 days",
+        ),
+        ("waits", json!({"seconds": PRIVATE}), None, "`seconds` can't be used. It has to be a whole number."),
+        (
+            "query_progress",
+            json!({"session":PRIVATE}),
+            Some("replay-demo"),
+            "`session` can't be used. It isn't a session id of this engine.",
+        ),
+        ("mark", json!({"text":PRIVATE,"at":PRIVATE}), None, "`at` can't be used. Write a time with its time zone"),
+        ("events", json!({"since":PRIVATE}), None, "`since` can't be used. Write a time with its time zone"),
+        ("cloud_metrics", json!({"until":PRIVATE}), None, "`until` can't be used. Write a time with its time zone"),
+        ("what_changed", json!({"since":PRIVATE}), None, "`since` can't be used. Write a time with its time zone"),
+        ("verify", json!({"finding_ids":PRIVATE}), None, "`finding_ids` can't be used. It has to be a list."),
+        (
+            "run_query",
+            json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}),
+            Some("replay-demo"),
+            "`sql` can't be used. This text holds more than one statement",
+        ),
+        (
+            "explain",
+            json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}),
+            Some("replay-demo"),
+            "`with_indexes` can't be used. Each entry has to be one CREATE INDEX statement.",
+        ),
+        (
+            "explain",
+            json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}),
+            None,
+            "`with_indexes` can't be used. It has to be text.",
+        ),
+        (
+            "plan_insights",
+            json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}),
+            Some("replay-demo"),
+            "`sql` can't be used. This text holds more than one statement",
+        ),
+        ("findings", json!({"limit": -7419}), None, "`limit` can't be used. It has to be at least 0."),
+        ("scan", json!({"window_days": 74_190_000_000_u64}), None, "`window_days` can't be used. It can be"),
+        ("finding", json!({}), None, "`id` is missing"),
+        ("schema", json!({PRIVATE: PRIVATE}), None, "These exist: `connection`, `report_id`, `table`, `window`"),
+        (
+            "events",
+            json!({"since":"2026-10-11T14:05:00Z","until":"2026-10-11T14:05:00Z"}),
+            None,
+            "`since` can't be used",
+        ),
     ] {
         args.as_object_mut().unwrap().entry("connection").or_insert(json!("replay-demo"));
         let (failed, result) = call(&s, tool, args).await;
         assert!(failed, "{tool}");
         assert_eq!(result["error"]["code"], "invalid_input", "{tool}");
-        assert!(!result.to_string().contains(PRIVATE), "{tool}");
+        let message = result["error"]["message"].as_str().unwrap();
+        assert!(message.contains(said), "{tool}: {message}");
+        assert!(!["7419", PRIVATE].iter().any(|private| result.to_string().contains(private)), "{tool}");
         let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(entry.tool, tool);
         assert_eq!(entry.connection.as_deref(), audited_connection, "{tool}");

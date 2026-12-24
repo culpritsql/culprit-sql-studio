@@ -112,14 +112,10 @@ impl CulpritMcp {
         let ref_b = args.plan_b;
         let label_a = args.label_a.unwrap_or_else(|| "Plan A".into());
         let label_b = args.label_b.unwrap_or_else(|| "Plan B".into());
-        if label_a.len() > 128
-            || label_b.len() > 128
-            || label_a.chars().any(char::is_control)
-            || label_b.chars().any(char::is_control)
-        {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
+        for (field, label) in [("label_a", &label_a), ("label_b", &label_b)] {
+            if label.len() > 128 || label.contains(char::is_control) {
+                return Err(super::arguments::wrong(field, culprit_model::t!("mcp.error.argument.label")));
+            }
         }
 
         let req_a = WarehouseArtifactQuery {

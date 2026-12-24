@@ -1,10 +1,9 @@
 //! Same delegated archive action as incidents/resources; no native connection, rule or alternate reader.
 
 use super::{
-    warehouse::{arguments, check},
+    warehouse::{arguments, check, check_paging},
     *,
 };
-use culprit_model::error::Error;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{
     PublishedResourceCursor, PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery,
@@ -61,11 +60,7 @@ impl CulpritMcp {
         cancellation: Option<CancellationToken>,
     ) -> ToolResult<Disclosed<Value>> {
         let args: WindowArgs = arguments(value)?;
-        if args.after.is_some() && args.as_of.is_none() {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
-        }
+        check_paging(args.after.is_some(), args.as_of.as_deref())?;
         let request = WarehouseWindowQuery {
             resource: args.resource,
             window: PublishedResourceWindow { from: args.from, until: args.until },

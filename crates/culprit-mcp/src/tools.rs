@@ -214,8 +214,8 @@ fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<
             WindowResolutionError::Conflict => {
                 ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.window_conflict")))
             }
-            WindowResolutionError::Invalid(_) => {
-                ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.error.invalid_arguments")))
+            WindowResolutionError::Invalid(reason) => {
+                arguments::wrong(if window.is_some() { "window" } else { "window_days" }, reason)
             }
         })
 }
@@ -1044,7 +1044,7 @@ impl CulpritMcp {
             }
             Saved::Mark => {
                 let a = input.checked(|a: MarkArgs| {
-                    validate_argument(culprit_workspace::marks::validate(&a.text, a.at.as_deref()))?;
+                    a.validate()?;
                     Ok(a)
                 })?;
                 let source = self.start_agent_read(connections, &a.connection)?;
@@ -1132,8 +1132,8 @@ impl CulpritMcp {
             }
             Saved::Drift => {
                 let a = input.checked(|a: DriftArgs| {
-                    validate_argument(culprit_workspace::store::validate_name(&a.a))?;
-                    validate_argument(culprit_workspace::store::validate_name(&a.b))?;
+                    validate_argument("a", culprit_workspace::store::validate_name(&a.a))?;
+                    validate_argument("b", culprit_workspace::store::validate_name(&a.b))?;
                     Ok(a)
                 })?;
                 let left = self.start_agent_read(connections, &a.a)?;

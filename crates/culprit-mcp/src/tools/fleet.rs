@@ -1,10 +1,9 @@
 //! Source-free estate-wide triage across archived databases (`fleet_attention`).
 
 use super::{
-    warehouse::{arguments, check},
+    warehouse::{arguments, check, check_paging},
     *,
 };
-use culprit_model::error::Error;
 use culprit_model::{error_detail::DeliveryProblem, format};
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
@@ -80,11 +79,7 @@ impl CulpritMcp {
     ) -> ToolResult<Disclosed<Value>> {
         let args: FleetAttentionArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(MAX_WAREHOUSE_FLEET_PAGE_ROWS);
-        if !(1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&page_rows) || (args.after.is_some() && args.as_of.is_none()) {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
-        }
+        check_paging(args.after.is_some(), args.as_of.as_deref())?;
         let request = WarehouseFleetRequest {
             as_of: args.as_of.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
             window: args.window,
@@ -99,12 +94,6 @@ impl CulpritMcp {
             page_rows,
             after: args.after,
         };
-        if request.as_of.len() > 64 || request.window.as_ref().is_some_and(|w| w.from.len() > 64 || w.until.len() > 64)
-        {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
-        }
         request.validate().map_err(ToolFailure::InvalidArguments)?;
         let delegation = self.warehouse_delegation(FLEET_ATTENTION_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
