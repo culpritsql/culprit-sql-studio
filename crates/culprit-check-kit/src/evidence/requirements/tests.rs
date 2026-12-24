@@ -20,6 +20,7 @@ use culprit_model::{
 use super::{
     EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
     ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_with,
+    timeline_problem,
 };
 use crate::test_support::profile;
 
@@ -799,6 +800,50 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
     assert!(!judged(cache, Some(SourceState::Collected)), "this scan holds no totals");
     assert!(!judged(cache, None));
     assert!(judged(None, None), "an engine without a plan cache has nothing else to read");
+}
+
+/// A check that never compares these plans must not say that it looked.
+#[test]
+fn plans_are_compared_only_when_both_ran_often_enough() {
+    let compared = |runs: f64, second: f64| {
+        let plan = |id: &str, executions: f64| -> PlanVariant {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "executions": executions, "total_time_ms": executions, "mean_time_ms": 1.0
+            }))
+            .unwrap()
+        };
+        let mut f = fields();
+        let plans = vec![plan("p1", runs - second), plan("p2", second)];
+        f.workload = Some(workload(vec![QueryStat { executions: runs, plans, ..query("q1") }]));
+        let requirement = [Requirement::Query(QueryMeasure::ParameterSpread)];
+        let access = EngineAccess::admitted(profile::engine());
+        matches!(assess_in(&requirement, &assemble(f), access), CheckEvidence::Queries { .. })
+    };
+    assert!(compared(50.0, 10.0));
+    assert!(!compared(49.0, 10.0));
+    assert!(!compared(50.0, 9.0));
+    assert!(!compared(10_000.0, 99.0));
+}
+
+#[test]
+fn a_timeline_of_kept_runs_shows_no_step() {
+    let timeline = |source, buckets: usize| Timeline {
+        source,
+        starts: (0..buckets).map(|hour| format!("2026-10-07T0{hour}:00:00Z")).collect(),
+        end: "2026-10-08T00:00:00Z".into(),
+        time_ms: vec![Some(1.0); buckets],
+        executions: vec![Some(1.0); buckets],
+        unknown: None,
+    };
+    let problem = |source, buckets| timeline_problem(Some(&timeline(source, buckets)));
+    for source in [TimelineSource::IntervalHistory, TimelineSource::Scans, TimelineSource::NativeIntervals] {
+        assert_eq!(problem(source, 4), None);
+        assert_eq!(problem(source, 3), Some(message!("evidence.timeline_short")));
+    }
+    for source in [TimelineSource::SlowLog, TimelineSource::TerminalQueryLog] {
+        assert_eq!(problem(source, 4), Some(message!("evidence.timeline_of_kept_runs")));
+    }
+    assert_eq!(timeline_problem(None), Some(message!("evidence.timeline_short")));
 }
 
 #[test]

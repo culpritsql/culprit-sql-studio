@@ -1,6 +1,8 @@
 //! Declarative requirements for a negative check result. Partial evidence can still produce findings;
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
+use std::collections::BTreeSet;
+
 use culprit_model::catalog::TableStat;
 use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
 use culprit_model::coverage::{source_gap, source_outcome, sources};
@@ -11,7 +13,7 @@ use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{FileIo, Pressure, Signal, SignalStatus};
 use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
-    PlanVariant, QueryCosts, QueryTrend, Spread, StatementTemporaryWork, Timeline, Workload,
+    PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline, TimelineSource, Workload,
 };
 use culprit_model::{LocalizedText, Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceState, format, message};
 
@@ -174,6 +176,17 @@ pub trait EvidencePlanVariant {
 
     /// Whether anybody read if this plan is forced: a forced plan replaced nothing by itself.
     fn forcing_is_known(&self) -> bool;
+
+    fn runs(&self) -> PlanRuns<'_>;
+}
+
+/// What the workload counted for one plan of a statement.
+#[derive(Clone, Copy, Debug)]
+pub struct PlanRuns<'a> {
+    pub id: &'a str,
+    pub executions: f64,
+    pub mean_time_ms: f64,
+    pub total_time_ms: f64,
 }
 
 impl<R> EvidencePlanVariant for PlanVariant<R> {
@@ -193,6 +206,43 @@ impl<R> EvidencePlanVariant for PlanVariant<R> {
     fn forcing_is_known(&self) -> bool {
         self.is_forced.is_some()
     }
+
+    fn runs(&self) -> PlanRuns<'_> {
+        PlanRuns {
+            id: &self.id,
+            executions: self.executions,
+            mean_time_ms: self.mean_time_ms,
+            total_time_ms: self.total_time_ms,
+        }
+    }
+}
+
+/// How often a statement must have run before the spread of its times says something.
+pub const MIN_RUNS_TO_COMPARE: f64 = 50.0;
+const MIN_RUNS_OF_A_PLAN: f64 = 10.0;
+const MIN_SHARE_OF_A_PLAN: f64 = 0.01;
+
+/// The plans of a statement that ran often enough to compare their times. None when the statement itself ran too
+/// rarely, or when its counters contradict each other.
+pub fn comparable_plans<P, C, V: EvidencePlanVariant, W>(query: &QueryStat<P, C, V, W>) -> Vec<&V> {
+    let counted = |value: f64| value.is_finite() && value >= 0.0;
+    let plans = query.workload_plans();
+    let mut ids = BTreeSet::new();
+    let coherent = plans.iter().map(EvidencePlanVariant::runs).all(|plan| {
+        !plan.id.is_empty()
+            && ids.insert(plan.id)
+            && [plan.executions, plan.mean_time_ms, plan.total_time_ms].into_iter().all(counted)
+            && plan.executions <= query.executions
+    });
+    if !coherent
+        || !counted(query.executions)
+        || !counted(query.total_time_ms)
+        || query.executions < MIN_RUNS_TO_COMPARE
+    {
+        return Vec::new();
+    }
+    let enough = MIN_RUNS_OF_A_PLAN.max(query.executions * MIN_SHARE_OF_A_PLAN);
+    plans.iter().filter(|plan| plan.runs().executions >= enough).collect()
 }
 
 pub fn measured_plan_variants(plans: &[impl EvidencePlanVariant]) -> bool {
@@ -261,6 +311,17 @@ pub trait ScanEvidenceSource {
     }
 }
 
+/// Why this timeline can't show that a statement got slower.
+pub fn timeline_problem(timeline: Option<&Timeline>) -> Option<Message> {
+    let Some(timeline) = timeline.filter(|timeline| timeline.len() >= 4) else {
+        return Some(message!("evidence.timeline_short"));
+    };
+    // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
+    // the statement getting slower while its typical run didn't change.
+    matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog)
+        .then(|| message!("evidence.timeline_of_kept_runs"))
+}
+
 /// Whether every bucket of `timeline` has a measured value in `trend`.
 pub fn timeline_is_measured(timeline: Option<&Timeline>, trend: Option<&QueryTrend>) -> bool {
     timeline
@@ -270,7 +331,7 @@ pub fn timeline_is_measured(timeline: Option<&Timeline>, trend: Option<&QueryTre
 
 /// Whether a statement has enough measured runs and spread counters for variance assessment.
 pub fn variance_is_measured(stddev_time_ms: Option<f64>, max_time_ms: Option<f64>, executions: f64) -> bool {
-    stddev_time_ms.is_some() && max_time_ms.is_some() && executions >= 50.0
+    stddev_time_ms.is_some() && max_time_ms.is_some() && executions >= MIN_RUNS_TO_COMPARE
 }
 
 /// Whether a statement's runtime distribution spread carries enough bounded percentile samples.
@@ -278,7 +339,7 @@ pub fn parameter_spread_is_measured(spread: Option<&Spread>) -> bool {
     spread.and_then(|spread| spread.bounded_distributions()).is_some_and(|observed| {
         observed.iter().any(|distribution| {
             distribution.is_usable()
-                && distribution.population.sample_count().is_some_and(|count| count >= 50)
+                && distribution.population.sample_count().is_some_and(|count| count as f64 >= MIN_RUNS_TO_COMPARE)
                 && distribution.p50.as_ref().and_then(|quantile| quantile.upper_ms()).is_some()
                 && distribution.p99.as_ref().and_then(|quantile| quantile.lower_ms()).is_some()
         })
@@ -521,7 +582,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::PlanVariants => measured_plan_variants(q.workload_plans()),
                 QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
                 QueryMeasure::ParameterSpread => {
-                    q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
+                    comparable_plans(q).len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
                 }
                 QueryMeasure::Failures => costs.is_some_and(|costs| {
                     costs.failed.is_some() && (costs.aborted.is_some() || !contribution.policy().counts_cancelled_runs)
@@ -752,8 +813,10 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         }
         return insufficient(message!("evidence.captured_plans"));
     }
-    if matches!(measure, QueryMeasure::Timeline) && workload.timeline.as_ref().map_or(0, |t| t.len()) < 4 {
-        return insufficient(message!("evidence.timeline_short"));
+    if matches!(measure, QueryMeasure::Timeline)
+        && let Some(problem) = timeline_problem(workload.timeline.as_ref())
+    {
+        return insufficient(problem);
     }
     if let Some(reason) = workload_absence_problem(s) {
         return Insufficient(reason);

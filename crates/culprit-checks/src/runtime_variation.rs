@@ -2,13 +2,11 @@
 
 use std::sync::LazyLock;
 
-use std::collections::BTreeSet;
-
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, SharedCheck, Verdict, Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
-    evidence::requirements::{QueryMeasure, Requirement},
+    evidence::requirements::{MIN_RUNS_TO_COMPARE, QueryMeasure, Requirement, comparable_plans},
     share_score,
     statement_handle::Handle,
 };
@@ -20,9 +18,6 @@ use culprit_model::workload::{
 };
 use culprit_model::{EngineRefusal, Fix, MetricKey, Result, SnapshotBase, Unit, format, key, t};
 
-const MIN_RUNS: f64 = 50.0;
-const MIN_PLAN_RUNS: f64 = 10.0;
-const MIN_PLAN_SHARE: f64 = 0.01;
 const MIN_FACTOR: f64 = 5.0;
 const MIN_GAP_MS: f64 = 5.0;
 const MIN_TAIL_FACTOR: f64 = 10.0;
@@ -45,32 +40,10 @@ struct HistogramTail {
 fn nonnegative(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
-fn valid_statement(query: &QueryStat) -> bool {
-    nonnegative(query.executions) && query.executions >= MIN_RUNS && nonnegative(query.total_time_ms)
-}
-fn valid_plans(query: &QueryStat) -> bool {
-    let mut ids = BTreeSet::new();
-    query.workload_plans().iter().all(|plan| {
-        !plan.id.is_empty()
-            && ids.insert(&plan.id)
-            && nonnegative(plan.executions)
-            && plan.executions <= query.executions
-            && nonnegative(plan.mean_time_ms)
-            && nonnegative(plan.total_time_ms)
-    })
-}
 fn plans_shape(query: &QueryStat) -> Option<Shape<'_>> {
-    if !valid_statement(query) || !valid_plans(query) {
-        return None;
-    }
-    let eligible = || {
-        query
-            .workload_plans()
-            .iter()
-            .filter(|plan| plan.executions >= MIN_PLAN_RUNS && plan.executions >= query.executions * MIN_PLAN_SHARE)
-    };
-    let faster = eligible().min_by(|left, right| left.mean_time_ms.total_cmp(&right.mean_time_ms))?;
-    let slower = eligible().max_by(|left, right| left.mean_time_ms.total_cmp(&right.mean_time_ms))?;
+    let plans = comparable_plans(query);
+    let faster = plans.iter().copied().min_by(|left, right| left.mean_time_ms.total_cmp(&right.mean_time_ms))?;
+    let slower = plans.iter().copied().max_by(|left, right| left.mean_time_ms.total_cmp(&right.mean_time_ms))?;
     (faster.id != slower.id
         && slower.mean_time_ms >= faster.mean_time_ms * MIN_FACTOR
         && slower.mean_time_ms - faster.mean_time_ms >= MIN_GAP_MS)
@@ -85,7 +58,7 @@ fn histogram_tail(distribution: &RuntimeDistribution, lower_bound_ms: f64) -> Op
             slow_samples = slow_samples.checked_add(bucket.samples.get())?;
         }
     }
-    (samples as f64 >= MIN_RUNS && slow_samples as f64 >= MIN_TAIL_RUNS).then_some(HistogramTail {
+    (samples as f64 >= MIN_RUNS_TO_COMPARE && slow_samples as f64 >= MIN_TAIL_RUNS).then_some(HistogramTail {
         samples,
         slow_samples,
         lower_bound_ms,
@@ -97,7 +70,7 @@ fn tail_shape(query: &QueryStat) -> Option<Shape<'_>> {
     }
     query.spread.as_ref()?.bounded_distributions()?.iter().filter(|observed| observed.is_usable()).find_map(
         |distribution| {
-            if distribution.population.sample_count()? < MIN_RUNS as u64 {
+            if (distribution.population.sample_count()? as f64) < MIN_RUNS_TO_COMPARE {
                 return None;
             }
             let (median_upper, p99_lower) =

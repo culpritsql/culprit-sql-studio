@@ -1,6 +1,6 @@
 //! Checks over the workload timeline: queries that got slower at a point in time.
 
-use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
+use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement, timeline_problem};
 use std::sync::LazyLock;
 
 use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time};
@@ -148,12 +148,8 @@ pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
     started_at: Option<&str>,
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
 ) -> Vec<Regression<'s, P, C, V, W>> {
-    let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
-    // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
-    // the statement getting slower while its typical run didn't change.
-    if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog) {
-        return Vec::new();
-    }
+    let shown = |timeline: &&Timeline| timeline_problem(Some(timeline)).is_none();
+    let Some(timeline) = workload.timeline.as_ref().filter(shown) else { return Vec::new() };
     let mut cases: Vec<Regression<'s, P, C, V, W>> = queries
         .filter_map(|q| {
             // Only the buckets that account for the statement (`Timeline::statement_bucket`): never one the source

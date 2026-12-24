@@ -1971,6 +1971,7 @@ keys = [
   "evidence.storage_assessment_incomplete",
   "evidence.storage_untimed",
   "evidence.tables_unmeasured",
+  "evidence.timeline_of_kept_runs",
   "evidence.timeline_short",
   "evidence.undeclared",
   "evidence.unmeasured",
