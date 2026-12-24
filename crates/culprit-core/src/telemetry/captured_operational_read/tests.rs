@@ -51,21 +51,7 @@ fn read() -> CapturedOperationalRead {
     let observations = (0..3)
         .map(|index| {
             let source = if index < 2 { crate::source_id::MEMORY_CLERKS } else { "unrelated-private-native-source" };
-            let sample = NativeCounterSet {
-                identity: NativeIdentity::new(format!("private-native-group-{index}")),
-                scope: MeasurementScope::Server,
-                counters: vec![NativeCounterSample::gauge(
-                    "exact-native-count",
-                    9_007_199_254_740_993,
-                    CounterUnit::Count,
-                    MeasurementScope::Server,
-                    "private-native-object",
-                    "private-native-column",
-                )],
-                ratios: vec![],
-                ratio_gaps: vec![],
-                properties: Default::default(),
-            };
+            let sample = if index < 2 { memory_clerk(index) } else { unrelated_group() };
             crate::Observation::sample(
                 source,
                 sample.key().unwrap(),
@@ -74,6 +60,55 @@ fn read() -> CapturedOperationalRead {
         })
         .collect::<Vec<_>>();
     bind(description, observations, true)
+}
+fn memory_clerk(index: usize) -> NativeCounterSet {
+    use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT;
+    let (kind, name) = ("MEMORYCLERK_SQLBUFFERPOOL", format!("private-native-group-{index}"));
+    let mut identity = NativeIdentity::new(kind);
+    identity.qualifiers = [
+        ("native_object".into(), MSSQL_MEMORY_CLERK_OBJECT.into()),
+        ("memory_node_id".into(), "0".into()),
+        ("name_sha256".into(), digest(name.as_bytes())),
+    ]
+    .into();
+    let properties = [
+        ("type", kind.into()),
+        ("name", name),
+        ("memory_node_id", "0".into()),
+        ("aggregation", "clerk-type-name-and-memory-node".into()),
+    ];
+    NativeCounterSet {
+        identity,
+        scope: MeasurementScope::Server,
+        counters: vec![NativeCounterSample::gauge(
+            "clerk_count",
+            9_007_199_254_740_993,
+            CounterUnit::Count,
+            MeasurementScope::Server,
+            MSSQL_MEMORY_CLERK_OBJECT,
+            "COUNT_BIG(*)",
+        )],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: properties.map(|(key, value)| (key.into(), value)).into(),
+    }
+}
+fn unrelated_group() -> NativeCounterSet {
+    NativeCounterSet {
+        identity: NativeIdentity::new("private-native-group-2"),
+        scope: MeasurementScope::Server,
+        counters: vec![NativeCounterSample::gauge(
+            "exact-native-count",
+            9_007_199_254_740_993,
+            CounterUnit::Count,
+            MeasurementScope::Server,
+            "private-native-object",
+            "private-native-column",
+        )],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: Default::default(),
+    }
 }
 fn bind(
     description: CollectionDescription,
