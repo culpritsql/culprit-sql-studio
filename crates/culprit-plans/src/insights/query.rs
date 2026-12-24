@@ -271,8 +271,9 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let inner_name = first_object_label(grammar, inner).unwrap_or_else(|| inner.op.clone());
         // The optimizer's choice stands unless the plan shows it was made on wrong numbers, or is forced, or each run
         // rereads much of a table: an accurate outer estimate means a loop was costed against a hash join and won.
-        let expected = outer.est_rows_for_runs();
-        let misjudged = outer.act_rows.is_some_and(|a| a >= MISESTIMATE_FACTOR * expected.max(1.0));
+        let misjudged = outer
+            .stated_rows_for_runs()
+            .filter(|expected| outer.act_rows.is_some_and(|a| a >= MISESTIMATE_FACTOR * expected.max(1.0)));
         let leaf = inner_nodes.iter().find(|x| x.object.is_some() && x.kind != NodeKind::Other).copied();
         let per_read = leaf.map(|l| rows_read(l) / l.runs().max(1.0));
         let table = leaf.and_then(|l| l.table_rows).filter(|t| *t > 0.0);
@@ -286,7 +287,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         // Each outer row meets every row the cache replays, and the join tests its condition on every pair.
         let per_replay = rows_out(inner) / asked.max(1.0);
         let pairs = cache && n.predicate.is_some() && asked >= MANY_LOOPS && per_replay >= 100.0;
-        let repeated = reads >= MANY_LOOPS && (hinted || misjudged || rereads);
+        let repeated = reads >= MANY_LOOPS && (hinted || misjudged.is_some() || rereads);
         if !repeated && !pairs {
             continue;
         }
@@ -321,7 +322,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let work = cx.work_sentence(impact, &[n.id, inner.id]);
         d.detail = if hinted && repeated {
             message!("insight.nested_loops.forced")
-        } else if misjudged && repeated {
+        } else if let Some(expected) = misjudged.filter(|_| repeated) {
             Message::paragraph(vec![
                 message!(
                     "insight.nested_loops.detail.misjudged",
@@ -371,7 +372,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         };
         d.fix = if hinted {
             message!("insight.nested_loops.fix.hint")
-        } else if misjudged && repeated {
+        } else if misjudged.is_some() && repeated {
             if let Some(wording) = loop_wording {
                 (wording.estimate_fix)(&outer_name)
             } else {

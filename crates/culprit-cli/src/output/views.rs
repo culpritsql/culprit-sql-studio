@@ -31,6 +31,21 @@ pub(super) fn index_advice_json(a: &IndexAdvice, report: &ResolvedReport<'_>) ->
     )
 }
 
+/// The rows of a step. An estimate is for the runs that happened, so an inner seek estimated right per run isn't shown as
+/// off.
+fn plan_rows(node: &PlanNode, weighed: bool) -> String {
+    let estimated = if node.act_rows.is_some() { node.stated_rows_for_runs() } else { node.stated_rows_total() };
+    match (estimated, node.act_rows) {
+        (estimated, Some(actual)) => t!(
+            "cli.plan.rows_actual",
+            estimated = estimated.map_or_else(|| "—".into(), format::count),
+            actual = format::count(actual)
+        ),
+        (Some(rows), None) if weighed => t!("cli.plan.rows", estimated = format::count(rows)),
+        _ => String::new(),
+    }
+}
+
 impl Out {
     pub fn plan_in(&self, view: culprit_portable_roster::PlanView<'_>) -> culprit_model::error::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
@@ -240,16 +255,7 @@ impl Out {
         };
         // A plan without costs or times (SQLite) has no shares or estimates to print.
         let weighed = time.is_some() || input.wire().weighed();
-        let rows = match node.act_rows {
-            // The estimate for the runs that happened, so an inner seek estimated right per run isn't shown as off.
-            Some(a) => t!(
-                "cli.plan.rows_actual",
-                estimated = format::count(node.est_rows_for_runs()),
-                actual = format::count(a)
-            ),
-            None if weighed => t!("cli.plan.rows", estimated = format::count(node.est_rows_total())),
-            None => String::new(),
-        };
+        let rows = plan_rows(node, weighed);
         let label = format!(
             "{}{}{}{}",
             if flagged.contains(&node.id) { "◆ " } else { "" },
@@ -406,11 +412,9 @@ impl Out {
                     " ".repeat(16),
                     "  ".repeat(depth),
                     label,
-                    t!(
-                        "cli.progress.rows_estimated",
-                        n = node.est_rows_total(),
-                        count = format::count(node.est_rows_total())
-                    )
+                    node.stated_rows_total()
+                        .map(|rows| t!("cli.progress.rows_estimated", n = rows, count = format::count(rows)))
+                        .unwrap_or_default()
                 ),
             };
             out.line(line);
@@ -673,6 +677,22 @@ mod tests {
         };
         assert!(advice(vec![7]).contains("· no-parallelism · operator 7"), "{}", advice(vec![7]));
         assert!(!advice(vec![]).contains("operator"), "{}", advice(vec![]));
+    }
+
+    #[test]
+    fn a_step_without_an_estimate_isnt_printed_as_no_rows() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(r#"{"Plan":{"Node Type":"Result","Total Cost":1.0}}"#, &roster);
+        let mut plan = source.unwrap().portable().clone();
+        let mut printed = |estimate, actual| {
+            plan.root.set_stated_rows(estimate);
+            plan.root.act_rows = actual;
+            plan_rows(&plan.root, true)
+        };
+        assert_eq!(printed(Some(0.0), Some(7.0)), "rows 0 → 7");
+        assert_eq!(printed(None, Some(7.0)), "rows — → 7");
+        assert_eq!(printed(Some(5.0), None), "rows 5");
+        assert_eq!(printed(None, None), "");
     }
 
     #[test]

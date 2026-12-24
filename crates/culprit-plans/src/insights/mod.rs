@@ -932,6 +932,23 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_loop_is_blamed_only_on_an_estimate_that_the_plan_states() {
+        let blamed = |estimate| {
+            let ran = |id, kind, estimate, runs| {
+                let mut side = step(id, "Table access", kind, estimate, Vec::new());
+                (side.act_rows, side.act_executions) = (Some(20_000.0), Some(runs));
+                side
+            };
+            let mut inner = ran(3, NodeKind::Seek, Some(1.0), 20_000.0);
+            inner.seek_predicate = Some("a = b".into());
+            let sides = vec![ran(2, NodeKind::Scan, estimate, 1.0), inner];
+            let join = step(1, "Nested Loop", NodeKind::Join, Some(20_000.0), sides);
+            with_input(join, |plan| query::nested_loops(&Cx::from_input(plan)).len())
+        };
+        assert_eq!([Some(20_000.0), Some(2_001.0), Some(2_000.0), None].map(blamed), [0, 0, 1, 0]);
+    }
+
+    #[test]
     fn a_join_without_a_condition_needs_the_rows_of_both_sides() {
         let crossed = |joined, outer, inner| {
             let sides = vec![
