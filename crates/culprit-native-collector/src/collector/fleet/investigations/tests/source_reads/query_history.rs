@@ -96,7 +96,7 @@ async fn replay_episode(
     revision.episode.clone()
 }
 
-pub(super) async fn retired_episode(
+pub(in crate::collector::fleet::investigations::tests) async fn retired_episode(
     outbox: &crate::collector::outbox::Outbox,
     original: &DiagnosticEpisode,
 ) -> (DiagnosticEvidenceRef, DiagnosticEpisode) {

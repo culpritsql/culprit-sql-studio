@@ -571,6 +571,7 @@ async fn a_local_qualification_artifact_is_authoritative_and_archived_operationa
         .unwrap(),
         Some(artifact.original.clone())
     );
+    finish_step(&mut artifact.harness.outbox).await.unwrap();
     let calls = artifact.harness.calls.counts();
     artifact.evict().await;
     let resolved = resolve_evidence(

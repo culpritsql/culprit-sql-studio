@@ -48,7 +48,7 @@ pub enum EvidenceProblem {
     MissingCapture,
     /// It is intact, and more than its reader takes at once.
     OversizedItem,
-    /// It isn't what the collector wrote.
+    /// It isn't what the collector wrote, or a part of it is gone.
     DamagedCapture,
 }
 impl EvidenceProblem {

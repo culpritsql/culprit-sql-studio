@@ -2666,7 +2666,8 @@ samples since the start.
 - `missing-capture`: neither the outbox nor the archive has the sample. The collector looks for it again later.
 - `oversized-item`: the sample takes more than the 4 MiB that the outbox takes back at once. The message has its size and
   the limit. The collector doesn't read it again before the next start.
-- `damaged-capture`: the archive has something else than the collector wrote. This one isn't read again either.
+- `damaged-capture`: the archive has something else than the collector wrote, or a part of the sample is gone. This one
+  isn't read again either.
 
 The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
 could leave, or has another range in its place, the outbox has the only copy. It stays there as a quarantined capture with the rule

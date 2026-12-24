@@ -1,5 +1,6 @@
 use super::{
     runtime::Runtime,
+    source_reads::query_history::retired_episode,
     support::{Frame, Harness, seal},
 };
 use crate::capture_fixtures::clickhouse::clickhouse_incident_capture;
@@ -136,25 +137,15 @@ async fn an_accepted_lookup_waits_for_its_turn_without_naming_missing_evidence()
 #[tokio::test]
 async fn expired_execution_preserves_the_incident_without_repeating_the_lookup() {
     let (mut runtime, parent, _) = original_incident().await;
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).await.unwrap();
+    let original = page.checkpoints[0].episodes.iter().find(|episode| episode.first == parent).unwrap();
     runtime.fixture.backend.focus_failure = Some(CollectionStop::RetentionGap);
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     runtime.reconcile().await;
-    let input = runtime
-        .fixture
-        .outbox
-        .diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
-        .await
-        .unwrap();
-    let episode = input
-        .checkpoint
-        .iter()
-        .flat_map(|checkpoint| &checkpoint.episodes)
-        .chain(&input.historical_episodes)
-        .find(|episode| episode.first == parent)
-        .unwrap();
+    let (_, episode) = retired_episode(&runtime.fixture.outbox, original).await;
     assert_eq!(episode.first, parent);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
