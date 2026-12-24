@@ -1,43 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { Plan } from "../gen/Plan";
 import type { WarehouseArtifactReport } from "../gen/WarehouseArtifactReport";
-import type { WarehouseFleetReport } from "../gen/WarehouseFleetReport";
-import type { WarehouseFleetRequest } from "../gen/WarehouseFleetRequest";
-import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
+import { FLEET_REQUEST, fleetPage, sampleRow } from "../test/archive-fleet";
 import { filterFleetRows, groupFleetRows, matchesFleetRequest } from "./archive-fleet";
 import { extractComparablePlans } from "./archive-plan-compare";
 import { compareArchivedFindings } from "./archive-window-compare";
 
 const HEX64 = "a".repeat(64);
-const HEX64_B = "b".repeat(64);
-
-function sampleRow(overrides: Partial<WarehouseFleetRow> = {}): WarehouseFleetRow {
-  return {
-    resource_id: HEX64,
-    selector: { namespace_id: HEX64_B, database: "db-selector-1" as WarehouseFleetRow["selector"]["database"] },
-    engine: "mssql",
-    database_name: "orders",
-    connection_alias: "orders-prod",
-    environment: "production",
-    shared_group: null,
-    freshness: "observed",
-    latest_collected_from: "2026-04-01T11:55:00Z",
-    latest_collected_until: "2026-04-01T11:56:00Z",
-    latest_observed_from: "2026-04-01T11:50:00Z",
-    latest_observed_until: "2026-04-01T11:55:00Z",
-    active_incidents: 0,
-    uncertain_incidents: 0,
-    high_findings: 0,
-    actionable_findings: 1,
-    recent_regressions: 0,
-    recent_changes: 0,
-    needs_attention: false,
-    input_read_complete: true,
-    limitations: [],
-    ...overrides,
-  };
-}
 
 describe("archive fleet triage", () => {
   test("ordinary changes stay visible without becoming regressions or attention items", () => {
@@ -56,43 +26,8 @@ describe("archive fleet triage", () => {
   });
 
   test("validates request/report consistency fence", () => {
-    const request: WarehouseFleetRequest = {
-      as_of: "2026-04-01T12:00:00Z",
-      window: null,
-      max_age_seconds: 1800,
-      filter: { environment: null, engine: null, attention_only: false, shared_group: null },
-      sort: "attention",
-      page_rows: 24,
-      after: null,
-    };
-    const report: WarehouseFleetReport = {
-      request,
-      summary: {
-        evaluated_resources: 1,
-        attention_resources: 0,
-        active_incidents: 0,
-        high_finding_resources: 0,
-        regression_resources: 0,
-        stale_or_partial_resources: 0,
-      },
-      rows: [sampleRow()],
-      next: null,
-      discovery_complete: true,
-      gaps: [],
-      candidate_rows: 1,
-      archive_work: {
-        selected_rows: 0,
-        queries: 1,
-        pages: 1,
-        returned_rows: 1,
-        response_bytes: 64n,
-        expanded_bytes: 0n,
-        proof_bytes: 64n,
-        recovery_objects: 0,
-        recovery_bytes: 0n,
-      },
-      qualifications: [],
-    };
+    const request = FLEET_REQUEST;
+    const report = fleetPage(request, [sampleRow()]);
     expect(matchesFleetRequest(report, request)).toBe(true);
     expect(matchesFleetRequest(report, { ...request, as_of: "2026-04-01T12:01:00Z" })).toBe(false);
   });

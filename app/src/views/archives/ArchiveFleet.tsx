@@ -6,6 +6,7 @@ import type { WarehouseFleetFreshness } from "../../gen/WarehouseFleetFreshness"
 import type { WarehouseFleetReport } from "../../gen/WarehouseFleetReport";
 import type { WarehouseFleetRow } from "../../gen/WarehouseFleetRow";
 import { type FleetChip, filterFleetRows, groupFleetRows } from "../../lib/archive-fleet";
+import { ENVIRONMENT_ORDER } from "../../lib/environments";
 import { count } from "../../lib/format";
 import { useHotkeys } from "../../lib/hotkeys";
 import { t } from "../../lib/i18n";
@@ -51,9 +52,9 @@ function freshnessLabel(freshness: WarehouseFleetFreshness): string {
   }
 }
 
-function asEnvironment(value: string | null): Environment {
-  if (value === "production" || value === "staging" || value === "development") return value;
-  return "development";
+/** The archive doesn't know every database's environment, and a badge without one says so. */
+function asEnvironment(value: string | null): Environment | undefined {
+  return ENVIRONMENT_ORDER.find((environment) => environment === value);
 }
 
 export function ArchiveFleet({
