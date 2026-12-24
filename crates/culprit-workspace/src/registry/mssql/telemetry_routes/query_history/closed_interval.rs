@@ -6,7 +6,7 @@ use culprit_admission::SourceGate;
 use culprit_model::{Result, error::ErrorDiagnostic};
 use culprit_mssql::query_store::waits::semantics as wait_semantics;
 use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFactory, collect_diagnosed};
-use culprit_protocol::{CollectionStatus, wait_semantics::WaitCaptureState};
+use culprit_protocol::{CollectionStatus, CollectionStop, wait_semantics::WaitCaptureState};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -31,7 +31,11 @@ struct Export {
 
 /// The files that the collector writes and sends, as they are after the capture.
 async fn export(runtime: Vec<NativeRow>, waits: Vec<NativeRow>) -> Export {
-    let (source, _) = source(complete_replies(3, false, runtime, waits), &request(), None);
+    export_replies(complete_replies(3, false, runtime, waits)).await
+}
+
+async fn export_replies(replies: Replies) -> Export {
+    let (source, _) = source(replies, &request(), None);
     let directory = tempfile::tempdir().unwrap();
     let output = directory.path().join("capture");
     let capture = culprit_admission::observation_identity().unwrap();
@@ -141,4 +145,27 @@ async fn waits_that_cannot_be_added_up_leave_a_complete_capture_that_names_the_g
     let history = export.manifest.description.as_ref().unwrap().query_history().unwrap();
     assert_eq!(history.waits, Some(wait_semantics(WaitCaptureState::Unavailable)));
     assert_eq!(history.native_properties["waits_view_available"], "true");
+}
+
+#[tokio::test]
+async fn a_read_that_ends_early_says_why_and_not_that_a_page_is_invalid() {
+    let rows = || vec![runtime(5, (4.0, 6, 1, 9, 3.0), "2020-01-01T06:29:18.0630000Z")];
+    let replies = || complete_replies(3, false, rows(), vec![wait(10, 2.0, 0.0)]);
+    let read = |column: &str| {
+        let has_column = |row: &NativeRow| row.columns().any(|(name, _)| name == column);
+        replies().iter().position(|reply| reply.as_ref().is_ok_and(|rows| rows.iter().any(has_column))).unwrap()
+    };
+    // Each page asks for the load of the server first.
+    for page in [read("count_executions"), read("total_query_wait_time_ms")] {
+        for (read, stop) in [(page - 1, CollectionStop::Pressure), (page, CollectionStop::TimedOut)] {
+            let mut replies = replies();
+            replies.truncate(read);
+            replies.push(Err(ScriptError::Stopped(stop)));
+            let export = export_replies(replies).await;
+            assert_eq!(export.manifest.status, CollectionStatus::Incomplete(stop));
+            let unread = export.manifest.files.iter().filter(|file| file.status != CollectionStatus::Complete);
+            assert!(unread.clone().count() > 1 && unread.into_iter().all(|file| file.status == export.manifest.status));
+            assert!(export.diagnostic.is_some());
+        }
+    }
 }
