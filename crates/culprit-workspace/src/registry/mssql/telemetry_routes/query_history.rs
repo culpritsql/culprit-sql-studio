@@ -3,6 +3,8 @@
 use culprit_protocol::{CollectionBudget, CollectionSubject, TelemetryStream};
 mod basic;
 pub(super) mod boxed;
+#[cfg(feature = "collector")]
+mod closed_interval;
 mod family;
 mod page_server;
 
@@ -136,7 +138,6 @@ pub(super) fn empty_replies() -> Replies {
 
 pub(super) fn runtime_row(duration: i64) -> NativeRow {
     let base = NativeRow::of(&[
-        ("row_id", Val::Int(duration)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),
         ("execution_type", Val::Int(3)),
@@ -197,7 +198,6 @@ pub(super) fn identified_wait(group: i64, total: i64) -> NativeRow {
     extend(
         &identified_runtime(group, 1_000),
         &[
-            ("row_id", Val::Int(100 + group)),
             ("wait_category", Val::Int(3)),
             ("total_query_wait_time_ms", Val::Int(total)),
             ("avg_query_wait_time_ms", Val::Float(total as f64)),

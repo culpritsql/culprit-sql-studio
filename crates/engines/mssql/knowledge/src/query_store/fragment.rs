@@ -1,4 +1,9 @@
-//! One Query Store runtime or wait fragment preserves its observed dimensions and native row identity.
+//! Query Store counts the executions of an interval by plan, outcome and replica, and their waits also by category.
+//! For some minutes after the interval has closed it returns several rows for one such count: a part is on disk and a
+//! part still in memory. Later it combines them and drops row numbers. A count is therefore known by what it counts,
+//! never by its row number, and rows of the same count are parts that add up.
+mod parts;
+
 use super::RuntimeMeasurement;
 use crate::row::{
     NativeRow, count, integer, invalid_data as malformed, optional_nonnegative_number as optional_number,
@@ -31,12 +36,33 @@ impl QueryStoreFragment {
             Self::QueryWaits(row) => row.is_valid(),
         }
     }
+
+    pub fn is_same_count(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::QueryRuntime(row), Self::QueryRuntime(other)) => row.key.native == other.key.native,
+            (Self::QueryWaits(row), Self::QueryWaits(other)) => {
+                row.key.native == other.key.native && row.category == other.category
+            }
+            _ => false,
+        }
+    }
+
+    /// Adds another part of the same count. False when no counter can hold the sum.
+    #[must_use]
+    pub fn add(&mut self, part: Self) -> bool {
+        match (self, part) {
+            (Self::QueryRuntime(row), Self::QueryRuntime(part)) => parts::add_runtime(row, part),
+            (Self::QueryWaits(row), Self::QueryWaits(part)) => parts::add_waits(row, part),
+            _ => false,
+        }
+    }
 }
+
 pub fn decode(row: &NativeRow, stream: TelemetryStream, references: StatementReferences) -> Result<QueryStoreFragment> {
     let outcome: u8 = integer(row, "execution_type")?.try_into().map_err(|_| malformed())?;
-    let mut native = NativeIdentity::new(integer(row, "row_id")?.to_string())
-        .qualified("plan_id", integer(row, "plan_id")?.to_string())
-        .qualified("execution_type", outcome.to_string());
+    let plan = integer(row, "plan_id")?.to_string();
+    let mut native =
+        NativeIdentity::new(plan.clone()).qualified("plan_id", plan).qualified("execution_type", outcome.to_string());
     if let Some(group) = crate::row::optional_integer(row, "replica_group_id")? {
         native = native.qualified("replica_group_id", group.to_string());
     }

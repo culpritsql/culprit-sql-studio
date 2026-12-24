@@ -7,7 +7,6 @@ use culprit_protocol::TelemetryStream;
 #[test]
 fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_rejected() {
     let row = NativeRow::of(&[
-        ("row_id", Val::Int(1)),
         ("plan_id", Val::Int(2)),
         ("replica_group_id", Val::Int(0)),
         ("execution_type", Val::Int(0)),

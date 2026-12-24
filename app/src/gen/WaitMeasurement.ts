@@ -9,11 +9,11 @@ export type WaitMeasurement = { key: NativeMeasurementKey,
  */
 category: string, unit: RuntimeMetricUnit, total: MeasurementValue, average: number | null, minimum: MeasurementValue | null, maximum: MeasurementValue | null, 
 /**
- * Last value in this original native fragment; no order across independently sampled fragments is implied.
+ * The value of the latest execution. None when the source doesn't say which one that is.
  */
 last: MeasurementValue | null, 
 /**
- * Native standard deviation in `unit`, never inferred from another fragment or from a total.
+ * Standard deviation in `unit` over all executions that waited, never inferred from a total.
  */
 standard_deviation: number | null, 
 /**

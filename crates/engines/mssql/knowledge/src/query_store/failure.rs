@@ -32,7 +32,7 @@ impl QueryHistoryFailure<'_> {
     }
 }
 
-/// Aborted or exceptional executions in this native fragment, without a claim about their current state.
+/// Aborted or exceptional executions of one plan in one interval, without a claim about their current state.
 pub fn from_runtime<'a>(
     engine: &EngineId,
     source: &str,

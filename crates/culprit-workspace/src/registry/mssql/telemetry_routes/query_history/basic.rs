@@ -178,7 +178,6 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
             replies.extend([
                 Ok(vec![pressure()]),
                 Ok(vec![NativeRow::of(&[
-                    ("row_id", Val::Int(1)),
                     ("plan_id", Val::Int(0)),
                     ("replica_group_id", Val::Int(1)),
                     ("execution_type", Val::Int(0)),

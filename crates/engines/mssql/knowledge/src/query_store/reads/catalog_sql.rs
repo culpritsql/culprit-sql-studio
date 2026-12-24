@@ -93,8 +93,8 @@ fn history_population(layout: &super::layout::NativeLayout) -> super::replicas::
     if layout.partitioned { super::replicas::Population::AllGroups } else { super::replicas::Population::Unpartitioned }
 }
 
-// Bound the native fragments before looking up definition identities. The cursor
-// advances only after every fragment for a plan and replica has arrived.
+// Bound the native rows before looking up definition identities. The cursor advances only after every row of a plan
+// and replica has arrived, so a page holds all parts of each count, next to each other.
 fn history_page(relation: &str, step: HistoryStep, partitioned: bool) -> String {
     let predicate = step.predicate(partitioned);
     let replica = if partitioned { ",r.replica_group_id" } else { "" };
@@ -116,13 +116,13 @@ pub fn runtime(step: HistoryStep, layout: &super::layout::NativeLayout) -> Strin
     let group_order = if layout.partitioned { ",r.replica_group_id" } else { "" };
     format!(
         r#"{relation}
-SELECT /* culprit */ r.runtime_stats_id AS row_id,r.plan_id,{population},r.execution_type,
+SELECT /* culprit */ r.plan_id,{population},r.execution_type,
  count_executions,{metrics},
 {page_server},
  CONVERT(varchar(40),first_execution_time,127) AS first_execution_at,
  CONVERT(varchar(40),r.last_execution_time,127) AS last_execution_at,
 {definitions}{page}
-ORDER BY r.plan_id{group_order},r.execution_type,r.runtime_stats_id OPTION(MAXDOP 1)"#
+ORDER BY r.plan_id{group_order},r.execution_type OPTION(MAXDOP 1)"#
     )
 }
 pub fn waits(step: HistoryStep, layout: &super::layout::NativeLayout) -> String {
@@ -133,12 +133,12 @@ pub fn waits(step: HistoryStep, layout: &super::layout::NativeLayout) -> String 
     let group_order = if layout.partitioned { ",r.replica_group_id" } else { "" };
     format!(
         r#"{relation}
-SELECT /* culprit */ r.wait_stats_id AS row_id,r.plan_id,{population},r.execution_type,
+SELECT /* culprit */ r.plan_id,{population},r.execution_type,
  wait_category,wait_category_desc,execution_type_desc,
  total_query_wait_time_ms,avg_query_wait_time_ms,min_query_wait_time_ms,max_query_wait_time_ms,
  last_query_wait_time_ms,stdev_query_wait_time_ms,
 {definitions}{page}
-ORDER BY r.plan_id{group_order},r.execution_type,r.wait_category,r.wait_stats_id OPTION(MAXDOP 1)"#
+ORDER BY r.plan_id{group_order},r.execution_type,r.wait_category OPTION(MAXDOP 1)"#
     )
 }
 

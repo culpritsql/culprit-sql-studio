@@ -14,7 +14,7 @@ fn integer_decode_never_rounds_or_fabricates_missing_counters() {
 }
 
 #[test]
-fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys() {
+fn runtime_and_wait_rows_of_a_plan_declare_the_same_population_and_key() {
     let QueryStoreFragment::QueryRuntime(runtime) = record(
         &crate::query_store::reads::fixture::runtime_row(1000),
         TelemetryStream::QueryRuntime,
@@ -24,7 +24,6 @@ fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys(
         panic!("runtime")
     };
     let row = NativeRow::of(&[
-        ("row_id", Val::Int(19)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),
         ("execution_type", Val::Int(3)),
@@ -44,8 +43,7 @@ fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys(
         panic!("wait")
     };
     assert_eq!(runtime.key.cohort, wait.key.cohort);
-    assert_ne!(runtime.key.native.id, wait.key.native.id);
-    assert_eq!(runtime.key.native.qualifiers, wait.key.native.qualifiers);
+    assert_eq!(runtime.key.native, wait.key.native);
     assert_eq!(runtime.key.native.qualifiers["plan_id"], "4");
     assert!(!runtime.key.cohort.unwrap().qualifiers.contains_key("plan_id"));
 }

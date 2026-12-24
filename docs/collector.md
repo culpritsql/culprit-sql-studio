@@ -840,9 +840,9 @@ original runtime population does not identify a current request or establish pag
 
 `page-server-reads` explains selected original Query Store runtime fragments through the same pure counter policy
 as scans. It retains exact last/minimum/maximum page counts, native float averages/deviations, outcomes and replica
-groups. Multiple fragments never acquire a representative last execution or combined deviation. Missing fields,
-native NULL, zero and an unavailable Hyperscale capability remain distinct. These facts establish neither a current
-owner nor remote-read latency or local-cache hit rate.
+groups. Rows of different plans, outcomes or intervals never acquire a representative last execution or combined
+deviation. Missing fields, native NULL, zero and an unavailable Hyperscale capability remain distinct. These facts
+establish neither a current owner nor remote-read latency or local-cache hit rate.
 
 Its optional `--definitions-range` links independently authenticated Query Store SQL by exact logical database and
 native query incarnation. For this analysis, the primary range may also supply its own QueryDefinitions family;
@@ -1516,9 +1516,10 @@ regular timer. A failed batch must wait for its full retry delay. That delay sta
 costliest queries and at the regular period for the rest, and doubles with each further failure. A missed local
 start preserves the batch size and the next pending definition.
 
-1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
-   batches of at most 250 IDs. The first capture can publish counters and definition identities while
-   marking a missing body `not-collected`. The next step can resume after a restart.
+1. Read the runtime and wait rows of the interval, and add up the parts in which SQL Server still keeps a row
+   that it hasn't combined yet. Verify each referenced query and plan in batches of at most
+   250 IDs. The first capture can publish counters and definition identities while marking a missing body
+   `not-collected`. The next step can resume after a restart.
 2. Queue the union of the top 20 queries by total CPU, duration and logical reads, including every plan
    for each of those queries. Then fetch the remaining referenced definitions. Ordering does not filter
    the workload. A follow-up reads one bounded page of SQL or XML in up to three statements, each

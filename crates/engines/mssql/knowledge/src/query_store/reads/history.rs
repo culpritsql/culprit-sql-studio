@@ -182,7 +182,14 @@ impl<R: SqlServerSession> HistoryRead<R> {
             if !measurement.is_valid() || !referent.is_valid() {
                 return Err(malformed());
             }
-            records.push(HistoryRow::Fragment { measurement, referent });
+            match records.last_mut() {
+                Some(HistoryRow::Fragment { measurement: count, .. }) if count.is_same_count(&measurement) => {
+                    if !count.add(measurement) {
+                        return Err(malformed());
+                    }
+                }
+                _ => records.push(HistoryRow::Fragment { measurement, referent }),
+            }
         }
         Ok(match cursor.accept(stream, &description.history.interval.native_id, page) {
             Ok(next_cursor) => HistoryPage::Page { records, next_cursor },

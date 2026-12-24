@@ -6,7 +6,6 @@ use culprit_protocol::TelemetryStream;
 
 fn row() -> NativeRow {
     NativeRow::of(&[
-        ("row_id", Val::Int(19)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),
         ("execution_type", Val::Int(3)),
@@ -47,7 +46,7 @@ fn original_wait_fields_preserve_bigint_precision_native_labels_and_independent_
     assert_eq!(wait.category_description.as_deref(), Some("Future wait category"));
     assert_eq!(wait.outcome_description.as_deref(), Some("Aborted"));
     assert_eq!(wait.category, "250");
-    assert_eq!(wait.key.native.id, "19");
+    assert_eq!(wait.key.native.id, "4");
     assert_eq!(wait.key.native.qualifiers["execution_type"], "3");
     assert_eq!(wait.key.native.qualifiers["replica_group_id"], "7");
     assert_eq!(wait.key.cohort.as_ref().unwrap().qualifiers["execution_type"], "3");
@@ -92,7 +91,7 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
 }
 
 #[test]
-fn native_wait_query_projects_original_fragment_fields_without_grouping_or_extra_statement() {
+fn native_wait_query_projects_every_part_without_its_number_or_a_grouping() {
     let layout = crate::query_store::reads::layout::NativeLayout::decode(
         &crate::query_store::reads::window_sql::fixture::layout_row(),
     )
@@ -106,7 +105,7 @@ fn native_wait_query_projects_original_fragment_fields_without_grouping_or_extra
     }
     assert!(sql.contains("SELECT TOP (@P1)"));
     assert!(sql.contains("r.runtime_stats_interval_id=@P2"));
-    assert!(sql.contains("r.wait_stats_id OPTION(MAXDOP 1)"));
-    assert!(!sql.contains("GROUP BY"));
+    assert!(sql.contains("ORDER BY r.plan_id,r.execution_type,r.wait_category OPTION(MAXDOP 1)"));
+    assert!(!sql.contains("wait_stats_id") && !sql.contains("GROUP BY"));
     assert!(!sql.contains("SUM("));
 }

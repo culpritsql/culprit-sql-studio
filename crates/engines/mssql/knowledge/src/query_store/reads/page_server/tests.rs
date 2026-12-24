@@ -59,7 +59,7 @@ fn one_native_decoder_retains_float_and_exact_bigint_statistics_for_both_paths()
     assert_eq!(statistics.last_pages.as_deref(), Some("9007199254740993"));
     assert_eq!(statistics.maximum_pages, Some(i64::MAX.to_string()));
     assert_eq!(statistics.average_pages, Some(12.5));
-    assert_eq!(row.key.native.id, "1000");
+    assert_eq!(row.key.native.id, "4");
     assert_eq!(row.key.native.qualifiers["execution_type"], "3");
     assert_eq!(row.key.native.qualifiers["replica_group_id"], "7");
     let PageServerReadSummary::NativeFragment { native: Some(native), .. } = selected.page_server_reads else {
@@ -194,7 +194,10 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
     assert!(
         raw.contains("r.runtime_stats_interval_id=@P2") && raw.contains("r.plan_id>@P3 OR r.replica_group_id>=@P5")
     );
-    assert!(raw.contains("ORDER BY r.plan_id,r.replica_group_id,r.execution_type,r.runtime_stats_id"));
+    assert!(
+        raw.contains("ORDER BY r.plan_id,r.replica_group_id,r.execution_type OPTION")
+            && !raw.contains("runtime_stats_id")
+    );
     assert!(!summary.contains("total_page_server") && !summary.contains("avg_physical_io_reads+"));
 }
 
