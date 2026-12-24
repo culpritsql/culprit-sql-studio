@@ -732,17 +732,17 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
         Ok(())
     })
     .unwrap();
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner);
-    let published = culprit_model::disclosure::publish_plan(plan, policy).unwrap();
+    let view = culprit_portable_roster::PlanView::open(plan, owner.plan_policy()).unwrap();
+    let published = culprit_core::analysis::plan_presentation::redact_plan_in(view).unwrap();
     assert_eq!(
         published.portable().root.predicate.as_deref(),
         Some("status = '?' AND amount > ?"),
-        "publish_plan must route node.predicate through expression redaction, not statement redaction"
+        "a masked plan must route node.predicate through expression redaction, not statement redaction"
     );
     assert_eq!(
         published.portable().root.seek_predicate.as_deref(),
         Some("tenant_id = ?"),
-        "publish_plan must route node.seek_predicate through expression redaction, not statement redaction"
+        "a masked plan must route node.seek_predicate through expression redaction, not statement redaction"
     );
 
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();

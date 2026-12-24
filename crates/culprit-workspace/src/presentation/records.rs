@@ -322,7 +322,10 @@ pub fn cloud(signals: &culprit_model::cloud::CloudSignals) -> Result<Value> {
 /// A plan as `policy` lets its reader see it, with what was found in it and, if it ran, its headline numbers.
 pub fn plan(view: PlanView<'_>, found: &PlanInsights, policy: SqlDisclosure) -> Result<Value> {
     let policy = policy.for_owner(view.policy());
-    let shown = culprit_model::disclosure::publish_plan(view.wire(), policy)?;
+    let shown = match policy.allows_original() {
+        true => Cow::Borrowed(view.wire()),
+        false => Cow::Owned(culprit_core::analysis::plan_presentation::redact_plan_in(view)?),
+    };
     let mut found = found.clone();
     culprit_model::disclosure::project_insights(&mut found, policy)?;
     let presentation = policy.advice_presentation();
@@ -335,8 +338,7 @@ pub fn plan(view: PlanView<'_>, found: &PlanInsights, policy: SqlDisclosure) -> 
     Ok(record)
 }
 
-/// The headline numbers of a plan that ran. They come from the plan before masking, because a masked one doesn't say
-/// which steps were stopped early, and the estimates of those would look wrong.
+/// The headline numbers of a plan that ran.
 pub fn actual(view: PlanView<'_>) -> Option<ActualSummary> {
     let mut summary = culprit_model::actual::actual_summary_in(view)?;
     for trigger in &mut summary.triggers {

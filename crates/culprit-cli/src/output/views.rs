@@ -1,6 +1,6 @@
-use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_core::analysis::plan_presentation::{PlanInput, redact_plan_in};
 use culprit_core::{LiveState, ResolvedReport};
-use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
+use culprit_model::disclosure::{SqlDisclosure, project_insights};
 use culprit_model::reports::advice::{AdviceGap, CleanupKind, IndexAdvice};
 use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
@@ -68,7 +68,7 @@ impl Out {
             return Ok(());
         }
         let summary = records::actual(view);
-        let published = publish_plan(view.wire(), policy)?;
+        let published = redact_plan_in(view)?;
         let view = culprit_portable_roster::PlanView::open(&published, view.policy())?;
         let mut found = source.clone();
         project_insights(&mut found, policy)?;

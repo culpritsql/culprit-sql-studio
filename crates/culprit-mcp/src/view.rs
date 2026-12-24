@@ -185,7 +185,7 @@ fn plan_tree_in(view: PlanView<'_>, policy: SqlDisclosure) -> Result<String> {
     if policy.allows_original() {
         return Ok(format(view));
     }
-    let published = culprit_model::disclosure::publish_plan(view.wire(), policy)?;
+    let published = culprit_core::analysis::plan_presentation::redact_plan_in(view)?;
     Ok(format(PlanView::open(&published, view.policy())?))
 }
 
@@ -900,7 +900,8 @@ mod tests {
 
     #[test]
     fn published_plan_labels_hints_and_insights_obey_the_same_owner_policy() {
-        use culprit_model::disclosure::{project_insights, publish_plan};
+        use culprit_core::analysis::plan_presentation::redact_plan_in;
+        use culprit_model::disclosure::project_insights;
         use culprit_model::plan::{
             InsightArea, InsightDraft, PlanIndexHint, PlanInsights, PlanRelationName, PlanRuleId, SqlIdent,
         };
@@ -954,7 +955,7 @@ mod tests {
         let wire = Plan::new(plan).unwrap();
         let view = PlanView::resolve(&wire, &roster).unwrap();
         let insights = wire.insights.as_ref().unwrap();
-        let public = publish_plan(&wire, stats).unwrap();
+        let public = redact_plan_in(view).unwrap();
         let projected = serde_json::to_value(&public).unwrap();
         // The engine can't have reported any of these as a name.
         let refused = |output: &str| {

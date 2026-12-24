@@ -269,44 +269,6 @@ impl SqlDisclosure {
     }
 }
 
-/// Keep the final analysis, operator identities and measurements from the admitted
-/// plan. The native companion, arbitrary properties and untyped view are private.
-pub fn publish_plan<F: crate::plan::NativePlanFacts>(
-    wire: &crate::plan::PlanWire<F>,
-    policy: SqlDisclosure,
-) -> crate::Result<crate::plan::PlanWire<F>> {
-    if policy.owner() != wire.engine_id() {
-        return Err(crate::invalid_source());
-    }
-    if policy.allows_original() {
-        return Ok(wire.clone());
-    }
-    let mut plan = wire.portable().clone();
-    plan.statement = plan.statement.as_deref().map(|sql| policy.sql(sql).into_owned());
-    plan.raw = None;
-    plan.props.clear();
-    plan.view = None;
-    let names = plan.facts.virtual_indexes.iter();
-    plan.facts = crate::plan::PlanFacts {
-        constants_redacted: true,
-        estimated_cost_unavailable: plan.facts.estimated_cost_unavailable,
-        elapsed_ms: plan.facts.elapsed_ms,
-        cpu_ms: plan.facts.cpu_ms,
-        memory_granted_kb: plan.facts.memory_granted_kb,
-        memory_max_used_kb: plan.facts.memory_max_used_kb,
-        virtual_indexes: names.filter_map(|name| policy.plan_schema_object(name)).collect(),
-        ..Default::default()
-    };
-    for hint in &mut plan.index_hints {
-        crate::plan::sanitize_plan_index_hint(hint);
-    }
-    project_plan_node(&mut plan.root, policy);
-    if let Some(insights) = &mut plan.insights {
-        project_insights(insights, policy)?;
-    }
-    crate::plan::PlanWire::from_parts(plan, None)
-}
-
 pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDisclosure) -> crate::Result<()> {
     if policy.allows_original() {
         return Ok(());
@@ -324,25 +286,6 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
         }
     }
     Ok(())
-}
-
-fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
-    node.redact_names(policy.grammar, policy.plan);
-    node.op = policy.plan_step(node).to_owned();
-    node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
-    node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
-    node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
-    node.props.clear();
-    node.facts = crate::plan::PlanNodeFacts {
-        estimated_rows_unavailable: node.facts.estimated_rows_unavailable,
-        join_kind: node.facts.join_kind,
-        bitmap_operation: node.facts.bitmap_operation,
-        relation_kind: node.facts.relation_kind,
-        ..Default::default()
-    };
-    for child in &mut node.children {
-        project_plan_node(child, policy);
-    }
 }
 
 fn mask_statement(text: &str, grammar: &GrammarProfile) -> String {

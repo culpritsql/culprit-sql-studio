@@ -504,8 +504,10 @@ pub fn query_progress(
     }
     if let Some(plan) = plan {
         let plan_owner = roster.require(plan.engine_id())?;
-        let plan_policy = policy.for_owner(plan_owner);
-        *plan = culprit_model::disclosure::publish_plan(plan, plan_policy)?;
+        if !policy.for_owner(plan_owner).allows_original() {
+            let original = culprit_portable_roster::PlanView::resolve(plan, roster)?;
+            *plan = culprit_core::analysis::plan_presentation::redact_plan_in(original)?;
+        }
     }
     *note = note.as_ref().map(|note| policy.report_text(note));
     *current_work = None;

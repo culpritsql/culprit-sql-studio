@@ -1,7 +1,6 @@
 //! Archive authentication permits archive reads. It supplies no live query grant.
 
 use culprit_core::WarehouseDefinitionArtifact;
-use culprit_model::disclosure::{SqlDisclosure, publish_plan};
 use culprit_model::plan::WireShape;
 use culprit_model::{
     EngineId, EngineRefusal, OwnerVisitor, OwnerWalkError, Roster,
@@ -14,9 +13,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use crate::{ExportDiffBody, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
 
 pub(crate) fn plan(plan: &Plan, roster: &Roster) -> Result<Plan> {
-    let scope = plan_scope(roster);
-    let admitted = scope.open(plan)?;
-    publish_plan(plan, SqlDisclosure::redacted(admitted.policy()))
+    culprit_plans::redact_plan_in(plan, plan_scope(roster))
 }
 
 pub(crate) fn artifact_plans(

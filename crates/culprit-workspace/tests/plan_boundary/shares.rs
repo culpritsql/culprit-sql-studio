@@ -50,6 +50,59 @@ fn runs() -> PlanRunContext {
     }
 }
 
+/// Every number that an output calculates from a plan, step by step.
+fn numbers(plan: &Plan) -> Vec<String> {
+    use culprit_plans::view::{StepShare, hottest_step_in};
+    let input = super::portable_input(plan);
+    let times = culprit_model::plan::self_times(plan);
+    let mut numbers: Vec<_> = plan
+        .nodes()
+        .iter()
+        .map(|node| {
+            let own_ms = times.as_ref().and_then(|times| times.get(&node.id));
+            let rows = (node.stated_rows_total(), node.stated_rows_for_runs());
+            let (share, off) = (input.step_share(node), node.misestimate());
+            format!("{} {:?}: own time {own_ms:?}, share {share:?}, rows {rows:?}, off by {off:?}", node.id, node.kind)
+        })
+        .collect();
+    numbers.push(match hottest_step_in(input) {
+        Some((node, StepShare::MeasuredTime { share, own_ms })) => format!("slowest: {} {own_ms} {share}", node.id),
+        Some((node, StepShare::EstimatedCost(share))) => format!("most expensive: {} {share}", node.id),
+        None => "no step stands out".into(),
+    });
+    numbers.push(format!("{:?}", shares_note_for(input, None)));
+    numbers
+}
+
+/// The plan in the record that an output prints for a reader who may not see statements.
+fn masked(plan: &Plan) -> Plan {
+    let view = crate::fixture_admission::admit_plan(plan);
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(view.policy());
+    let mut record = culprit_workspace::presentation::records::plan(view, &Default::default(), policy).unwrap();
+    record.as_object_mut().unwrap().remove("actual");
+    serde_json::from_value(record).unwrap()
+}
+
+#[test]
+fn a_plan_keeps_its_numbers_when_its_values_are_hidden() {
+    let samples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
+    let samples = samples.as_array().unwrap().iter().flat_map(|group| group["plans"].as_array().unwrap());
+    let samples = samples.map(|plan| serde_json::from_value::<Plan>(plan.clone()).unwrap());
+    let files = crate::fuzz::plan_corpus();
+    let files = files.iter().filter_map(|text| crate::fixture_admission::parse_plan_fixture(text).ok());
+    let mut engines = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for plan in samples.chain(files) {
+        engines.insert(plan.engine_id().to_string());
+        let original = numbers(&plan);
+        let differ = original.iter().zip(numbers(&masked(&plan))).filter(|(original, masked)| *original != masked);
+        wrong.extend(differ.map(|(original, masked)| format!("{}: {original}\n  masked: {masked}", plan.engine_id())));
+    }
+    assert_eq!(engines.len(), 6, "{engines:?}");
+    assert!(wrong.is_empty(), "{} numbers changed:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 fn slow_query(runs_count: f64, total: f64, mean: f64, maximum: Option<f64>) -> PlanRunContext {
     let mut runs = runs();
     runs.times =
