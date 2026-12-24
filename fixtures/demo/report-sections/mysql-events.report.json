@@ -91,7 +91,7 @@
     "environment": "local",
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 73,
+    "format": 74,
     "histograms": null,
     "id": "20261011T120002.000Z",
     "identity": {

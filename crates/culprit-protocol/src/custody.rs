@@ -13,7 +13,7 @@ pub(super) mod original_receipts;
 mod response;
 pub use response::{RequiredRows, ResponseRows};
 
-pub const EXPORT_FORMAT_VERSION: u32 = 96;
+pub const EXPORT_FORMAT_VERSION: u32 = 97;
 pub const REPRESENTATION_VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
