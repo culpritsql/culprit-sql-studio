@@ -405,8 +405,8 @@ impl<'a> Sql<'a> {
     }
 }
 pub(in crate::tools) fn preview(text: &str) -> String {
-    culprit_model::format::escaped_preview(text, TEXT_CHARS).text
+    culprit_model::format::excerpt(text, TEXT_CHARS).text
 }
 pub(in crate::tools) fn truncated(text: &str) -> bool {
-    culprit_model::format::escaped_preview(text, TEXT_CHARS).truncated
+    culprit_model::format::excerpt(text, TEXT_CHARS).truncated
 }

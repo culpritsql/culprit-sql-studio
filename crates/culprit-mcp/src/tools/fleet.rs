@@ -128,12 +128,12 @@ impl CulpritMcp {
                 json!({
                     "selector": row.selector,
                     "engine": row.engine,
-                    "database_name": format::escaped_preview(&row.database_name, 256).text,
-                    "connection_alias": row.connection_alias.as_deref().map(|v| format::escaped_preview(v, 256).text),
-                    "environment": row.environment.as_deref().map(|v| format::escaped_preview(v, 128).text),
+                    "database_name": format::text_excerpt(&row.database_name, 256),
+                    "connection_alias": row.connection_alias.as_deref().map(|v| format::text_excerpt(v, 256)),
+                    "environment": row.environment.as_deref().map(|v| format::text_excerpt(v, 128)),
                     "shared_group": row.shared_group.as_ref().map(|g| json!({
                         "member_kind": g.member_kind,
-                        "label": format::escaped_preview(&g.label, 256).text,
+                        "label": format::text_excerpt(&g.label, 256),
                     })),
                     "freshness": row.freshness,
                     "needs_attention": row.needs_attention(),

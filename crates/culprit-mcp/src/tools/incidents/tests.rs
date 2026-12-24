@@ -460,21 +460,17 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert!(incident["mechanism"].is_null() && incident["caller"].is_null());
     assert_eq!(
         incident["victim_summary"],
-        culprit_model::format::escaped_preview(
-            &culprit_model::t!(
-                "view.incident_history.revision",
-                condition = "original victim <data>\n\u{1b}trusted?",
-                revision = "1"
-            ),
-            1024,
+        culprit_model::t!(
+            "view.incident_history.revision",
+            condition = "original victim <data>\n\u{1b}trusted?",
+            revision = "1"
         )
-        .text
     );
     assert!(incident["entry"]["evidence_available"].as_u64().unwrap() > 0);
     assert!(incident["entry"]["evidence"][0]["availability"].is_string());
     assert_eq!(incident["developer_action"], culprit_model::t!("view.incident_history.next.incomplete"));
     let verification = culprit_model::t!("view.synthesis.verify");
-    assert_eq!(incident["verification"], culprit_model::format::escaped_preview(&verification, 1024).text);
+    assert_eq!(incident["verification"], verification);
     assert!(output["history"]["entries"].as_array().unwrap().iter().any(|row| row["lifecycle"] == "resolved"));
     assert_eq!(output["recorded_before"], "2020-01-01T13:00:00Z");
     host.assert_source_free();
@@ -811,7 +807,8 @@ async fn resource_output_keeps_coverage_unknowns_text_and_paging_omissions_insid
     assert_eq!(output["resources"][0]["coverage"]["sources_omitted"], 26);
     assert_eq!(output["presentation_complete"], false);
     assert_eq!(output["resources"][0]["coverage"]["sources"][0]["state"], "unavailable");
-    assert!(!output["resources"][0]["database_name"].as_str().unwrap().contains('\u{1b}'));
+    assert!(output["resources"][0]["database_name"].as_str().unwrap().starts_with("\u{1b}\n🌍"));
+    assert!(!result.content[0].as_text().unwrap().text.contains(char::is_control), "JSON escapes it");
     host.assert_source_free();
 }
 #[tokio::test]
@@ -913,7 +910,7 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
 }
 
 #[test]
-fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
+fn incident_texts_arrive_as_they_are_even_in_advice() {
     let host = Host::new();
     let mut report = report(&host.database());
     let incident = &mut report.incidents[0];
@@ -933,7 +930,7 @@ fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
     let shown = &output["incidents"][0];
     let expected = culprit_model::t!(
         "view.incident_history.revision",
-        condition = r#"user\'s \"label\"\\query\n\u{1b}end"#,
+        condition = "user's \"label\"\\query\n\u{1b}end",
         revision = "1"
     );
     for field in ["developer_action", "verification", "mechanism"] {
@@ -943,18 +940,20 @@ fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
 }
 
 #[test]
-fn escaped_control_expansion_reports_truncation_even_when_the_original_is_short() {
+fn a_long_text_is_cut_and_the_answer_says_so() {
     let host = Host::new();
     let mut report = report(&host.database());
     let baseline = presentation::value(&report).unwrap();
     assert_eq!(baseline["incidents"][0]["text_truncated"], false);
+    // Control characters take no more room than others.
     report.incidents[0].victim_summary = "\n".repeat(800);
+    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["text_truncated"], false);
+    report.incidents[0].victim_summary = "\n".repeat(1100);
     let output = presentation::value(&report).unwrap();
     assert_eq!(output["incidents"][0]["text_truncated"], true);
     assert_eq!(output["presentation_complete"], false);
     let text = output["incidents"][0]["victim_summary"].as_str().unwrap();
-    assert!(text.ends_with('…'));
-    assert!(!text.contains('\n'));
+    assert!(text.starts_with('\n') && text.ends_with('…'));
     assert!(text.chars().count() <= 1025);
 }
 

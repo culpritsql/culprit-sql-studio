@@ -54,9 +54,9 @@ impl<'a> Resource<'a> {
         if ObservationBounds::new(&resource.collected_from, &resource.collected_until).is_none() {
             return Err(DeliveryProblem::Integrity.error());
         }
-        let name = format::escaped_preview(&resource.database_name, LABEL_CHARS);
-        let alias = resource.connection_alias.as_deref().map(|text| format::escaped_preview(text, LABEL_CHARS));
-        let source = format::escaped_preview(&resource.source_name, SOURCE_CHARS);
+        let name = format::excerpt(&resource.database_name, LABEL_CHARS);
+        let alias = resource.connection_alias.as_deref().map(|text| format::excerpt(text, LABEL_CHARS));
+        let source = format::excerpt(&resource.source_name, SOURCE_CHARS);
         let text_truncated = name.truncated || alias.as_ref().is_some_and(|text| text.truncated) || source.truncated;
         Ok(Self {
             selector: &resource.selector,
@@ -115,7 +115,7 @@ struct Source {
 }
 impl Source {
     fn new(source: &StateSourceCoverage) -> Self {
-        let name = format::escaped_preview(&source.source, SOURCE_CHARS);
+        let name = format::excerpt(&source.source, SOURCE_CHARS);
         Self {
             source: name.text,
             state: source.state,

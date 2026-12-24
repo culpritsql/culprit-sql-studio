@@ -338,6 +338,16 @@ fn a_window_is_told_in_the_names_of_its_record() {
             cause: None,
             guidance: culprit_model::derived_diagnosis::DerivedGuidance::HistoricalRequiresFreshVerification,
         };
+        if row.finding.fix.is_some() {
+            // An agent can run the fix as it arrives: JSON alone escapes it, and only once.
+            let mut row = row.clone();
+            row.finding.title = "Can't reach \"orders\" on HOST\\SQL01".into();
+            let sql = "CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';";
+            let answer = presentation::finding(&row, &placement, Some(sql), true);
+            assert_eq!(answer["title"], json!(r#"Can't reach "orders" on HOST\SQL01"#));
+            let written = serde_json::to_string(&answer["fix"]["sql"]).unwrap();
+            assert_eq!(written, r#""CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';""#);
+        }
         let record = json!({ "finding": present_json_value(&row, target).unwrap(), "placement": placement });
         let answer = presentation::finding(&row, &placement, Some("SELECT 1"), true);
         crate::record_names::assert_from_record(&answer, &record, &["presentation_complete"]);

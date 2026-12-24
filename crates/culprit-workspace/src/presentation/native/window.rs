@@ -5,6 +5,10 @@ const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
 }
+/// SQL to read or copy: its line breaks stay.
+fn statement(sql: &str) -> String {
+    format::text_excerpt(&format::terminal_text(sql), TEXT_CHARS)
+}
 pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<String> {
     let mut paragraphs = vec![t!(
         "window.cli.scope",
@@ -32,7 +36,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
                 paragraphs.push(t!("window.cli.action", action = text(&fix.summary)));
                 if let Some(sql) = &fix.sql {
                     let policy = culprit_model::disclosure::SqlDisclosure::redacted(roster.require(row.engine())?);
-                    paragraphs.push(text(&policy.present_suggested(sql)?));
+                    paragraphs.push(statement(&policy.present_suggested(sql)?));
                 }
             }
             for verify in &finding.verify {
@@ -66,7 +70,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
                         if let Some(reason) = &query.reason {
                             paragraphs.push(text(reason));
                         }
-                        paragraphs.push(text(&query.text));
+                        paragraphs.push(statement(&query.text));
                     }
                 }
             }
@@ -110,7 +114,7 @@ pub fn artifacts(report: &culprit_core::WarehouseArtifactReport) -> String {
             paragraphs.push(text(&artifact.label));
             match &artifact.payload {
                 WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } => {
-                    paragraphs.push(format::escaped_preview(text, text.chars().count()).text)
+                    paragraphs.push(format::terminal_text(text).into_owned())
                 }
                 WarehouseArtifactText::Complete { .. } => paragraphs.push(t!("artifact.ui.unavailable")),
                 _ => paragraphs.push(t!("artifact.ui.slice")),
@@ -126,4 +130,16 @@ pub fn window_artifact_choices(
     report: &culprit_core::WarehouseWindowReport,
 ) -> Vec<culprit_evidence::reader_contract::archive::WindowArtifactChoice<'_>> {
     culprit_evidence::reader_contract::archive::artifact_choices(report.incidents.incidents.iter(), &report.published)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sql_keeps_its_lines_and_a_name_its_quotes() {
+        assert_eq!(
+            super::statement("CREATE INDEX \"ix\"\r\n    ON orders (note) WHERE note <> 'a\\b';\u{1b}[2J"),
+            "CREATE INDEX \"ix\"\n    ON orders (note) WHERE note <> 'a\\b';\\u{1b}[2J"
+        );
+        assert_eq!(super::text("can't open \"HOST\\SQL01\"\n"), "can't open \"HOST\\SQL01\"\\n");
+    }
 }

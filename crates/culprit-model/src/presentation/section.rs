@@ -170,17 +170,5 @@ fn line(label: &str, value: &str) -> String {
 }
 
 fn escaped(value: &str) -> String {
-    let mut rendered = String::new();
-    for (index, character) in value.chars().enumerate() {
-        if index == FIELD_CHARS {
-            rendered.push('…');
-            break;
-        }
-        // Keep printable punctuation literal. The enclosing Markdown fence handles its syntax.
-        match character {
-            '"' | '\\' | '\'' => rendered.push(character),
-            other => rendered.extend(other.escape_debug()),
-        }
-    }
-    rendered
+    format::escaped_preview(value, FIELD_CHARS).text
 }
