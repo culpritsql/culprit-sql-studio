@@ -463,7 +463,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         end: (now - chrono::Duration::hours(1)).to_rfc3339(),
     };
     let recent = Period { start: baseline.end.clone(), end: now.to_rfc3339() };
-    crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap();
+    // Query Store was turned on minutes ago: nothing is recorded of the earlier hour, and only a part of this one.
+    let compared = crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
+    assert_eq!(compared.baseline_coverage, 0.0);
+    assert!(compared.recent_coverage.is_some_and(|share| share > 0.0 && share < 1.0), "{:?}", compared.recent_coverage);
     reader.definitions(std::slice::from_ref(&query_id), definitions::Kind::Query, 256 * 1024).await.unwrap();
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
