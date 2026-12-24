@@ -61,6 +61,7 @@ enum Scenario {
     QueryOnly,
     CumulativeStatements,
     PagedOperational,
+    PagedRefusesTheRowOverTheLimit,
     PagedWrongCounts,
     PagedMissingClosure,
     PagedBlockedClosure,
@@ -141,6 +142,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PagedStateSource {
         assert_eq!(stream, TelemetryStream::OperationalSamples);
         assert_eq!(cursor, if self.offset == 0 { None } else { Some("next") });
         self.state.calls.fetch_add(1, Ordering::SeqCst);
+        if cursor.is_some() && matches!(self.state.scenario, Scenario::PagedRefusesTheRowOverTheLimit) {
+            return Err(CollectionStop::RowLimit.error());
+        }
         let mut records = operational_rows(Scenario::OperationalState);
         let TelemetryRecord::Operational(row) = &mut records[0] else { panic!("operational row") };
         row.key = format!("row-{}", self.offset);
@@ -595,6 +599,7 @@ impl TelemetryProvider for TestProvider {
         if matches!(
             self.0.scenario,
             Scenario::PagedOperational
+                | Scenario::PagedRefusesTheRowOverTheLimit
                 | Scenario::PagedWrongCounts
                 | Scenario::PagedMissingClosure
                 | Scenario::PagedBlockedClosure
@@ -2150,19 +2155,21 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
 
 #[tokio::test]
 async fn a_snapshot_over_its_row_budget_keeps_the_rows_that_fit_and_never_completes() {
-    let dir = TestDirectory::new();
-    let state = State::new(Scenario::PagedOperational);
-    let workspace = dir.workspace(state.clone());
-    let mut request = operational_request();
-    request.budget.max_snapshot_rows = 1;
-    let manifest =
-        workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
-    assert_eq!(manifest.files[0].rows, 1);
-    assert_eq!(state.completions.load(Ordering::SeqCst), 0);
-    // Only the next page shows whether the list has more rows than the budget, or exactly as many.
-    assert_eq!(state.calls.load(Ordering::SeqCst), 2);
-    assert!(state.closed.load(Ordering::SeqCst));
+    for scenario in [Scenario::PagedOperational, Scenario::PagedRefusesTheRowOverTheLimit] {
+        let dir = TestDirectory::new();
+        let state = State::new(scenario);
+        let workspace = dir.workspace(state.clone());
+        let mut request = operational_request();
+        request.budget.max_snapshot_rows = 1;
+        let manifest =
+            workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
+        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
+        assert_eq!(manifest.files[0].rows, 1);
+        assert_eq!(state.completions.load(Ordering::SeqCst), 0);
+        // Only the next page shows whether the list has more rows than the budget, or exactly as many.
+        assert_eq!(state.calls.load(Ordering::SeqCst), 2);
+        assert!(state.closed.load(Ordering::SeqCst));
+    }
 }
 
 #[tokio::test]

@@ -84,7 +84,14 @@ async fn collect_stream<D: CaptureReadDomain, S: CaptureSource<D> + ?Sized>(
         if let Err(reason) = files.apply(move |files| Ok(files.begin_page(index))).await? {
             return Ok(Some(reason));
         }
-        match source.read_page(stream, cursor.as_deref()).await? {
+        let page = match source.read_page(stream, cursor.as_deref()).await {
+            // A source that refuses the row after a full page ends like one that sends it: with the rows that fit.
+            Err(error) if cursor.is_some() && CollectionStop::from_error(&error) == CollectionStop::RowLimit => {
+                return Ok(Some(CaptureStop::from_error(error)));
+            }
+            page => page?,
+        };
+        match page {
             CollectionReadFields::Stopped(reason) => {
                 return Ok(Some(CaptureStop::with_reason(
                     reason,
