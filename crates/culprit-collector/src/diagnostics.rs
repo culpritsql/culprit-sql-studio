@@ -10,7 +10,7 @@ pub const FOCUSED_COOLDOWN_SECONDS: u32 = 60;
 /// Fresh reads of one input whose history keeps moving. It then stays pending until the host's next turn.
 const STALE_RELOADS: u32 = 3;
 
-/// A diagnosis usually takes far less. After one that waited this long for the archive, the reads that are due come first.
+/// A diagnosis usually takes far less. After this long the reads that are due come first, and the next turn goes on.
 const SLOW_TURN: Duration = Duration::from_secs(5);
 
 /// What one turn did with its input.
@@ -35,8 +35,9 @@ pub trait DiagnosticQueue: Send {
     /// An error stops the host. Everything a later turn can settle is an outcome instead.
     fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<DiagnosticTurn>> + Send;
 
-    /// The last input can't be settled in this turn. The error is that of its last try. Until the turn ends,
-    /// `next` passes over every input that builds on the result of this one.
+    /// The last input can't be settled in this turn. The error is that of its last try. Until `turn_ended`, `next` passes
+    /// over every input that builds on the result of this one, also after a slow turn made way for the host's reads.
+    /// Otherwise the next one would wait for the same input again, and never reach the others.
     fn set_aside(&mut self, error: Error);
 
     /// Everything that was set aside is pending again.
@@ -66,8 +67,9 @@ async fn process_up_to<Q: DiagnosticQueue>(
     let mut processed = 0;
     let mut set_aside = 0;
     let mut stale = 0;
+    let mut made_way = false;
     // An input that is set aside uses up its place in the turn, so the work of one turn stays bounded.
-    while processed + set_aside < limit && !cancellation.is_cancelled() {
+    while processed + set_aside < limit && !made_way && !cancellation.is_cancelled() {
         let Some(input) = queue.next().await? else {
             break;
         };
@@ -77,22 +79,20 @@ async fn process_up_to<Q: DiagnosticQueue>(
         match queue.process(input).await.inspect_err(|_| queue.turn_ended())? {
             DiagnosticTurn::Committed => {
                 (processed, stale) = (processed + 1, 0);
-                // Only after progress. The next turn begins with the same input again when this one was set aside.
-                if started.elapsed() >= slow_after {
-                    break;
-                }
+                made_way = started.elapsed() >= slow_after;
             }
             // Selecting again reads the same input with its current history.
             DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
             DiagnosticTurn::Stale(error) | DiagnosticTurn::Blocked(error) => {
                 queue.set_aside(error);
                 (set_aside, stale) = (set_aside + 1, 0);
+                made_way = started.elapsed() >= slow_after;
             }
             DiagnosticTurn::Waiting => break,
         }
     }
     // A cancelled turn learned nothing new about what an earlier one set aside.
-    if !cancellation.is_cancelled() {
+    if !made_way && !cancellation.is_cancelled() {
         queue.turn_ended();
     }
     Ok(processed)
@@ -292,13 +292,30 @@ mod tests {
         let started = Instant::now();
         assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 1);
         assert_eq!(started.elapsed(), queue.takes, "a poll that is due waits for one slow read, and not for three");
-        // An input that can't go on isn't progress, so the turn still reaches the next one.
-        queue.archived = vec!['e'];
-        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 1);
-        assert_eq!(queue.done.last(), Some(&('f', 1)));
-        queue.archived.clear();
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!(queue.pending, [], "nothing else waits while the collector starts");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn inputs_that_wait_long_in_vain_end_their_turn_too_and_the_next_one_goes_on_behind_them() {
+        let cancellation = CancellationToken::new();
+        let pending = ('a'..='e').map(|database| (database, 1)).collect::<Vec<_>>();
+        let takes = Duration::from_secs(30);
+        let mut queue = Databases { pending, archived: vec!['a', 'b', 'd'], takes, ..Default::default() };
+        for done in [0, 0, 1, 1, 2] {
+            let started = Instant::now();
+            analyze_pending_in(&mut queue, &cancellation, 4).await.unwrap();
+            assert_eq!((started.elapsed(), queue.done.len()), (takes, done), "one try, and the poll is next");
+        }
+        assert_eq!(queue.done, [('c', 1), ('e', 1)]);
+        // Nothing is left behind those that wait, so they have their turn again.
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 4).await.unwrap(), 0);
+        assert_eq!(queue.tries, 5);
+        queue.archived.clear();
+        for _ in 0..3 {
+            assert_eq!(analyze_pending_in(&mut queue, &cancellation, 4).await.unwrap(), 1);
+        }
+        assert_eq!(queue.done[2..], [('a', 1), ('b', 1), ('d', 1)]);
     }
 
     #[tokio::test]

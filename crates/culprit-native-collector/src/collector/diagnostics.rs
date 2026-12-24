@@ -152,13 +152,14 @@ struct NativeQueue<'a> {
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &'a CancellationToken,
     selected: Option<Selected>,
-    /// What this turn could not settle, oldest first.
-    aside: Vec<(Selected, Error)>,
     /// Up to here, every pending input belongs to a target that was set aside.
     passed: i64,
 }
 
-struct Selected {
+/// What the analysis can't settle for now, oldest first.
+pub(crate) type SetAside = Vec<(Selected, Error)>;
+
+pub(crate) struct Selected {
     observation: String,
     /// All inputs of one target continue the same checkpoint, so they keep their order.
     target: String,
@@ -171,7 +172,7 @@ impl<'a> NativeQueue<'a> {
         recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
         cancellation: &'a CancellationToken,
     ) -> Self {
-        Self { outbox, policies, recovery, cancellation, selected: None, aside: vec![], passed: 0 }
+        Self { outbox, policies, recovery, cancellation, selected: None, passed: 0 }
     }
 }
 
@@ -180,7 +181,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
     type Input = Box<DiagnosticInput>;
 
     async fn next(&mut self) -> Result<Option<Self::Input>> {
-        let waiting = self.aside.iter().map(|(input, _)| input.target.clone()).collect();
+        let waiting = self.outbox.set_aside.iter().map(|(input, _)| input.target.clone()).collect();
         let next =
             self.outbox.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, waiting, self.passed).await?;
         let Some((passed, input)) = next else { return Ok(None) };
@@ -209,13 +210,13 @@ impl DiagnosticQueue for NativeQueue<'_> {
     }
 
     fn set_aside(&mut self, error: Error) {
-        self.aside.extend(self.selected.take().map(|input| (input, error)));
+        self.outbox.set_aside.extend(self.selected.take().map(|input| (input, error)));
     }
 
     fn turn_ended(&mut self) {
         self.passed = 0;
         // The service reports a silent archive for all databases at once.
-        let oldest = std::mem::take(&mut self.aside).into_iter().find(|(_, error)| !unreachable(error));
+        let oldest = std::mem::take(&mut self.outbox.set_aside).into_iter().find(|(_, error)| !unreachable(error));
         self.outbox.left_stale(oldest.map(|(input, moved)| (input.observation, moved)));
     }
 }

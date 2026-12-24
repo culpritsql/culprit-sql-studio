@@ -37,6 +37,8 @@ pub struct Outbox {
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    /// A slow turn makes way for the reads that are due, and the next one goes on behind these.
+    pub(crate) set_aside: crate::collector::diagnostics::SetAside,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -132,6 +134,7 @@ impl Outbox {
             stale_input: StaleSlot::new(None),
             refused_diagnoses: Default::default(),
             quarantined: Default::default(),
+            set_aside: vec![],
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
