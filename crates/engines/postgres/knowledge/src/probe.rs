@@ -374,12 +374,26 @@ async fn statements_access(
         return classify_statement_access_failure(e);
     }
     let info = match statements_info_sql(&info_relation, version_num) {
-        Some(sql) => culprit_protocol::text_query::query_one(client, &sql)
-            .await
+        Some(sql) => if_offered(culprit_protocol::text_query::query_one(client, &sql).await)
             .map(|row| row.as_ref().and_then(StatementInfo::decode)),
         None => Ok(None),
     };
     StatementsAccess::Usable { relation, info, parallel_workers }
+}
+
+/// A view that this server doesn't have isn't a failed read. Aurora refuses the WAL counters, and an upgraded server keeps
+/// its old pg_stat_statements, without the second view, until somebody updates the extension.
+pub(crate) fn if_offered<T>(read: culprit_model::Result<Option<T>>) -> culprit_model::Result<Option<T>> {
+    use culprit_model::error::DatabaseCode;
+    let unknown_to_the_server = |error: &culprit_model::Error| {
+        let state = error.diagnostic().and_then(|d| d.native_code());
+        // Undefined table, undefined function, and feature not supported.
+        state.is_some() && ["42P01", "42883", "0A000"].iter().any(|code| state == DatabaseCode::sql_state(code))
+    };
+    match read {
+        Err(error) if unknown_to_the_server(&error) => Ok(None),
+        read => read,
+    }
 }
 
 fn classify_statement_access_failure(error: culprit_model::Error) -> StatementsAccess {
@@ -753,6 +767,21 @@ mod access_tests {
             statements_access(&mut reader, "public", 140_000, false, crate::reads::fixture_owner().spec()).await;
         let StatementsAccess::Usable { info: Err(error), .. } = access else { panic!("the statements can be read") };
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    }
+
+    #[test]
+    fn a_view_that_the_server_does_not_have_is_no_failed_read() {
+        use culprit_model::error::{DatabaseCode, DatabaseFailure};
+        let read = |state| {
+            let code = DatabaseCode::sql_state(state);
+            let error =
+                culprit_model::Error::database(culprit_model::ErrorCode::QueryFailed, DatabaseFailure::Other, code);
+            super::if_offered::<()>(Err(error))
+        };
+        assert!(["42P01", "42883", "0A000"].iter().all(|state| read(state).is_ok_and(|row| row.is_none())));
+        assert!(["42501", "57014"].iter().all(|state| read(state).is_err()));
+        assert!(super::if_offered::<()>(Err(culprit_model::Error::invalid("no state"))).is_err());
+        assert_eq!(super::if_offered(Ok(Some(1))).unwrap(), Some(1));
     }
 
     #[test]
