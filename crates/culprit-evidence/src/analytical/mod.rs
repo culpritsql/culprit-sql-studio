@@ -27,6 +27,8 @@ pub trait RowProjection: Send + Sync {
     fn table(&self) -> &str;
     fn digest(&self) -> &str;
     fn columns(&self) -> &[OutputColumn];
+    /// As the store's table has it.
+    fn column_type(&self, column: &OutputColumn) -> String;
     fn project(&self, source: &schema::ProjectedRow) -> Result<Vec<Value>>;
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>>;
     fn returned_digest(&self, values: &[Value]) -> Result<[u8; 32]>;

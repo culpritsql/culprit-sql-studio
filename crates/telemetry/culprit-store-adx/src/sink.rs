@@ -171,7 +171,7 @@ mod tests {
         let mut rows: Vec<Vec<serde_json::Value>> = declared
             .iter()
             .flat_map(|(table, columns)| {
-                columns.iter().map(move |column| vec![table.as_str().into(), column.as_str().into()])
+                columns.iter().map(move |(name, kind)| [table, name, kind].map(|part| part.as_str().into()).to_vec())
             })
             .collect();
         let missing = async |rows: &Vec<Vec<serde_json::Value>>| {
@@ -180,7 +180,15 @@ mod tests {
         };
         assert!(missing(&rows).await.is_empty());
         rows.retain(|row| row[0] != "CulpritFindingsV1" && row[1] != "DatabaseIdentified");
-        rows.push(vec!["CulpritPublishedRangesV1".into(), "SomebodysOwnColumn".into()]);
-        assert_eq!(missing(&rows).await, ["CulpritFindingsV1", "CulpritPublishedRangesV1.DatabaseIdentified"]);
+        rows.push(["CulpritPublishedRangesV1", "SomebodysOwnColumn", "real"].map(Into::into).to_vec());
+        let lacking = ["CulpritFindingsV1", "CulpritPublishedRangesV1.DatabaseIdentified (bool)"];
+        assert_eq!(missing(&rows).await, lacking);
+        // Rows are read back as text, which doesn't show the type of a counter.
+        let counter = rows.iter_mut().find(|row| row[2] == "decimal").expect("a counter");
+        counter[2] = "real".into();
+        let changed = format!("{}.{} (decimal)", counter[0].as_str().unwrap(), counter[1].as_str().unwrap());
+        let mut found = missing(&rows).await;
+        found.retain(|column| !lacking.contains(&column.as_str()));
+        assert_eq!(found, [changed]);
     }
 }

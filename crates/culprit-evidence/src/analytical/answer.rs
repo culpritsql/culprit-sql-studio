@@ -6,6 +6,17 @@ use std::collections::BTreeSet;
 /// Enough to find the table.
 const MAX_NAMED_COLUMNS: usize = 10;
 
+/// What the warehouse doesn't have as it is expected, each as `Name (type)`: a column that isn't there, or that has
+/// another type.
+pub fn lacking<'a>(
+    expected: impl IntoIterator<Item = (&'a str, &'a str)>,
+    shown: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<String> {
+    let shown = shown.into_iter().collect::<BTreeSet<_>>();
+    let expected = expected.into_iter().filter(|column| !shown.contains(column));
+    expected.map(|(name, kind)| format!("{name} ({kind})")).collect()
+}
+
 /// Columns are pairs of a name and a type. More rows than asked for say nothing about the rows themselves, so the
 /// question is repeated.
 pub fn check_answer<'a>(
@@ -16,9 +27,9 @@ pub fn check_answer<'a>(
 ) -> Result<()> {
     let (expected, answered) = (expected.collect::<Vec<_>>(), answered.collect::<Vec<_>>());
     if expected != answered {
-        let answered = answered.into_iter().collect::<BTreeSet<_>>();
-        let lacking = expected.iter().filter(|column| !answered.contains(column)).take(MAX_NAMED_COLUMNS);
-        return Err(other_columns(lacking.map(|(name, kind)| format!("{name} ({kind})")).collect()));
+        let mut lacking = lacking(expected, answered);
+        lacking.truncate(MAX_NAMED_COLUMNS);
+        return Err(other_columns(lacking));
     }
     if rows > row_limit {
         return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.warehouse.answer_rows"));

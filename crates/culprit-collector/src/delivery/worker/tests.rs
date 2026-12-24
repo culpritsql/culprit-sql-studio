@@ -252,7 +252,8 @@ async fn a_warehouse_that_does_not_say_which_columns_it_has_gets_its_ranges() {
     assert_eq!(worker.obstacles().columns(), None);
 }
 
-/// Every range would be given up in turn, or the process would end, although one table explains all of them.
+/// Every range would be given up in turn, or the process would end, although one table explains all of them. What still
+/// arrives in the other tables doesn't say that this one was corrected.
 #[tokio::test(start_paused = true)]
 async fn an_answer_with_other_columns_pauses_sending_until_the_table_is_corrected() {
     let root = tempfile::tempdir().unwrap();
@@ -260,7 +261,7 @@ async fn an_answer_with_other_columns_pauses_sending_until_the_table_is_correcte
     let outbox = ScriptedOutbox::new(&store);
     let ranges = captures(1..=40);
     let warehouse = ScriptedWarehouse::arriving_after(0);
-    warehouse.changed.store(true, Ordering::SeqCst);
+    *warehouse.changed.lock().unwrap() = ranges.iter().step_by(2).map(|range| range.range_id.clone()).collect();
     let mut machine = Machine::new(root.path());
     let mut worker = machine.worker(&outbox, &store, &warehouse);
     let obstacles = worker.obstacles();
@@ -274,15 +275,18 @@ async fn an_answer_with_other_columns_pauses_sending_until_the_table_is_correcte
         outbox.finish(ranges[..PLACES].to_vec());
         sleep(secs(120)).await;
         outbox.finish(ranges[PLACES..].to_vec());
-        for minute in 1..=10 {
-            sleep(secs(60)).await;
-            let text = obstacles.columns().unwrap_or_else(|| panic!("no reason in minute {minute}"));
-            assert!(text.contains("Count (long)") && text.contains("Nothing is sent"), "{text}");
+        let sent = || ranges.iter().filter(|range| !warehouse.sent(&range.range_id).is_empty()).count();
+        let before = sent();
+        for step in 1..=60 {
+            sleep(secs(10)).await;
+            let text = obstacles.columns().unwrap_or_else(|| panic!("no reason in step {step}"));
+            assert!(text.contains("Count (long)") && text.to_lowercase().contains("nothing is sent"), "{text}");
         }
+        assert_eq!(sent(), before);
         assert!(outbox.is_empty(), "the archive goes on");
         let told = std::mem::take(&mut *told.lock().unwrap());
         assert!(!told.is_empty() && told.iter().all(|told| told.contains("Count (long)")), "{told:?}");
-        warehouse.changed.store(false, Ordering::SeqCst);
+        warehouse.changed.lock().unwrap().clear();
         sleep(secs(900)).await;
         assert_eq!(obstacles.columns(), None);
     };

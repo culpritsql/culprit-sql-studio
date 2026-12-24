@@ -214,7 +214,7 @@ async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
     }
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
     emulator.management(true, ".drop table CulpritCollectorConnectionsV1 columns (Purpose)");
-    assert_eq!(store.missing_columns().await.unwrap(), ["CulpritCollectorConnectionsV1.Purpose"]);
+    assert_eq!(store.missing_columns().await.unwrap(), ["CulpritCollectorConnectionsV1.Purpose (string)"]);
     emulator.management(true, ".create-merge table CulpritCollectorConnectionsV1 (Purpose:string)");
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
 }

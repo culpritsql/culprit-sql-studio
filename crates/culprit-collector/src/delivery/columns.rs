@@ -55,10 +55,8 @@ pub(super) struct ColumnCheck {
 #[derive(Default)]
 struct Asking {
     complete: bool,
-    /// Nothing is sent meanwhile.
+    /// Nothing is sent meanwhile. The question is about every table, so only its answer ends that.
     lacking: bool,
-    /// Its columns have the right names, but an answer was different. Only the next good answer ends that.
-    differs: bool,
     failures: u32,
     not_before: Option<Instant>,
 }
@@ -84,12 +82,8 @@ impl ColumnCheck {
                 Ok(Ok(missing)) => {
                     let error = (!missing.is_empty()).then(|| columns_missing(&missing));
                     asking.lacking = error.is_some();
-                    asking.differs &= !asking.lacking;
-                    let mut known = self.obstacles.known();
-                    known.sign_in = None;
-                    if !asking.differs {
-                        known.columns = error.as_ref().map(|error| error.message.clone());
-                    }
+                    let columns = error.as_ref().map(|error| error.message.clone());
+                    *self.obstacles.known() = Known { columns, sign_in: None };
                     let Some(error) = error else {
                         asking.complete = true;
                         return Ok(true);
@@ -112,21 +106,10 @@ impl ColumnCheck {
 
     /// What the step of a range has shown about the warehouse.
     pub async fn heed(&self, result: &Result<DeliveryEntry>, policy: DeliveryPolicy) {
-        use DeliveryPhase::{AwaitingPublication, DispatchPending, PublicationPending, Published, Retired};
         match result {
             // The step before the first transfer asks nobody.
-            Ok(entry) if entry.phase == DispatchPending => {}
-            Ok(entry) => {
-                self.obstacles.known().sign_in = None;
-                // Only now have its rows been read back.
-                if matches!(entry.phase, PublicationPending | AwaitingPublication | Published | Retired) {
-                    let mut asking = self.asking.lock().await;
-                    if asking.complete && asking.differs {
-                        (asking.differs, asking.failures) = (false, 0);
-                        self.obstacles.known().columns = None;
-                    }
-                }
-            }
+            Ok(entry) if entry.phase == DeliveryPhase::DispatchPending => {}
+            Ok(_) => self.obstacles.known().sign_in = None,
             Err(error) if has_other_columns(error) => {
                 let mut asking = self.asking.lock().await;
                 // The steps that were open at the same time say the same.
@@ -134,7 +117,7 @@ impl ColumnCheck {
                     let failures = asking.failures.saturating_add(1);
                     let delay = retry_delay_ms("columns", failures, policy.retry_delay_ms, error);
                     let not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
-                    *asking = Asking { complete: false, lacking: true, differs: true, failures, not_before };
+                    *asking = Asking { complete: false, lacking: true, failures, not_before };
                     let text = t!("collector.ready.columns_differ", reason = error.message.as_str());
                     self.obstacles.known().columns = Some(text);
                 }

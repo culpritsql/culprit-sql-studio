@@ -9,15 +9,16 @@ const MAX_ROWS: usize = 10_000;
 
 pub(crate) async fn columns(store: &AdxReadStore) -> Result<TableColumns> {
     // Kusto leaves a table that isn't there out of a fuzzy union, as long as one of its parts is there.
-    let mut text = "union isfuzzy=true (datatable(TableName:string, ColumnName:string) [])".to_owned();
+    let mut text =
+        "union isfuzzy=true (datatable(TableName:string, ColumnName:string, ColumnType:string) [])".to_owned();
     for table in store.catalog.tables().map(|schema| schema.table()) {
-        text.push_str(&format!(",\n({table} | getschema | project TableName=\"{table}\", ColumnName)"));
+        text.push_str(&format!(",\n({table} | getschema | project TableName=\"{table}\", ColumnName, ColumnType)"));
     }
     let column = |name: &str| response::Column { column_name: name.into(), column_type: "string".into() };
     let request = QueryRequest {
         text,
         parameters: BTreeMap::new(),
-        columns: vec![column("TableName"), column("ColumnName")],
+        columns: vec![column("TableName"), column("ColumnName"), column("ColumnType")],
         row_limit: MAX_ROWS,
         byte_limit: response::MAX_RESPONSE_BYTES,
     };

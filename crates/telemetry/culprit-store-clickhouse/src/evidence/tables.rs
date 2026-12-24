@@ -12,12 +12,12 @@ pub(crate) async fn columns(store: &ClickHouseReadStore) -> Result<TableColumns>
     let column = |name: &str| response::Column { name: name.into(), kind: "String".into() };
     let request = QueryRequest {
         text: format!(
-            "SELECT table AS TableName, name AS ColumnName FROM system.columns \
+            "SELECT table AS TableName, name AS ColumnName, type AS ColumnType FROM system.columns \
              WHERE database = currentDatabase() AND table IN ({})",
             tables.join(", ")
         ),
         parameters: BTreeMap::new(),
-        columns: vec![column("TableName"), column("ColumnName")],
+        columns: vec![column("TableName"), column("ColumnName"), column("ColumnType")],
         row_limit: MAX_ROWS,
         byte_limit: response::MAX_RESPONSE_BYTES,
     };

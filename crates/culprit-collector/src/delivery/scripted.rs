@@ -326,8 +326,8 @@ pub struct ScriptedWarehouse {
     pub refusals: AtomicUsize,
     /// Nobody can sign in to it, so it isn't asked anything.
     pub signed_out: AtomicBool,
-    /// Somebody changed the type of a column, which the question about its columns doesn't show.
-    pub changed: AtomicBool,
+    /// Ranges with rows in a table where somebody changed the type of a column.
+    pub changed: Mutex<BTreeSet<String>>,
     /// What its tables lack. None means that it doesn't answer the question.
     pub missing: Mutex<Option<Vec<String>>>,
     started: Instant,
@@ -351,7 +351,7 @@ impl ScriptedWarehouse {
             busy: None,
             refusals: AtomicUsize::new(0),
             signed_out: AtomicBool::new(false),
-            changed: AtomicBool::new(false),
+            changed: Mutex::default(),
             missing: Mutex::new(Some(vec![])),
             started: Instant::now(),
             arrival_ms,
@@ -413,6 +413,9 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     }
     async fn missing_columns(&self) -> Result<Vec<String>> {
         self.sign_in()?;
+        if !self.changed.lock().unwrap().is_empty() {
+            return Ok(vec!["Findings.Count (long)".into()]);
+        }
         self.missing.lock().unwrap().clone().ok_or_else(|| DeliveryProblem::Transport.error())
     }
     async fn dispatch(
@@ -428,7 +431,8 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     }
     async fn receipts(&self, range: &CommittedRange<FixtureDomain>, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
         self.answer(&range.manifest().range_id).await?;
-        let kind = if self.changed.load(Ordering::SeqCst) { "real" } else { "long" };
+        let changed = self.changed.lock().unwrap().contains(&range.manifest().range_id);
+        let kind = if changed { "real" } else { "long" };
         check_answer([("Count", "long")].into_iter(), [("Count", kind)].into_iter(), 0, 1)?;
         let first = self.sent(&range.manifest().range_id).first().copied();
         let rows = if self.arrived(first) { range.manifest().expected_receipts().cloned().collect() } else { vec![] };

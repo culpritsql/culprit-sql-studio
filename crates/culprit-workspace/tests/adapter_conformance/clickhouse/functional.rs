@@ -207,7 +207,7 @@ async fn missing_tables_and_columns(server: &Server) {
     server.execute("ALTER TABLE CulpritCollectorConnectionsV1 DROP COLUMN Purpose");
     server.execute("RENAME TABLE CulpritFindingsV1 TO SetAsideFindings");
     let missing = store.missing_columns().await.unwrap();
-    assert_eq!(missing, ["CulpritCollectorConnectionsV1.Purpose", "CulpritFindingsV1"]);
+    assert_eq!(missing, ["CulpritCollectorConnectionsV1.Purpose (String)", "CulpritFindingsV1"]);
     server.execute("ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String");
     server.execute("RENAME TABLE SetAsideFindings TO CulpritFindingsV1");
     assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
