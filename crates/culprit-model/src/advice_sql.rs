@@ -1796,7 +1796,10 @@ pub(crate) mod tests {
     pub(crate) static TEST_GRAMMAR: GrammarProfile = test_grammar();
 
     fn granted_disclosure() -> SqlDisclosure {
-        // Test-only disclosure helper via public SqlDisclosure::at_publication on a synthetic engine.
+        SqlDisclosure::at_publication(test_engine(), &GrantAll)
+    }
+
+    pub(crate) fn test_engine() -> crate::Engine {
         use crate::profile::*;
         use crate::*;
 
@@ -2049,8 +2052,7 @@ pub(crate) mod tests {
             capabilities: &CAPABILITIES,
             reporting: &REPORTING,
         };
-        let engine = Roster::new([&PROFILE], &[]).unwrap().require(&ID).unwrap();
-        SqlDisclosure::at_publication(engine, &GrantAll)
+        Roster::new([&PROFILE], &[]).unwrap().require(&ID).unwrap()
     }
 
     #[test]
@@ -2319,6 +2321,7 @@ pub(crate) mod tests {
             "….orders",
             "sales-eu.dbo.Order Details",
             "bw.sap./BIC/FSALES",
+            "sales-eu._log_",
         ] {
             assert_eq!(crate::plan::sanitize_deadlock_identifier(name, &TEST_GRAMMAR).as_deref(), Some(name));
         }
@@ -2343,6 +2346,7 @@ pub(crate) mod tests {
             "sales-eu.dbo.Order Details = 7",
             "sales-eu.dbo.orders --note",
             "sales-eu.7",
+            "sales-eu.orders-",
             "/private/var/orders",
         ] {
             assert_eq!(crate::plan::sanitize_deadlock_identifier(bad, &TEST_GRAMMAR), None, "`{bad}`");

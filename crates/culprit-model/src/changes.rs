@@ -862,7 +862,8 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangeRequest, default_starts, epoch, range_times, resolve, resolve_native_default};
+    use super::*;
+    use crate::advice_sql::tests::test_engine;
 
     #[test]
     fn native_and_interactive_defaults_share_the_same_period_limits() {
@@ -923,7 +924,6 @@ mod tests {
     /// The words, the arrow's colour and the factor beside it all follow this one answer.
     #[test]
     fn the_whole_workload_moves_by_its_rate_per_hour_and_only_when_both_periods_did_work() {
-        use super::{Period, PeriodStats, WorkloadChange, WorkloadDirection};
         let hours =
             |count: u32| Period { start: "2020-01-01T00:00:00Z".into(), end: format!("2020-01-01T{count:02}:00:00Z") };
         let moved = |before: f64, after: f64| {
@@ -936,5 +936,80 @@ mod tests {
         assert_eq!(moved(2000.0, 500.0), change(0.5, WorkloadDirection::Fell));
         assert_eq!(moved(2000.0, 0.0), None, "nothing measured is not a faster workload");
         assert_eq!(moved(0.0, 1000.0), None);
+    }
+
+    /// An hour before noon against the hour after it, each recorded in full.
+    fn recorded(baseline_ms: f64, recent_ms: f64) -> PeriodData {
+        let period = |start: &str, end: &str| Period { start: start.into(), end: end.into() };
+        PeriodData {
+            baseline: period("2020-01-01T11:00:00Z", "2020-01-01T12:00:00Z"),
+            recent: period("2020-01-01T12:00:00Z", "2020-01-01T13:00:00Z"),
+            baseline_total: PeriodStats::measured(100.0, baseline_ms),
+            recent_total: PeriodStats::measured(100.0, recent_ms),
+            baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            ..Default::default()
+        }
+    }
+
+    fn compared(data: PeriodData) -> Changes<()> {
+        compare_queries("shop", test_engine(), None, data, &CompareOptions::default())
+    }
+
+    /// A query that is missing from a period didn't run in it only if at least half of the period was recorded.
+    #[test]
+    fn a_query_in_one_period_is_new_or_stopped_only_when_the_other_was_recorded() {
+        let judged = |ran_recently: bool, change: &dyn Fn(&mut PeriodData)| {
+            let ran = Some(PeriodStats::measured(100.0, 1000.0));
+            let mut query = QueryPeriods { query_id: "q".into(), ..Default::default() };
+            *(if ran_recently { &mut query.recent } else { &mut query.baseline }) = ran;
+            let mut data = PeriodData { queries: vec![query], ..recorded(1000.0, 1000.0) };
+            change(&mut data);
+            let query = compared(data).queries.remove(0);
+            (query.status, query.reason.map(|reason| reason.to_string()))
+        };
+        let untracked = |data: &mut PeriodData| data.queries[0].untracked = Some(ReportText::display_only("why"));
+
+        assert_eq!(judged(true, &|data| data.baseline_coverage = 0.5), (ChangeStatus::New, None));
+        let unrecorded = (ChangeStatus::NotComparable, Some(t!("core.changes.reason.native_intervals")));
+        assert_eq!(judged(true, &|data| data.baseline_coverage = 0.49), unrecorded);
+        assert_eq!(judged(true, &untracked), (ChangeStatus::NotComparable, Some("why".into())));
+
+        assert_eq!(judged(false, &|data| data.recent_coverage = Some(0.5)), (ChangeStatus::Stopped, None));
+        let unrecorded = (ChangeStatus::NotComparable, Some(t!("core.changes.reason.recent")));
+        for share in [Some(0.49), None] {
+            assert_eq!(judged(false, &|data| data.recent_coverage = share), unrecorded, "{share:?}");
+        }
+        assert_eq!(judged(false, &untracked), (ChangeStatus::NotComparable, Some("why".into())));
+    }
+
+    #[test]
+    fn a_comparison_says_how_much_of_the_recent_period_was_recorded() {
+        let notes = |change: &dyn Fn(&mut PeriodData)| {
+            let mut data = recorded(1000.0, 1000.0);
+            data.recent_coverage = Some(0.75);
+            change(&mut data);
+            compared(data).notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        let share = |share| vec![t!("core.changes.coverage.recent", share = format::percent(share))];
+        assert_eq!(notes(&|_| {}), share(0.75));
+        assert_eq!(notes(&|data| data.recent_coverage = Some(0.998)), share(0.998));
+        for complete in [Some(0.999), Some(1.0), None] {
+            assert!(notes(&|data| data.recent_coverage = complete).is_empty(), "{complete:?}");
+        }
+        assert!(notes(&|data| data.recent.end = data.recent.start.clone()).is_empty(), "a period without a length");
+        assert!(notes(&|data| data.unavailable = Some(ReportText::display_only("why"))).is_empty());
+    }
+
+    #[test]
+    fn the_summary_tells_a_quiet_period_from_one_that_was_not_recorded() {
+        let summary = |recent_ms, recent_coverage| {
+            compared(PeriodData { recent_coverage, ..recorded(0.0, recent_ms) }).summary.to_string()
+        };
+        let begins = |summary: String, words: String| assert!(summary.starts_with(&words), "{summary}");
+        let recent_only = t!("core.changes.workload.recent_only", after = format::duration(1000.0));
+        begins(summary(1000.0, Some(1.0)), recent_only);
+        begins(summary(0.0, Some(1.0)), t!("core.changes.workload.none"));
+        begins(summary(0.0, Some(0.49)), t!("core.changes.workload.unrecorded"));
     }
 }

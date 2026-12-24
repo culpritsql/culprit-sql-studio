@@ -111,4 +111,20 @@ mod tests {
         ];
         assert_eq!(assessment_counts(&list), AssessmentCounts { assessed: 1, limited: 3 });
     }
+
+    #[test]
+    fn findings_left_off_a_list_are_counted_over_all_checks() {
+        let unlisted = |ids: &[&str]| CheckAssessment {
+            check: CheckId::parse("a").unwrap(),
+            title: "a".into(),
+            status: CheckStatus::Findings,
+            reason: None,
+            assessed_queries: Vec::new(),
+            unlisted: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
+        };
+        assert_eq!(unlisted_findings(&[unlisted(&[]), unlisted(&[])]), None);
+        let said = |more: usize| Some(crate::t!("model.findings.unlisted", n = more, count = more.to_string()));
+        assert_eq!(unlisted_findings(&[unlisted(&["a:1"]), unlisted(&[])]), said(1));
+        assert_eq!(unlisted_findings(&[unlisted(&["a:1"]), unlisted(&["b:1", "b:2"])]), said(3));
+    }
 }

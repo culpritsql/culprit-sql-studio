@@ -205,6 +205,24 @@ mod tests {
         assert!(err.to_string().contains("does not match recorded message"), "{err}");
     }
 
+    /// A finding named beside a fix is shared only when it is the one that this kind of fix belongs to.
+    #[test]
+    fn a_shared_fix_keeps_only_the_finding_of_its_own_kind() {
+        use super::{DeadlockFix, DeadlockFixKind};
+
+        let shared = |kind, finding: &str| {
+            let mut graph = Deadlock::new("pasted", None, vec![], vec![]);
+            graph.fixes.push(DeadlockFix { kind, finding: Some(finding.into()), ..Default::default() });
+            super::redact_in(&mut graph, crate::advice_sql::tests::test_engine().spec());
+            graph.fixes.remove(0).finding
+        };
+        let snapshot = "config:read-committed-snapshot";
+        assert_eq!(shared(Some(DeadlockFixKind::ReadCommittedSnapshot), snapshot).as_deref(), Some(snapshot));
+        for kind in [Some(DeadlockFixKind::ParallelPlan), Some(DeadlockFixKind::Retry), None] {
+            assert_eq!(shared(kind, snapshot), None, "{kind:?}");
+        }
+    }
+
     /// R49b-L1: a catalog argument the template does not use is not covered by the rendered prose.
     #[test]
     fn a_recorded_message_refuses_an_argument_the_template_does_not_use() {

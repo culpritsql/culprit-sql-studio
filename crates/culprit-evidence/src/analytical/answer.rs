@@ -66,4 +66,13 @@ mod tests {
             assert!(!error.message.contains("Private"), "only our own names: {}", error.message);
         }
     }
+
+    #[test]
+    fn a_message_names_the_first_ten_columns_that_are_missing() {
+        let names: Vec<_> = (1..=11).map(|column| format!("Column{column}")).collect();
+        let expected = names.iter().map(|name| (name.as_str(), "long"));
+        let error = check_answer(expected, std::iter::empty(), 0, 2).unwrap_err();
+        assert!(error.message.contains("Column10 (long)"), "{}", error.message);
+        assert!(!error.message.contains("Column11"), "{}", error.message);
+    }
 }

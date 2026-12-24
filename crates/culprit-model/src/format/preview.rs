@@ -79,7 +79,7 @@ mod tests {
     fn a_name_keeps_its_quotes_backslashes_and_accents() {
         let name = "HOST\\SQL01 can't \"see\" e\u{301} हिन्दी";
         assert_eq!(escaped_preview(name, 64).text, name);
-        assert_eq!(terminal_text(name), name);
+        assert!(matches!(terminal_text(name), Cow::Borrowed(shown) if shown == name));
     }
 
     #[test]

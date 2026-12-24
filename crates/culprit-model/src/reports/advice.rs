@@ -240,3 +240,55 @@ pub struct TableAdvice {
     pub queries: Vec<AdviceQuery>,
     pub finding_id: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(source: CandidateSource, queries: &[(&str, Option<f64>)]) -> IndexCandidate {
+        let queries = queries.iter().map(
+            |&(id, share)| serde_json::json!({"id": id, "text": "SELECT 1", "share": share, "runs_per_day": null}),
+        );
+        serde_json::from_value(serde_json::json!({
+            "schema": "app", "table": "orders", "keys": ["id"], "include": [], "source": source, "reason": "why",
+            "queries": queries.collect::<Vec<_>>(), "requests": [], "verify": [],
+        }))
+        .unwrap()
+    }
+
+    fn cleanup(size_bytes: Option<f64>) -> IndexCleanup {
+        serde_json::from_value(serde_json::json!({
+            "kind": "unused", "schema": "app", "table": "orders", "index": "ix", "keys": [], "other_keys": [],
+            "size_bytes": size_bytes, "reason": "why", "caveats": [],
+        }))
+        .unwrap()
+    }
+
+    /// A query is counted once, and a foreign key's index is no promise to the queries that name the key.
+    #[test]
+    fn totals_count_each_query_that_needs_an_index_once() {
+        let advice = |candidates| IndexAdvice { candidates, ..Default::default() };
+        let needed = advice(vec![
+            candidate(CandidateSource::PlanScan, &[("a", Some(0.25)), ("b", None)]),
+            candidate(CandidateSource::Optimizer, &[("a", Some(0.25)), ("c", Some(0.5))]),
+            candidate(CandidateSource::ForeignKey, &[("d", Some(0.125))]),
+        ]);
+        let ids: Vec<_> = needed.queries_that_need_indexes().map(|query| query.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(needed.totals().needed_share, Some(0.75));
+        assert_eq!(advice(vec![candidate(CandidateSource::PlanScan, &[("b", None)])]).totals().needed_share, None);
+    }
+
+    #[test]
+    fn a_cleanup_without_a_size_makes_the_freed_space_a_minimum() {
+        let freed = |sizes: &[Option<f64>]| {
+            let cleanups = sizes.iter().map(|&size| cleanup(size)).collect();
+            let totals = IndexAdvice { cleanups, ..Default::default() }.totals();
+            (totals.freed_bytes, totals.freed_at_least)
+        };
+        assert_eq!(freed(&[]), (None, false));
+        assert_eq!(freed(&[Some(1.0), Some(2.0)]), (Some(3.0), false));
+        assert_eq!(freed(&[Some(1.0), None]), (Some(1.0), true));
+        assert_eq!(freed(&[None]), (None, true));
+    }
+}

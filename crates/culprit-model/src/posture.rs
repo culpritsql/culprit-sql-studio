@@ -198,6 +198,7 @@ mod tests {
     fn merge_combines_db_and_cloud_posture_without_overwriting_existing_observations() {
         let mut db = PostureSnapshot {
             unencrypted_sessions: Some(2),
+            days_without_full_backup: Some(40.0),
             last_integrity_check_days: Some(21.0),
             coverage_notes: vec![crate::LocalizedText::engine("db-note")],
             ..Default::default()
@@ -206,12 +207,14 @@ mod tests {
             public_network_access: Some(true),
             unencrypted_sessions: Some(0),
             backup_retention_days: Some(3),
+            days_without_full_backup: Some(1.0),
             coverage_notes: vec![crate::LocalizedText::engine("db-note"), crate::LocalizedText::engine("cloud-note")],
             ..Default::default()
         });
         assert_eq!(db.unencrypted_sessions, Some(2));
         assert_eq!(db.public_network_access, Some(true));
         assert_eq!(db.backup_retention_days, Some(3));
+        assert_eq!(db.days_without_full_backup, Some(40.0));
         assert_eq!(db.last_integrity_check_days, Some(21.0));
         assert_eq!(
             db.coverage_notes.iter().map(crate::LocalizedText::text).collect::<Vec<_>>(),
