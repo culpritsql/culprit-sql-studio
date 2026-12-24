@@ -5,6 +5,8 @@ use super::super::{
     fixture::{actors, invalid},
     workload::WRITERS_PER_PATTERN,
 };
+#[cfg(feature = "native-test-support")]
+use crate::conn::MsClient;
 use crate::value::Rec;
 use culprit_model::Result;
 use std::collections::BTreeMap;
@@ -59,8 +61,14 @@ pub struct CompletionCounts {
     pub other_attempts: u64,
 }
 
+/// One request of every kind. They have to be among the few that the product follows up.
+const FIRST_ROLES: [Role; 5] =
+    [Role::Marker, Role::Payload, Role::TargetReader, Role::UnrelatedReader, Role::OtherTarget];
+#[cfg(feature = "native-test-support")]
+const MAX_SET_ASIDE: usize = 128;
+
 fn roles() -> Vec<Role> {
-    let mut roles = vec![Role::Marker, Role::Payload, Role::TargetReader, Role::UnrelatedReader, Role::OtherTarget];
+    let mut roles = FIRST_ROLES.to_vec();
     roles.extend((roles.len()..ACTORS).map(|ordinal| if ordinal % 2 == 0 { Role::Marker } else { Role::Payload }));
     roles
 }
@@ -79,12 +87,40 @@ impl Fixture {
 
     pub(in crate::activity::page_targets::native_tests) async fn start_writer_workload(&mut self) -> Result<Instant> {
         self.require_idle_workload()?;
-        let mut clients = Vec::new();
-        // Control roles are connected first, so the existing bounded native-order roster can retain them.
-        for (ordinal, role) in roles().into_iter().enumerate() {
-            clients.push((self.client(role.application()).await?, role, statement(role, ordinal + 1)));
-        }
+        let clients = self.connect_controls_first().await?.into_iter().enumerate();
+        let clients = clients.map(|(row, (client, role))| (client, role, statement(role, row + 1))).collect();
         actors::start(&mut self.writer_workers, clients, decode_completion).await
+    }
+
+    /// The product follows up only a few requests: the waiter, and then the others in the order of their sessions. SQL
+    /// Server hands out session numbers in any order. So a further writer whose number comes before one of the controls
+    /// is set aside, and its open connection keeps the number from being handed out again.
+    async fn connect_controls_first(&self) -> Result<Vec<(MsClient, Role)>> {
+        let mut set_aside = Vec::new();
+        while set_aside.len() < MAX_SET_ASIDE {
+            let mut clients = Vec::new();
+            let mut last_control = String::new();
+            while let Some(&role) = roles().get(clients.len()) {
+                let mut client = self.client(role.application()).await?;
+                let session = session(&mut client).await?;
+                if clients.len() < FIRST_ROLES.len() {
+                    last_control = last_control.max(session);
+                } else if session < last_control {
+                    set_aside.push(client);
+                    // As text, 100 comes before 99, and so does every number after it. Only a new start helps then.
+                    if session.len() > last_control.len() || set_aside.len() >= MAX_SET_ASIDE {
+                        break;
+                    }
+                    continue;
+                }
+                clients.push((client, role));
+            }
+            if clients.len() == ACTORS {
+                return Ok(clients);
+            }
+            set_aside.extend(clients.into_iter().map(|(client, _)| client));
+        }
+        Err(invalid("SQL Server gave the writers no session after those of the controls"))
     }
 
     pub(in crate::activity::page_targets::native_tests) async fn finish_writer_workload(
@@ -96,6 +132,15 @@ impl Fixture {
     pub(in crate::activity::page_targets::native_tests) fn writer_workload_finished(&self) -> bool {
         self.writer_workers.iter().flatten().all(|worker| worker.is_finished())
     }
+}
+
+/// The session as the product writes it, because it also sorts it as text.
+#[cfg(feature = "native-test-support")]
+async fn session(client: &mut MsClient) -> Result<String> {
+    let row = crate::conn::query_one(client, "SELECT /* culprit fixture */ CONVERT(varchar(16),@@SPID) AS id")
+        .await
+        .map_err(crate::conn::map_error)?;
+    crate::read::text(&row, "id")
 }
 
 fn statement(role: Role, row: usize) -> String {
