@@ -396,7 +396,7 @@ pub(crate) fn indexes(
     with_dmvs: bool,
     expression_limit: usize,
     maximum_columns: usize,
-    last_read_display: impl FnOnce(&str) -> String,
+    display_utc: impl Fn(&str) -> String,
 ) -> (String, String, String) {
     let predicate = window.predicate("i.object_id", "i.index_id") + &window.objects("AND", "i.object_id");
     let summed = window.objects("WHERE", "object_id");
@@ -409,14 +409,19 @@ pub(crate) fn indexes(
     };
     let filter = expression_projection("i.filter_definition", "filter", expression_limit);
     let usage_fields = if with_dmvs {
-        let display = last_read_display(
+        let display = display_utc(
             "(SELECT MAX(v) FROM (VALUES (us.last_user_seek),(us.last_user_scan),(us.last_user_lookup)) AS x(v))",
         );
+        // SQL Server removes the row when the instance starts and when the database shuts down or is detached, so it
+        // has counted since the oldest time in it at least. The instance's own start is earlier and needs more rights.
+        let counted = display_utc(
+            "(SELECT MIN(v) FROM (VALUES (us.last_user_seek),(us.last_user_scan),(us.last_user_lookup),(us.last_user_update),(us.last_system_seek),(us.last_system_scan),(us.last_system_lookup),(us.last_system_update)) AS x(v))",
+        );
         format!(
-            "CASE WHEN us.object_id IS NULL THEN 0 ELSE 1 END AS usage_row_present,us.user_seeks,us.user_scans,us.user_lookups,us.user_updates,CONVERT(varchar(40),us.last_user_seek,126) AS last_user_seek,CONVERT(varchar(40),us.last_user_scan,126) AS last_user_scan,CONVERT(varchar(40),us.last_user_lookup,126) AS last_user_lookup,CONVERT(varchar(40),us.last_user_update,126) AS last_user_update,{display} AS display_last_read"
+            "CASE WHEN us.object_id IS NULL THEN 0 ELSE 1 END AS usage_row_present,us.user_seeks,us.user_scans,us.user_lookups,us.user_updates,CONVERT(varchar(40),us.last_user_seek,126) AS last_user_seek,CONVERT(varchar(40),us.last_user_scan,126) AS last_user_scan,CONVERT(varchar(40),us.last_user_lookup,126) AS last_user_lookup,CONVERT(varchar(40),us.last_user_update,126) AS last_user_update,{display} AS display_last_read,{counted} AS counted_since"
         )
     } else {
-        "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read".into()
+        "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read,CAST(NULL AS varchar(40)) AS counted_since".into()
     };
     let usage_join = if with_dmvs {
         "LEFT MERGE JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id".to_owned()

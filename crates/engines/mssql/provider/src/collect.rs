@@ -10,9 +10,9 @@ pub(crate) use culprit_mssql_knowledge::scan::coverage::{
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::{
-    catalog::reads::{database_properties::collect_posture, indexes::lifetime::usage_counted_since},
+    catalog::reads::database_properties::collect_posture,
     scan::{
-        catalog::{collect_index_usage_lifetime, restrict_catalog_scope},
+        catalog::restrict_catalog_scope,
         fixtures::{WorkloadPart, collect_workload},
         resources::resource_part,
     },
@@ -213,65 +213,6 @@ mod tests {
                     Some(&super::probe::permission_unknown("VIEW DEFINITION"))
                 );
             }
-        }
-    }
-
-    #[tokio::test]
-    async fn scan_counter_lifetime_selects_the_original_catalog_name_without_an_extra_read_or_denial_fallback() {
-        use crate::{
-            resources::test_support::FakeRead,
-            value::{Rec, Val},
-        };
-        let mut probe = crate::probe::tests::probe(crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, false);
-        probe.started_at = Some("2020-01-01T04:00:00Z".into());
-        let original = Rec::of(&[("auto_close", Val::Int(0)), ("created", Val::Text("2020-01-01T06:00:00Z".into()))]);
-        let mut native = FakeRead::new(vec![Ok(vec![original.clone()])]);
-        assert_eq!(
-            super::usage_counted_since(&mut native, probe.started_at.as_deref(), chrono::Utc::now)
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("2020-01-01T06:00:00Z")
-        );
-        assert_eq!(native.calls.len(), 1);
-        assert!(native.calls[0].sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
-        assert!(native.calls[0].sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name"));
-        assert!(!native.calls[0].sql.contains("database_id = DB_ID()"));
-        use crate::resources::test_support::replace;
-        let server_start = Some("2021-01-01T00:00:00Z");
-        let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
-        for (started_at, reply, unknown) in [
-            (server_start, Ok(vec![original.clone()]), false),
-            (None, Ok(vec![original.clone()]), true),
-            (Some("invalid"), Ok(vec![original.clone()]), true),
-            (server_start, Ok(vec![replace(&original, &[("auto_close", Val::Null)])]), true),
-            (server_start, Ok(vec![replace(&original, &[("auto_close", Val::Int(2))])]), true),
-            (server_start, Err(denied.into()), true),
-        ] {
-            probe.started_at = started_at.map(str::to_owned);
-            let mut native = FakeRead::new(vec![reply]);
-            let mut coverage = culprit_model::Coverage::default();
-            coverage.completed(&crate::sources::INDEXES, 1);
-            let mut catalog =
-                FakeRead::new(vec![Ok(vec![culprit_mssql_knowledge::catalog::reads::indexes::fixture::row()])]);
-            let mut indexes = crate::indexes::application(&mut catalog, true).await.unwrap().table_indexes;
-            let index = &mut indexes[0];
-            let reads = index.row.reads;
-            let writes = index.row.writes;
-            super::collect_index_usage_lifetime(&mut native, &probe, std::slice::from_mut(index), &mut coverage).await;
-            assert_eq!((index.row.reads, index.row.writes), (reads, writes));
-            // Without a known start, the counters prove nothing about the time before this scan.
-            assert_eq!(index.row.counters_since.is_some(), unknown);
-            assert_eq!(coverage.outcomes()[0].state, culprit_model::SourceState::Collected);
-            let notes = coverage.finish().2;
-            assert_eq!(notes.len(), usize::from(unknown));
-            if unknown {
-                assert_eq!(
-                    notes[0].message.source(),
-                    Some(&culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"))
-                );
-            }
-            assert_eq!(native.calls.len(), 1);
         }
     }
 

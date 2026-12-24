@@ -1,5 +1,4 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
-pub mod lifetime;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
@@ -44,6 +43,7 @@ pub struct NativeIndex {
     pub snapshot: MssqlIndexSnapshot,
     raw_filter: Option<String>,
     display_last_read: Option<String>,
+    counted_since: Option<String>,
 }
 pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex, RowError> {
     let narrow = |field| crate::row::narrow(integer(row, field)?);
@@ -111,6 +111,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
         snapshot,
         raw_filter: optional_text(row, "filter_value")?,
         display_last_read: optional_text(row, "display_last_read")?,
+        counted_since: optional_text(row, "counted_since")?,
     })
 }
 pub struct IndexRead {
@@ -120,6 +121,8 @@ pub struct IndexRead {
     pub unread_counts: Vec<UnreadCount>,
     pub parent_prefix_complete: bool,
     pub with_usage: bool,
+    /// Every counter has counted since then at least (UTC). `None` when no index shows any use.
+    pub counted_since: Option<String>,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -> Result<IndexRead> {
     let mut layout = Layout { with_dmvs, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
@@ -145,6 +148,8 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
     if !mssql_index_rows_are_consistent(native.iter().map(|index| &index.snapshot)) {
         return Err(CollectionStop::SourceChanged.error());
     }
+    // The database loses all its rows at once, so the oldest use of any index dates the counters of each.
+    let counted_since = native.iter().filter_map(|index| index.counted_since.clone()).min();
     native.truncate(APPLICATION_INDEXES);
     let retained_index_rows = native.len();
     let mut table_indexes = Vec::new();
@@ -162,6 +167,7 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
         unread_counts,
         parent_prefix_complete,
         with_usage: layout.with_dmvs,
+        counted_since,
     })
 }
 

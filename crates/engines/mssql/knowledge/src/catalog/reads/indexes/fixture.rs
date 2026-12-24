@@ -33,6 +33,7 @@ pub fn row() -> NativeRow {
         ("last_user_seek",Val::Text("2026-11-10T07:00:10.123".into())),("last_user_scan",Val::Null),
         ("last_user_lookup",Val::Null),("last_user_update",Val::Text("2026-11-10T07:00:10.123".into())),
         ("display_last_read",Val::Text("2026-11-10T05:00:10Z".into())),
+        ("counted_since",Val::Text("2026-11-10T05:00:10Z".into())),
     ])
 }
 

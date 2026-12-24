@@ -25,6 +25,7 @@ fn cold() -> NativeRow {
             ("last_user_lookup", Val::Null),
             ("last_user_update", Val::Null),
             ("display_last_read", Val::Null),
+            ("counted_since", Val::Null),
         ],
     )
 }

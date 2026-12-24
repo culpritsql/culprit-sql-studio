@@ -37,6 +37,7 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
         let outcome = outcomes.iter().find(|outcome| outcome.source == source).unwrap();
         assert!(matches!(outcome.state, SourceState::Collected | SourceState::Empty), "{outcome:?}");
     }
+    verify_index_usage_start(&acquisition);
     verify_column_definitions_and_restricted_statistics(fixture.port(), fixture.database(), fixture.password()).await;
     // Discovery reads native interval metadata without executing an application statement or inventing a cadence.
     verify_closed_interval_discovery(fixture.pool()).await;
@@ -48,6 +49,16 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     drop(provider);
     fixture.drop_database().await;
+}
+
+fn verify_index_usage_start(acquisition: &MssqlAcquisition) {
+    let indexes = acquisition.originals.catalog.indexes.iter().map(|index| &index.row);
+    let counted: Vec<_> = indexes.filter(|index| index.reads.is_some()).collect();
+    let since = counted[0].counters_since.as_deref().expect("a start for the counted indexes");
+    assert!(chrono::DateTime::parse_from_rfc3339(since).unwrap() < chrono::Utc::now());
+    assert!(counted.iter().all(|index| index.counters_since.as_deref() == Some(since)));
+    let mut notes = acquisition.base.notes.iter().filter(|note| note.collector == crate::sources::INDEXES.name);
+    assert!(notes.next().is_none(), "the start was read, not assumed");
 }
 
 async fn verify_statistics_catalog_change(pool: &Arc<Pool>) {

@@ -156,7 +156,9 @@ impl<'s> ForcedScan<'s> {
             plan,
             query,
             how,
-            newer: scan.index.created_at_latest.as_deref().filter(|at| !before_forcing(at)),
+            // A restart of the usage counters moves the date too, and says nothing about when the index came.
+            newer: (scan.index.created_at_latest.as_deref())
+                .filter(|at| scan.index.counters_since.as_deref() != Some(at) && !before_forcing(at)),
             scan,
             impact,
         }

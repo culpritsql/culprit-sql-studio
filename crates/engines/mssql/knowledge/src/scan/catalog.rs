@@ -2,11 +2,7 @@
 use super::coverage::index_usage_unreadable;
 use crate::catalog::reads::indexes::IndexRead;
 use crate::{
-    catalog::{
-        indexes::MssqlIndexedViewCatalog,
-        projection::{CatalogRows, ProjectedIndex},
-        reads::{self, indexes::lifetime::usage_counted_since},
-    },
+    catalog::{indexes::MssqlIndexedViewCatalog, projection::CatalogRows, reads},
     probe::{self, Probe},
     session::SqlServerSession,
     sources,
@@ -20,21 +16,15 @@ pub struct SchemaPart {
     pub outcome: Coverage,
 }
 
-pub async fn collect_index_usage_lifetime(
-    client: &mut impl SqlServerSession,
-    probe: &Probe,
-    indexes: &mut [ProjectedIndex],
-    outcome: &mut Coverage,
-) {
-    let since = match usage_counted_since(client, probe.started_at.as_deref(), chrono::Utc::now).await {
-        Ok(since) => since,
-        Err(_) => {
-            outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
-            // The server's start would claim days that may not have been counted.
-            Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        }
-    };
-    indexes.iter_mut().for_each(|index| index.row.counters_since = since.clone());
+fn date_index_usage(read: &mut IndexRead, outcome: &mut Coverage) {
+    let since = read.counted_since.take().unwrap_or_else(|| {
+        outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
+        // Without a start, the counters prove nothing about the time before this scan.
+        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    });
+    for index in &mut read.table_indexes {
+        index.row.counters_since = index.row.reads.map(|_| since.clone());
+    }
 }
 
 async fn collect_indexes(
@@ -50,7 +40,7 @@ async fn collect_indexes(
         outcome.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
     }
     if read.with_usage {
-        collect_index_usage_lifetime(client, probe, &mut read.table_indexes, outcome).await;
+        date_index_usage(&mut read, outcome);
         outcome.delivered(Capability::IndexUsage);
     } else {
         index_usage_unreadable(outcome, probe);
