@@ -17,7 +17,7 @@ pub mod sources;
 pub use culprit_clickhouse_knowledge::evidence::{CapturedFact, ClickHouseInvestigation};
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
-    reads::{self, ComparedPeriods, Identity, LiveProcessesRead, Session, WorkloadLog},
+    reads::{self, ComparedPeriods, Identity, Session, WorkloadLog},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
@@ -33,7 +33,9 @@ use culprit_read::{ReadApproval, StatementObserver};
 pub use execution::EstimatedPlan;
 use std::sync::Arc;
 pub type CaptureReader = reads::CaptureReader<client::Client>;
-pub use culprit_clickhouse_knowledge::reads::{ActivityFocus, Capture, CaptureSelection, OperationalCapture};
+pub use culprit_clickhouse_knowledge::reads::{
+    ActivityFocus, Capture, CaptureSelection, LiveProcessesRead, OperationalCapture,
+};
 
 pub fn component_version() -> ComponentVersion {
     ComponentVersion::package(

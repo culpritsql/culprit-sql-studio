@@ -21,6 +21,17 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 
+/// `system.processes` has no column about locks, so no chain in this read means that nobody asked.
+#[test]
+fn a_live_read_never_says_that_nobody_waits() {
+    let engine = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE).unwrap();
+    let notes = vec![culprit_model::message!("provider.clickhouse.live").into()];
+    let read = LiveProcessesRead { taken_at: "2026-10-11T12:00:00Z".into(), processes: vec![], notes };
+    let mut live = live_state(read, engine.grammar());
+    live.finish_read(engine.spec());
+    assert!(live.finished.blocking_incomplete);
+}
+
 #[test]
 fn every_declared_recipe_opens_its_own_read_without_native_work() {
     use crate::capture_fixtures::{

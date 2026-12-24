@@ -39,7 +39,7 @@ fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
         serde_json::to_value(live).unwrap()["blocking_incomplete"].clone()
     };
     assert_eq!(published(&mut live), true);
-    // ClickHouse always says which queries it shows, and SQL Server that some statement texts are missing.
+    // SQL Server says that some statement texts are missing.
     live.finished = super::FinishedRead::notes_beside_blocking();
     assert_eq!(published(&mut live), false, "the note is about something else");
     let session = serde_json::json!({"id": "7", "state": "active", "waiting_on_lock": true});

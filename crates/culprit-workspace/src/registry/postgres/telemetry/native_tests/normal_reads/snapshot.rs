@@ -61,9 +61,12 @@ pub(super) async fn run() {
     assert_eq!(snapshot.server.database, server.database);
     assert!(snapshot.identity.is_some());
     assert!(!snapshot.tables.is_empty(), "the real catalog must retain the owned fixture tables");
+    let queries = &snapshot.workload.as_ref().expect("the statement statistics of the owned child").queries;
     assert!(
-        snapshot.workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some())),
-        "the seeded native workload must traverse the original planning and parameterized table-metadata route"
+        queries.iter().any(|query| query.plan.is_some()),
+        "the seeded native workload must traverse the original planning and parameterized table-metadata route: {:#?}, {:?}",
+        queries.iter().map(|query| (query.total_time_ms, query.text.as_str())).collect::<Vec<_>>(),
+        snapshot.sources,
     );
 }
 
