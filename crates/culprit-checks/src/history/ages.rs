@@ -36,9 +36,11 @@ impl Evidence<'_> {
         }
     }
 
-    /// A comparison that can't tell a new index from one that a scan didn't see.
+    /// A comparison that can't tell a new index from one that a scan didn't see. Without the list of tables it doesn't
+    /// get as far as their indexes.
     pub fn is_index_gap(&self) -> bool {
-        self.kind == EventKind::NotCompared && self.object == Some(culprit_model::coverage::sources::INDEXES)
+        use culprit_model::coverage::sources::{INDEXES, TABLES};
+        self.kind == EventKind::NotCompared && matches!(self.object, Some(INDEXES | TABLES))
     }
 
     pub fn is_usage_reset(&self) -> bool {

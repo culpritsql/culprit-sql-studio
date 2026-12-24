@@ -91,9 +91,7 @@ fn scanned(
         (snapshot.id, snapshot.taken_at) = (hours.to_string(), hours_ago(hours));
         before(hours, &mut snapshot);
         if !listed {
-            snapshot.indexes.clear();
-            let source = snapshot.sources.iter_mut().find(|source| source.source == sources::INDEXES).unwrap();
-            (source.state, source.reason) = (SourceState::Unavailable, Some(LocalizedText::engine("timed out")));
+            unread(sources::INDEXES, &mut snapshot);
         }
         events.append(&mut newest);
         newest = diff_in(snapshots.last(), &snapshot, Vec::new(), EngineAccess::admitted(postgres()));
@@ -103,6 +101,16 @@ fn scanned(
     let scans =
         snapshots.iter().map(|scan| DatedScan { id: scan.id.clone(), at: epoch(&scan.taken_at).unwrap() }).collect();
     (Saved { scans, snapshots, events: Some(events), read: RefCell::default() }, current, newest)
+}
+
+/// The read of this list failed.
+fn unread(list: &str, snapshot: &mut Snapshot) {
+    match list {
+        sources::TABLES => snapshot.tables.clear(),
+        _ => snapshot.indexes.clear(),
+    }
+    let source = snapshot.sources.iter_mut().find(|source| source.source == list).unwrap();
+    (source.state, source.reason) = (SourceState::Unavailable, Some(LocalizedText::engine("timed out")));
 }
 
 /// Not there until 30 hours ago.
@@ -141,6 +149,29 @@ fn an_index_that_came_while_no_list_was_read_is_not_offered_for_removal() {
         saved.events = Some(Vec::new());
         date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
         assert!(offered_for_removal(&current), "the gaps are the only sign that it may be new");
+    }
+}
+
+/// A comparison without the list of tables stops before their indexes, and tells a new table without them.
+#[test]
+fn an_index_is_new_when_it_or_its_table_came_while_a_list_was_missing() {
+    let lists: [&[&str]; 3] = [&[sources::INDEXES], &[sources::TABLES], &[sources::TABLES, sources::INDEXES]];
+    for (missing, with_table) in lists.into_iter().flat_map(|missing| [(missing, false), (missing, true)]) {
+        let (saved, mut current, changes) = scanned([(500, true), (36, true), (24, true)], |hours, snapshot| {
+            created(hours, snapshot);
+            let (schema, table) = (snapshot.indexes[0].schema.clone(), snapshot.indexes[0].table.clone());
+            if with_table && hours > 30 {
+                snapshot.tables.retain(|row| (&row.schema, &row.name) != (&schema, &table));
+                snapshot.indexes.clear();
+            }
+            for list in missing.iter().filter(|_| hours == 36) {
+                unread(list, snapshot);
+            }
+        });
+        date_new_indexes(&saved, &mut current, &changes, postgres()).unwrap();
+        assert!(!offered_for_removal(&current), "{missing:?} {with_table}");
+        let expected = [with_table.then(|| hours_ago(24)), Some(hours_ago(24))];
+        assert_eq!(dates(&current), expected.each_ref().map(|at| at.as_deref()), "{missing:?} {with_table}");
     }
 }
 

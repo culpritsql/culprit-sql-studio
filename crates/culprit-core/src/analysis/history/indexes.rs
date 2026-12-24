@@ -9,7 +9,7 @@ use culprit_model::{
     ResolvedServer,
     engine_access::EngineAccess,
     error::Result,
-    events::{EventAction, EventKind},
+    events::EventAction,
     identity::{BaselineReference, ScanReference},
     period::epoch,
 };
@@ -115,10 +115,9 @@ fn look_into_gaps<'a>(
         listed_at = scan_at;
         inputs.push(ScanReference::from(&earlier));
         let changes = diff_in(Some(&earlier), snapshot, Vec::new(), EngineAccess::admitted(engine));
-        let told = |event: &ChangeEvent| {
-            event.kind == EventKind::Index && event.action == Some(EventAction::Created)
-                || index_event(event).is_usage_reset()
-        };
+        // A table that came is told without its indexes.
+        let told =
+            |event: &ChangeEvent| event.action == Some(EventAction::Created) || index_event(event).is_usage_reset();
         found.changes.extend(changes.into_iter().filter(told).map(|mut event| {
             event.redate(Some(&earlier.taken_at), at);
             event

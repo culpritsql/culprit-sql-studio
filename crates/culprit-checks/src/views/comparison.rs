@@ -143,9 +143,9 @@ enum Extent {
     Full,
 }
 
-/// Whether the scan read every index, so one that isn't in its list didn't exist.
+/// Whether the scan read every table and index, so an index that isn't in its list didn't exist.
 pub fn read_every_index(outcomes: &[SourceOutcome]) -> bool {
-    List::Indexes.extent(outcomes, true) == Extent::Full
+    [List::Tables, List::Indexes].iter().all(|list| list.extent(outcomes, true) == Extent::Full)
 }
 
 /// A list from one scan with how much of it was read. Only [`Gaps::compare`] hands out two of them side by side.
