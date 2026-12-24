@@ -1,5 +1,5 @@
 //! Explicit local originals enter the existing scan owner; ordinary scans never open an Outbox.
-use clap::Args;
+use clap::{Arg, ArgMatches, Args, Command, FromArgMatches};
 use culprit_core::Report;
 use culprit_model::{
     error::Result,
@@ -32,16 +32,45 @@ pub(crate) struct CapturedScanArgs {
     cdc_capture: Option<String>,
     #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
     change_feed_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("cli.scan.captured_clerks.observation"))]
-    memory_clerks_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.hyperscale_log_components.intake.observation"))]
-    hyperscale_log_components_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.tempdb_metadata_memory.intake.observation"))]
-    tempdb_metadata_memory_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.pool_settings.intake.observation"))]
-    pool_settings_capture: Option<String>,
     #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.mi_resources.intake"))]
     managed_instance_resources_capture: Option<String>,
+    #[command(flatten)]
+    section: SectionCapture,
+}
+
+/// Which of the options that an engine's table lists was given. There is one for each saved section a scan can carry.
+#[derive(Default)]
+struct SectionCapture(Option<(String, ScanAttachment)>);
+
+impl Args for SectionCapture {
+    fn augment_args(command: Command) -> Command {
+        ScanAttachment::section_options().fold(command, |command, option| {
+            command.arg(
+                Arg::new(option.name)
+                    .long(option.name)
+                    .group("captured_original")
+                    .value_name("OBSERVATION")
+                    .requires("evidence_outbox")
+                    .help(culprit_model::i18n::t(option.help, &[])),
+            )
+        })
+    }
+
+    fn augment_args_for_update(command: Command) -> Command {
+        Self::augment_args(command)
+    }
+}
+
+impl FromArgMatches for SectionCapture {
+    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, clap::Error> {
+        let given = |name| matches.get_one::<String>(name).cloned();
+        Ok(Self(ScanAttachment::section_options().find_map(|option| Some((given(option.name)?, option.attachment)))))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> std::result::Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -56,13 +85,10 @@ impl CapturedScanArgs {
             (self.numa_nodes_capture.as_deref(), ScanAttachment::NUMA_NODES),
             (self.cdc_capture.as_deref(), ScanAttachment::CHANGE_DATA_CAPTURE),
             (self.change_feed_capture.as_deref(), ScanAttachment::CHANGE_FEED),
-            (self.memory_clerks_capture.as_deref(), ScanAttachment::MEMORY_CLERKS),
-            (self.hyperscale_log_components_capture.as_deref(), ScanAttachment::HYPERSCALE_LOG_COMPONENTS),
-            (self.tempdb_metadata_memory_capture.as_deref(), ScanAttachment::TEMPDB_METADATA_MEMORY),
-            (self.pool_settings_capture.as_deref(), ScanAttachment::POOL_SETTINGS),
             (self.managed_instance_resources_capture.as_deref(), ScanAttachment::MANAGED_INSTANCE_RESOURCES),
         ]
         .into_iter()
+        .chain(self.section.0.as_ref().map(|(id, attachment)| (Some(id.as_str()), *attachment)))
         .filter_map(|(id, attachment)| id.map(|observation_id| CapturedOriginal { observation_id, attachment }));
         let original = selected.next();
         if selected.next().is_some() {

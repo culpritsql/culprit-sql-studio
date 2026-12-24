@@ -36,6 +36,7 @@ use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_mssql::resources::history::scope::ScopedHistory;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
@@ -80,7 +81,8 @@ enum NativeSlot {
     Jobs,
     NativeFailures,
     Maintenance,
-    Mssql(Discriminant<MssqlFact>),
+    /// Every section of labels and values has a place of its own.
+    Mssql(Discriminant<MssqlFact>, Option<LabelledSection>),
     Mysql(Discriminant<MysqlFact>),
     Postgres(Discriminant<PostgresFact>),
     Yugabyte(Discriminant<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>>),

@@ -25,19 +25,6 @@ pub(crate) fn original_rows<'a, Row: SnapshotSample + 'a>(
         })
 }
 
-/// Refuse appending a second memory-clerk population when either a captured singleton or inline clerk samples exist.
-pub fn require_unpopulated_memory_clerks(
-    has_singleton: bool,
-    resource_counters: Option<&[culprit_model::native_counters::NativeCounterSet]>,
-) -> culprit_model::Result<()> {
-    let has_inline_clerks =
-        resource_counters.unwrap_or_default().iter().any(crate::resources::memory_clerks::memory_clerk_candidate);
-    if has_singleton || has_inline_clerks {
-        return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
-    }
-    Ok(())
-}
-
 /// Whether a snapshot carries any original inputs or coverage outcomes for the instance-resources section.
 pub fn has_instance_resource_sources(
     has_cpu_originals: bool,

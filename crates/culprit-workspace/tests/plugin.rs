@@ -468,8 +468,12 @@ impl ProviderReads for SharedResourceReplay {
                     Some(Box::new(instance_resources_read()));
             }
             SharedResourceEvidence::MemoryClerks => {
-                culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(memory_clerk_read())))
-                    .unwrap();
+                culprit_core::facts::mssql::set_saved_section(
+                    &mut snapshot,
+                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+                    Some(Box::new(memory_clerk_read())),
+                )
+                .unwrap();
             }
             SharedResourceEvidence::None => {}
         }

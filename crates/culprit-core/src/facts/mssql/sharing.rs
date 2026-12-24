@@ -15,10 +15,9 @@ use culprit_model::{
 };
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::catalog::indexes::MssqlIndexedViewCatalog;
+use culprit_mssql::labelled::{Attach, SharedRows, labelled};
 use culprit_mssql::operations::storage::FILE_CAPACITY;
-use culprit_mssql::read_sources::resources;
 use culprit_mssql::redact::snapshot;
-use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
 use culprit_protocol::{
     DefinitionFields,
     capture_history::RecordedRead,
@@ -29,7 +28,8 @@ use std::mem::discriminant;
 
 impl RequiredAnswers for MssqlFact {
     fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
-        Some((NativeSlot::Mssql(discriminant(self)), self.singleton_envelope()?))
+        let section = self.attached_section().map(|(section, _)| section);
+        Some((NativeSlot::Mssql(discriminant(self), section), self.singleton_envelope()?))
     }
 
     fn redact_sample(&mut self, grammar: &GrammarProfile) {
@@ -61,6 +61,12 @@ impl RequiredAnswers for MssqlFact {
             request.redact_for_grammar(grammar);
             redact_activity_context_for_sharing(request);
         };
+        if let Some((section, _)) = self.attached_section()
+            && let Attach::Allowed { shared: SharedRows::Withheld, .. } = labelled(section).attach
+        {
+            let decl = labelled(section).decl;
+            return valid_read(false, (2, decl.source), decl.invalid());
+        }
         let compiler_row = |row: &mut Observation| {
             if let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body {
                 fact.redact_compilation_sample(grammar, request);
@@ -100,25 +106,14 @@ impl RequiredAnswers for MssqlFact {
                 histories.prepare_for_sharing(grammar);
                 FactShareDisposition::Keep
             }
-            MssqlFact::HyperscaleLogComponents(read) => valid_read(
-                read.is_valid(),
-                (0, HYPERSCALE_LOG_COMPONENTS_SOURCE),
-                message!("view.hyperscale_log_components.invalid"),
-            ),
+            MssqlFact::Section { section, read } => {
+                let decl = labelled(*section).decl;
+                valid_read(read.is_valid(), (2, decl.source), decl.invalid())
+            }
             MssqlFact::Storage(read) => valid_read(
                 crate::analysis::storage::explain(read).is_ok(),
                 (1, FILE_CAPACITY.name),
                 message!("view.storage.invalid"),
-            ),
-            MssqlFact::TempdbMetadataMemory(read) => valid_read(
-                read.is_valid(),
-                (2, resources::TEMPDB_METADATA_MEMORY.id),
-                message!("view.tempdb_metadata_memory.invalid"),
-            ),
-            MssqlFact::MemoryClerks(read) => valid_read(
-                read.is_valid(),
-                (3, resources::MEMORY_CLERKS.id),
-                message!("collected.memory_clerks.invalid"),
             ),
             MssqlFact::DatabasePropertiesRead(read) => valid_read(
                 read.is_valid(),

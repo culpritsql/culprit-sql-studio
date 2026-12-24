@@ -94,9 +94,9 @@ impl SnapshotDraft {
         Ok(self.single_body(|body| body.engine_fact().is_some_and(&select))?.and_then(ObservationBody::engine_fact))
     }
 
-    pub(super) fn singleton_mut(&mut self, select: Select) -> Result<Option<&mut EngineFact>> {
+    pub(super) fn singleton_mut(&mut self, select: impl Fn(&EngineFact) -> bool) -> Result<Option<&mut EngineFact>> {
         Ok(self
-            .single_body_mut(|body| body.engine_fact().is_some_and(select))?
+            .single_body_mut(|body| body.engine_fact().is_some_and(&select))?
             .and_then(ObservationBody::engine_fact_mut))
     }
 
@@ -128,14 +128,18 @@ impl SnapshotDraft {
         Ok(())
     }
 
-    fn try_replace_singleton(&mut self, select: Select, value: Option<EngineFact>) -> Result<()> {
+    fn try_replace_singleton(&mut self, select: impl Fn(&EngineFact) -> bool, value: Option<EngineFact>) -> Result<()> {
         if value.as_ref().is_some_and(|fact| fact.engine() != self.server.engine) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        self.replace_body(|body| body.engine_fact().is_some_and(select), value.map(ObservationBody::Engine))
+        self.replace_body(|body| body.engine_fact().is_some_and(&select), value.map(ObservationBody::Engine))
     }
 
-    pub(super) fn replace_singleton<T: NativeFact>(&mut self, select: Select, value: Option<T>) -> Result<()> {
+    pub(super) fn replace_singleton<T: NativeFact>(
+        &mut self,
+        select: impl Fn(&EngineFact) -> bool,
+        value: Option<T>,
+    ) -> Result<()> {
         if value.is_none() && T::ENGINE != self.server.engine {
             return Err(EngineRefusal::InvalidSource.into());
         }

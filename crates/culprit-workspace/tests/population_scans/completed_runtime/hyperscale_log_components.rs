@@ -8,7 +8,7 @@ use culprit_model::{
     identity::DatabaseLocation,
     plan::digest,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourceShutdown};
 
@@ -26,14 +26,15 @@ fn input<'a>(
     CompletedCaptureScanInput {
         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
-                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+                LabelledSection::HyperscaleLogComponents,
             ),
         )),
         ..captured.input(delivery, cancellation)
     }
 }
 fn assert_original(report: &culprit_core::Report, source: &CollectionDescription) {
-    let read = culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).unwrap();
+    let read =
+        culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents).unwrap();
     assert!(read.is_valid());
     assert!(read.read_complete);
     assert_eq!(&read.description, source);
@@ -59,8 +60,9 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
         }
     }
     assert_eq!(
-        culprit_core::facts::mssql::hyperscale_log_components(
-            report.evidence.as_ref().unwrap().collected.as_ref().unwrap()
+        culprit_core::facts::mssql::saved_section(
+            report.evidence.as_ref().unwrap().collected.as_ref().unwrap(),
+            LabelledSection::HyperscaleLogComponents,
         ),
         Some(read)
     );
@@ -86,11 +88,16 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_original(&reports.requested, &source);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        assert!(
-            reports.populations.iter().all(|report| report.sections.section("hyperscale_log_components").is_none()
-                && culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).is_none())
-        );
-        let read = culprit_core::facts::mssql::hyperscale_log_components(&reports.requested.snapshot).unwrap();
+        assert!(reports.populations.iter().all(|report| {
+            report.sections.section("hyperscale_log_components").is_none()
+                && culprit_core::facts::mssql::saved_section(&report.snapshot, LabelledSection::HyperscaleLogComponents)
+                    .is_none()
+        }));
+        let read = culprit_core::facts::mssql::saved_section(
+            &reports.requested.snapshot,
+            LabelledSection::HyperscaleLogComponents,
+        )
+        .unwrap();
         let references = read.captured_references().unwrap();
         for (ordinal, reference) in references.iter().enumerate() {
             assert_eq!(reference.row_ordinal, ordinal as u32);
@@ -110,7 +117,10 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         drop(captured);
         let reopened = workspace.reports().at("shop", &id).unwrap();
         assert_original(&reopened, &source);
-        assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(&original));
+        assert_eq!(
+            culprit_core::facts::mssql::saved_section(&reopened.snapshot, LabelledSection::HyperscaleLogComponents),
+            Some(&original)
+        );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "replay constructs no source");
     }
 }
@@ -127,11 +137,19 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     }
     batch.validate(&options()).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
-    let report = attach(&workspace, "shop", ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await.unwrap();
+    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
+    let report =
+        attach(&workspace, "shop", ScanAttachment::section(LabelledSection::HyperscaleLogComponents), original)
+            .await
+            .unwrap();
     assert_original(&report, captured.source());
-    let original = captured.read(ScanAttachment::HYPERSCALE_LOG_COMPONENTS).await;
-    assert_mssql_capture_cannot_move(&workspace, ScanAttachment::HYPERSCALE_LOG_COMPONENTS, original).await;
+    let original = captured.read(ScanAttachment::section(LabelledSection::HyperscaleLogComponents)).await;
+    assert_mssql_capture_cannot_move(
+        &workspace,
+        ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
+        original,
+    )
+    .await;
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]
@@ -186,7 +204,12 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .into_operational_read()
         .unwrap()
         .into_read();
-    culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read))).unwrap();
+    culprit_core::facts::mssql::set_saved_section(
+        &mut batch.requested,
+        LabelledSection::HyperscaleLogComponents,
+        Some(Box::new(read)),
+    )
+    .unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace

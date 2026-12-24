@@ -258,10 +258,3 @@ fn a_section_starts_with_a_measurement_or_with_what_its_read_said() {
     assert!(snapshot::change_capture_has_originals(1, 0) && snapshot::change_capture_has_originals(0, 1));
     assert!(!snapshot::change_capture_has_originals(0, 0));
 }
-
-#[test]
-fn memory_clerks_are_saved_once() {
-    assert!(snapshot::require_unpopulated_memory_clerks(false, None).is_ok());
-    assert!(snapshot::require_unpopulated_memory_clerks(false, Some(&[])).is_ok());
-    assert!(snapshot::require_unpopulated_memory_clerks(true, None).is_err());
-}

@@ -11,15 +11,15 @@ use culprit_evidence::original_projection::state::{
     reports::{SnapshotEvidence, SnapshotSources},
 };
 use culprit_model::{
-    GenericSection, Result, SourceOutcome, SourceState, StateSourceCoverage,
+    GenericSection, MeasurementScope, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
 /// What the engine says about each section, for hosts that don't depend on it.
-pub use culprit_mssql::labelled::{AgentView, Archive, labelled};
+pub use culprit_mssql::labelled::{AgentView, Archive, Attach, labelled};
 use culprit_mssql::{
     facts::snapshot::SnapshotSample,
-    labelled::{Attach, AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},
+    labelled::{AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},
     resources::{
         pool::operational::PoolPopulation,
         sample::{ResourcePoint, ResourceSample},
@@ -93,7 +93,7 @@ pub fn explain_scan(section: LabelledSection, snapshot: &Snapshot) -> Result<Opt
     match attached {
         None => Ok(own),
         Some(AttachedRead::Samples(read)) => {
-            if row.attach == (Attach::Allowed { same_database: true })
+            if matches!(row.attach, Attach::Allowed { scope: MeasurementScope::Database, .. })
                 && !snapshot.matches_captured_database(&read.description.target)
             {
                 return Err(locate_error!(invalid()));
@@ -109,6 +109,15 @@ pub fn explain_scan(section: LabelledSection, snapshot: &Snapshot) -> Result<Opt
             };
             Ok(Some(row.decl.without_read(snapshot.section_origin()?, &outcome)))
         }
+    }
+}
+
+/// Rows that the scan read itself and a saved read of the same section would be counted twice.
+pub(crate) fn leaves_room_for_saved(section: LabelledSection, snapshot: &Snapshot) -> bool {
+    let row = labelled(section);
+    match row.in_scan {
+        InScan::Nothing => true,
+        InScan::Rows(explain) => scanned_rows(snapshot, row.decl.source, true).and_then(|rows| explain(&rows)).is_ok(),
     }
 }
 

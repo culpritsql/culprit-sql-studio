@@ -52,6 +52,7 @@ use crate::catalog::statistics::MssqlStatisticsSnapshot;
 use crate::catalog::tables::MssqlTableSnapshot;
 use crate::catalog::triggers::MssqlDmlTrigger;
 use crate::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
+use crate::labelled::{Attach, labelled};
 use crate::memory_failures::{MemoryFailureSnapshot, MssqlOutOfMemoryObservation};
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::operations::cdc::MssqlCdcObservation;
@@ -71,6 +72,7 @@ use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, Ms
 use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
@@ -114,14 +116,16 @@ pub enum MssqlFact<Request, Source, Row> {
     ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
     PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
     CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
-    MemoryClerks(Box<CapturedSnapshotRead<Source, Row>>),
+    /// A saved read of labels and values that was attached to a scan. The table in `labelled` says all else about it.
+    Section {
+        section: LabelledSection,
+        read: Box<CapturedSnapshotRead<Source, Row>>,
+    },
     TableMemory(RecordedRead<CapturedSnapshotRead<Source, Row>>),
     FullTextPopulation(RecordedRead<CapturedSnapshotRead<Source, Row>>),
     ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedSnapshotRead<Source, Row>>>),
     NumaNodes(RecordedRead<CapturedSnapshotRead<Source, Row>>),
     ProcessCpuOriginal(RecordedRead<CapturedSnapshotRead<Source, Row>>),
-    TempdbMetadataMemory(Box<CapturedSnapshotRead<Source, Row>>),
-    HyperscaleLogComponents(Box<CapturedSnapshotRead<Source, Row>>),
     QueryCompilation(Box<CompilationSnapshot<Row>>),
     AgentJobs {
         snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
@@ -400,13 +404,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         use crate::read_sources::{activity, query_store, resources};
         use crate::{
-            agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
-            catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-            operations::cdc::MSSQL_CDC_STATUS_SOURCE,
-            plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-            resources::{
-                hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE, pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-            },
+            agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE, catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+            operations::cdc::MSSQL_CDC_STATUS_SOURCE, plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+            resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
         };
         use culprit_model::MeasurementScope;
         match self {
@@ -416,10 +416,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             }
             Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
             Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
-            Self::MemoryClerks(_) => Some((resources::MEMORY_CLERKS.id, MeasurementScope::Server)),
+            Self::Section { section, .. } => {
+                let row = labelled(*section);
+                let Attach::Allowed { scope, .. } = row.attach else { return None };
+                Some((row.decl.source, scope))
+            }
             Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),
-            Self::TempdbMetadataMemory(_) => Some((resources::TEMPDB_METADATA_MEMORY.id, MeasurementScope::Server)),
-            Self::HyperscaleLogComponents(_) => Some((HYPERSCALE_LOG_COMPONENTS_SOURCE, MeasurementScope::Database)),
             Self::QueryCompilation(_) => Some((query_store::QUERY_COMPILATION.id, MeasurementScope::Database)),
             Self::AgentJobs { .. } => Some((MSSQL_AGENT_JOBS_SOURCE, MeasurementScope::Server)),
             Self::ExtendedEvents(v) => Some((v.source.as_str(), MeasurementScope::Server)),
@@ -548,10 +550,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::ChangeCapture(_)
-            | Self::HyperscaleLogComponents(_)
+            | Self::Section { .. }
             | Self::Storage(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::MemoryClerks(_)
             | Self::DatabasePropertiesRead(_)
             | Self::IndexedViews(_)
             | Self::CachedRuntime(_)
@@ -646,14 +646,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
             | Self::CachedRuntime(_)
-            | Self::MemoryClerks(_)
+            | Self::Section { .. }
             | Self::TableMemory(_)
             | Self::FullTextPopulation(_)
             | Self::ChangeCapture(_)
             | Self::NumaNodes(_)
             | Self::ProcessCpuOriginal(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::HyperscaleLogComponents(_)
             | Self::QueryCompilation(_)
             | Self::AgentJobs { .. }
             | Self::ExtendedEvents(_)
@@ -726,10 +724,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::ChangeCapture(_)
-            | Self::HyperscaleLogComponents(_)
             | Self::Storage(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::MemoryClerks(_)
+            | Self::Section { .. }
             | Self::DatabasePropertiesRead(_)
             | Self::IndexedViews(_)
             | Self::CachedRuntime(_)
@@ -906,10 +902,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::ChangeCapture(_)
-            | Self::HyperscaleLogComponents(_)
+            | Self::Section { .. }
             | Self::Storage(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::MemoryClerks(_)
             | Self::DatabasePropertiesRead(_)
             | Self::IndexedViews(_)
             | Self::CachedRuntime(_)
@@ -1310,14 +1304,12 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             | Self::ManagedInstanceResources(_)
             | Self::PoolSettings(_)
             | Self::CachedRuntime(_)
-            | Self::MemoryClerks(_)
+            | Self::Section { .. }
             | Self::TableMemory(_)
             | Self::FullTextPopulation(_)
             | Self::ChangeCapture(_)
             | Self::NumaNodes(_)
             | Self::ProcessCpuOriginal(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::HyperscaleLogComponents(_)
             | Self::QueryCompilation(_)
             | Self::AgentJobs { .. }
             | Self::ExtendedEvents(_)

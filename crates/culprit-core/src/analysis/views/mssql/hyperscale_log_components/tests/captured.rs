@@ -52,7 +52,12 @@ fn scan(read: CapturedOperationalRead) -> Snapshot {
     let database = read.description.target.database().unwrap().clone();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
-    crate::facts::mssql::set_hyperscale_log_components(&mut snapshot, Some(Box::new(read))).unwrap();
+    crate::facts::mssql::set_saved_section(
+        &mut snapshot,
+        culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+        Some(Box::new(read)),
+    )
+    .unwrap();
     snapshot
 }
 #[test]
@@ -66,7 +71,11 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     let original = read.clone();
     let mut scan = scan(read);
     assert!(explain_scan(LabelledSection::HyperscaleLogComponents, &scan).unwrap().is_some());
-    let captured = crate::facts::mssql::hyperscale_log_components_mut(&mut scan).unwrap();
+    let captured = crate::facts::mssql::saved_section_mut(
+        &mut scan,
+        culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+    )
+    .unwrap();
     captured.observations.clear();
     captured.origin.positions.clear();
     captured.read_complete = false;
@@ -74,7 +83,16 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     assert_eq!(report.value("source_rows"), Some(&source_rows(1)));
     assert_eq!(report.header.observed_rows, Some(0));
     assert_eq!(report.header.status, SectionStatus::Partial);
-    assert_eq!(crate::facts::mssql::hyperscale_log_components(&scan).unwrap().origin.capture, original.origin.capture);
+    assert_eq!(
+        crate::facts::mssql::saved_section(
+            &scan,
+            culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents
+        )
+        .unwrap()
+        .origin
+        .capture,
+        original.origin.capture
+    );
 }
 #[test]
 fn attaching_historical_components_requires_known_native_database_incarnation_not_labels_or_endpoints() {
@@ -99,7 +117,12 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             "body" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
-                )) = &mut crate::facts::mssql::hyperscale_log_components_mut(&mut snapshot).unwrap().observations[0]
+                )) = &mut crate::facts::mssql::saved_section_mut(
+                    &mut snapshot,
+                    culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+                )
+                .unwrap()
+                .observations[0]
                     .body
                 else {
                     panic!()

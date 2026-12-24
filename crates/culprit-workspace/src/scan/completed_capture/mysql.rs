@@ -9,5 +9,5 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         Analysis::GroupReplication => |capture, owner| GROUP_REPLICATION.completed(capture, owner),
         Analysis::Galera => |capture, owner| GALERA.completed(capture, owner),
     };
-    Ok(Attachment::Snapshot { dataset, decode })
+    Ok(Attachment::Snapshot { dataset, decode: Box::new(decode) })
 }

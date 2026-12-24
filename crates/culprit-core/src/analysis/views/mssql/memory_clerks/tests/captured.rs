@@ -84,7 +84,8 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     let original_bytes = serde_json::to_vec(&raw).unwrap();
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone()))).unwrap();
+    crate::facts::mssql::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(raw.clone())))
+        .unwrap();
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_scan(LabelledSection::MemoryClerks, &decoded).unwrap().unwrap();
     let original_context = raw.context().unwrap();
@@ -94,7 +95,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     assert_eq!(report.value("source_rows").unwrap().shown(), "2");
     assert_eq!(report.header.observed_rows, Some(2));
     assert_eq!(report.body.entries[0].value("pages_kb").unwrap().shown(), "9007199254740993");
-    let retained = crate::facts::mssql::memory_clerks(&decoded).unwrap();
+    let retained = crate::facts::mssql::saved_section(&decoded, LabelledSection::MemoryClerks).unwrap();
     assert_eq!(retained.description.observation.snapshot().unwrap().records, 3);
     assert_eq!(retained.observations.len(), 3);
     assert_eq!(retained.origin.positions[2].row_ordinal, 2);
@@ -121,7 +122,8 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
 #[test]
 fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overwritten() {
     let mut snapshot = snapshot();
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
+    crate::facts::mssql::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(captured())))
+        .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(8)]);
     assert!(explain_scan(LabelledSection::MemoryClerks, &snapshot).is_err());
     let report = {
@@ -137,7 +139,10 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
             .iter()
             .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
     );
-    assert_eq!(crate::facts::mssql::memory_clerks(&report.snapshot).unwrap().observations.len(), 3);
+    assert_eq!(
+        crate::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap().observations.len(),
+        3
+    );
     assert_eq!(report.snapshot.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap().len(), 1);
 }
 
@@ -194,9 +199,13 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
 fn a_shared_scan_keeps_captured_memory_clerks() {
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
+    crate::facts::mssql::set_saved_section(&mut snapshot, LabelledSection::MemoryClerks, Some(Box::new(captured())))
+        .unwrap();
     let shared = crate::test_support::shared(&snapshot);
-    assert_eq!(crate::facts::mssql::memory_clerks(&shared), crate::facts::mssql::memory_clerks(&snapshot));
+    assert_eq!(
+        crate::facts::mssql::saved_section(&shared, LabelledSection::MemoryClerks),
+        crate::facts::mssql::saved_section(&snapshot, LabelledSection::MemoryClerks)
+    );
     let section = |snapshot| {
         serde_json::to_value(explain_scan(LabelledSection::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
     };

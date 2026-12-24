@@ -14,7 +14,7 @@ type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 
 export type CachedRuntimeRead = MssqlPayloadByKind["cached-runtime"];
-type CapturedOperationalRead = MssqlPayloadByKind["memory-clerks"];
+type CapturedOperationalRead = MssqlPayloadByKind["section"]["read"];
 export type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
 export type CleanupSnapshot = MssqlPayloadByKind["cleanup"];
 export type CompilationSnapshot = MssqlPayloadByKind["query-compilation"];

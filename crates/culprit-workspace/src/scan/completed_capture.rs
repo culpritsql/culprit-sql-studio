@@ -41,11 +41,10 @@ impl CompletedCaptureAnalysis {
     }
 }
 
+type Decode = Box<dyn FnOnce(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence> + Send>;
+
 enum Attachment {
-    Snapshot {
-        dataset: SnapshotDataset,
-        decode: fn(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence>,
-    },
+    Snapshot { dataset: SnapshotDataset, decode: Decode },
     ResourceSamples(fn(CompletedResourceSamples, culprit_model::Engine) -> Result<CompletedOriginal>),
 }
 fn unsupported() -> culprit_model::error::Error {

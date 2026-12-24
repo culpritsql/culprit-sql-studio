@@ -90,10 +90,8 @@ where
             | Self::FullTextPopulation(_)
             | Self::DatabasePerformanceCounters(_)
             | Self::ChangeCapture(_)
-            | Self::HyperscaleLogComponents(_)
+            | Self::Section { .. }
             | Self::Storage(_)
-            | Self::TempdbMetadataMemory(_)
-            | Self::MemoryClerks(_)
             | Self::DatabasePropertiesRead(_)
             | Self::CachedRuntime(_)
             | Self::IndexedViews(_) => FactShareDisposition::Keep,

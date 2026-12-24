@@ -3,8 +3,8 @@
 
 use culprit_check_kit::{preparation::PreparationSlot, sections::GenericDecl};
 use culprit_model::{
-    GenericSection, Result, SectionProvenance, SourceOutcome, StateSourceCoverage, native_counters::NativeCounterSet,
-    time::Comparison,
+    GenericSection, MeasurementScope, Result, SectionProvenance, SourceOutcome, StateSourceCoverage, catalog_key,
+    native_counters::NativeCounterSet, time::Comparison,
 };
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::{
@@ -42,10 +42,23 @@ pub struct Labelled {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attach {
     Refused,
-    /// `same_database` is for numbers that belong to one database. A server's or a pool's may join any of its scans.
     Allowed {
-        same_database: bool,
+        /// Whose numbers they are. One database's belong only in a scan of that database, a server's in any scan.
+        scope: MeasurementScope,
+        /// The option of the scan command that names the saved capture, and what its help says.
+        option: &'static str,
+        help: &'static str,
+        shared: SharedRows,
     },
+}
+
+/// What is left of the saved rows in a copy of the scan that is given away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedRows {
+    /// As they were read. The text says why they can't hold a value from a table or a statement.
+    AsRead(&'static str),
+    /// Nothing, and the report says that the read is missing.
+    Withheld,
 }
 
 /// What a scan reads for the section itself, beside a saved read that was attached to it.
@@ -118,7 +131,12 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             dataset: DatasetFields::Native(MssqlDataset::HyperscaleLogComponents),
             agent: AgentView::Masked,
             archive: Archive::Original("hyperscale-log-components"),
-            attach: Attach::Allowed { same_database: true },
+            attach: Attach::Allowed {
+                scope: MeasurementScope::Database,
+                option: "hyperscale-log-components-capture",
+                help: catalog_key!("view.hyperscale_log_components.intake.observation"),
+                shared: SharedRows::AsRead("Rates, a time and the IDs of replicas and files."),
+            },
             explain: Explain::Rows(crate::resources::hyperscale_log_components::explain_saved),
             in_scan: InScan::Nothing,
         },
@@ -128,7 +146,12 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             dataset: DatasetFields::Operational,
             agent: AgentView::Masked,
             archive: Archive::Original("memory-clerks"),
-            attach: Attach::Allowed { same_database: false },
+            attach: Attach::Allowed {
+                scope: MeasurementScope::Server,
+                option: "memory-clerks-capture",
+                help: catalog_key!("collected.memory_clerks.intake.observation"),
+                shared: SharedRows::AsRead("Sizes, and names that the server gives its own memory clerks."),
+            },
             explain: Explain::Rows(crate::resources::memory_clerks::report::explain_saved),
             in_scan: InScan::Rows(crate::resources::memory_clerks::report::explain_scanned),
         },
@@ -138,7 +161,12 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             dataset: DatasetFields::Operational,
             agent: AgentView::Masked,
             archive: Archive::Original("tempdb-metadata-memory"),
-            attach: Attach::Allowed { same_database: false },
+            attach: Attach::Allowed {
+                scope: MeasurementScope::Server,
+                option: "tempdb-metadata-memory-capture",
+                help: catalog_key!("view.tempdb_metadata_memory.intake.observation"),
+                shared: SharedRows::AsRead("Sizes, times and the IDs of the server's own memory consumers."),
+            },
             explain: Explain::Rows(crate::resources::tempdb_metadata_memory::report::explain_saved),
             in_scan: InScan::Nothing,
         },
@@ -148,7 +176,12 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
             dataset: DatasetFields::Settings,
             agent: AgentView::Masked,
             archive: Archive::Masked("pool-settings"),
-            attach: Attach::Allowed { same_database: false },
+            attach: Attach::Allowed {
+                scope: MeasurementScope::Pool,
+                option: "pool-settings-capture",
+                help: catalog_key!("view.pool_settings.intake.observation"),
+                shared: SharedRows::AsRead("The pool's limits and the names of the pool and its databases."),
+            },
             explain: Explain::Rows(crate::resources::pool::settings::report::explain_saved),
             in_scan: InScan::Nothing,
         },
@@ -238,13 +271,7 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     /// The section that a saved read belongs to, if the fact is one.
     pub fn attached_section(&self) -> Option<(LabelledSection, AttachedRead<'_, Source, Row>)> {
         match self {
-            Self::HyperscaleLogComponents(read) => {
-                Some((LabelledSection::HyperscaleLogComponents, AttachedRead::Samples(read)))
-            }
-            Self::MemoryClerks(read) => Some((LabelledSection::MemoryClerks, AttachedRead::Samples(read))),
-            Self::TempdbMetadataMemory(read) => {
-                Some((LabelledSection::TempdbMetadataMemory, AttachedRead::Samples(read)))
-            }
+            Self::Section { section, read } => Some((*section, AttachedRead::Samples(read))),
             Self::PoolSettings(read) => Some((LabelledSection::PoolSettings, AttachedRead::Settings(read))),
             _ => None,
         }

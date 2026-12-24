@@ -30,7 +30,7 @@ impl NativeScan for Mssql {
                     .as_ref()
                     .and_then(|pressure| pressure.native.instance_resources.as_deref())
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
-                    || mssql::memory_clerks(snapshot).is_some_and(|read| {
+                    || mssql::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
                             && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
                                 .is_ok_and(|coverage| answers(&coverage.source))
