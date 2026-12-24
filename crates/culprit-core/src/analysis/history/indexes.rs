@@ -14,6 +14,9 @@ use culprit_model::{
     period::epoch,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// Bound cold reads while looking for an earlier observation of this database.
 pub const MAX_BACKFILL: usize = 30;
 
@@ -26,10 +29,12 @@ pub fn date_new_indexes(
     let server = ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
     let Some(EventHistory { events, mut inputs }) = history.index_events(snapshot, now - HISTORY_SECONDS, now)? else {
+        // Without the timeline every index may have come since the scan before.
+        snapshot.indexes.iter_mut().for_each(|index| index.base.created_at_latest = Some(snapshot.taken_at.clone()));
         return Ok(Vec::new());
     };
-    let unseen = created_in_gaps(history, snapshot, events.iter().chain(current), engine, &mut inputs);
-    let known: Vec<_> = events.iter().chain(current).chain(&unseen).map(index_event).collect();
+    let gaps = look_into_gaps(history, snapshot, events.iter().chain(current), engine, &mut inputs);
+    let known: Vec<_> = events.iter().chain(current).chain(&gaps.changes).map(index_event).collect();
     let first = history
         .scans()
         .iter()
@@ -54,6 +59,7 @@ pub fn date_new_indexes(
             &index.name,
             &known,
             first_scan,
+            gaps.unlisted_until.as_deref(),
             index.counters_since.take(),
             observed_since.as_deref(),
         );
@@ -66,44 +72,59 @@ pub fn date_new_indexes(
     Ok(ages::unique_index_age_references(inputs))
 }
 
-/// A comparison that lacked an index list tells no creations. An index that the last full list before it doesn't have
-/// may be as new as the scan after it.
-fn created_in_gaps<'a>(
+/// What happened to the indexes while scans couldn't list them.
+#[derive(Default)]
+struct Gaps {
+    /// The creations and counter resets that the last full list before a gap shows, dated as late as they may be.
+    changes: Vec<ChangeEvent>,
+    /// The scan after the newest gap that has no full list before it, or none within the reads that are allowed.
+    unlisted_until: Option<String>,
+}
+
+/// A comparison that lacked an index list tells no changes, so compare with the last full list before it. The newest
+/// gap comes first: it's the one that decides how new an index may be when the reads run out.
+fn look_into_gaps<'a>(
     history: &impl ScanHistory,
     snapshot: &Snapshot,
     events: impl Iterator<Item = &'a ChangeEvent>,
     engine: Engine,
     inputs: &mut Vec<ScanReference>,
-) -> Vec<ChangeEvent> {
-    let mut reads = MAX_BACKFILL;
-    let mut created = Vec::new();
-    for gap in events.filter(|event| index_event(event).is_index_gap()) {
-        let Some(end) = epoch(&gap.at) else { continue };
-        let earlier = history
-            .scans()
-            .iter()
-            .rev()
-            .filter(|scan| scan.at < end)
-            .map_while(|scan| {
-                reads = reads.checked_sub(1)?;
-                Some(history.snapshot(&scan.id))
-            })
-            .flatten()
-            .find(|scan| scan.same_database(snapshot) && read_every_index(&scan.sources));
-        let Some(earlier) = earlier else { continue };
+) -> Gaps {
+    let mut ends: Vec<_> = events
+        .filter(|event| index_event(event).is_index_gap())
+        .filter_map(|gap| Some((epoch(&gap.at)?, gap.at.as_str())))
+        .collect();
+    ends.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut found = Gaps::default();
+    let (mut scans, mut reads) = (history.scans().iter().rev(), 0..MAX_BACKFILL);
+    let mut listed_at = f64::INFINITY;
+    for (end, at) in ends {
+        // Gaps in a row have the same last full list, and the newest of them has told what it shows.
+        if listed_at < end {
+            continue;
+        }
+        let list = scans.by_ref().filter(|scan| scan.at < end).zip(reads.by_ref()).find_map(|(scan, _)| {
+            let earlier = history.snapshot(&scan.id)?;
+            (earlier.same_database(snapshot) && read_every_index(&earlier.sources)).then_some((scan.at, earlier))
+        });
+        let Some((scan_at, earlier)) = list else {
+            // An older gap has no list either, and tells nothing newer.
+            found.unlisted_until = Some(at.to_owned());
+            break;
+        };
+        listed_at = scan_at;
         inputs.push(ScanReference::from(&earlier));
         let changes = diff_in(Some(&earlier), snapshot, Vec::new(), EngineAccess::admitted(engine));
-        created.extend(
-            changes
-                .into_iter()
-                .filter(|event| event.kind == EventKind::Index && event.action == Some(EventAction::Created))
-                .map(|mut event| {
-                    event.redate(Some(&earlier.taken_at), &gap.at);
-                    event
-                }),
-        );
+        let told = |event: &ChangeEvent| {
+            event.kind == EventKind::Index && event.action == Some(EventAction::Created)
+                || index_event(event).is_usage_reset()
+        };
+        found.changes.extend(changes.into_iter().filter(told).map(|mut event| {
+            event.redate(Some(&earlier.taken_at), at);
+            event
+        }));
     }
-    created
+    found
 }
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also

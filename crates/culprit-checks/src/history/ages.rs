@@ -90,17 +90,20 @@ pub struct IndexDates {
     pub counters_since: Option<String>,
 }
 
+/// Up to `unlisted_until` no scan can tell whether an index was there, so every index may be as new as that.
 pub fn index_dates(
     table: (&str, &str),
     name: &str,
     events: &[Evidence<'_>],
     first_scan: Option<f64>,
+    unlisted_until: Option<&str>,
     collected: Option<String>,
     observed_since: Option<&str>,
 ) -> IndexDates {
     let source = later(latest_usage_reset(table, events), collected.as_deref());
     let counters_since = later(source, observed_since);
-    let created_at_latest = later(latest_creation(table, name, events, first_scan), counters_since.as_deref());
+    let created = later(latest_creation(table, name, events, first_scan), unlisted_until);
+    let created_at_latest = later(created, counters_since.as_deref());
     IndexDates { created_at_latest, counters_since }
 }
 
@@ -218,7 +221,7 @@ mod tests {
     fn an_index_is_no_older_than_its_counters() {
         let dates = |collected: Option<&str>, observed: Option<&str>| {
             let reset = [event(EventKind::StatsReset, None, Some(USAGE), "2026-10-03T00:00:00Z")];
-            let dates = index_dates(("app", "orders"), "ix", &reset, None, collected.map(Into::into), observed);
+            let dates = index_dates(("app", "orders"), "ix", &reset, None, None, collected.map(Into::into), observed);
             assert_eq!(dates.created_at_latest, dates.counters_since);
             dates.counters_since.unwrap()
         };
@@ -226,6 +229,19 @@ mod tests {
         assert_eq!(dates(Some("2026-10-02T00:00:00Z"), None), "2026-10-03T00:00:00Z");
         assert_eq!(dates(Some("2026-10-04T00:00:00Z"), None), "2026-10-04T00:00:00Z");
         assert_eq!(dates(Some("2026-10-04T00:00:00Z"), Some("2026-10-05T00:00:00Z")), "2026-10-05T00:00:00Z");
+    }
+
+    /// The counters are as old as they were. Only the index may be newer than they are.
+    #[test]
+    fn an_index_may_be_as_new_as_the_last_time_without_a_list() {
+        let dates = |unlisted_until| {
+            let counters = Some("2026-10-02T00:00:00Z".to_owned());
+            let dates = index_dates(("app", "orders"), "ix", &[], None, unlisted_until, counters, None);
+            assert_eq!(dates.counters_since.as_deref(), Some("2026-10-02T00:00:00Z"));
+            dates.created_at_latest.unwrap()
+        };
+        assert_eq!(dates(Some("2026-10-05T00:00:00Z")), "2026-10-05T00:00:00Z");
+        assert_eq!(dates(Some("2026-10-01T00:00:00Z")), "2026-10-02T00:00:00Z");
     }
 
     /// An engine that shows its counters only from the first time Culprit looked.
