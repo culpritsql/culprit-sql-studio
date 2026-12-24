@@ -9,6 +9,7 @@ import tomllib
 import unittest
 from unittest import mock
 
+import captured_read_trial
 import shared_check_trial as trial
 
 LISTED = """
@@ -43,6 +44,10 @@ insert = "often"
 EXPECTED = """
 hand_edits = 3
 
+[outside]
+"list.txt" = { now = 1, goal = 0 }
+"labels.txt" = { now = 1 }
+
 [noticed_by]
 "own tests" = "UNNOTICED"
 "abandoned halfway" = "listed"
@@ -68,13 +73,12 @@ class SharedCheckTrial(unittest.TestCase):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text, encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.enterContext(mock.patch.object(trial, "ROOT", self.root))
         self.guards(listed="list.txt")
 
     def guards(self, **files):
         fast = {name: (sys.executable, "listed.py", file) for name, file in files.items()}
-        patch = mock.patch.multiple(trial, ROOT=self.root, TRIAL=self.trial, FAST=fast)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.addition = trial.Addition("a rule", self.trial, fast, {})
 
     def edit(self, name, old, new):
         path = self.root / name
@@ -86,7 +90,7 @@ class SharedCheckTrial(unittest.TestCase):
         before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         try:
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                return trial.trial_run(self.scratch, full=False), output.getvalue()
+                return trial.trial_run(self.addition, self.scratch, full=False), output.getvalue()
         finally:
             self.assertEqual(list(self.scratch.iterdir()), [], "the scratch copy is left behind")
             self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
@@ -94,7 +98,8 @@ class SharedCheckTrial(unittest.TestCase):
     def test_a_forgotten_step_is_reported_with_the_guard_that_notices_it(self):
         problems, output = self.run_trial()
         self.assertEqual(problems, [])
-        self.assertIn("3 hand edits in 3 files. Outside rules/:\n  list.txt\n  labels.txt\n", output)
+        self.assertIn("3 hand edits in 3 files. Outside rules/:\n  1 in list.txt (the goal is 0)\n  1 in labels.txt\n",
+                      output)
         self.assertRegex(output, r"(?m)^list +listed: not listed: \{'often'\}$")
         self.assertRegex(output, r"(?m)^label +UNNOTICED$")
 
@@ -118,7 +123,8 @@ class SharedCheckTrial(unittest.TestCase):
         with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
             steps.write('\n[[step]]\nname = "extra"\nfile = "extra.txt"\nafter = "early"\ninsert = "often"\n')
         self.assertEqual(sorted(self.run_trial()[0]), [
-            "a shared check takes 4 hand edits, but the list says 3",
+            "a rule takes 4 hand edits, but the list says 3",
+            "extra.txt takes 1 of them, but the list says 0",
             "extra: only in the trial",
         ])
 
@@ -127,24 +133,25 @@ class SharedCheckTrial(unittest.TestCase):
         with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
             steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "digest(checks),"\npinned = "pin test"\n')
         problems, output = self.run_trial()
-        self.assertEqual(problems, ["a shared check takes 4 hand edits, but the list says 3"])
+        self.assertEqual(problems, ["a rule takes 4 hand edits, but the list says 3",
+                                    "pin.rs takes 1 of them, but the list says 0"])
         self.assertRegex(output, r"(?m)^pin +not tried: pin test fails$")
         self.edit("pin.rs", "0" * 64, "gone")
         with self.assertRaisesRegex(trial.TrialError, r"step pin: expected the line 'digest\(checks\),' once in pin.rs, "
-                                                      "followed by a digest"):
+                                                      "followed by a digest or a count"):
             self.run_trial()
 
     def test_an_anchor_that_moved_names_the_step_and_the_file(self):
         self.edit("labels.txt", "second = [\nearly\n]", "second = [\n]")
         with self.assertRaisesRegex(trial.TrialError, "step label: expected the line 'early' once in labels.txt "
-                                                      "inside its list, found it 0 times.*trial.toml"):
+                                                      "inside its block, found it 0 times.*trial.toml"):
             self.run_trial()
 
     def test_a_guard_only_the_full_run_has_is_left_to_it(self):
-        expected = {"hand_edits": 1, "noticed_by": {"rule": "compiler"}}
-        self.assertEqual(trial.differences(expected, 1, {"rule": trial.UNNOTICED}, full=False), [])
-        self.assertEqual(trial.differences(expected, 1, {"rule": trial.UNNOTICED}, full=True),
-                         ["rule: compiler used to notice this, now nothing does"])
+        expected = {"hand_edits": 1, "outside": {}, "noticed_by": {"rule": "compiler"}}
+        result = ("a rule", expected, 1, {}, {"rule": trial.UNNOTICED})
+        self.assertEqual(trial.differences(*result, slow=("compiler",)), [])
+        self.assertEqual(trial.differences(*result), ["rule: compiler used to notice this, now nothing does"])
 
     def test_the_reason_is_the_error_and_not_the_last_line(self):
         self.assertEqual(trial.reason("   Compiling a\nerror: no module `often`\n\nerror: aborting"),
@@ -157,12 +164,16 @@ class SharedCheckTrial(unittest.TestCase):
 class TodaysSource(unittest.TestCase):
     def test_every_step_still_finds_its_place(self):
         """Needs no scratch copy and no compiler, so a moved line is noticed in the change that moves it."""
-        today = trial.Trial(trial.TRIAL, trial.ROOT)
-        self.assertNotEqual(today.files(), today.before)
-        expected = tomllib.loads((trial.TRIAL / "expected.toml").read_text(encoding="utf-8"))
-        self.assertEqual(len(today.steps), expected["hand_edits"])
-        left_out = {step["name"] for step in today.steps if "pinned" not in step}
-        self.assertEqual(expected["noticed_by"].keys(), left_out | {"own tests", "abandoned halfway", "generate"})
+        for addition in (trial.SHARED_CHECK, captured_read_trial.CAPTURED_READ):
+            with self.subTest(addition.what):
+                today, expected = trial.Trial(addition.definition, trial.ROOT), addition.expected()
+                self.assertNotEqual(today.files(), today.before)
+                left_out = {step["name"] for step in today.steps if "pinned" not in step}
+                noticed = expected["noticed_by"]
+                also = {"own tests", "abandoned halfway", *(["generate"] if today.generate else [])}
+                self.assertEqual(noticed.keys(), left_out | also)
+                edits = trial.edits_outside(today)
+                self.assertEqual(trial.differences(addition.what, expected, len(today.steps), edits, noticed), [])
 
 
 if __name__ == "__main__":

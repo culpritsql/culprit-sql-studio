@@ -2,7 +2,16 @@
 # notices it, so the gap can't come back. Raise the number of hand edits only if a check really has to take one more.
 hand_edits = 10
 
-# The first guard that fails when a step is left out, in the order of FULL in shared_check_trial.py.
+# Hand edits outside the package that owns shared checks.
+[outside]
+# The check's name.
+"crates/culprit-check-kit" = { now = 1 }
+# Its registration with a module line and a table row, the table of engines, and a test with digests.
+"crates/culprit-core" = { now = 5 }
+# The owner of its messages.
+dev = { now = 1 }
+
+# The first guard that fails when a step is left out, in the order of shared_check_trial.py.
 [noticed_by]
 "own tests" = "owner's tests"
 "abandoned halfway" = "compiler"
