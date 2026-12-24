@@ -78,6 +78,7 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
         last_full_backup_days: None,
         days_without_full_backup: None,
         last_integrity_check_days: None,
+        days_without_integrity_check: None,
         coverage_notes: Vec::new(),
     })
 }
@@ -127,6 +128,7 @@ async fn azure_flexible_posture(client: &AzureCloud, engine: &EngineId, server: 
         last_full_backup_days: None,
         days_without_full_backup: None,
         last_integrity_check_days: None,
+        days_without_integrity_check: None,
         coverage_notes: Vec::new(),
     })
 }
@@ -188,6 +190,7 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
         last_full_backup_days: None,
         days_without_full_backup: None,
         last_integrity_check_days: None,
+        days_without_integrity_check: None,
         coverage_notes,
     })
 }

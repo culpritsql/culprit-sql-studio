@@ -4,7 +4,6 @@ use crate::telemetry::NativeDataset;
 use crate::{
     Observation, ObservationBody, ResourceSample, SnapshotNative, source_id, telemetry::CompilerAdmissionSnapshot,
 };
-use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::MssqlScanOriginals;
 use culprit_mssql::{
@@ -161,14 +160,9 @@ impl SnapshotNative {
             );
         }
         if let Some(read) = originals.posture {
-            let posture = PostureSnapshot {
-                unencrypted_sessions: read.unencrypted_sessions,
-                last_integrity_check_days: read.last_integrity_check_days,
-                ..Default::default()
-            };
             self.observations.push(Observation::database(
                 culprit_model::posture::POSTURE_SOURCE,
-                ObservationBody::Posture(Box::new(posture)),
+                ObservationBody::Posture(Box::new(read.snapshot())),
             ));
         }
         self.record_mssql_catalog(base, originals.catalog);

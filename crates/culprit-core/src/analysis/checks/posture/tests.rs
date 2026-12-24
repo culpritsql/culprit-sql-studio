@@ -52,6 +52,7 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
         last_full_backup_days: Some(12.0),
         days_without_full_backup: None,
         last_integrity_check_days: Some(45.0),
+        days_without_integrity_check: None,
         exported_log_types: None,
         coverage_notes: Vec::new(),
     })));

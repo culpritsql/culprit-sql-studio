@@ -137,9 +137,9 @@ pub(crate) fn apply_operational_population(
         return Ok(());
     };
     let properties = DatabasePropertiesRead::from_rows(original.source(), rows(), complete)?;
-    if let Some(days) = properties.retained_integrity_check_days() {
+    if let Some(check) = properties.retained_integrity_check() {
         measured.record(FindingCause::IntegrityCheckAge, position);
-        snapshot.posture_or_insert_default()?.last_integrity_check_days = Some(days);
+        check.record(snapshot.posture_or_insert_default()?);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())

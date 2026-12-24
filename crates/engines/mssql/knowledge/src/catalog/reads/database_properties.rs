@@ -180,8 +180,7 @@ pub async fn collect_posture(
     probe: &crate::probe::Probe,
     properties: Option<&DatabasePropertiesRead>,
 ) -> Option<DatabasePosture> {
-    let last_integrity_check_days =
-        properties.and_then(|read| read.scan_integrity_check_days(probe.capabilities.deployment));
+    let integrity_check = properties.and_then(|read| read.scan_integrity_check(probe.capabilities.deployment));
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
         crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
@@ -193,7 +192,7 @@ pub async fn collect_posture(
         None
     };
 
-    DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
+    DatabasePosture::observed(unencrypted_sessions, integrity_check)
 }
 
 #[cfg(test)]

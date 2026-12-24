@@ -54,6 +54,11 @@ days_without_full_backup?: number,
  */
 last_integrity_check_days?: number, 
 /**
+ * Age in days of a database for which the server has no successful integrity check on record. A check of a
+ * restored copy or of another replica isn't recorded here, so this isn't the age of a check.
+ */
+days_without_integrity_check?: number, 
+/**
  * Non-secret coverage notes describing partial control-plane or catalog visibility.
  */
 coverage_notes?: Array<LocalizedText>, };

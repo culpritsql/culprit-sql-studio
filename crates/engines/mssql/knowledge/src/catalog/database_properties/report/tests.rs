@@ -1,7 +1,8 @@
 use super::{DatabasePropertiesReport, DatabasePropertyField, enabled, explain, t, yes_no};
 use crate::catalog::database_properties::{
-    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
-    MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
+    DATABASE_PROPERTIES_SOURCE, DatabasePosture, DatabasePropertiesObservation, DatabasePropertiesRead,
+    DatabasePropertyCode, IntegrityCheck, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
+    MssqlDatabaseReplicaRoleUnavailable,
 };
 use culprit_model::{Engine, Roster, SourceState, StateSourceCoverage};
 use culprit_protocol::ObservationReadContext;
@@ -102,7 +103,7 @@ fn body_read_gaps_and_unavailable_or_inapplicable_sources_never_become_measured_
 }
 
 #[test]
-fn mssql_integrity_check_skips_azure_sql_db_and_replicas_and_handles_never_checked_databases() {
+fn mssql_integrity_check_skips_azure_sql_db_and_replicas() {
     use crate::platform::Deployment;
     let mut original = read();
     let point = original.observation.as_mut().unwrap();
@@ -113,15 +114,15 @@ fn mssql_integrity_check_skips_azure_sql_db_and_replicas_and_handles_never_check
     for available in
         [Deployment::Boxed, Deployment::Linux, Deployment::Express, Deployment::Rds, Deployment::ManagedInstance]
     {
-        let age = original.scan_integrity_check_days(available).unwrap();
-        assert!(age > 29.0 && age < 30.0);
+        let recorded = original.scan_integrity_check(available).unwrap();
+        assert!(matches!(recorded, IntegrityCheck::Recorded { days } if days > 29.0 && days < 30.0), "{recorded:?}");
     }
     for managed in
         [Deployment::AzureSqlDatabase, Deployment::AzureHyperscale, Deployment::AzureSynapse, Deployment::Unknown]
     {
-        assert!(original.scan_integrity_check_days(managed).is_none());
+        assert!(original.scan_integrity_check(managed).is_none());
     }
-    assert!(original.retained_integrity_check_days().is_none());
+    assert!(original.retained_integrity_check().is_none());
 
     for primary in [Some(false), None, Some(true)] {
         let mut read = original.clone();
@@ -134,15 +135,27 @@ fn mssql_integrity_check_skips_azure_sql_db_and_replicas_and_handles_never_check
             is_primary: primary,
         });
         assert!(read.is_valid());
-        assert_eq!(read.scan_integrity_check_days(Deployment::Boxed).is_some(), primary == Some(true));
+        assert_eq!(read.scan_integrity_check(Deployment::Boxed).is_some(), primary == Some(true));
     }
+}
 
+/// The database's age says how long a check could have run, not when one did.
+#[test]
+fn a_database_without_a_recorded_check_never_gets_the_age_of_one() {
+    use crate::platform::Deployment;
+    let mut original = read();
     let point = original.observation.as_mut().unwrap();
+    point.local_replica_role =
+        Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup { observed_at: point.observed_at.clone() });
     point.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
-    point.catalog_created_without_offset = Some("2019-12-27T12:00:00".into());
-    assert!(original.scan_integrity_check_days(Deployment::Boxed).is_none());
-    original.observation.as_mut().unwrap().catalog_created_without_offset = Some("2018-01-01T00:00:00".into());
-    assert!(original.scan_integrity_check_days(Deployment::Boxed).unwrap() > 400.0);
+    point.catalog_created_without_offset = Some("2018-01-01T00:00:00".into());
+    let check = original.scan_integrity_check(Deployment::Boxed);
+    let posture = DatabasePosture::observed(None, check).unwrap().snapshot();
+    assert_eq!(posture.last_integrity_check_days, None);
+    assert!(posture.days_without_integrity_check.is_some_and(|days| days > 400.0), "{posture:?}");
+
+    original.observation.as_mut().unwrap().catalog_created_without_offset = None;
+    assert_eq!(original.scan_integrity_check(Deployment::Boxed), None);
 }
 
 #[test]

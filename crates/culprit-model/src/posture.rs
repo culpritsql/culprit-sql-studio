@@ -64,6 +64,11 @@ pub struct PostureSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_integrity_check_days: Option<f64>,
+    /// Age in days of a database for which the server has no successful integrity check on record. A check of a
+    /// restored copy or of another replica isn't recorded here, so this isn't the age of a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub days_without_integrity_check: Option<f64>,
     /// Non-secret coverage notes describing partial control-plane or catalog visibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverage_notes: Vec<LocalizedText>,
@@ -83,6 +88,7 @@ impl PostureSnapshot {
             || self.last_full_backup_days.is_some()
             || self.days_without_full_backup.is_some()
             || self.last_integrity_check_days.is_some()
+            || self.days_without_integrity_check.is_some()
             || !self.coverage_notes.is_empty()
     }
 
@@ -135,6 +141,9 @@ impl PostureSnapshot {
         }
         if self.last_integrity_check_days.is_none() {
             self.last_integrity_check_days = other.last_integrity_check_days;
+        }
+        if self.days_without_integrity_check.is_none() {
+            self.days_without_integrity_check = other.days_without_integrity_check;
         }
         for note in other.coverage_notes {
             self.record_coverage_note(note);

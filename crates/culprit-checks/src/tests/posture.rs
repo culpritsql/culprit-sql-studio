@@ -48,6 +48,16 @@ fn posture_checks_report() {
     );
 }
 
+/// The database's age must not read as the time since a check.
+#[test]
+fn a_database_without_a_recorded_check_is_told_so() {
+    let found = posture!(integrity_check_overdue, Production, days_without_integrity_check: 400.0);
+    let [finding] = found.as_slice() else { panic!("{found:?}") };
+    assert_eq!(finding.title, "No integrity check is recorded for orders");
+    assert!(finding.summary.contains("which is 400 days old"), "{}", finding.summary);
+    assert_eq!(finding.metrics[0].label, "Database age");
+}
+
 /// Each row is a rule's last value that is fine and the first that isn't, in production and in development.
 #[test]
 fn posture_is_graded_by_age_and_environment() {
@@ -82,4 +92,7 @@ fn posture_is_graded_by_age_and_environment() {
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 14.0), [None, None]);
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 30.0), [Some(Medium), Some(Medium)]);
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 30.1), [Some(High), Some(Medium)]);
+    assert_eq!(graded!(integrity_check_overdue, days_without_integrity_check: 14.0), [None, None]);
+    // A check may have run on a restored copy, which leaves no record here.
+    assert_eq!(graded!(integrity_check_overdue, days_without_integrity_check: 900.0), [Some(Medium), Some(Medium)]);
 }
