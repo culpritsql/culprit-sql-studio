@@ -56,8 +56,9 @@ pub async fn collect(
         knowledge::push_checkpoint_signals(&counts, &mut p);
     }
     if let Some(sql) = crate::maintenance::wal_sql(probe.version_num)
-        && let Some(Some(r)) =
-            coverage.read(&sources::WAL_BUFFERS, crate::probe::if_offered(query_one(client, sql).await))
+        // A view that the server doesn't have leaves nothing to record.
+        && let Some(offered) = crate::probe::if_offered(query_one(client, sql).await).transpose()
+        && let Some(r) = coverage.read(&sources::WAL_BUFFERS, offered)
     {
         knowledge::push_wal_buffers_full_signal(&r, &mut p);
     }
