@@ -6,6 +6,7 @@ use culprit_model::{
     workload::{PlanVariant, QueryFamily},
 };
 use culprit_mssql::{
+    plan_cache::PlanCacheUse,
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::{TuningAdvice, TuningRecommendation, tuning},
 };
@@ -84,7 +85,7 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
                 query_ids: vec!["51".into(), "52".into()],
             });
         });
-    let mut scan = draft(fixture, &[tuning::SOURCE]);
+    let mut scan = draft(fixture, &[tuning::SOURCE, source_id::PLAN_CACHE_USE]);
     let advice = TuningRecommendation {
         name: "PR_9".into(),
         kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -96,7 +97,14 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
         ..Default::default()
     };
     let tuning = TuningAdvice { recommendations: vec![advice], ..Default::default() };
-    scan.native = Some(MssqlSnapshotFacts { tuning: Some(tuning), ..Default::default() }.into());
+    let plan_cache = PlanCacheUse {
+        single_use_plans: 30_000.0,
+        single_use_bytes: 900_000_000.0,
+        total_plans: 40_000.0,
+        total_bytes: 1_500_000_000.0,
+    };
+    scan.native =
+        Some(MssqlSnapshotFacts { tuning: Some(tuning), plan_cache: Some(plan_cache), ..Default::default() }.into());
     crate::analysis::checks::mssql::compilation_policy::tests::install(&mut scan);
     crate::analysis::statement_grant_fixture::install(&mut scan);
     scan

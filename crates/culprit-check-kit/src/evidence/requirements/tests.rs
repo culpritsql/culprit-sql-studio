@@ -772,6 +772,35 @@ fn log_volume_needs_its_period_its_share_and_its_rows() {
     assert!(measured(Some(240.0), 0.0, None, None), "a statement that wrote no log has nothing else to know");
 }
 
+/// The plan cache's totals are a read of their own. Without them nobody knows how full of single-use plans it is.
+#[test]
+fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
+    struct Engine(Option<&'static str>);
+    impl EvidenceContribution<SnapshotBase> for Engine {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { plan_cache_source: self.0, ..Default::default() }
+        }
+    }
+    let judged = |source, state: Option<SourceState>| {
+        let mut f = fields();
+        f.workload = Some(workload(vec![query("q1")]));
+        f.sources.push(outcome(sources::QUERY_FAMILIES, SourceState::Empty, None));
+        f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
+        let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
+        let access = EngineAccess::admitted(profile::engine());
+        !matches!(
+            assess_with(&requirement, &assemble(f), access, &Engine(source), None),
+            CheckEvidence::Insufficient(_) | CheckEvidence::Unavailable(_)
+        )
+    };
+    let cache = Some("cache totals");
+    assert!(judged(cache, Some(SourceState::NotApplicable)));
+    assert!(!judged(cache, Some(SourceState::Unavailable)));
+    assert!(!judged(cache, Some(SourceState::Collected)), "this scan holds no totals");
+    assert!(!judged(cache, None));
+    assert!(judged(None, None), "an engine without a plan cache has nothing else to read");
+}
+
 #[test]
 fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
     struct Engine {

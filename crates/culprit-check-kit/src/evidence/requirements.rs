@@ -30,6 +30,8 @@ pub struct EvidencePolicy {
     /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
     /// alone, and the other doesn't say that every run finished.
     pub counts_cancelled_runs: bool,
+    /// The source of the plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
+    pub plan_cache_source: Option<&'static str>,
 }
 
 /// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
@@ -761,6 +763,15 @@ fn query<S: ScanEvidenceSource + ?Sized>(
             recorded_source(s, sources::QUERY_FAMILIES)
     {
         return Insufficient(reason);
+    }
+    if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
+        && let Some(source) = contribution.policy().plan_cache_source
+    {
+        match recorded_source(s, source) {
+            Unavailable(reason) | Insufficient(reason) => return Insufficient(reason),
+            Available if !s.has_plan_cache() => return insufficient(message!("evidence.unmeasured")),
+            _ => {}
+        }
     }
     let detail_sources: &[&str] = match measure {
         QueryMeasure::Waits(_) => &[sources::QUERY_WAITS],

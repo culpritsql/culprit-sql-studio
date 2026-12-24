@@ -83,4 +83,5 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     operational_sources: &[],
     per_node_index_usage_source: None,
     counts_cancelled_runs: true,
+    plan_cache_source: Some(crate::read_sources::query_store::PLAN_CACHE_USE.id),
 };

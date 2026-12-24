@@ -17,7 +17,7 @@ use std::{
 use culprit_check_kit::test_support::{Places, is_blanked, is_measured, places};
 use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
-    check_evidence::CheckStatus,
+    check_evidence::{CheckAssessment, CheckStatus},
     refinement::{RefinementDecision, RefinementOutcome},
 };
 use serde_json::{Value, json};
@@ -73,6 +73,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "tables" => &[".tables"],
         "query_families" => &[".query_families"],
         "tuning" => &[".native.facts.tuning.recommendations"],
+        "plan cache use" => &[".native.facts.plan_cache"],
         "memory grants per query" => &[".pressure.grants"],
         "table storage" | "partitions" => &[".tables[].storage"],
         "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
@@ -354,6 +355,15 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
         }
     }
     problems
+}
+
+#[test]
+fn the_plan_cache_totals_complete_the_check_that_needs_them() {
+    let scans = fixtures::all();
+    let (_, scan) = scans.into_iter().find(|(name, _)| *name == "mssql-query-store").unwrap();
+    let report = analyze(serde_json::to_value(scan).unwrap()).unwrap();
+    assert!(report.findings.iter().any(|finding| finding.id == "query-family:plan-cache"));
+    assert_eq!(CheckAssessment::unique(&report.assessments, "query-family").unwrap().reason, None);
 }
 
 #[test]

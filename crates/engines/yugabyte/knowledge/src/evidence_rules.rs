@@ -10,6 +10,7 @@ pub const POLICY: EvidencePolicy = EvidencePolicy {
     operational_sources: &[],
     per_node_index_usage_source: Some(crate::DocdbRead::IndexUsage.source().name),
     counts_cancelled_runs: false,
+    plan_cache_source: None,
 };
 
 /// DocDB sharding metadata prerequisite for index catalog completeness.
