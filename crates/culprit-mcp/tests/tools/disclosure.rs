@@ -292,8 +292,9 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     assert!(markdown.starts_with("## "));
     assert!(!markdown.contains("fixture_literal"));
     assert!(!markdown.contains("```sql"));
-    assert!(markdown.contains(id) && markdown.contains("low · Optional improvement"));
-    assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
+    for markdown in [markdown, original_markdown] {
+        assert!(markdown.contains(id) && markdown.contains("Optional improvement · low impact"), "{markdown}");
+    }
     let saved = reports::latest(&f.ws.reports().directory(FIX_CONNECTION).unwrap(), None).unwrap().unwrap();
     assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
 }

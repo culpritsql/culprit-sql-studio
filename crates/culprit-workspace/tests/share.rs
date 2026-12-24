@@ -680,7 +680,8 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
                 if fixture_name == "mysql-demo.report.json" && finding.check.as_str() == "failing-query" {
                     saw_mysql_failing_query = true;
                     assert!(finding.summary.contains("1205 lock wait timeout"));
-                    assert_eq!(redacted.title, "An update of orders fails 28% of the time ([redacted])");
+                    // MySQL documents this error, so a shared copy names it. It hides the text of any other.
+                    assert_eq!(redacted.title, "An update of orders fails 28% of the time (1205 lock wait timeout)");
                     assert_eq!(sentence_count(&redacted.summary), 4);
                     let ids = message_ids(redacted_summary);
                     assert!(
@@ -696,13 +697,8 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
                         redacted.summary
                     );
                     assert!(
-                        redacted.summary.contains("[redacted]"),
-                        "mysql failing-query redacted summary must mask engine error: {}",
-                        redacted.summary
-                    );
-                    assert!(
-                        !redacted.summary.contains("1205 lock wait timeout"),
-                        "mysql failing-query redacted summary leaked engine error: {}",
+                        redacted.summary.contains("the recent ones were 1205 lock wait timeout."),
+                        "mysql failing-query redacted summary must name the documented error: {}",
                         redacted.summary
                     );
                 }

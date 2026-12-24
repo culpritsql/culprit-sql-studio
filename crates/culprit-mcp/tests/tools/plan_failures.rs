@@ -240,7 +240,8 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"42"})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
-    assert_eq!(body["note"], "…", "{body}");
+    // Our own sentence stays, and the parser's words in it don't.
+    assert!(body["note"].as_str().unwrap().ends_with("Its plan couldn't be shown: [redacted]"), "{body}");
     assert!(body["plan"].is_null(), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
@@ -561,7 +562,8 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"7"})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
-    assert_eq!(body["note"], "…", "{body}");
+    // Our own sentence stays, and the parser's words in it don't.
+    assert!(body["note"].as_str().unwrap().ends_with("Its plan couldn't be shown: [redacted]"), "{body}");
     assert!(body["plan"].is_null(), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
