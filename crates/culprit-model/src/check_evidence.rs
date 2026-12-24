@@ -146,6 +146,7 @@ mod tests {
             title: "a".into(),
             status: CheckStatus::Findings,
             reason: None,
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
         };

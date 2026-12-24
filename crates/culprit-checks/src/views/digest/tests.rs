@@ -100,6 +100,7 @@ fn a_digest_says_when_it_does_not_have_every_finding() {
             title: String::new(),
             status: CheckStatus::Findings,
             reason: None,
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: unlisted.iter().map(|subject| evidence(subject).id).collect(),
         };

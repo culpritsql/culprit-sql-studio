@@ -71,5 +71,5 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     operational_sources: crate::scan_sources::OPERATIONAL_COUNTER_SOURCES,
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
-    plan_cache: None,
+    plan_cache_source: None,
 };

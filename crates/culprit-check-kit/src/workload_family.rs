@@ -31,6 +31,9 @@ pub fn families_left_out(grouping: QueryFamilyGrouping, copies: impl ExactSizeIt
         .then(|| message!("evidence.families_left_out", count = FAMILIES_READ.to_string()))
 }
 
+/// The subject of the check's finding about the whole plan cache. Nobody can judge that one without the cache's totals.
+pub const PLAN_CACHE_SUBJECT: &str = "plan-cache";
+
 /// The optional native cache diagnosis contributes to the same family as
 /// the portable statement diagnosis, restricted to its own engine.
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {

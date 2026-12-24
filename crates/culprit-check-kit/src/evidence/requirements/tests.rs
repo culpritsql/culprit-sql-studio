@@ -18,9 +18,9 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PlanCacheTotals, QueryMeasure,
-    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with,
-    index_catalog_with, timeline_problem,
+    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
+    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_with,
+    timeline_problem,
 };
 use crate::test_support::profile;
 
@@ -780,8 +780,7 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
     struct Engine(Option<&'static str>);
     impl EvidenceContribution<SnapshotBase> for Engine {
         fn policy(&self) -> EvidencePolicy {
-            let plan_cache = self.0.map(|source| PlanCacheTotals { source, subject: "whole-cache" });
-            EvidencePolicy { plan_cache, ..Default::default() }
+            EvidencePolicy { plan_cache_source: self.0, ..Default::default() }
         }
     }
     let judged = |source, state: Option<SourceState>| {
@@ -794,7 +793,7 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
         match assess_with(&requirement, &assemble(f), access, &Engine(source), None) {
             CheckEvidence::Queries { reason: None, .. } => true,
             CheckEvidence::AllBut { findings, .. } => {
-                assert_eq!(findings, ["query-family:whole-cache"]);
+                assert_eq!(findings, ["query-family:plan-cache"]);
                 false
             }
             other => panic!("{other:?}"),

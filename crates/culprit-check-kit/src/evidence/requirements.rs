@@ -20,6 +20,7 @@ use culprit_model::{LocalizedText, Profile, ServerInfo, SnapshotBase, SourceOutc
 use crate::{
     ListedCheck, SharedCheck,
     storage::{StorageCoverage, timing_coverage},
+    workload_family::PLAN_CACHE_SUBJECT,
 };
 
 /// What an engine declares about its own evidence for the portable rules.
@@ -35,16 +36,8 @@ pub struct EvidencePolicy {
     /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
     /// alone, and the other doesn't say that every run finished.
     pub counts_cancelled_runs: bool,
-    /// On an engine that also judges the whole plan cache for `QueryMeasure::FamiliesOrPlanCache`.
-    pub plan_cache: Option<PlanCacheTotals>,
-}
-
-/// The plan cache is judged by its totals, which are a read of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlanCacheTotals {
-    pub source: &'static str,
-    /// The subject of the finding that nobody can judge without them.
-    pub subject: &'static str,
+    /// The source of the plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
+    pub plan_cache_source: Option<&'static str>,
 }
 
 /// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
@@ -849,7 +842,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return Insufficient(reason);
     }
     if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
-        && let Some(PlanCacheTotals { source, subject }) = contribution.policy().plan_cache
+        && let Some(source) = contribution.policy().plan_cache_source
     {
         let unread = match recorded_source(s, source) {
             Unavailable(reason) | Insufficient(reason) => Some(reason),
@@ -857,7 +850,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
             _ => None,
         };
         if let Some(reason) = unread {
-            return match culprit_model::FindingId::new(&SharedCheck::QueryFamily.id(), subject) {
+            return match culprit_model::FindingId::new(&SharedCheck::QueryFamily.id(), PLAN_CACHE_SUBJECT) {
                 Ok(finding) => AllBut { findings: vec![finding], reason },
                 Err(_) => Insufficient(reason),
             };
