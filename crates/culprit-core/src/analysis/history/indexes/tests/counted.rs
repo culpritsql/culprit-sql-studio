@@ -293,7 +293,8 @@ mod postgres {
     async fn an_empty_reset_time_is_no_start() {
         for (version, scans) in [("140000", false), ("150000", false), ("160000", true)] {
             let (snapshot, sql) = read(version, vec![index("ix_cold", "guest", "0", None, &[])]).await;
-            let order = ["d.stats_reset", "pg_stat_get_last_autovacuum_time", "NOT r.relisshared", "now())"];
+            let order =
+                ["d.stats_reset", "pg_stat_get_last_autovacuum_time", "NOT c.relisshared", "LIMIT 5000", "now())"];
             let places: Vec<_> = order.iter().map(|part| sql.find(part).expect(part)).collect();
             assert!(places.is_sorted(), "a reset time wins over the times in the statistics, and those over now");
             assert_eq!(sql.contains("pg_stat_get_lastscan"), scans);

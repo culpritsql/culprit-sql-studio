@@ -122,16 +122,22 @@ pub fn partition_parent(alias: &str) -> String {
     )
 }
 
+/// Looking up the statistics of every relation costs a large database seconds.
+const DATED_RELATIONS: usize = 5_000;
+
 /// Since when this server's counters of the connected database have counted at least. `stats_reset` moves with every
 /// reset, also of a single index. From PostgreSQL 15 it is NULL until the first one, and again after a crash has
 /// discarded the statistics. The oldest time in them was then recorded since. A shared catalog keeps its own.
 fn counted_since(version_num: u32) -> String {
-    let scanned = if version_num >= 160_000 { ", pg_stat_get_lastscan(r.oid)" } else { "" };
+    // Any relation gives a valid date, so a part of them is enough. Only tables are vacuumed and analyzed.
+    let (scanned, kinds) =
+        if version_num >= 160_000 { (", pg_stat_get_lastscan(r.oid)", "'r', 'm', 'i'") } else { ("", "'r', 'm'") };
     iso_micros(&format!(
         "coalesce((SELECT d.stats_reset FROM pg_stat_database d WHERE d.datname = current_database()),
                   (SELECT min(least(pg_stat_get_last_vacuum_time(r.oid), pg_stat_get_last_autovacuum_time(r.oid),
                                     pg_stat_get_last_analyze_time(r.oid), pg_stat_get_last_autoanalyze_time(r.oid){scanned}))
-                   FROM pg_class r WHERE r.relkind IN ('r', 't', 'm', 'i') AND NOT r.relisshared),
+                   FROM (SELECT c.oid FROM pg_class c WHERE c.relkind IN ({kinds}) AND NOT c.relisshared
+                         LIMIT {DATED_RELATIONS}) r),
                   now())"
     ))
 }
