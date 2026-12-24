@@ -316,7 +316,7 @@ async fn sessions_are_never_interrupted_on_production() {
             .unwrap();
     }
 
-    let prod = ws.execution().live("shop-prod").await.unwrap().into_live();
+    let prod = ws.execution().live(&ws.connections().select("shop-prod").unwrap()).await.unwrap().into_live();
     assert!(prod.session_actions.is_empty() && prod.session_actions_note.is_some());
     let e = ws
         .execution()
@@ -325,7 +325,7 @@ async fn sessions_are_never_interrupted_on_production() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
 
-    let dev = ws.execution().live("shop-dev").await.unwrap().into_live();
+    let dev = ws.execution().live(&ws.connections().select("shop-dev").unwrap()).await.unwrap().into_live();
     assert_eq!(dev.session_actions, vec![SessionAction::Cancel]);
     let request =
         dev.action_request_in("42", SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
@@ -374,16 +374,20 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
             .unwrap();
     }
     let id = "3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00.123456Z";
-    let progress = ws.execution().query_progress("yb-dev", id, false).await.unwrap();
+    let progress = ws.execution().query_progress(&ws.connections().select("yb-dev").unwrap(), id, false).await.unwrap();
     assert_eq!(progress.session, id);
     assert_eq!(progress.engine, engine_ids::YUGABYTE);
     for malformed in ["42", "node/42/2026-10-23T21:00:00Z"] {
         assert_eq!(
-            ws.execution().query_progress("yb-dev", malformed, false).await.unwrap_err().code,
+            ws.execution()
+                .query_progress(&ws.connections().select("yb-dev").unwrap(), malformed, false)
+                .await
+                .unwrap_err()
+                .code,
             ErrorCode::InvalidInput
         );
     }
-    let live = ws.execution().live("yb-dev").await.unwrap().into_live();
+    let live = ws.execution().live(&ws.connections().select("yb-dev").unwrap()).await.unwrap().into_live();
     let request =
         live.action_request_in(id, SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut production = request.clone();

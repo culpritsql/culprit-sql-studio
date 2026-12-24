@@ -5,9 +5,10 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
+    WorstCases,
     evidence::{
-        RateBasis, complete_workload, query_stopped,
+        MEDIUM_MS_A_DAY, RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     recorded_waits::IntervalHistoryPolicy,
@@ -21,11 +22,11 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::CompilationMemory;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("planning-time").expect("declared check ID"),
+        SharedCheck::PlanningTime,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Planning)],
         || culprit_check_kit::CheckText {
@@ -33,7 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.planning_time.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().planning_time);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });
@@ -54,6 +55,10 @@ impl Diagnosis for PlanningTimeDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -118,11 +123,12 @@ fn cases<'s>(
             Some((q, memory, measured.plan_ms, measured.events, measured.share))
         })
         .map(|(q, memory, plan_ms, events, share)| {
-            let severity = if share >= 0.5 && workload_at_least(workload, server, engine.spec(), q, plan_ms, 60_000.0) {
-                Severity::Medium
-            } else {
-                Severity::Low
-            };
+            let severity =
+                if share >= 0.5 && workload_at_least(workload, server, engine.spec(), q, plan_ms, MEDIUM_MS_A_DAY) {
+                    Severity::Medium
+                } else {
+                    Severity::Low
+                };
             let case = PlanningTime {
                 q,
                 workload,
@@ -153,7 +159,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.1.total_cmp(&a.1));
-    cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
 }
 
@@ -290,3 +295,6 @@ fn words(handle: Handle, case: &PlanningTime<'_>, history: IntervalHistoryPolicy
     }
     words
 }
+
+#[cfg(test)]
+mod tests;

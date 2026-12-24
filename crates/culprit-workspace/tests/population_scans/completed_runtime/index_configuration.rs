@@ -1,7 +1,9 @@
 use super::*;
-use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
-use crate::capture_fixtures::index_configuration::index_configuration_evidence;
-use culprit_model::coverage::SourceState;
+use crate::capture_fixtures::index_configuration::{
+    IndexConfigurationCase, index_configuration_evidence, plant_filter,
+};
+use culprit_core::{Report, telemetry::RecordedOperationalRead};
+use culprit_model::plan::digest;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
 
@@ -72,9 +74,8 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     }
 }
-#[tokio::test]
-async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_remains_independent() {
-    let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
+/// A report that holds these rows as a captured read, and its shared copy.
+async fn scan_and_share(source: CollectionDescription, rows: Vec<TelemetryRecord>) -> (Box<Report>, Report) {
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
@@ -97,32 +98,41 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     })
     .await
     .unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let snapshot = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&snapshot).as_slice(),
-        [RecordedOperationalRead::Unavailable { .. }]
-    ));
-    let replay = culprit_core::analysis::analyze_admitted(
-        serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
-        &[],
-        roster,
-        owner,
-    )
-    .unwrap();
-    let withdrawn =
-        replay.sections.index_configuration().unwrap().iter().find(|report| report.dataset.is_none()).unwrap();
-    assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
-    assert_eq!(withdrawn.native_rows, None);
-    assert_eq!(withdrawn.source_state, Some(SourceState::Unavailable));
-    let raw = serde_json::to_string(&culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&snapshot)).unwrap();
-    for key in ["manifest_sha256", "source_sha256", "observation_key", "9007199254740994", "epoch"] {
-        assert!(!raw.contains(key), "{key}");
-    }
+    let shared = shared_replay(&workspace, &report);
+    assert_same_section(shared.sections.index_configuration(), report.sections.index_configuration());
+    (report, shared)
+}
+#[tokio::test]
+async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
+    let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
+    let (report, shared) = scan_and_share(source, rows).await;
+    assert_eq!(
+        culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&shared.snapshot),
+        culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&report.snapshot)
+    );
+}
+#[tokio::test]
+async fn a_shared_scan_hides_the_digest_of_a_filters_sql_and_says_it_is_a_copy() {
+    let sql = "([Status]=N'planted')";
+    let (source, mut rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
+    plant_filter(&mut rows, sql);
+    let (report, shared) = scan_and_share(source, rows).await;
+    let digest = digest(sql.as_bytes());
+    assert!(serde_json::to_string(&report.snapshot).unwrap().contains(&digest));
+    assert!(!serde_json::to_string(&shared.snapshot).unwrap().contains(&digest));
+    let read = |report: &Report| {
+        let RecordedOperationalRead::Captured { read } =
+            culprit_core::facts::mssql::INDEX_CONFIGURATIONS.copies(&report.snapshot).remove(0)
+        else {
+            panic!("the read is missing")
+        };
+        read
+    };
+    let (original, copy) = (read(&report), read(&shared));
+    assert!(copy.is_valid() && copy.origin.shared_copy && !original.origin.shared_copy);
+    assert_ne!(copy.origin.positions[0], original.origin.positions[0]);
+    assert_eq!(copy.origin.positions[1..], original.origin.positions[1..]);
+    assert_eq!(copy.observations[1..], original.observations[1..]);
 }
 #[tokio::test]
 async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configuration() {

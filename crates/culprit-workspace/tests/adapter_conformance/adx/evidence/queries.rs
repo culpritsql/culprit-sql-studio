@@ -280,7 +280,7 @@ async fn query_reads_preserve_exact_references_outcomes_metrics_scope_and_redact
             let space = runtime.metric(&RuntimeMetricKey::TemporaryStorage).unwrap();
             assert_eq!(space.unit, RuntimeMetricUnit::Pages { bytes_per_page: 16384 });
             assert_eq!(space.average, Some(1.25));
-            assert_eq!(runtime.executions, "9007199254740993");
+            assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
         }
     }
     let query = result

@@ -3,7 +3,6 @@
 use super::*;
 use culprit_core::read_adapter::bind_postgres_activity;
 use culprit_model::error::{Error, ErrorCode, Result};
-pub(in crate::registry::postgres) use culprit_postgres_provider::capture::activity_budget as bounded_budget;
 use culprit_read::FrozenSource;
 #[cfg(test)]
 mod tests;
@@ -18,7 +17,7 @@ pub(in crate::registry::postgres) fn source(
         return Err(invalid());
     }
     let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
+    request.budget = Route::Activity.bounded(&request.budget);
     let reader = driver.read_activity(request.budget.clone(), None, None);
     frozen(reader, &request)
 }
@@ -29,7 +28,9 @@ pub(crate) fn profile_source(
 ) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_activity() || bounded_budget(&request.budget) != request.budget {
+    if request.selection != CollectionSelection::plain_activity()
+        || Route::Activity.bounded(&request.budget) != request.budget
+    {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let profile = ReadProfile::bind(request, admission)?;

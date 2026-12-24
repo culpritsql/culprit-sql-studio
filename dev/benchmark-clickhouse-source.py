@@ -48,16 +48,12 @@ def populate(db, count, families):
 def catalog(ref):
     directory = SQL.relative_to(Path(__file__).resolve().parents[1]).as_posix()
     if ref:
-        # A Git baseline can predate the move from the provider to knowledge.
-        for directory in (directory, "crates/providers/culprit-clickhouse/src/sql"):
-            paths = subprocess.check_output(
-                ["git", "ls-tree", "--name-only", "-r", ref, "--", directory], text=True,
-            ).splitlines()
-            if paths:
-                names = [Path(path).name for path in paths]
-                break
-        else:
+        paths = subprocess.check_output(
+            ["git", "ls-tree", "--name-only", "-r", ref, "--", directory], text=True,
+        ).splitlines()
+        if not paths:
             raise ValueError(f"No ClickHouse SQL catalog at {ref}")
+        names = [Path(path).name for path in paths]
     else:
         names = [path.name for path in SQL.glob("*.sql")]
 

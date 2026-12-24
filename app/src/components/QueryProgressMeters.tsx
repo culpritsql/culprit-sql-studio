@@ -7,11 +7,11 @@ import { progressFraction } from "../lib/query-progress";
 export function QueryProgressMeters({ progress }: { progress: QueryProgress }) {
   const estimate = progress.estimate;
   const whole = progressFraction(estimate?.fraction ?? null);
-  const phase = progressFraction(progress.phase_percent);
+  const phase = progressFraction(progress.phase_fraction);
   if (whole == null && phase == null && !progress.phase) return null;
   return <div className="qp-progress">
     {progress.phase && <div className="qp-phase">{progress.phase}</div>}
-    {phase != null && <ProgressMeter value={phase} scope="phase" caption={t("ui.query_progress.phase_only")} basis={progress.phase_percent_basis} />}
+    {phase != null && <ProgressMeter value={phase} scope="phase" caption={t("ui.query_progress.phase_only")} basis={progress.phase_basis} />}
     {estimate && whole != null && <ProgressMeter value={whole} scope="statement"
       caption={estimate.kind === "operator-rows" ? t("ui.query_progress.basis_rows") : t("ui.query_progress.basis_engine")}
       basis={estimate.kind === "operator-rows" ? t("view.progress.weighted_rows") : estimate.basis} />}

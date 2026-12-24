@@ -1,7 +1,7 @@
 use super::{SourceOutcome, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
 use culprit_model::SourceState;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
@@ -117,7 +117,7 @@ fn partial_unavailable_empty_and_unknown_reads_keep_their_actual_qualification()
     }
     let evidence = mysql_evidence(vec![row(0, None)]);
     let mut partial = source(&evidence, SourceState::Partial);
-    partial.reason = Some("actual source was bounded".into());
+    partial.reason = Some(culprit_model::LocalizedText::engine("actual source was bounded"));
     let report = explain(&evidence, Some(&partial)).unwrap();
     assert_eq!(report.source_reason.as_deref(), partial.reason_text());
     assert_eq!(report.entries.len(), 1);
@@ -165,6 +165,7 @@ fn postgres_row(position: u32, code: &str) -> PostgresLogFailureObservation {
         query_id: None,
         leader_process_id: None,
         backend_type: None,
+        client: ActivityClient { application: None, user: None, host: None },
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         deadlock: None,
     }
@@ -334,8 +335,8 @@ fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
 }
 
 #[test]
-fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_observation() {
-    const PRIVATE: &str = "private-failure-reader-01";
+fn a_shared_failure_read_names_the_same_source_as_its_observation() {
+    const READER: &str = "failure-reader-01";
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [
         (include_str!("../../../../../../fixtures/mysql-demo.json"), mysql_evidence(vec![])),
@@ -344,23 +345,21 @@ fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_o
     ];
     for (fixture, mut fact) in cases {
         match &mut fact {
-            EngineFact::Mysql(MysqlFact::ErrorLog(read)) => read.source = PRIVATE.into(),
-            EngineFact::Postgres(PostgresFact::LogFailures(read)) => read.source = PRIVATE.into(),
-            EngineFact::Mssql(MssqlFact::ExtendedEvents(read)) => read.source = PRIVATE.into(),
+            EngineFact::Mysql(MysqlFact::ErrorLog(read)) => read.source = READER.into(),
+            EngineFact::Postgres(PostgresFact::LogFailures(read)) => read.source = READER.into(),
+            EngineFact::Mssql(MssqlFact::ExtendedEvents(read)) => read.source = READER.into(),
             _ => panic!("a native failure fixture must be a failure read"),
         }
         assert!(fact.is_valid_native_failures_read());
         let mut original: crate::SnapshotDraft = serde_json::from_str(fixture).unwrap();
         original.set_native_failures_fact(Some(fact.clone())).unwrap();
-        crate::redact::stamp_snapshot_for_test(&mut original);
 
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         let retained = shared.native_failures_fact().unwrap().unwrap();
         assert!(retained.is_valid_native_failures_read());
         let label = primary_source(retained).unwrap();
-        assert_ne!(label, PRIVATE);
+        assert_eq!(label, READER);
         assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
-        assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
         assert_eq!(original.native_failures_fact().unwrap(), Some(&fact));
     }
 }

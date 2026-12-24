@@ -6,10 +6,11 @@ use crate::engines::{
     OperationalDashboard,
 };
 use culprit_model::key;
+use culprit_mssql_portable::capture::LabelledSection;
 
 impl NativeScan for Mssql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mssql::sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_mssql::sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
@@ -29,9 +30,9 @@ impl NativeScan for Mssql {
                     .as_ref()
                     .and_then(|pressure| pressure.native.instance_resources.as_deref())
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
-                    || mssql::memory_clerks(snapshot).is_some_and(|read| {
+                    || mssql::saved_section(snapshot, LabelledSection::MemoryClerks).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
-                            && crate::analysis::memory_clerks::captured_coverage(read)
+                            && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
                                 .is_ok_and(|coverage| answers(&coverage.source))
                     })
             }
@@ -56,8 +57,8 @@ impl NativeCheckEvidence for Mssql {
         let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
         let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
         let automatic_plan_correction = snapshot
-            .tuning
-            .as_ref()
+            .mssql()
+            .and_then(|facts| facts.tuning.as_ref())
             .and_then(|advice| advice.automatic_plan_correction())
             .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
         Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
@@ -85,7 +86,7 @@ impl NativeChecks for Mssql {
         source: crate::ResolvedSnapshot<'a>,
         base: &'a culprit_model::SnapshotBase,
     ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
-        source.wire().plan_cache.as_ref().map(|cache| {
+        source.wire().mssql().and_then(|facts| facts.plan_cache.as_ref()).map(|cache| {
             Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
         })
     }
@@ -122,10 +123,6 @@ impl NativeChecks for Mssql {
 }
 
 impl NativeCommitPipeline for Mssql {
-    fn is_log_space(&self, point: &culprit_mssql::resources::space::OperationalSpace) -> bool {
-        culprit_mssql::commit_evidence::is_log_space(point)
-    }
-
     fn log_increases<'a>(
         &self,
         context: &culprit_protocol::NativeReadContext,
@@ -216,8 +213,8 @@ impl NativePressure for Mssql {
 }
 
 impl NativeSections for Mssql {
-    fn claims_generic_section(&self, id: &str) -> bool {
-        id == culprit_mssql::suspect_pages::SOURCE
+    fn generic_sections(&self) -> &'static [&'static culprit_check_kit::sections::GenericDecl] {
+        culprit_mssql::labelled::declarations()
     }
 
     fn operational_dashboard(

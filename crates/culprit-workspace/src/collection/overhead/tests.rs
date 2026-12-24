@@ -1,6 +1,4 @@
 use super::*;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode};
@@ -10,6 +8,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
     t,
 };
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
     ReadConnectionStage, ReadConnectionUse, ReadQueryMetrics, SourceShutdown, TelemetryStream,
@@ -34,8 +34,9 @@ struct FailingSource {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FailingSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -82,9 +83,10 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
                 cancellations: u32::from(self.unconfirmed),
                 unconfirmed_cancellations: u32::from(self.unconfirmed),
                 stop_causes: vec![],
-                rows_decoded: "9007199254740993".into(),
-                charged_value_bytes: "18446744073709551615".into(),
+                rows_decoded: culprit_model::Counter::new(9_007_199_254_740_993),
+                charged_value_bytes: culprit_model::Counter::new(18_446_744_073_709_551_615),
                 client_elapsed_ms: 1.0,
+                slowest: None,
             }],
         })
     }
@@ -155,8 +157,8 @@ async fn failed_describe_and_unsettled_attempts_are_visible_without_credentials_
         assert_eq!(metrics.active_tasks, u32::from(unconfirmed));
         assert_eq!(metrics.untracked_tasks, 1);
         assert_eq!(metrics.templates[0].unconfirmed_cancellations, u32::from(unconfirmed));
-        assert_eq!(metrics.templates[0].rows_decoded, "9007199254740993");
-        assert_eq!(metrics.templates[0].charged_value_bytes, "18446744073709551615");
+        assert_eq!(metrics.templates[0].rows_decoded, culprit_model::Counter::new(9_007_199_254_740_993));
+        assert_eq!(metrics.templates[0].charged_value_bytes, culprit_model::Counter::new(18_446_744_073_709_551_615));
         assert!(matches!(
             metrics.templates[0].statement,
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
@@ -208,8 +210,9 @@ struct PendingOpen {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

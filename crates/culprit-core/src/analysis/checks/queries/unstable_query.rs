@@ -121,7 +121,7 @@ mod tests {
             derived_index.base.name = "order_items_order_product_key".into();
             derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
             derived_index.base.is_primary_key = false;
-            derived_index.mssql = None;
+            derived_index.native = None;
             derived_index
         });
         s

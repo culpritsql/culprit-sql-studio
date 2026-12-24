@@ -32,14 +32,16 @@ def run(*args: str, capture: bool = False, env: dict[str, str] | None = None) ->
 
 
 def prerequisites(bindgen: str) -> dict[str, object]:
-    required = ("cargo", "rustup", "node")
+    required = ("cargo", "rustc", "node")
     missing = [name for name in required if shutil.which(name) is None]
     bindgen_path = shutil.which(bindgen)
     if bindgen_path is None:
         missing.append(f"wasm-bindgen executable {bindgen}")
-    targets = run("rustup", "target", "list", "--installed", capture=True).stdout.splitlines() if shutil.which("rustup") else []
-    if "wasm32-unknown-unknown" not in targets:
-        missing.append("rust target wasm32-unknown-unknown")
+    # Ask the compiler Cargo will use. Another toolchain on this machine may have the target when this one doesn't.
+    rustc = shutil.which(os.environ.get("RUSTC", "rustc"))
+    library = run(rustc, "--print", "target-libdir", "--target", "wasm32-unknown-unknown", capture=True).stdout.strip() if rustc else ""
+    if rustc and not Path(library).is_dir():
+        missing.append(f"rust target wasm32-unknown-unknown for {rustc}")
     compiler = INPUTS.node_modules / "typescript/bin/tsc"
     if not compiler.is_file():
         missing.append("existing app TypeScript installation")
@@ -50,7 +52,7 @@ def prerequisites(bindgen: str) -> dict[str, object]:
     actual = run(bindgen, "--version", capture=True).stdout.strip().split()[-1] if bindgen_path else None
     if actual is not None and versions != [actual]:
         missing.append(f"wasm-bindgen CLI matching the single locked version {versions}")
-    return {"missing": missing, "installed_targets": targets, "locked_bindgen_versions": versions, "bindgen_cli_version": actual, "bindgen_executable": bindgen_path}
+    return {"missing": missing, "rustc_version": run(rustc, "--version", capture=True).stdout.strip() if rustc else None, "locked_bindgen_versions": versions, "bindgen_cli_version": actual, "bindgen_executable": bindgen_path}
 
 
 def publish_engine_types(output: Path) -> None:

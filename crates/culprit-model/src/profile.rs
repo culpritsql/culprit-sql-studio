@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::dialect::grammar::{CompilationDirective, GrammarProfile, ReadSafetyProfile};
+use crate::dialect::grammar::{GrammarProfile, ReadSafetyProfile};
 #[cfg(feature = "native-profile")]
 use crate::i18n::Arg;
 use crate::i18n::{self, CatalogKey};
@@ -10,11 +10,11 @@ use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, Sess
 use crate::{EngineId, Platform};
 
 use crate::{
-    CheckSupport, CleanupEvidence, Connect, ConnectionChurnSpec, ConstraintValidation, CounterResetBasis,
-    EvidencePresentation, IndexWriteAccounting, LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep,
-    ProductDescriptor, QueryFamilyGrouping, ReadUnit, Refusal, ReplicaLagKind, SequenceAllocationAdvice,
-    SessionIdFormat, SettingChange, StatementMetrics, StatisticsFreshness, StorageFileGrouping, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    CleanupEvidence, Connect, ConstraintValidation, CounterResetBasis, EvidencePresentation, IndexWriteAccounting,
+    LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit,
+    Refusal, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
+    StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    WriteRows,
 };
 
 /// An engine can supply a counter period that uptime alone cannot describe.
@@ -58,10 +58,6 @@ pub fn no_public_progress_text(_: &str) -> bool {
 }
 
 pub struct ConnectionDisplay {
-    /// Exact native edition labels safe to share without publishing arbitrary server comments.
-    pub public_editions: &'static [&'static str],
-    /// Native name preceding a parenthesized compatibility version in a product label.
-    pub compatibility_label: Option<&'static str>,
     /// Label shared by checks that apply to every supported product of this engine.
     pub check_family: Option<&'static str>,
     /// Recognize a separately branded product in an already recorded server description.
@@ -103,8 +99,6 @@ pub struct ConnectionDisplay {
 
 impl ConnectionDisplay {
     pub const STANDARD: Self = Self {
-        public_editions: &[],
-        compatibility_label: None,
         check_family: None,
         saved_product: None,
         external_history_hint: None,
@@ -130,7 +124,7 @@ pub type ValidateSessionGeneration = fn(&str, &str, Option<(&str, &str)>, bool) 
 
 pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
 
-pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>;
+pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<ClassifiedLockKind>;
 
 /// Native inventory services an engine explicitly supports. Unavailable services
 /// carry the engine's own refusal, independently of support for local connections.
@@ -253,7 +247,8 @@ impl XmlPlanRedaction {
 pub struct PlanProfile {
     /// Whether this qualified operator target belongs to the engine's system catalog.
     pub system_relation: fn(Option<&str>, Option<&str>, &str) -> bool,
-    pub catalog_numbers: PlanCatalogNumbers,
+    /// Whether a plan's row estimates count logical rows, which the catalog's row count can stand beside.
+    pub logical_table_row_estimates: bool,
     pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
     pub infer_unqualified_catalog_objects: bool,
     pub date_cast_index_use: DateCastIndexUse,
@@ -267,9 +262,6 @@ pub struct PlanProfile {
     pub query_work: &'static PlanQueryWork,
     pub unsupported_format: Option<fn(&str) -> Option<CatalogKey<'static>>>,
     pub deadlock_retry_detail: Option<TextSpec>,
-    pub deadlock_limitation: Option<TextSpec>,
-    /// A leading collection sentence the engine itself wrote, kept when the rest of a note is withheld.
-    pub keeps_deadlock_collection_sentence: fn(&str) -> bool,
     pub dialect: &'static dyn Dialect,
     /// Native table kinds whose index and statistics advice must address the catalog parent.
     pub parent_advice_kinds: &'static [&'static str],
@@ -288,33 +280,30 @@ pub struct PlanProfile {
     pub has_uncosted_plan_sort_and_temp_steps: bool,
     pub supports_memory_grant_feedback: bool,
     pub nested_loop_conditions_support_cross_join_inference: bool,
-    pub redact_database_qualifiers: bool,
     pub preserve_subplan_references: bool,
-    pub redact_function_to_two_parts: bool,
     /// Native parameter syntax with owner-specific qualifier and size rules.
     pub redact_parameter_type: Option<fn(&str) -> Option<String>>,
     pub xml_plan_redaction: Option<&'static XmlPlanRedaction>,
     pub plan_operators: &'static [&'static str],
     pub plan_text_labels: &'static [&'static str],
-    pub plan_text_measures: &'static [(&'static str, u8)],
+    pub plan_text_measures: &'static [(&'static str, crate::plan::TextMeasure)],
     pub plan_trailing_metric_keys: &'static [&'static str],
-    pub plan_json_keys: &'static [(&'static str, u8)],
+    pub plan_json_keys: &'static [(&'static str, crate::plan::JsonKeyRole)],
     pub plan_json_enums: &'static [(&'static str, &'static [&'static str])],
-    pub plan_prop_keys: &'static [(&'static str, u8)],
+    pub plan_prop_keys: &'static [(&'static str, crate::plan::PropKeyRole)],
     pub plan_prop_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_catalog_keys: &'static [(&'static str, &'static [CatalogKey<'static>])],
-    pub plan_ident_keep_parts: u8,
-    pub plan_text_syntax: u8,
+    pub plan_text_syntax: crate::plan::PlanTextSyntax,
     pub plan_sensitive_operators: &'static [&'static str],
     /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
     /// `#` matches 1..=10 ASCII digits.
     pub plan_synthetic_targets: &'static [&'static str],
-    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
+    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier.
     pub plan_table_operators: &'static [&'static str],
     /// Closed set of static parenthesized operator descriptions and JSON descriptions.
     pub plan_safe_descriptions: &'static [&'static str],
-    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
+    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names
     /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
     pub plan_object_labels: &'static [&'static str],
 }
@@ -387,7 +376,7 @@ impl StatisticsAdviceInput<'_> {
             if i != 0 {
                 out.fragment(syntax.comma_space);
             }
-            out.schema_object(column.as_str(), crate::AdviceIdentifierQuote::Engine);
+            out.identifier(column.as_str(), crate::AdviceIdentifierQuote::Engine);
         }
     }
 
@@ -454,7 +443,7 @@ pub enum NotInWorkKind {
 pub struct PlanNotInWork {
     pub kind: NotInWorkKind,
     pub repeated_nodes: fn(&PlanNode) -> Option<Vec<&PlanNode>>,
-    pub title: CatalogKey<'static>,
+    pub title: fn() -> crate::i18n::Message,
     pub detail: fn(&str) -> crate::i18n::Message,
 }
 
@@ -468,21 +457,6 @@ pub struct PlanBufferedLoop {
     pub misjudged_detail: fn() -> crate::i18n::Message,
     pub estimate_fix: fn(&str) -> crate::i18n::Message,
     pub verify: fn(&str) -> crate::i18n::Message,
-}
-
-/// How this engine's own catalog numbers qualify its plans.
-#[derive(Clone, Copy)]
-pub struct PlanCatalogNumbers {
-    pub logical_table_row_estimates: bool,
-    pub parallel_settings: Option<ParallelCatalogSettings>,
-}
-
-/// The owner's setting names. The cost threshold and server degree are server settings.
-#[derive(Clone, Copy)]
-pub struct ParallelCatalogSettings {
-    pub cost_threshold: &'static str,
-    pub server_max_degree: &'static str,
-    pub database_max_degree: &'static str,
 }
 
 /// Whether a prefix cast to `date` blocks index use in the shared plan rules.
@@ -538,8 +512,6 @@ pub struct CatalogProfile {
     pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
     pub change_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> SettingChange,
     pub default_setting_values: &'static [(&'static str, &'static str)],
-    /// Finite, public state names that a shared configuration snapshot may retain.
-    pub public_setting_states: &'static [&'static str],
     pub database_setting: fn(ServerPolicyInput<'_>, &str, &crate::SettingValue<'_>) -> Option<SettingChange>,
     pub supports_online_rebuild: fn(ServerPolicyInput<'_>) -> bool,
     pub refresh_statistics: fn(&dyn Dialect, crate::AdviceRelation<'_>) -> Fix,
@@ -579,11 +551,9 @@ pub struct CapabilityProfile {
     pub supports_vacuum_and_not_valid_constraints: bool,
     pub refusals: &'static [(Ability, RefusalKeys)],
     pub refusal_fallback: RefusalKeys,
-    pub check_support: CheckSupport,
     pub preserves_generated_index_name_case: bool,
     pub requires_sharding_for_index_catalog: bool,
     pub counts_per_index_writes: bool,
-    pub foreign_keys_opt_in_per_connection: bool,
     pub enforces_integer_column_bounds: bool,
     pub tracks_heap_hot_updates: bool,
     pub compresses_large_values_out_of_line: bool,
@@ -617,9 +587,6 @@ pub struct NativeReadingPresentation {
     pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
     pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
     pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
-    pub retained_interval_coverage: fn(&str) -> Option<String>,
-    pub retained_interval_incomplete: fn() -> Option<String>,
-    pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
 }
 
 /// Relations and commands whose entire workload may be attributed to catalog inspection.
@@ -684,7 +651,6 @@ pub struct ReportingProfile {
     pub sequence_allocation_advice: fn(ServerPolicyInput<'_>) -> SequenceAllocationAdvice,
     pub deadlocks_keep_latest_only: bool,
     pub unstable_query_guidance: UnstableQueryGuidance,
-    pub connection_churn_spec: fn(ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec>,
     pub replica_lag_kind: ReplicaLagKind,
     /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
     pub replica_table_write_counters_unavailable: bool,
@@ -703,11 +669,9 @@ pub struct ReportingProfile {
     pub explain_aggregate_run_variation: bool,
     pub retains_statement_family_entries: bool,
     pub monitoring: MonitoringProfile,
-    /// Closed set of native session/transaction states safe to disclose for this engine.
-    pub session_states: &'static [&'static str],
     /// Whether a `QueryProgress::phase` string belongs to this engine's closed public phase vocabulary.
     pub is_public_progress_phase: fn(&str) -> bool,
-    /// Whether a `QueryProgress::phase_percent_basis` string belongs to this engine's closed public basis vocabulary.
+    /// Whether a `QueryProgress::phase_basis` string belongs to this engine's closed public basis vocabulary.
     pub is_public_progress_phase_basis: fn(&str) -> bool,
     /// Whether a `QueryProgress::wait` string belongs to this engine's closed public wait vocabulary.
     pub is_public_progress_wait: fn(&str) -> bool,
@@ -810,7 +774,6 @@ impl ConnectValues {
 
 pub struct EvidenceValues {
     pub storage_about: &'static str,
-    pub storage_untimed: &'static str,
     pub health_empty: &'static str,
     pub generic_plan_context: &'static str,
     pub statistics_freshness: StatisticsFreshness,
@@ -826,7 +789,6 @@ impl EvidenceValues {
     fn to_wire(&self) -> EvidencePresentation {
         EvidencePresentation {
             storage_about: self.storage_about.to_owned(),
-            storage_untimed: self.storage_untimed.to_owned(),
             health_empty: self.health_empty.to_owned(),
             generic_plan_context: self.generic_plan_context.to_owned(),
             statistics_freshness: self.statistics_freshness,
@@ -1032,10 +994,6 @@ impl Profile {
         self.connection.connection_options
     }
 
-    pub fn ignored_connection_options(&self) -> &'static [&'static str] {
-        self.connection.ignored_connection_options
-    }
-
     pub fn is_ignored_connection_option(&self, key: &str) -> bool {
         self.connection.ignored_connection_options.iter().any(|candidate| candidate.eq_ignore_ascii_case(key))
     }
@@ -1198,24 +1156,12 @@ impl Profile {
         self.plan.plan_work_threshold(input)
     }
 
-    pub fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        self.plan.parallel_worker_rows.map(|rows| rows.includes_leader)
-    }
-
     pub fn deadlock_retry_detail(&self) -> Option<String> {
         self.plan.deadlock_retry_detail.as_ref().map(TextSpec::render)
     }
 
     pub fn deadlock_retry_detail_message(&self) -> Option<crate::i18n::Message> {
         self.plan.deadlock_retry_detail.as_ref().map(TextSpec::to_message)
-    }
-
-    pub fn deadlock_limitation(&self) -> Option<String> {
-        self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
-    }
-
-    pub fn keeps_deadlock_collection_sentence(&self, line: &str) -> bool {
-        (self.plan.keeps_deadlock_collection_sentence)(line)
     }
 
     pub fn dialect(&self) -> &'static dyn Dialect {
@@ -1439,10 +1385,6 @@ impl Profile {
             .to_wire()
     }
 
-    pub fn check_support(&self) -> CheckSupport {
-        self.capabilities.check_support
-    }
-
     pub fn preserves_generated_index_name_case(&self) -> bool {
         self.capabilities.preserves_generated_index_name_case
     }
@@ -1453,10 +1395,6 @@ impl Profile {
 
     pub fn counts_per_index_writes(&self) -> bool {
         self.capabilities.counts_per_index_writes
-    }
-
-    pub fn foreign_keys_opt_in_per_connection(&self) -> bool {
-        self.capabilities.foreign_keys_opt_in_per_connection
     }
 
     pub fn enforces_integer_column_bounds(&self) -> bool {
@@ -1634,10 +1572,6 @@ impl Profile {
         self.reporting.unstable_query_guidance
     }
 
-    pub fn connection_churn_spec(&self, server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-        (self.reporting.connection_churn_spec)(server)
-    }
-
     pub fn replica_lag_kind(&self) -> ReplicaLagKind {
         self.reporting.replica_lag_kind
     }
@@ -1666,12 +1600,12 @@ impl Profile {
         (self.reporting.session_activity)(state, has_transaction_ms)
     }
 
-    pub fn classify_blocking_lock_code(
+    pub fn classify_blocking_lock(
         &self,
         wait_type: Option<&str>,
         mode: Option<&str>,
         resource: Option<&str>,
-    ) -> Option<(u8, u8, Option<String>)> {
+    ) -> Option<ClassifiedLockKind> {
         (self.reporting.blocking_lock_kind)(wait_type, mode, resource)
     }
 
@@ -1681,18 +1615,6 @@ impl Profile {
 
     pub fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
         (self.reporting.is_reader_lock_wait)(wait_type)
-    }
-
-    pub fn retained_interval_coverage(&self, share: &str) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_coverage)(share)
-    }
-
-    pub fn retained_interval_incomplete(&self) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_incomplete)()
-    }
-
-    pub fn retained_interval_plan_switch(&self, from: &str, to: &str, what: Option<&str>) -> Option<String> {
-        (self.reporting.native_readings?.retained_interval_plan_switch)(from, to, what)
     }
 
     pub fn wait_log_category_meaning(&self) -> String {
@@ -1707,20 +1629,8 @@ impl Profile {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }
 
-    pub fn redact_database_qualifiers(&self) -> bool {
-        self.plan.redact_database_qualifiers
-    }
-
     pub fn preserve_subplan_references(&self) -> bool {
         self.plan.preserve_subplan_references
-    }
-
-    pub fn redact_function_to_two_parts(&self) -> bool {
-        self.plan.redact_function_to_two_parts
-    }
-
-    pub fn redact_parameter_type_schema(&self) -> bool {
-        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(&self) -> bool {
@@ -1735,25 +1645,12 @@ impl Profile {
         self.reporting.explain_aggregate_run_variation
     }
 
-    pub fn compilation_recheck_directive(&self) -> Option<&'static CompilationDirective> {
-        self.grammar.compilation_recheck_directive.as_ref()
-    }
-
     pub fn retains_statement_family_entries(&self) -> bool {
         self.reporting.retains_statement_family_entries
     }
 
     pub fn reporting(&self) -> &'static ReportingProfile {
         self.reporting
-    }
-
-    pub fn session_states(&self) -> &'static [&'static str] {
-        self.reporting.session_states
-    }
-
-    pub fn is_public_session_state(&self, state: &str) -> bool {
-        let trimmed = state.trim();
-        !trimmed.is_empty() && self.reporting.session_states.contains(&trimmed)
     }
 
     pub fn is_public_progress_phase(&self, phase: &str) -> bool {
@@ -1866,18 +1763,6 @@ pub fn storage_file_name(_: crate::FileKind, _: Option<&str>, name: &str) -> Str
     name.to_owned()
 }
 
-pub fn no_retained_interval_coverage(_: &str) -> Option<String> {
-    None
-}
-
-pub fn no_retained_interval_incomplete() -> Option<String> {
-    None
-}
-
-pub fn no_retained_interval_plan_switch(_: &str, _: &str, _: Option<&str>) -> Option<String> {
-    None
-}
-
 #[cfg(feature = "native-profile")]
 pub fn no_storage_latency_samples(_: bool, _: bool, _: &str) -> String {
     crate::t!("view.dashboard.storage.none")
@@ -1935,36 +1820,53 @@ pub fn default_session_activity(state: &str, has_transaction_ms: bool) -> Sessio
     }
 }
 
-/// Native lock classification codes keep ReportingProfile independent of protocol-layer lock types.
-pub mod blocking_codes {
-    pub const SCOPE_NONE: u8 = 0;
-    pub const SCOPE_INSERT_INTENTION: u8 = 1;
-    pub const SCOPE_GAP: u8 = 2;
-    pub const SCOPE_ROW: u8 = 3;
-    pub const SCOPE_TABLE: u8 = 4;
+/// Scope modifier for a classified lock mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockScope {
+    None,
+    InsertIntention,
+    Gap,
+    Row,
+    Table,
+}
 
-    pub const LOCK_EXCLUSIVE: u8 = 1;
-    pub const LOCK_SHARED: u8 = 2;
-    pub const LOCK_INTENT_EXCLUSIVE: u8 = 3;
-    pub const LOCK_INTENT_SHARED: u8 = 4;
-    pub const LOCK_UPDATE: u8 = 5;
-    pub const LOCK_INTENT_UPDATE: u8 = 6;
-    pub const LOCK_SHARED_AND_INTENT: u8 = 7;
-    pub const LOCK_SCHEMA_STABILITY: u8 = 8;
-    pub const LOCK_SCHEMA_CHANGE: u8 = 9;
-    pub const LOCK_BULK_LOAD: u8 = 10;
-    pub const LOCK_KEY_RANGE: u8 = 11;
-    pub const LOCK_ROW: u8 = 12;
-    pub const LOCK_TABLE_WIDE_EXCLUSIVE: u8 = 13;
-    pub const LOCK_ANY: u8 = 14;
-    pub const LOCK_NAMED: u8 = 15;
-    pub const LOCK_NAMED_MODE: u8 = 16;
-
-    pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<(u8, u8, Option<String>)> {
-        None
+impl LockScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::InsertIntention => "insert_intention",
+            Self::Gap => "gap",
+            Self::Row => "row",
+            Self::Table => "table",
+        }
     }
+}
 
-    pub fn no_wait_match(_: &str) -> bool {
-        false
-    }
+/// The lock an engine recognized. Checks puts it into words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClassifiedLockKind {
+    Exclusive(LockScope),
+    Shared(LockScope),
+    IntentExclusive(LockScope),
+    IntentShared(LockScope),
+    Update(LockScope),
+    IntentUpdate,
+    SharedAndIntent,
+    SchemaStability,
+    SchemaChange,
+    BulkLoad,
+    KeyRange,
+    Row,
+    TableWideExclusive,
+    Any,
+    Named(String),
+    NamedMode(String),
+}
+
+pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<ClassifiedLockKind> {
+    None
+}
+
+pub fn no_wait_match(_: &str) -> bool {
+    false
 }

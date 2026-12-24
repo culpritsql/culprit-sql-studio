@@ -19,7 +19,7 @@ use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::WarehouseAnalysisLimitations;
 use culprit_protocol::{
-    DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceWindow, SourcePartition,
+    DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceWindow,
     derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryProvenance, IncidentHistoryReport},
 };
@@ -28,9 +28,6 @@ impl ArchiveSource for CollectionDescription {
     type Collection = TelemetryCollection;
     fn collection(&self) -> TelemetryCollection {
         self.observation.collection()
-    }
-    fn partition(&self) -> &SourcePartition {
-        &self.partition
     }
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
         if self

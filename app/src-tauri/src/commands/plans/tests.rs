@@ -27,15 +27,9 @@ async fn desktop_progress_checks_native_plan_ownership_before_publication() {
             let app = tauri::test::mock_app();
             assert!(app.manage(AppLanguage::default()));
             let workspace = progress_reply::configure(Workspace::open_in(&directory, roster.clone()), foreign_child);
+            let target = SavedConnectionTarget::shown(&workspace, progress_reply::CONNECTION);
             assert!(app.manage(Arc::new(workspace)));
-            let result = query_progress(
-                app.state(),
-                app.state(),
-                progress_reply::CONNECTION.into(),
-                progress_reply::SESSION.into(),
-                true,
-            )
-            .await;
+            let result = query_progress(app.state(), app.state(), target, progress_reply::SESSION.into(), true).await;
             if foreign_child {
                 let wire = tauri::ipc::InvokeError::from(result.unwrap_err()).0;
                 let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();

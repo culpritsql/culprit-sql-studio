@@ -12,12 +12,7 @@ index_id: number, index_name: string | null, index_disabled: boolean, index_hypo
  */
 boundary_id: number | null, value_is_null: boolean | null, native_value_type: string | null, 
 /**
- * SHA-256 of SQL Server's native binary conversion; opaque and qualified by the recorded parameter type.
- * Missing when no value exists or the native binary representation exceeds the hash input budget.
- */
-native_value_sha256: string | null, 
-/**
- * SQL Server's converted diagnostic text, redacted with the existing partition-date policy.
- * Native fingerprints detect changes hidden by display rounding or redaction.
+ * SQL Server's converted text with its value hidden. It has no digest, because a boundary is short enough to
+ * guess: whoever tries every date or number would find it.
  */
 display_value: CatalogExpression | null, };

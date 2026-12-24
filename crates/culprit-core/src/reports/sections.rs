@@ -86,6 +86,14 @@ impl ReportSection {
     }
 }
 
+/// Whether the section's engine declares it, with the keys that its values may have. A section that comes from an
+/// extension has no such declaration.
+pub fn is_declared_section(section: &GenericSection) -> bool {
+    crate::engines::native_spec_for_id(&section.header.provenance.engine)
+        .sections()
+        .claims_generic_section(&section.header.id)
+}
+
 impl SnapshotDraft {
     /// Common provenance for sections contributed to this scan.
     pub fn section_origin(&self) -> Result<SectionProvenance> {
@@ -224,6 +232,10 @@ macro_rules! details {
                 Ok(ReportSection::$family { header: Box::new(header), detail: self })
             }
 
+            /// Every section that has a type, and so a text and a screen, of its own.
+            #[cfg(test)]
+            const IDS: &'static [&'static str] = &[$( stringify!($name), )+];
+
             fn declares(id: &str) -> bool {
                 matches!(id, $( stringify!($name) )|+)
             }
@@ -257,25 +269,19 @@ details! {
 details! {
     Native, NativeDetail {
         counter_ratios => CounterRatios(Box<culprit_mssql_portable::reports::performance::CounterRatioReport>) via sql_server,
-        configured_log_rates => ConfiguredLogRates(Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>) via sql_server,
         index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>) via sql_server,
         indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>) via sql_server,
         numa_nodes => NumaNodes(Vec<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
-        runtime_fragments => RuntimeFragments(Box<crate::query_runtime_report::QueryRuntimeFragmentReport>) via sql_server,
-        query_wait_fragments => QueryWaitFragments(Box<crate::query_wait_report::QueryWaitFragmentReport>) via sql_server,
         table_full_text => TableFullText(Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>) via sql_server,
         table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>) via sql_server,
         instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
         performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,
-        memory_clerks => MemoryClerks(Box<culprit_mssql::resources::memory_clerks::report::MemoryClerkReport>) via sql_server,
-        tempdb_metadata_memory => TempdbMetadataMemory(Box<culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport>) via sql_server,
         table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>) via sql_server,
         group_replication => GroupReplication(Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>) via mysql,
         galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>) via mysql,
         full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>) via sql_server,
         database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>) via sql_server,
-        pool_settings => PoolSettings(Box<culprit_mssql::resources::pool::settings::report::PoolSettingsReport>) via sql_server,
         managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,
@@ -286,7 +292,6 @@ details! {
         task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>) via sql_server,
-        hyperscale_log_components => HyperscaleLogComponents(Box<culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport>) via sql_server,
         cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>) via sql_server,
         change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>) via sql_server,
     }

@@ -21,9 +21,13 @@ pub mod native_operations;
 mod operational;
 pub mod settings;
 pub mod statement_counters;
-pub use catalog_findings::{RetainedCatalogAnalysis, analyze_catalog_originals_in, supports_catalog_findings};
+pub use catalog_findings::RetainedCatalogAnalysis;
+#[cfg(any(test, feature = "test-support"))]
+pub use catalog_findings::analyze_catalog_originals_in;
+#[cfg(any(test, feature = "test-support"))]
+pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
-pub use operational::{RetainedOperationalAnalysis, analyze_operational_original_in, supports_operational};
+pub use operational::{RetainedOperationalAnalysis, supports_operational};
 pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;
@@ -71,6 +75,7 @@ pub fn analyze_with_limit_in(
     Ok(analysis)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_original_with_catalogs_in(
     capture: &NativeProjection<'_>,
     analysis_key: &str,
@@ -82,6 +87,7 @@ pub fn analyze_original_with_catalogs_in(
 }
 
 /// Inspect each admitted report before its snapshot is projected away.
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_original_for_findings(
     capture: &NativeProjection<'_>,
     analysis_key: &str,
@@ -217,7 +223,6 @@ fn snapshot(
         policy.pipeline.required_capabilities(engine.roster()),
     )?;
     Ok(Snapshot {
-        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: policy.analysis_key.into(),
         connection: String::new(),
@@ -241,17 +246,12 @@ fn snapshot(
         pressure: None,
         options: None,
         query_families: vec![],
-        plan_cache: None,
-        tuning: None,
+        native: None,
         deadlocks: None,
         constraints: vec![],
         histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
         evictions_before: None,
         sizes_before: None,
-        redaction_stamps: None,
         observations: Vec::new(),
         sources,
         identity: Some(database),

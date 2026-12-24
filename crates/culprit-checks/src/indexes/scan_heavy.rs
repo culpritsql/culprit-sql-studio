@@ -1,16 +1,17 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
+use culprit_check_kit::first_few;
 use std::sync::LazyLock;
 
 use super::*;
 use culprit_check_kit::Tense;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
-use culprit_check_kit::statement_handle::{TableAccess, TableTarget, capitalize, first_verb, mentions_word};
-use culprit_model::ReadUnit;
+use culprit_check_kit::statement_handle::{TableAccess, TableTarget, first_verb};
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
 use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
+use culprit_model::{GrammarProfile, ReadUnit, format};
 use filter_groups::PreparedScans;
 use wording::BetweenScans;
 
@@ -23,16 +24,14 @@ struct QueryTouch<'a> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"),
-        Category::Indexes,
-        &[Requirement::Tables(TableMeasure::Scans)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.scan_heavy.info.title"),
-            description: culprit_model::t!("check.scan_heavy.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::ScanHeavy, Category::Indexes, &[Requirement::Tables(TableMeasure::Scans)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.scan_heavy.info.title"),
+                description: culprit_model::t!("check.scan_heavy.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::ScanHeavy);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
@@ -73,7 +72,7 @@ impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> Result<culprit_check_kit::Findings> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
@@ -99,11 +98,11 @@ pub fn full_scans_measured(
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
 /// ([`reads_every_row`]), which read every row on purpose, and lists the rest; the index advisor lists what it lists.
-fn reading_in_full(touch: &QueryTouch<'_>) -> bool {
+fn reading_in_full(touch: &QueryTouch<'_>, grammar: &GrammarProfile) -> bool {
     match touch.access {
         TableAccess::PlanScan => true,
         TableAccess::OtherPlanStep => false,
-        TableAccess::Statement => first_verb(culprit_model::sql::main_statement(&touch.query.text))
+        TableAccess::Statement => first_verb(&touch.query.text, grammar)
             .is_some_and(|(_, verb)| matches!(verb, "select" | "update" | "delete" | "merge")),
     }
 }
@@ -133,12 +132,14 @@ fn on_purpose(whole: &[&QueryStat], wording: &Wording<'_>) -> Option<String> {
     match whole {
         [] => None,
         [one] => {
-            let handle = capitalize(&wording.query_handle_of(one).words());
-            Some(t!("check.scan_heavy.summary.whole_one", handle = handle, id = &ids[0]))
+            let handle = wording.query_handle_of(one).leading_words();
+            Some(t!("check.scan_heavy.summary.whole_one", handle = handle, query = &ids[0]))
         }
-        many => {
-            Some(t!("check.scan_heavy.summary.whole_many", count = many.len().to_string(), ids = format::list(&ids)))
-        }
+        many => Some(t!(
+            "check.scan_heavy.summary.whole_many",
+            count = format::digits(many.len().to_string()),
+            ids = format::list(&ids)
+        )),
     }
 }
 
@@ -217,16 +218,18 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             &t.name,
             base.fields().tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
         );
+        let grammar = profile.grammar();
         let mut touching = selected
             .full_scan_queries()
             .filter_map(|query| {
-                let access = target.access(&query.text, query.plan.as_ref(), profile.grammar())?;
+                let access = target.access(&query.text, query.plan.as_ref(), grammar)?;
                 Some(QueryTouch { query, access })
             })
             .peekable();
         let named = touching.peek().is_some();
-        let (whole, scanning): (Vec<_>, Vec<_>) =
-            touching.filter(reading_in_full).partition(|touch| !mentions_word(&touch.query.text, "where"));
+        let (whole, scanning): (Vec<_>, Vec<_>) = touching
+            .filter(|touch| reading_in_full(touch, grammar))
+            .partition(|touch| !culprit_model::sql::code_for_grammar(&touch.query.text, grammar).has("where"));
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) =
             scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);
@@ -260,7 +263,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             continue;
         }
         // Read in full by statements that all stopped running: told in the past, as the finding then is.
-        let listed: Vec<_> = proven.iter().chain(&unplanned).map(|touch| touch.query).take(5).collect();
+        let listed = first_few(5, proven.iter().chain(&unplanned).map(|touch| touch.query));
         // Only the statements whose plans read it in full are behind the scans, and their time is the cost.
         let queries: Vec<_> = proven.iter().map(|touch| touch.query).collect();
         let workload = base.fields().workload.as_ref();
@@ -268,7 +271,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         let severity = match &impact {
             // Their share and the amount it comes to, on one basis (Culprit's scans where they measured them).
             Some(i) => severity_for_impact(workload, &queries, i),
-            None if rows_read >= 1e9 => Severity::Medium,
+            // Rows alone don't say how much of the database's time they take.
             None => Severity::Low,
         };
         out.push(ScanHeavy {
@@ -314,13 +317,12 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     }
     decision.rate_basis = counter_rate_basis(s.measured, s.days);
     decision.tense = if s.stopped { Tense::Historical } else { Tense::Current };
-    decision.evidence.queries = s
-        .proven
-        .iter()
-        .chain(&s.unplanned)
-        .take(5)
-        .map(|touch| QueryRef { id: touch.query.id.clone(), plan_node: None, note: None })
-        .collect();
+    let references = s.proven.iter().chain(&s.unplanned).map(|touch| QueryRef {
+        id: touch.query.id.clone(),
+        plan_node: None,
+        note: None,
+    });
+    decision.evidence.queries = first_few(5, references);
     if s.measured {
         decision.metrics.push(IndexMetric::said(
             key!("check.scan_heavy.metric.full_reads_per_day"),
@@ -396,7 +398,7 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
             Shown::ManyRows => t!("check.scan_heavy.shown.many_rows"),
             Shown::Both => t!("check.scan_heavy.shown.both"),
         };
-        let proven = s.proven.len().to_string();
+        let proven = s.proven.len();
         summary.push(if s.unplanned.is_empty() {
             t!("check.scan_heavy.summary.proven", proven = proven, shown = shown)
         } else {
@@ -404,12 +406,12 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
                 "check.scan_heavy.summary.proven_and_unplanned",
                 proven = proven,
                 shown = shown,
-                unplanned = s.unplanned.len().to_string()
+                unplanned = s.unplanned.len()
             )
         });
         summary.extend(on_purpose);
     } else if !s.unplanned.is_empty() {
-        summary.push(t!("check.scan_heavy.summary.unplanned", unplanned = s.unplanned.len().to_string()));
+        summary.push(t!("check.scan_heavy.summary.unplanned", unplanned = s.unplanned.len()));
         summary.extend(on_purpose);
     } else if let Some(on_purpose) = on_purpose {
         summary.push(on_purpose);
@@ -468,3 +470,6 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
     words.caveats.push(t!("check.scan_heavy.caveat.counters"));
     words
 }
+
+#[cfg(test)]
+mod tests;

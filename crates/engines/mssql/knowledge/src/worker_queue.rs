@@ -59,7 +59,7 @@ pub fn words(
     uptime_hours: Option<f64>,
     engine: &str,
 ) -> culprit_check_kit::Words {
-    use culprit_check_kit::worker_queue::{seen_once, uptime_words};
+    use culprit_check_kit::{settings::uptime_words, worker_queue::seen_once};
     use culprit_model::{Fix, format, t};
 
     let culprit_check_kit::worker_queue::WorkerQueue { waiting, total, per_hour, history, .. } = queue;
@@ -97,3 +97,6 @@ pub fn words(
 
     words
 }
+
+#[cfg(test)]
+mod tests;

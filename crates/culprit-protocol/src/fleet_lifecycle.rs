@@ -1,5 +1,6 @@
 //! Portable fleet and enrollment results. Native scheduling and authorization stay with the host.
-use culprit_model::{CaptureIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
+use crate::collector_fleet::MissingIdentity;
+use culprit_model::{CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, error::ErrorDiagnostic};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -9,6 +10,7 @@ use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
 pub struct FleetHealthSchedule<'a> {
     pub target: &'a str,
     pub connection: &'a str,
+    pub admission_group: &'a str,
     pub schedule: &'a str,
     pub every_seconds: u32,
     pub jitter_seconds: u32,
@@ -39,6 +41,9 @@ pub struct OutboxHealthSample {
     pub limits: crate::OutboxLimits,
     pub charged_bytes: u64,
     pub captures: u32,
+    /// Finished captures that no archive has yet, and when the oldest of them ended.
+    pub unarchived: u32,
+    pub oldest_unarchived_ms: Option<i64>,
     /// Each pending receipt reserves one additional capture slot.
     pub connection_controls_pending: u32,
     pub source_debts: u32,
@@ -63,14 +68,40 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
+    /// What this activity poll couldn't read about the server. Without it no session can be followed to the next
+    /// poll, so the poll keeps its rows but opens no session incident.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub untracked_sessions: Option<MissingIdentity>,
     pub capture: Option<CaptureIdentity>,
     pub error_code: Option<ErrorCode>,
     /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub diagnostic: Option<ErrorDiagnostic>,
+    /// Work that didn't finish may start again after this time at the earliest. Other reads of its server can come first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_allowed_seconds: Option<u32>,
     /// Failed or missed work remains visible even when no rows arrived at a destination.
     pub gap: Option<TelemetryRange>,
+    /// Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused_followup: Option<RefusedFollowup>,
+    /// From the poll that first saw the live request to the start of the first read about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub followup_delay_ms: Option<u64>,
+}
+
+/// The source refused the scheduled follow-up because the login lacks a right, so it rests on this connection.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct RefusedFollowup {
+    pub rest_hours: u32,
+    /// What the source requires, when the owner of the question knows it.
+    pub missing_right: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +120,8 @@ pub enum FleetWork {
 pub enum FleetGapReason {
     BackfillLimit,
     NativeRetention,
+    /// Every try failed until the collector no longer went back that far.
+    ReadFailed,
 }
 
 /// Bounds identify work whose coverage is missing or incomplete, not a fabricated count of lost native events.
@@ -103,6 +136,17 @@ pub struct FleetGap {
     pub reason: FleetGapReason,
     pub recorded_at: String,
     pub capture: Option<CaptureIdentity>,
+}
+
+/// A saved connection leads to another database than the one that its progress belongs to. Nothing is read from it until
+/// somebody says that this is right.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedDatabase {
+    pub target: String,
+    pub connection: String,
+    pub expected: DatabaseIdentity,
+    pub found: DatabaseIdentity,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

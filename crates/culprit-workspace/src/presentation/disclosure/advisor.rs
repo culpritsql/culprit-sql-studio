@@ -1,60 +1,10 @@
-//! Both the CLI and MCP publish the same advice. A source or kind is a
-//! closed decision made by the advisor. Its detailed prose can quote private
-//! evidence, so only the decision supplies the public explanation.
+//! Both the CLI and MCP publish the same advice.
 
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
-use crate::presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::reports::advice::{CandidateSource, CleanupKind, TableAdviceKind};
+use culprit_model::redact::public;
 use culprit_model::reports::advice::{IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice};
-use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
-use std::collections::BTreeMap;
-
-fn candidate_reason(source: CandidateSource) -> String {
-    match source {
-        CandidateSource::Optimizer => t!("engine.reporting.index.optimizer"),
-        CandidateSource::PlanScan => t!("engine.reporting.index.scan"),
-        CandidateSource::ForeignKey => t!("engine.reporting.index.foreign_key"),
-        CandidateSource::EngineBuilt => t!("engine.reporting.index.engine_built"),
-    }
-}
-
-fn cleanup_reason(kind: CleanupKind) -> String {
-    match kind {
-        CleanupKind::Duplicate => t!("engine.reporting.index.duplicate"),
-        CleanupKind::Prefix => t!("engine.reporting.index.prefix"),
-        CleanupKind::Overlap => t!("engine.reporting.index.overlap"),
-        CleanupKind::Unused => t!("engine.reporting.index.unused"),
-    }
-}
-
-fn table_reason(kind: TableAdviceKind) -> String {
-    match kind {
-        TableAdviceKind::ScanHeavy => t!("engine.reporting.index.scan_heavy"),
-        TableAdviceKind::ForwardedFetches => t!("engine.reporting.index.forwarded"),
-        TableAdviceKind::OverIndexed => t!("engine.reporting.index.over_indexed"),
-    }
-}
-
-/// Replace explanations while the source and cleanup kind are still typed.
-/// The digest adds native recommendations before the common identifier and SQL pass.
-pub(crate) fn project_advice_messages(advice: &mut IndexAdvice) {
-    if !advice.counters.is_empty() {
-        advice.counters = t!("engine.reporting.index.window");
-    }
-    for candidate in &mut advice.candidates {
-        candidate.reason = candidate_reason(candidate.source);
-    }
-    for cleanup in &mut advice.cleanups {
-        cleanup.reason = cleanup_reason(cleanup.kind);
-    }
-    for table in &mut advice.tables {
-        table.reason = table_reason(table.kind);
-    }
-    if !advice.notes.is_empty() {
-        advice.notes = vec![t!("engine.reporting.index.note")];
-    }
-}
+use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result};
 
 /// Project both the ordinary advisor and any engine-native recommendations exactly once.
 pub(crate) fn digest_advice(
@@ -73,7 +23,7 @@ pub(crate) fn digest_advice(
         Ok(())
     };
     let identifier = |value: &mut String| {
-        *value = sanitize_relation_identifier(value, policy.grammar(), 1, 1);
+        *value = sanitize_relation_identifier(value, policy.grammar(), 1);
     };
     for create in &mut advice.create {
         project(&mut create.table, &mut create.sql)?;
@@ -91,13 +41,7 @@ pub(crate) fn digest_advice(
     Ok(())
 }
 
-pub fn index_advice(
-    advice: &mut IndexAdvice,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    findings: &[culprit_core::Finding],
-    roster: &culprit_model::Roster,
-) -> Result<()> {
+pub fn index_advice(advice: &mut IndexAdvice, policy: SqlDisclosure, roster: &culprit_model::Roster) -> Result<()> {
     let engine =
         advice.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
@@ -106,28 +50,26 @@ pub fn index_advice(
     if policy.allows_original() {
         return Ok(());
     }
-    let public_ids: BTreeMap<_, _> = findings
-        .iter()
-        .map(|finding| (finding.id.to_string(), mask_finding_id(finding, policy, masker).to_string()))
-        .collect();
-    let known_findings = Some(&public_ids);
-    project_advice_messages(advice);
+    advice.share_sentences(policy);
     let grammar = owner.grammar();
     // Rewrite candidates carry only statements, whose text `advice_query_previews` has projected above.
     let IndexAdvice {
-        connection: _,
-        engine: _,
+        connection,
+        engine,
         taken_at,
-        counters: _,
+        counters,
         candidates,
         cleanups,
         tables,
-        rewrites: _,
-        notes: _,
+        totals,
+        rewrites,
+        notes,
+        unjudged,
     } = advice;
+    public((connection, engine, counters, totals, rewrites, notes, unjudged));
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
-        *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
+        *raw = sanitize_relation_identifier(raw, grammar, 1);
     };
     let sanitize_opt_ident = |raw: &mut Option<String>| {
         if let Some(value) = raw {
@@ -141,22 +83,35 @@ pub fn index_advice(
             table,
             keys,
             include,
-            source: _,
-            reason: _,
+            source,
+            reason,
             sql,
             filter,
             widens,
-            queries: _,
+            queries,
             requests,
-            db_time_share: _,
-            lookups: _,
-            estimated_improvement: _,
-            table_rows: _,
-            writes_per_day: _,
+            db_time_share,
+            lookups,
+            estimated_improvement,
+            table_rows,
+            writes_per_day,
             write_cost,
             verify,
             finding_id,
         } = candidate;
+        public((
+            finding_id,
+            source,
+            reason,
+            queries,
+            db_time_share,
+            lookups,
+            estimated_improvement,
+            table_rows,
+            writes_per_day,
+            write_cost,
+            verify,
+        ));
         project_advice_relation(schema, table, policy);
         for key in keys {
             sanitize_ident(key);
@@ -167,11 +122,9 @@ pub fn index_advice(
         sanitize_opt_ident(widens);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         *filter = filter.as_deref().map(|text| policy.expression(text).into_owned());
-        if write_cost.is_some() {
-            *write_cost = Some(t!("engine.reporting.index.write_cost"));
-        }
         for request in requests {
-            let MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
+            let MergedRequest { equality, inequality, include, lookups, improvement } = request;
+            public((lookups, improvement));
             for col in equality {
                 sanitize_ident(col);
             }
@@ -182,30 +135,25 @@ pub fn index_advice(
                 sanitize_ident(col);
             }
         }
-        if !verify.is_empty() {
-            *verify = vec![t!("view.advisor.plan_scan.verify_compare")];
-        }
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
-        }
     }
     for cleanup in cleanups {
         let IndexCleanup {
-            kind: _,
+            kind,
             schema,
             table,
             index,
             keys,
             other,
             other_keys,
-            size_bytes: _,
-            reads: _,
-            writes: _,
-            reason: _,
+            size_bytes,
+            reads,
+            writes,
+            reason,
             sql,
             caveats,
             finding_id,
         } = cleanup;
+        public((finding_id, kind, size_bytes, reads, writes, reason, caveats));
         project_advice_relation(schema, table, policy);
         sanitize_ident(index);
         for key in keys {
@@ -216,34 +164,37 @@ pub fn index_advice(
             sanitize_ident(key);
         }
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        if !caveats.is_empty() {
-            *caveats = vec![t!("engine.reporting.index.check_dependencies")];
-        }
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
-        }
     }
     for table in tables {
         let TableAdvice {
-            kind: _,
+            kind,
             schema,
             table,
-            reason: _,
-            rows: _,
-            indexes: _,
-            writes_per_day: _,
-            full_scans_per_day: _,
-            rows_scanned_per_day: _,
-            forwarded_per_day: _,
+            reason,
+            rows,
+            indexes,
+            writes_per_day,
+            full_scans_per_day,
+            rows_scanned_per_day,
+            forwarded_per_day,
             sql,
-            queries: _,
+            queries,
             finding_id,
         } = table;
+        public((
+            finding_id,
+            kind,
+            reason,
+            rows,
+            indexes,
+            writes_per_day,
+            full_scans_per_day,
+            rows_scanned_per_day,
+            forwarded_per_day,
+            queries,
+        ));
         project_advice_relation(schema, table, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
-        if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
-        }
     }
     Ok(())
 }

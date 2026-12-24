@@ -7,7 +7,11 @@ use super::{
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
-use crate::{Pressure, QueryCosts, TableStorage, WaitStat};
+use crate::{Pressure, QueryCosts, WaitStat};
+use culprit_check_kit::{
+    SharedCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+};
 use culprit_model::SignalScope;
 use culprit_model::{Unit, finding::Confidence};
 use culprit_model::{
@@ -20,21 +24,6 @@ use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const MB: f64 = 1024.0 * 1024.0;
-
-#[test]
-fn builtin_check_catalog_keeps_the_full_roster_applicability() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let engines = culprit_model::CheckEngines::Admitted(&roster);
-    let catalog = culprit_model::i18n::scope("en", || {
-        crate::analysis::all().iter().map(|check| check.info_in(engines)).collect::<Vec<_>>()
-    });
-    let catalog = serde_json::to_string(&catalog).unwrap();
-    println!("CHECK_CATALOG {catalog}");
-    assert_eq!(
-        culprit_model::plan::digest(catalog.as_bytes()),
-        "2e48167cad2b1caa0909d0f0dce3e0c841676b79c82d0fc347a67c8f176fede3"
-    );
-}
 
 fn first_query(s: &mut Snapshot) -> &mut QueryStat {
     let w = s.workload.as_mut().unwrap();
@@ -124,7 +113,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.total_time_ms = 2000.0;
     query.costs = Some(QueryCosts {
         base: culprit_model::workload::QueryCosts { plan_ms: Some(6000.0), plans: Some(100.0), ..Default::default() },
-        compile_history: Some(culprit_mssql::query_store::compilation::CompileHistory {
+        native: Some(crate::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,
@@ -134,8 +123,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
                 maximum_kb: Some(65536.0),
             }),
             ..Default::default()
-        }),
-        ..Default::default()
+        })),
     });
     let query_id = query.id.clone();
     let finding = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &snapshot).remove(0);
@@ -437,10 +425,6 @@ fn with_pressure(engine: culprit_model::EngineId, f: impl FnOnce(&mut Pressure))
 #[test]
 fn slow_tempdb_and_log() {
     let file = |name: &str, db: &str, kind, reads: f64, read_ms: f64, writes: f64, write_ms: f64| FileIo {
-        name_token: Some(
-            culprit_model::RedactionToken::parse(&format!("redacted-{}", culprit_model::plan::digest(name.as_bytes())))
-                .unwrap(),
-        ),
         context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
         kind,
@@ -459,17 +443,13 @@ fn slow_tempdb_and_log() {
         maximum_size: None,
         write_operation: None,
     };
-    let mut s = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| {
+    let s = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| {
         p.files = vec![
             file("tempdev", "tempdb", FileKind::Temp, 10_000.0, 450_000.0, 100.0, 100.0),
             file("shop", "shop", FileKind::Data, 10_000.0, 30_000.0, 0.0, 0.0),
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &s.server.database,
-        &s.pressure.as_ref().unwrap().files,
-    ));
     let titles: Vec<String> =
         crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(
@@ -506,16 +486,19 @@ fn hot_rows_and_last_page() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let i = &mut s.indexes[0];
     let (table, index) = (i.table.clone(), i.name.clone());
-    i.contention = Some(IndexContention {
-        row_lock_waits: 40.0,
-        row_lock_wait_ms: 120_000.0,
-        page_latch_waits: 50_000.0,
-        page_latch_wait_ms: 900_000.0,
-        lock_escalations: 2.0,
-        sequential_key: true,
-        optimize_for_sequential_key: Some(false),
-        ..Default::default()
-    });
+    i.native = Some(
+        IndexContention {
+            row_lock_waits: 40.0,
+            row_lock_wait_ms: 120_000.0,
+            page_latch_waits: 50_000.0,
+            page_latch_wait_ms: 900_000.0,
+            lock_escalations: 2.0,
+            sequential_key: true,
+            optimize_for_sequential_key: Some(false),
+            ..Default::default()
+        }
+        .into(),
+    );
     let hot = crate::analysis::checks::test_kit_run(&HotRowsCheck, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, culprit_model::finding::Actionability::Information);
@@ -552,21 +535,21 @@ fn escalations_on(table: &str, mut first: IndexContention, mut second: IndexCont
         native: NativeIdentity::new("controlled-native-member"),
     });
     second.source_owner = first.source_owner.clone();
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let mut a = s.indexes[0].clone();
     a.schema = "dbo".into();
     a.table = table.into();
     a.name = format!("pk_{table}");
-    a.contention = Some(first);
+    a.native = Some(first.into());
     let mut b = a.clone();
     b.name = format!("ix_{table}_created_at");
-    b.contention = Some(second);
+    b.native = Some(second.into());
     s.indexes.extend([a, b]);
     s
 }
 
 fn reset_contention_at(s: &mut Snapshot, at: &str) {
-    for c in s.indexes.iter_mut().filter_map(|index| index.contention.as_mut()) {
+    for c in s.indexes.iter_mut().filter_map(|index| index.contention_mut()) {
         c.reset = culprit_model::time::ResetMarker::At(at.into());
     }
 }
@@ -575,7 +558,7 @@ fn reset_contention_at(s: &mut Snapshot, at: &str) {
 fn index_contention_never_borrows_server_or_workload_uptime() {
     let mut s = escalations_on("orders", escalating(50_000.0, 0.0, 0.0), IndexContention::default());
     s.server.started_at = Some("2026-10-11T11:13:03Z".into());
-    for c in s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()) {
+    for c in s.indexes.iter_mut().filter_map(|i| i.contention_mut()) {
         c.reset = culprit_model::time::ResetMarker::Unknown;
         c.sequential_key = true;
         c.page_latch_waits = 50_000.0;
@@ -595,7 +578,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
 #[test]
 fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
-    s.indexes.last_mut().unwrap().contention.as_mut().unwrap().reset =
+    s.indexes.last_mut().unwrap().contention_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-11T06:00:00Z".into());
     let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
@@ -686,7 +669,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
         f[0].facts.catalog_refs,
         s.indexes
             .iter()
-            .filter(|index| index.contention.is_some())
+            .filter(|index| index.contention().is_some())
             .map(|index| culprit_model::finding::CatalogObjectRef::from(&index.base))
             .collect::<Vec<_>>(),
         "only positive members of the total can explain the event"
@@ -745,18 +728,18 @@ fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)],
     if let Some(at) = started_at {
         earlier.server.started_at = Some(at.into());
     }
-    for i in earlier.indexes.iter_mut().filter_map(|i| i.contention.as_mut()) {
+    for i in earlier.indexes.iter_mut().filter_map(|i| i.contention_mut()) {
         i.lock_escalations = 0.0;
     }
     for (index, n) in counts {
         let i = earlier
             .indexes
             .iter_mut()
-            .find(|i| i.schema == "dbo" && i.name == *index && i.contention.is_some())
+            .find(|i| i.schema == "dbo" && i.name == *index && i.contention().is_some())
             .expect("native index point");
-        i.contention.as_mut().unwrap().lock_escalations = *n;
+        i.contention_mut().unwrap().lock_escalations = *n;
     }
-    s.escalations_before = s.index_baselines_from(&earlier).escalations;
+    s.mssql_mut().unwrap().escalations_before = s.index_baselines_from(&earlier).escalations;
     s
 }
 
@@ -807,7 +790,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
-    s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()).for_each(|c| c.lock_escalations = 3.0);
+    s.indexes.iter_mut().filter_map(|i| i.contention_mut()).for_each(|c| c.lock_escalations = 3.0);
     assert_eq!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].severity, Severity::Medium);
     assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].is_actionable());
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.
@@ -823,10 +806,13 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     let s = escalations_on("orders", escalating(3.0, 0.0, 0.0), escalating(2.0, 0.0, 0.0));
     // A table sum of 4 is insufficient when it masks an individual index shrinking 4→3.
     let ambiguous = with_earlier_scan(s.clone(), &[("pk_orders", 4.0)], None);
-    assert!(ambiguous.escalations_before.is_none());
+    assert!(ambiguous.mssql().unwrap().escalations_before.is_none());
     // The actual controlled native points 2,2→3,2 establish exactly one new escalation.
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
-    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"), Some(1.0));
+    assert_eq!(
+        s.mssql().unwrap().escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"),
+        Some(1.0)
+    );
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");
@@ -928,9 +914,19 @@ fn an_escalation_baseline_cannot_extend_the_window_beyond_its_source_scan() {
         Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     let mut observed = with_earlier_scan_at(snapshot, "2026-10-11T12:00:00Z", &[("pk_orders", 2.0)], None);
     let counters = observed.index_counters();
-    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&counters, "dbo", "orders"), Some(0.0));
-    observed.escalations_before.as_mut().unwrap().taken_at = "2026-10-11T06:00:00Z".into();
-    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&observed.index_counters(), "dbo", "orders"), None);
+    assert_eq!(
+        observed.mssql().unwrap().escalations_before.as_ref().unwrap().since(&counters, "dbo", "orders"),
+        Some(0.0)
+    );
+    observed.mssql_mut().unwrap().escalations_before.as_mut().unwrap().taken_at = "2026-10-11T06:00:00Z".into();
+    assert_eq!(
+        observed.mssql().unwrap().escalations_before.as_ref().unwrap().since(
+            &observed.index_counters(),
+            "dbo",
+            "orders"
+        ),
+        None
+    );
     let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.is_actionable());
@@ -944,7 +940,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     // A separate pooled probe changed its start time. It cannot date these metadata-cache counters or explain
     // why this index's total shrank.
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
-    assert!(s.escalations_before.is_none());
+    assert!(s.mssql().unwrap().escalations_before.is_none());
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);
@@ -1247,14 +1243,11 @@ fn hot_updates_say_why() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = &mut s.tables[0];
     t.updates = Some(100_000.0);
-    t.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            hot_updates: Some(10_000.0),
-            new_page_updates: Some(80_000.0),
-            fillfactor: Some(100.0),
-            bloat_bytes: None,
-            ..Default::default()
-        },
+    t.storage = Some(culprit_model::catalog::TableStorage {
+        hot_updates: Some(10_000.0),
+        new_page_updates: Some(80_000.0),
+        fillfactor: Some(100.0),
+        bloat_bytes: None,
         ..Default::default()
     });
     let name = t.name.clone();
@@ -1272,15 +1265,19 @@ fn bloat_needs_size_and_share() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = &mut s.tables[0];
     t.data_bytes = Some(4.0 * GB);
-    t.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() },
-        ..Default::default()
-    });
+    t.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
     assert_eq!(
         crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
         format!("{name} is about 60% empty space (≈ 2.4 GB)")
     );
+    let mut graded = |dead_rows, rows| {
+        (s.tables[0].dead_rows, s.tables[0].rows) = (dead_rows, rows);
+        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].severity
+    };
+    assert_eq!(graded(Some(0.0), Some(1_000_000.0)), Severity::Medium);
+    assert_eq!(graded(Some(9_000_000.0), Some(1_000_000.0)), Severity::Low, "VACUUM clears dead rows");
+    assert_eq!(graded(None, Some(1_000_000.0)), Severity::Low, "nobody counted the dead rows");
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
     assert!(crate::analysis::checks::test_kit_run(&TableBloatCheck, &s).is_empty());
 }
@@ -1551,6 +1548,30 @@ fn replicas_lagging_stopped_and_slots() {
     assert!(f[0].summary.contains("1062 duplicate key"));
 }
 
+/// The engine and its version say whether the seconds of a copy are missing or never existed.
+#[test]
+fn a_copy_without_the_seconds_its_engine_measures_stays_low() {
+    let late = |engine, version: &str, role, seconds| {
+        let mut s = with_pressure(engine, |p| {
+            p.replicas = vec![Replica {
+                lag_seconds: seconds,
+                lag_bytes: Some(2.0 * GB),
+                logical: Some(false),
+                ..Replica::new("copy", role)
+            }];
+        });
+        s.server.version = version.into();
+        crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s)[0].severity
+    };
+    use Severity::{Low, Medium};
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::Replica, Some(60.0)), Medium);
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::Replica, None), Low);
+    assert_eq!(late(POSTGRES, "17.2", ReplicaRole::ThisServer, None), Medium);
+    assert_eq!(late(MSSQL, "16.0.4150.1", ReplicaRole::Replica, None), Low);
+    assert_eq!(late(MSSQL, "12.0.6024.0", ReplicaRole::Replica, None), Medium);
+}
+
 #[test]
 fn bloated_default_partition_is_flagged() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
@@ -1559,11 +1580,8 @@ fn bloated_default_partition_is_flagged() {
     part.partition_of = Some("public.events".into());
     part.rows = Some(250_000.0);
     part.data_bytes = Some(120.0 * MB);
-    part.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=DEFAULT".into()],
-            ..Default::default()
-        },
+    part.storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=DEFAULT".into()],
         ..Default::default()
     });
     s.tables.push(part);
@@ -1580,11 +1598,8 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut oct = s.tables[0].clone();
     oct.name = "events_2026_10".into();
     oct.partition_of = Some("public.events".into());
-    oct.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')".into()],
-            ..Default::default()
-        },
+    oct.storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')".into()],
         ..Default::default()
     });
     s.tables.push(oct);
@@ -1600,11 +1615,8 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut def = s.tables[0].clone();
     def.name = "events_default".into();
     def.partition_of = Some("public.events".into());
-    def.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=DEFAULT".into()],
-            ..Default::default()
-        },
+    def.storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=DEFAULT".into()],
         ..Default::default()
     });
     s.tables.push(def);
@@ -1617,11 +1629,8 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
     let mut mysql = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     mysql.taken_at = "2026-10-30T12:00:00Z".into();
-    mysql.tables[0].storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=VALUES LESS THAN ('2026-11-01'):p202610".into()],
-            ..Default::default()
-        },
+    mysql.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=VALUES LESS THAN ('2026-11-01'):p202610".into()],
         ..Default::default()
     });
     let qual = mysql.tables[0].qualified();
@@ -1679,7 +1688,12 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
             .contains("TYPE jsonb USING raw_event::jsonb")
     );
     let roster = culprit_portable_roster::builtin_roster();
-    let no_advice = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+    static OWNER_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
+    static NO_ADVICE: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[SharedCheck::LargeRows],
+        ..EngineAnalysisPolicy::default_for(&OWNER_ID)
+    };
+    let no_advice = AnalysisPolicies::default().with_entry(&NO_ADVICE).unwrap();
     let source = crate::ResolvedSnapshot::resolve(&s, &roster).unwrap().with_policies(&no_advice);
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let slots = culprit_check_kit::Contributions::default();
@@ -1696,11 +1710,8 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     s.tables[0].rows = Some(6_000_000.0);
     s.tables[0].updates = Some(400_000.0);
     s.tables[0].dead_rows = Some(150_000.0);
-    s.tables[0].storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["trigger=trg_audit_row:IUD".into()],
-            ..Default::default()
-        },
+    s.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["trigger=trg_audit_row:IUD".into()],
         ..Default::default()
     });
     let qual = s.tables[0].qualified();

@@ -63,6 +63,22 @@ impl<D> DatasetFields<D> {
         )
     }
 
+    /// Catalogs that are read in the order of their object IDs, so that a capture can go on where one before it stopped.
+    pub fn is_read_in_parts(&self) -> bool {
+        matches!(
+            self,
+            Self::Tables
+                | Self::Indexes
+                | Self::Columns
+                | Self::Statistics
+                | Self::ForeignKeys
+                | Self::CheckConstraints
+                | Self::Objects
+                | Self::Triggers
+                | Self::Partitions
+        )
+    }
+
     /// Settings have their own evaluator and object definitions can contribute context.
     pub fn is_catalog(&self) -> bool {
         self.supports_standalone_catalog() || matches!(self, Self::Settings | Self::Objects)

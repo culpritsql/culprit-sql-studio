@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{EngineId, PlanJoinKind, PlanNodeNames, PlanRelationName, PlanRuleId, Properties, Severity, SqlIdent};
+use crate::{
+    EngineId, PlanJoinKind, PlanNodeNames, PlanRelationName, PlanRuleId, Properties, Severity, SqlIdent, format,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -36,7 +38,7 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    /// Public operator labels in redacted plans, CLI JSON and MCP summaries.
+    /// What a shared plan calls a step whose engine declares no name for it.
     /// These identifiers predate the lower-case node kind used on the plan wire.
     pub const fn public_operator(self) -> &'static str {
         match self {
@@ -214,7 +216,7 @@ impl PlanNode {
     /// Use the native proof and the decoded identity together. An intermediate
     /// row set still has an index and keys, but no permanent replacement.
     pub fn automatic_index_target(&self) -> Option<(&crate::PlanRelationName, &[String])> {
-        let index = self.facts.automatic_index.as_ref().filter(|index| index.on_catalog_table)?;
+        let index = self.facts.automatic_index.as_ref().filter(|index| index.on_catalog_table == Some(true))?;
         let relation = self.names.relation.as_ref()?;
         if relation.catalog.is_some() && relation.schema.is_none() {
             return None;
@@ -235,6 +237,22 @@ impl PlanNode {
             out.push(node);
             pending.extend(node.children.iter().rev());
         }
+    }
+
+    /// The rows the plan estimates for one run, or `None` where it states none.
+    pub fn stated_rows(&self) -> Option<f64> {
+        (!self.facts.estimated_rows_unavailable).then_some(self.est_rows)
+    }
+
+    /// The same across all estimated executions.
+    pub fn stated_rows_total(&self) -> Option<f64> {
+        self.stated_rows().map(|_| self.est_rows_total())
+    }
+
+    /// A codec's estimate for one run. Without one, the zero that is stored must not read as "no rows".
+    pub fn set_stated_rows(&mut self, rows: Option<f64>) {
+        self.est_rows = rows.unwrap_or(0.0);
+        self.facts.estimated_rows_unavailable = rows.is_none();
     }
 
     /// Estimated rows across all estimated executions of the operator. Compare actual rows with
@@ -265,6 +283,11 @@ impl PlanNode {
             Some(_) => self.est_rows * self.runs(),
             None => self.est_rows_total(),
         }
+    }
+
+    /// The same, or `None` where the plan states no estimate.
+    pub fn stated_rows_for_runs(&self) -> Option<f64> {
+        self.stated_rows().map(|_| self.est_rows_for_runs())
     }
 
     /// The share of the rows this operator read that it kept, from actual counts when the plan has them, else from
@@ -478,7 +501,7 @@ pub const MAX_PLAN_DEPTH: usize = 56;
 
 /// A standalone import nested deeper than [`MAX_PLAN_DEPTH`].
 pub fn too_deep() -> crate::Error {
-    crate::Error::invalid(crate::t!("core.plan.too_deep", depth = MAX_PLAN_DEPTH.to_string()))
+    crate::Error::invalid(crate::t!("core.plan.too_deep", depth = format::digits(MAX_PLAN_DEPTH.to_string())))
 }
 
 impl PortablePlan {
@@ -706,7 +729,8 @@ pub struct PlanInsight {
     /// Operators this is about; the first one is the one to show.
     pub nodes: Vec<u32>,
     /// One plain sentence.
-    pub title: String,
+    #[ts(as = "String")]
+    pub title: crate::i18n::ReportText,
     /// Why it matters, with the plan's own numbers.
     #[ts(as = "String")]
     pub detail: crate::i18n::ReportText,
@@ -736,7 +760,8 @@ pub struct PlanInsight {
 #[engine_owners(api = crate)]
 pub struct PlanInsights {
     pub items: Vec<PlanInsight>,
-    pub note: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub note: Option<crate::i18n::ReportText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scan_context: Option<bool>,

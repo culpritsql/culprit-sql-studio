@@ -401,19 +401,13 @@ impl Fixture {
             let Some(row) = point.actor(&actor.session)? else {
                 continue;
             };
-            let requested = row
-                .requested_kibibytes
-                .as_deref()
-                .ok_or_else(invalid_data)?
-                .parse::<u64>()
-                .map_err(|_| invalid_data())?;
+            let requested = row.requested_kibibytes.ok_or_else(invalid_data)?.get();
             self.demands
                 .entry(actor.session.clone())
                 .and_modify(|value| *value = (*value).max(requested))
                 .or_insert(requested);
-            if let Some(value) = row.granted_kibibytes.as_deref() {
-                granted =
-                    granted.checked_add(value.parse::<u64>().map_err(|_| invalid_data())?).ok_or_else(invalid_data)?;
+            if let Some(value) = row.granted_kibibytes {
+                granted = granted.checked_add(value.get()).ok_or_else(invalid_data)?;
             }
         }
         let requested =

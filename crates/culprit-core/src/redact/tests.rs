@@ -1,10 +1,11 @@
 use super::{
-    Finding, add_finding_evidence_grammars, redact_finding_for_profile, redact_finding_in, redact_plan_in_roster,
-    redact_snapshot_in, redact_snapshot_with, stamp_snapshot_for_test, visit,
+    Finding, add_finding_evidence_grammars, redact_finding_in, redact_plan_in_roster, redact_snapshot_in,
+    redact_snapshot_with,
 };
 use crate::SnapshotDraft;
-use culprit_model::plan::is_measurement;
-use culprit_model::redact::{redact_identity, redact_identity_with, redact_measurement_with};
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::message;
+use culprit_model::plan::{PlanMetric, matches_plan_metric};
 use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
@@ -12,6 +13,7 @@ use culprit_model::sql::{
 use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
+mod demos;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -45,11 +47,14 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_recorded_messages();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-collector-canary"));
-    assert!(shared.server.missing.iter().all(|m| m.action.is_none()));
+    let action = shared.server.missing.last().unwrap().action.as_ref().unwrap();
+    let engine = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
+    let presented = culprit_model::AdvicePresentation::granted_for(engine).present_advice(&action.sql).unwrap();
+    assert!(presented.starts_with("SELECT '"), "{presented}");
 }
 
 #[test]
-fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
+fn a_shared_scan_names_its_node_and_its_role() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
@@ -67,11 +72,11 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     culprit_model::i18n::scope("fr", || w.refresh_language());
     for q in &mut w.queries {
         if let Some(h) = &mut q.plan_history {
-            h.source = scope.clone().into();
+            h.source = culprit_model::LocalizedText::engine(&scope);
         }
     }
     let h = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
-    h.period.source = scope.clone().into();
+    h.period.source = culprit_model::LocalizedText::engine(&scope);
     h.period.source.set(culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_active_session_history",
@@ -81,8 +86,8 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         role = "4294000001"
     ));
     let h = crate::facts::yugabyte::termination_history_mut(&mut snapshot).unwrap();
-    h.source = scope.clone().into();
-    h.visibility = scope.into();
+    h.source = culprit_model::LocalizedText::engine(&scope);
+    h.visibility = culprit_model::LocalizedText::engine(&scope);
     h.visibility.set(culprit_model::message!("provider.yugabyte.terminations.role_visibility", role = "4294000001"));
     culprit_model::i18n::scope("fr", || snapshot.render_observation_messages());
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
@@ -92,20 +97,15 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         5433,
         None,
     ));
-    stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let text = serde_json::to_string(&shared).unwrap();
-    assert!(!text.contains(&node) && !text.contains("4294000001"));
-    let masked = &crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node;
-    assert!(masked.starts_with("redacted-"));
+    assert_eq!(crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node, node);
     let w = shared.workload.as_ref().unwrap();
-    assert!(w.source_label.is_none());
-    assert!(w.counter_set.as_ref().unwrap().members.contains_key(masked));
-    assert!(w.source.contains(masked) && w.source.contains("role [redacted] only"));
+    assert!(w.counter_set.as_ref().unwrap().members.contains_key(&node));
+    assert_eq!(w.source, scope);
     let h = crate::facts::yugabyte::activity_history(&shared).unwrap();
-    assert!(h.period.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
+    assert!(h.period.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
     let h = crate::facts::yugabyte::termination_history(&shared).unwrap();
-    assert!(h.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
+    assert!(h.nodes.contains(&node) && h.events.iter().all(|e| e.node.as_ref() == Some(&node)));
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(
@@ -162,9 +162,9 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
         })
         .unwrap();
     q.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("native plan cache"),
+        source: culprit_model::LocalizedText::engine("native plan cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Independent cache periods"),
+        note: culprit_model::LocalizedText::engine("Independent cache periods"),
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
@@ -200,9 +200,9 @@ fn snapshot_with_foreign_plans() -> SnapshotDraft {
         .unwrap();
     query.plan = Some(current);
     query.plan_history = Some(crate::PlanHistory {
-        source: "plan cache".into(),
+        source: culprit_model::LocalizedText::engine("plan cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: "cache observation".into(),
+        note: culprit_model::LocalizedText::engine("cache observation"),
         captured_plan_id: None,
         captured_plan: Some(retained),
     });
@@ -214,8 +214,7 @@ fn each_snapshot_projects_identically_with_only_its_declared_owner() {
     let installed = culprit_portable_roster::builtin_roster();
     for engine in policy::all_engines() {
         let fixture = format!("{}/../../fixtures/{engine}-demo.json", env!("CARGO_MANIFEST_DIR"));
-        let mut snapshot: SnapshotDraft = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
-        stamp_snapshot_for_test(&mut snapshot);
+        let snapshot: SnapshotDraft = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
         let before = serde_json::to_vec(&snapshot).unwrap();
         let scoped = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let project = |roster| {
@@ -230,15 +229,14 @@ fn each_snapshot_projects_identically_with_only_its_declared_owner() {
 
 #[test]
 fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
-    let mut snapshot = snapshot_with_foreign_plans();
-    stamp_snapshot_for_test(&mut snapshot);
+    let snapshot = snapshot_with_foreign_plans();
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::test_support::snapshot(&roster, &snapshot);
     let shared = redact_snapshot_in(&checked).unwrap();
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
-    assert!(!output.contains("/data/demo.db"));
+    assert!(output.contains("/data/demo.db"));
     let again = redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), output);
     let current = shared.queries()[0].plan.as_ref().unwrap();
@@ -252,7 +250,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 
 #[test]
 fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("7e0d5b0479b04b94d3af513c1329fd9b60b5b4feffa1e04e2de244f7af69aaaf", 6);
+    let mut expected = std::iter::repeat_n("f7baafa627e00aace2fb9e9fb0ba38995636edc4d1bc7df91ec1f2ba44258d1c", 6);
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
@@ -276,12 +274,9 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
-        // The referenced query exists, but the original finding's subject belongs to another scan.
         assert_eq!(scoped.queries, finding.queries);
-        assert_eq!(scoped.subject.name, "…");
-        assert_eq!(scoped.summary, "Observed …");
-        assert!(scoped.title.contains("takes ? min of database time over the last ? hours (?%)"));
-        assert!(scoped.fix.as_ref().unwrap().summary.starts_with("It ran ? times in ? hours"));
+        assert_eq!(scoped.subject, finding.subject);
+        assert_eq!(scoped.summary, "…");
         assert_eq!(
             culprit_model::plan::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
             expected.next().unwrap()
@@ -341,7 +336,7 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     assert_eq!(redacted.fix.as_ref().unwrap().sql, None);
 
     let bytes = serde_json::to_string(&redacted).unwrap();
@@ -468,7 +463,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         impact: 0.5,
                         fixed_weight: false,
                         nodes: vec![1],
-                        title: "seen N'PLANTED-insight'".into(),
+                        title: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-insight'"),
                         detail: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-detail'"),
                         fix: culprit_model::i18n::ReportText::display_only("seen N'PLANTED-fix'"),
                         fix_sql: Some(culprit_model::AdviceSql::from_parts(vec![
@@ -478,7 +473,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
                         index_hint: None,
                         scan_context: Some(false),
                     }],
-                    note: Some("seen N'PLANTED-insight'".into()),
+                    note: Some(culprit_model::i18n::ReportText::display_only("seen N'PLANTED-insight'")),
                     scan_context: Some(false),
                 });
                 Ok(())
@@ -490,7 +485,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
         "id": "d1", "at": null, "source": "test", "pattern": "cycle", "objects": [], "headline": "N'PLANTED-headline'",
         "explanation": "N'PLANTED-explanation'", "fixes": [], "resources": [],
         "processes": [{"id": "p1", "session": "51", "statement": "UPDATE t SET a = N'PLANTED-deadlock'",
-            "procedure": null, "login": "someone@PLANTED-login.com", "host": "PLANTED-host", "application": null,
+            "procedure": null, "login": "someone@example.com", "host": "web-7", "application": null,
             "database": null, "isolation": null, "wait_mode": null, "victim": true}]
     }))
     .expect("deadlock");
@@ -509,6 +504,7 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
         "{}",
         &out[out.find("PLANTED").unwrap_or(0).saturating_sub(200)..][..400.min(out.len())]
     );
+    assert!(out.contains("someone@example.com") && out.contains("web-7"), "a login and a host are names");
 }
 
 #[test]
@@ -573,7 +569,7 @@ fn sql_server_literals_go_names_and_markers_stay() {
             "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],0) AND [x]=(42)",
             mssql_grammar
         ),
-        "….[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(?),[@P1],?) AND [x]=(?)"
+        "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],?) AND [x]=(?)"
     );
     assert_eq!(
         redact_expression_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
@@ -590,7 +586,7 @@ fn sql_server_literals_go_names_and_markers_stay() {
     assert_eq!(redact_expression_for_grammar("WHERE n LIKE N'%smith'", mssql_grammar), "WHERE n LIKE '%?'");
     assert_eq!(
         redact_expression_for_grammar("CAST(a AS decimal(12,2)) /* customer 42 */", mssql_grammar),
-        "CAST(a AS decimal(?,?)) /* … */"
+        "CAST(a AS decimal(12,2)) /* … */"
     );
 }
 
@@ -616,7 +612,7 @@ fn postgres_literals_go_names_and_markers_stay() {
     );
     assert_eq!(
         redact_expression_for_grammar("name::character varying(20)", postgres_grammar),
-        "name::character varying(?)"
+        "name::character varying(20)"
     );
 }
 
@@ -639,17 +635,16 @@ fn mysql_literals_go_names_and_markers_stay() {
     assert_eq!(escaped_dq, "SELECT `id` FROM orders WHERE note = …");
     assert_eq!(
         redact_expression_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
-        "(….`orders`.`customer_id` = ?)"
+        "(`shop`.`orders`.`customer_id` = ?)"
     );
     assert_eq!(redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
     assert_eq!(redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar), "SELECT /* … */ ?");
     assert_eq!(
-        culprit_model::sql::redact_sql_in_mode_for_grammar(
+        redact_sql_for_grammar(
             "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = 'secret'",
-            mysql_grammar,
-            true
+            mysql_grammar
         ),
-        "SELECT \"?\".\"?\" FROM \"?\" WHERE status = '?'"
+        "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
     );
     assert_eq!(
         redact_sql_for_grammar(
@@ -657,20 +652,6 @@ fn mysql_literals_go_names_and_markers_stay() {
             crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar()
         ),
         r"SELECT `col\`name` FROM t WHERE body = '?'"
-    );
-}
-
-#[test]
-fn database_names_drop_from_four_part_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
-    assert_eq!(
-        redact_expression_for_grammar("[shop_prod].[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=1 AND [a]", mssql,),
-        "….[dbo].[orders].[id]=[@P1] AND [dbo].[orders].[x]=? AND [a]"
-    );
-    assert_eq!(
-        redact_expression_for_grammar("CONVERT_IMPLICIT(nvarchar(200),[db].[s].[t].[c],0)", mssql),
-        "CONVERT_IMPLICIT(nvarchar(?),….[s].[t].[c],?)"
     );
 }
 
@@ -705,8 +686,8 @@ fn showplan_attributes_are_redacted_and_stay_valid_xml() {
     assert!(out.contains(r#"StatementId="1""#));
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
     let out = redact_native_in(named, mssql_plan_policy);
-    assert!(!out.contains("shop_prod"), "{out}");
-    assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="….[dbo].[orders].[id]=(?)""#));
+    assert!(out.contains(r#"Database="[shop_prod]""#), "{out}");
+    assert!(out.contains(r#"ScalarString="[shop_prod].[dbo].[orders].[id]=(?)""#), "{out}");
 }
 
 #[test]
@@ -772,124 +753,45 @@ fn a_number_with_a_unit_is_a_measurement() {
     );
     assert!(out.contains("\"data_read_per_join\": \"106M\""), "{out}");
     assert!(out.contains("(`o`.`code` = '?')"), "{out}");
+    let measured = |value| {
+        [PlanMetric::Size, PlanMetric::Percent, PlanMetric::Duration]
+            .into_iter()
+            .any(|metric| matches_plan_metric(metric, value))
+    };
     for kept in ["106M", "3.5K", "1G", "8kB", "0.5 ms", "10%", "1.25"] {
-        assert!(is_measurement(kept), "{kept}");
+        assert!(measured(kept), "{kept}");
     }
     for masked in ["106 rows", "M106", "abc", "10M'", "'106M'"] {
-        assert!(!is_measurement(masked), "{masked}");
+        assert!(!measured(masked), "{masked}");
     }
 }
 
 #[test]
-fn a_database_without_an_endpoint_gets_its_own_token_without_becoming_comparable() {
+fn a_shared_deadlock_note_is_ours_and_leaves_out_what_the_engine_said() {
+    use culprit_model::{LocalizedText, REDACTED_PLACEHOLDER, i18n::MessageValue, message};
+    const PRIVATE: &str = "Key (email)=(alice@secret.invalid) is blocked";
+    let failed = |error: &str| {
+        let error = MessageValue::private_engine_text(error);
+        message!("provider.mssql.deadlocks.database_session_unreadable", error = error)
+    };
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.identity = None;
-    snapshot.server.database = "private-unbound-catalog".into();
-    stamp_snapshot_for_test(&mut snapshot);
-    let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(culprit_model::RedactionToken::parse(&shared.server.database).is_ok());
-    assert!(shared.identity.is_none());
-    assert!(!shared.same_database(&shared));
-}
-
-#[test]
-fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
-    use culprit_model::identity::{DatabaseIdentity, DatabaseLocation};
-    for location in [
-        DatabaseLocation::Server {
-            host: "private-endpoint.example".into(),
-            port: 5432,
-            instance: Some("private-instance".into()),
-        },
-        DatabaseLocation::Socket { directory: "/private/socket-directory".into(), port: 5432 },
-        DatabaseLocation::File { path: "/Users/private-person/database.sqlite".into() },
-        DatabaseLocation::Unknown,
-    ] {
-        let original = DatabaseIdentity {
-            engine: culprit_portable_roster::engine_ids::POSTGRES,
-            database: "catalog_label".into(),
-            location,
-            incarnation: Some("private-incarnation".into()),
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut shared = |note: Option<LocalizedText>| {
+        snapshot.deadlocks = Some(culprit_model::deadlock::DeadlockReport { note, ..Default::default() });
+        let share = |snapshot: &SnapshotDraft| {
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap()
         };
-        let mut different = original.clone();
-        different.incarnation = Some("another-incarnation".into());
-        let stamps = visit::test_stamps::stamps_for(|record| {
-            visit::visit_identity(&original, record);
-            visit::visit_identity(&different, record);
-        });
-        let lookup = stamps.lookup();
-        let mut redacted = original;
-        redact_identity_with(&mut redacted, &lookup);
-        let once = redacted.clone();
-        redact_identity_with(&mut redacted, &culprit_model::StampLookup::shared());
-        assert_eq!(once, redacted);
-        // Redacted, it still compares with itself; an unknown location compares with nothing either way.
-        assert_eq!(once.comparison(&redacted).allows_comparison(), !matches!(once.location, DatabaseLocation::Unknown));
-        let encoded = serde_json::to_string(&redacted).unwrap();
-        for secret in
-            ["private-endpoint", "private-instance", "private-person", "socket-directory", "private-incarnation"]
-        {
-            assert!(!encoded.contains(secret));
-        }
-        redact_identity_with(&mut different, &lookup);
-        assert!(!redacted.comparison(&different).allows_comparison());
-    }
-    let mut invalid = DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "label", "", 0, None);
-    redact_identity(&mut invalid);
-    assert!(!invalid.comparison(&invalid).allows_comparison());
-}
-
-#[test]
-fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
-    for (engine, fixture, public_detail) in [
-        (
-            culprit_portable_roster::engine_ids::POSTGRES,
-            include_str!("../../../../fixtures/postgres-demo.json"),
-            culprit_model::t!("core.engines.postgres.deadlocks"),
-        ),
-        (
-            culprit_portable_roster::engine_ids::MYSQL,
-            include_str!("../../../../fixtures/mysql-demo.json"),
-            culprit_model::t!("core.engines.mysql.deadlocks"),
-        ),
-        (
-            culprit_portable_roster::engine_ids::MSSQL,
-            include_str!("../../../../fixtures/mssql-demo.json"),
-            culprit_model::t!("core.redact.deadlock_omitted"),
-        ),
-    ] {
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-        let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        snapshot.deadlocks = Some(culprit_model::deadlock::DeadlockReport {
-            note: Some("Collection failed on private-collector-endpoint".into()),
-            ..Default::default()
-        });
-        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        let note = shared.deadlocks.as_ref().unwrap().note.as_deref().unwrap();
-        assert_eq!(note, public_detail);
-        assert!(!note.contains("private-collector-endpoint"));
-        assert_eq!(
-            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared))
-                .unwrap()
-                .deadlocks
-                .as_ref()
-                .unwrap()
-                .note
-                .as_deref(),
-            Some(note)
-        );
-        snapshot.deadlocks.as_mut().unwrap().note = None;
-        assert!(
-            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
-                .unwrap()
-                .deadlocks
-                .unwrap()
-                .note
-                .is_none()
-        );
-    }
+        let once = share(&snapshot);
+        let note = once.deadlocks.as_ref().unwrap().note.clone();
+        assert_eq!(share(&once).deadlocks.unwrap().note, note, "sharing it again changes nothing");
+        note.map(|note| note.text().to_owned())
+    };
+    let ours = message!("evidence.deadlocks.limited_history");
+    assert_eq!(shared(Some(ours.clone().into())), Some(ours.render()));
+    assert_eq!(shared(Some(failed(PRIVATE).into())), Some(failed(REDACTED_PLACEHOLDER).render()));
+    assert_eq!(shared(Some(LocalizedText::engine(PRIVATE))).as_deref(), Some("…"));
+    assert_eq!(shared(None), None);
 }
 
 #[test]
@@ -901,7 +803,7 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
         let mut contradictory = original.clone();
         contradictory.server.engine = engine.clone();
         contradictory.deadlocks = Some(culprit_model::deadlock::DeadlockReport {
-            note: Some("Collection failed on private-collector-endpoint".into()),
+            note: Some(culprit_model::LocalizedText::engine("Collection failed on private-collector-endpoint")),
             ..Default::default()
         });
         for roster in [
@@ -916,13 +818,11 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
     }
 }
 
-fn share_with_private_endpoint(snapshot: &SnapshotDraft) -> SnapshotDraft {
+fn share_twice(snapshot: &SnapshotDraft) -> SnapshotDraft {
     let roster = culprit_portable_roster::builtin_roster();
-    assert!(serde_json::to_string(snapshot).unwrap().contains("private-endpoint-canary"));
     let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap();
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-endpoint-canary"));
-    assert_eq!(shared.server.database, culprit_model::REDACTED_PLACEHOLDER);
-    assert_eq!(shared.identity.as_ref().unwrap().database, shared.server.database);
+    assert_eq!(shared.identity, snapshot.identity);
+    assert_eq!(shared.server.database, snapshot.server.database);
     let admitted =
         crate::ResolvedSnapshot::resolve(&shared, &roster).expect("a shared snapshot must still admit its identities");
     assert_eq!(
@@ -933,19 +833,19 @@ fn share_with_private_endpoint(snapshot: &SnapshotDraft) -> SnapshotDraft {
 }
 
 #[test]
-fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
+fn a_shared_scan_hides_the_literals_of_its_catalog_and_names_every_scan_it_refers_to() {
     use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
     use culprit_model::resources::{CountBaseline, SizeBaseline};
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.server.database = "private-database-canary".into();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-    query.object_name = Some("private_db_canary.public.report".into());
-    query.resolved_write_target = Some("private_db_canary.public.orders".into());
+    query.object_name = Some("reports.public.report".into());
+    query.resolved_write_target = Some("reports.public.orders".into());
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::POSTGRES,
         &snapshot.server.database,
-        "private-endpoint-canary",
+        "endpoint.example.invalid",
         5432,
         None,
     ));
@@ -955,7 +855,6 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         purpose: BaselinePurpose::WorkloadTrend,
         scan: reference.clone(),
         measurement: measurement.clone(),
-        redaction_stamps: None,
     });
     snapshot.evictions_before = Some(CountBaseline {
         count: culprit_model::Counter::new(9_007_199_254_740_993),
@@ -968,34 +867,57 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     snapshot.indexes[0].definition =
         Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());
     snapshot.columns[0].default = Some("'literal-value-canary'".into());
-    snapshot.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec![
-                "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
-                concat!(
-                    "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') ",
-                    "TO ('literal-value-canary', '2026-11-01')"
-                )
-                .into(),
-            ],
-            ..Default::default()
-        },
+    snapshot.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec![
+            "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
+            concat!(
+                "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') ",
+                "TO ('literal-value-canary', '2026-11-01')"
+            )
+            .into(),
+        ],
         ..Default::default()
     });
-    let shared = share_with_private_endpoint(&snapshot);
+    let shared = share_twice(&snapshot);
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("literal-value-canary"));
     assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
     assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
-    assert!(!output.contains("private-database-canary"));
-    assert!(!output.contains("private_db_canary"));
     let query = &shared.workload.as_ref().unwrap().queries[0];
-    assert_eq!(query.object_name.as_deref(), Some("….public.report"));
-    assert_eq!(query.resolved_write_target.as_deref(), Some("….public.orders"));
+    assert_eq!(query.object_name.as_deref(), Some("reports.public.report"));
+    assert_eq!(query.resolved_write_target.as_deref(), Some("reports.public.orders"));
     let baseline = shared.evictions_before.as_ref().unwrap();
     assert_eq!(baseline.count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(baseline.reference.database, shared.identity);
     assert_eq!(shared.sizes_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+}
+
+#[test]
+fn a_shared_scan_keeps_its_earlier_sizes() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MYSQL,
+        &snapshot.server.database,
+        "endpoint.example.invalid",
+        3306,
+        None,
+    ));
+    for table in &mut snapshot.tables {
+        table.schema = "Shop_Archive".into();
+    }
+    let name = snapshot.tables[0].name.clone();
+    let earlier = culprit_model::resources::SizeBaseline {
+        taken_at: snapshot.taken_at.to_string(),
+        tables: [(name.as_str(), 731204.0), ("dropped", 1.0)]
+            .map(|(table, bytes)| (format!("shop_archive.{table}"), bytes))
+            .into(),
+        reference: None,
+    };
+    snapshot.sizes_before = Some(earlier);
+    let shared = share_twice(&snapshot);
+    let table = format!("{}.{name}", shared.tables[0].schema);
+    assert_eq!(shared.sizes_before.unwrap().bytes(&table), Some(731204.0));
 }
 
 #[test]
@@ -1005,22 +927,22 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
         &snapshot.server.database,
-        "private-endpoint-canary",
+        "endpoint.example.invalid",
         1433,
         None,
     ));
     let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
-    snapshot.escalations_before =
+    snapshot.mssql_mut().unwrap().escalations_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline {
             reference: reference.clone(),
             ..Default::default()
         });
-    snapshot.contention_before =
+    snapshot.mssql_mut().unwrap().contention_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline {
             reference,
             ..Default::default()
         });
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             script: Some("SELECT 'literal-value-canary'".into()),
             reason: Some("Value 'literal-value-canary' was observed".into()),
@@ -1028,21 +950,27 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
         }],
         ..Default::default()
     });
-    let shared = share_with_private_endpoint(&snapshot);
+    let shared = share_twice(&snapshot);
     assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
-    assert_eq!(shared.tuning.as_ref().unwrap().recommendations.len(), 1);
-    assert_eq!(shared.escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
-    assert_eq!(shared.contention_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+    assert_eq!(shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations.len(), 1);
+    assert_eq!(
+        shared.mssql().unwrap().escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database,
+        shared.identity
+    );
+    assert_eq!(
+        shared.mssql().unwrap().contention_before.as_ref().unwrap().reference.as_ref().unwrap().database,
+        shared.identity
+    );
 }
 
 #[test]
-fn shared_sqlite_file_health_keeps_wal_history_without_the_database_path() {
+fn shared_sqlite_file_health_keeps_wal_history() {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::file(
         culprit_portable_roster::engine_ids::SQLITE,
         &snapshot.server.database,
-        "/private-endpoint-canary/demo.db".into(),
+        "/endpoint.example.invalid/demo.db".into(),
     ));
     let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
     let taken_at = snapshot.taken_at.clone();
@@ -1054,7 +982,7 @@ fn shared_sqlite_file_health_keeps_wal_history_without_the_database_path() {
         }),
     )
     .unwrap();
-    let shared = share_with_private_endpoint(&snapshot);
+    let shared = share_twice(&snapshot);
     let health = crate::facts::sqlite::file_health(&shared).unwrap();
     assert_eq!(health.wal_bytes, Some(100.0));
     let baseline = health.before.as_ref().unwrap();
@@ -1063,7 +991,7 @@ fn shared_sqlite_file_health_keeps_wal_history_without_the_database_path() {
 }
 
 #[test]
-fn population_selection_remains_correlated_without_sharing_native_replica_metadata() {
+fn a_shared_scan_names_the_population_it_selected() {
     let roster = culprit_portable_roster::builtin_roster();
     use culprit_model::{
         identity::NativeIdentity,
@@ -1072,7 +1000,7 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
     };
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let selected = NativeIdentity::new("private-group-canary");
+    let selected = NativeIdentity::new("group-7");
     snapshot.options = Some(SnapshotOptions { workload_population: Some(selected.clone()), ..Default::default() });
     let workload = snapshot.workload.as_mut().unwrap();
     workload.population = Some(selected.clone());
@@ -1083,18 +1011,12 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
         requires_selection: false,
         populations: vec![RuntimePopulation {
             identity: selected,
-            label: culprit_model::i18n::Message::from("private-replica-canary"),
+            label: culprit_model::i18n::Message::from("replica-7"),
         }],
     });
-    stamp_snapshot_for_test(&mut snapshot);
-    let stamps = snapshot.redaction_stamps.clone().unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let encoded = serde_json::to_string(&shared).unwrap();
-    assert!(!encoded.contains("private-group-canary") && !encoded.contains("private-replica-canary"));
-    assert_eq!(shared.options.as_ref().unwrap().workload_population, shared.workload.as_ref().unwrap().population);
-    let mut measurement = snapshot.workload_measurement().unwrap();
-    redact_measurement_with(&mut measurement, &stamps.lookup());
-    assert_eq!(measurement.population, shared.workload.as_ref().unwrap().population);
+    assert_eq!(shared.options, snapshot.options);
+    assert_eq!(shared.workload.as_ref().unwrap().population, snapshot.workload.as_ref().unwrap().population);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(
@@ -1173,19 +1095,20 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
     let mut report: crate::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let plan = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
-    let value = "[plan-database-canary].[dbo].[orders].[tenant] = 'literal-value-canary'";
+    let value = "[orders-archive].[dbo].[orders].[tenant] = 'literal-value-canary'";
     plan.edit_portable(|plan| {
         plan.props.insert("PlanAffectingConvert".into(), value.into());
         let facts = &mut plan.root.facts;
         facts.output_columns = Some(vec![value.into()]);
         facts.columns_without_statistics = vec![value.into()];
-        facts.user_functions = vec!["[plan-database-canary].[dbo].[function_name]".into()];
+        facts.user_functions = vec!["[orders-archive].[dbo].[function_name]".into()];
         Ok(())
     })
     .unwrap();
     let redacted =
         serde_json::to_string(&crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan))).unwrap();
-    assert!(!redacted.contains("plan-database-canary"));
+    assert!(redacted.contains("[orders-archive].[dbo].[orders].[tenant]"));
+    assert!(redacted.contains("[orders-archive].[dbo].[function_name]"));
     assert!(!redacted.contains("literal-value-canary"));
     let finding = &mut report.findings[0];
     finding.facts.statement = Some(culprit_model::finding::StatementEvidence {
@@ -1219,11 +1142,12 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
     for quote in ['\'', '"'] {
         let xml = format!("<?xml version=\"1.0\"?>\n<StmtSimple\n\tStatementText \n= {quote}SELECT * FROM t WHERE token = &apos;PLANTED-secret&apos;{quote}>
 <ColumnReference ParameterCompiledValue={quote}&apos;PLANTED-value&apos;{quote}/>
-<Object Database={quote}[PLANTED-database]{quote} Server={quote}[PLANTED-host]{quote}/>
+<Object Database={quote}[orders-archive]{quote} Server={quote}[db-host-2]{quote}/>
 <!-- PLANTED-comment --></StmtSimple>");
         let out = redact_native_in(&xml, mssql_plan_policy);
         assert!(!redact_native_in(&format!("\u{feff}{xml}"), mssql_plan_policy).contains("PLANTED"));
         assert!(!out.contains("PLANTED"), "{out}");
+        assert!(out.contains("[orders-archive]") && out.contains("[db-host-2]"), "{out}");
         assert!(out.starts_with("<?xml version=\"1.0\"?>"));
         assert_eq!(
             culprit_mssql_portable::plan::showplan::test_xml_attribute(&out, "StmtSimple", "StatementText").as_deref(),
@@ -1261,16 +1185,11 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
         let grammar = fixture_owner.grammar();
         for name in ["PLANTED_NAME_CANARY\u{202e}".into(), format!("PLANTED_NAME_CANARY{}", "x".repeat(129))] {
             let quoted = grammar.quote_strict(&name).unwrap();
-            for chain in ["PLANTED_DB.orders.id", "PLANTED_SERVER.PLANTED_DB.orders.id"] {
-                let relation = chain.strip_suffix(".id").unwrap();
-                let relation = if grammar.two_part_relation_leads_with_database {
-                    relation.to_owned()
-                } else {
-                    relation.replace(".orders", ".public.orders")
-                };
+            for relation in ["shop.orders", "archive.shop.orders"] {
                 let sql = format!("SELECT {quoted} FROM {relation} WHERE id = 'PLANTED_OPEN");
                 let masked = redact_sql_for_grammar(&sql, grammar);
                 assert!(!masked.contains("PLANTED_"), "{engine:?}: {masked}");
+                assert!(masked.contains(&format!("FROM {relation} ")), "{engine:?}: {masked}");
                 assert_eq!(redact_sql_for_grammar(&masked, grammar), masked);
             }
         }
@@ -1444,15 +1363,12 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
             default_value: None,
             scope: "session".into(),
         });
-        snapshot.tables[0].storage = Some(crate::TableStorage {
-            base: culprit_model::catalog::TableStorage { options: vec![source.into()], ..Default::default() },
-            ..Default::default()
-        });
+        snapshot.tables[0].storage =
+            Some(culprit_model::catalog::TableStorage { options: vec![source.into()], ..Default::default() });
     };
 
     let mut mysql: SnapshotDraft = serde_json::from_str(mysql).unwrap();
     set_bound(&mut mysql);
-    stamp_snapshot_for_test(&mut mysql);
     let shared = redact(&mysql);
     assert_eq!(shared.tables[0].storage.as_ref().unwrap().options, [r#"partition_bound=FOR VALUES IN ("?", '?')"#]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("partition-marker"));
@@ -1461,7 +1377,6 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
 
     let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
     set_bound(&mut postgres);
-    stamp_snapshot_for_test(&mut postgres);
     let pg_shared = redact(&postgres);
     assert_eq!(
         pg_shared.tables[0].storage.as_ref().unwrap().options,
@@ -1498,7 +1413,7 @@ fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
     let advice = |name| {
         AdviceSql::from_parts(vec![
             AdvicePart::fragment(prefix),
-            AdvicePart::schema_object(name, AdviceIdentifierQuote::Strict),
+            AdvicePart::identifier(name, AdviceIdentifierQuote::Strict),
         ])
     };
     let fix = |sql| Some(culprit_model::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });
@@ -1529,133 +1444,49 @@ fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
     }
 }
 
-#[test]
-fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
-    let (mut snapshot, mut finding) = finding_with_current_plan();
-    let id = finding.queries[0].id.clone();
-    let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
-    query.object_name = Some("private42.private99.shop73.orders82".into());
-    let roster = culprit_portable_roster::builtin_roster();
-    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    finding.facts.messages.title = None;
-    finding.facts.messages.summary = None;
-    finding.title = "A statement in ….shop73.orders82 has 948 rows and ticket123456".into();
-    finding.summary = "….shop73.orders82=7654 and '….shop73.orders82'".into();
-    let shared = redact_finding_in(&finding, &admitted).unwrap();
-    assert_eq!(shared.title, "A statement in ….shop73.orders82 has ? rows and ticket?");
-    assert!(shared.summary.starts_with("….shop73.orders82=?"));
-    assert_eq!(shared.summary.matches("orders82").count(), 1);
-    assert!(!shared.summary.contains("7654"));
-    for unproven in ["….shop73.orders821", "extra….shop73.orders82", "….shop73.orders82.other", "shop73.orders82"]
-    {
-        finding.title = unproven.into();
-        assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"), "{unproven}");
-    }
-    finding.title = "A statement in ….shop73.orders82".into();
-    finding.queries.clear();
-    assert!(!redact_finding_in(&finding, &admitted).unwrap().title.contains("orders82"));
+/// `finding` with this title, as the check that worded it recorded it.
+fn titled(finding: &Finding, title: Message) -> Finding {
+    let mut finding = finding.clone();
+    finding.title = title.render();
+    finding.facts.messages.title = Some(title);
+    finding
 }
 
 #[test]
-fn finding_prose_requires_the_exact_local_typed_plan_relation_and_unique_catalog_row() {
-    use culprit_model::{
-        PlanRelationName, SqlIdent,
-        finding::{Subject, SubjectKind},
-    };
-    const OBJECT: &str = "shop73.orders82";
-    let (mut snapshot, mut finding) = finding_with_current_plan();
-    let roster = culprit_portable_roster::builtin_roster();
-    let id = finding.queries[0].id.clone();
-    finding.facts = Default::default();
-    finding.subject = Subject { kind: SubjectKind::Query, name: id.clone() };
-    finding.title = format!("Read {OBJECT} after 948 rows");
-    snapshot.tables[0].schema = "shop73".into();
-    snapshot.tables[0].name = "orders82".into();
-    let local = PlanRelationName {
-        catalog: Some(SqlIdent::new(&snapshot.server.database).unwrap()),
-        schema: Some(SqlIdent::new("shop73").unwrap()),
-        relation: SqlIdent::new("orders82").unwrap(),
-    };
-    let check = |snapshot: &mut SnapshotDraft, relation: Option<PlanRelationName>, display: Option<&str>, allowed| {
-        let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
-        query.object_name = None;
-        let plan = query.plan.as_mut().unwrap();
-        let mut linked = finding.clone();
-        linked.queries[0].plan_node = Some(plan.root.id);
-        plan.edit_portable(|plan| {
-            plan.root.object = display.map(str::to_owned);
-            plan.root.names.relation = relation;
-            Ok(())
-        })
-        .unwrap();
-        let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-        let shared = redact_finding_in(&linked, &admitted).unwrap();
-        assert_eq!(shared.title.contains(OBJECT), allowed, "{}", shared.title);
-        assert!(!shared.title.contains("948"));
-        if allowed {
-            let mut other_step = linked.queries[0].clone();
-            other_step.plan_node = Some(u32::MAX);
-            linked.queries.push(other_step);
-            assert!(!redact_finding_in(&linked, &admitted).unwrap().title.contains(OBJECT));
-        }
-    };
-    check(&mut snapshot, Some(local.clone()), None, true);
-    check(&mut snapshot, Some(PlanRelationName { catalog: None, ..local.clone() }), Some(OBJECT), true);
-    check(&mut snapshot, None, Some(OBJECT), false);
-    for catalog in ["outside", "…"] {
-        let foreign = PlanRelationName { catalog: Some(SqlIdent::new(catalog).unwrap()), ..local.clone() };
-        check(&mut snapshot, Some(foreign), Some(OBJECT), false);
-    }
-    check(&mut snapshot, Some(PlanRelationName { schema: None, ..local.clone() }), Some(OBJECT), false);
-    let mut duplicate = snapshot.tables[0].clone();
-    duplicate.schema = "SHOP73".into();
-    snapshot.tables.push(duplicate);
-    check(&mut snapshot, Some(local), Some(OBJECT), false);
-}
-
-#[test]
-fn report_display_and_prose_use_the_admitted_relations_qualifier_policy() {
+fn a_shared_finding_names_its_table_with_the_schema_or_the_database_before_it() {
     let roster = culprit_portable_roster::builtin_roster();
     let (_, mut finding) = finding_with_current_plan();
     finding.queries.clear();
     finding.facts = Default::default();
-    for (fixture, schema, visible_schema) in [
-        (include_str!("../../../../fixtures/mysql-demo.json"), "tenant43", "…"),
-        (include_str!("../../../../fixtures/clickhouse-demo.json"), "tenant43", "…"),
-        (include_str!("../../../../fixtures/sqlite-demo.json"), "tenant43", "…"),
-        (include_str!("../../../../fixtures/sqlite-demo.json"), "main", "main"),
-        (include_str!("../../../../fixtures/sqlite-demo.json"), "temp", "temp"),
-        (include_str!("../../../../fixtures/mssql-demo.json"), "shop43", "shop43"),
-        (include_str!("../../../../fixtures/postgres-demo.json"), "shop43", "shop43"),
-        (include_str!("../../../../fixtures/yugabyte-demo.json"), "shop43", "shop43"),
+    for (fixture, schema) in [
+        (include_str!("../../../../fixtures/mysql-demo.json"), "tenant43"),
+        (include_str!("../../../../fixtures/clickhouse-demo.json"), "tenant43"),
+        (include_str!("../../../../fixtures/sqlite-demo.json"), "main"),
+        (include_str!("../../../../fixtures/mssql-demo.json"), "shop43"),
+        (include_str!("../../../../fixtures/postgres-demo.json"), "shop43"),
+        (include_str!("../../../../fixtures/yugabyte-demo.json"), "shop43"),
     ] {
         let mut snapshot: SnapshotDraft = serde_json::from_str(fixture).unwrap();
         snapshot.tables[0].schema = schema.into();
         snapshot.tables[0].name = "orders82".into();
         let table = format!("{schema}.orders82");
-        let visible = format!("{visible_schema}.orders82");
         finding.subject =
             culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Table, name: table.clone() };
         finding.facts.table = Some(table.clone());
-        finding.title = format!("Scan {table} for 535 rows");
-        finding.summary = format!("Check {table}.");
-        finding.verify = vec![format!("Verify {table}.")];
-        finding.fix = Some(culprit_model::Fix {
-            summary: format!("Inspect {table}"),
-            sql: None,
-            cost: Some(format!("Read {table}")),
-        });
+        let read = message!("support.handle.read", position = "initial", table = &table);
+        finding = titled(&finding, read.clone());
+        finding.summary = read.render();
+        finding.verify = vec![read.render()];
+        finding.fix = Some(culprit_model::Fix { summary: read.render(), sql: None, cost: Some(read.render()) });
+        finding.facts.messages.other = vec![read];
         let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let shared = redact_finding_in(&finding, &admitted).unwrap();
-        assert_eq!(shared.subject.name, visible);
-        assert_eq!(shared.facts.table.as_deref(), Some(visible.as_str()));
-        assert_eq!(shared.title, format!("Scan {visible} for ? rows"));
-        assert_eq!(shared.summary, format!("Check {visible}."));
-        assert_eq!(shared.verify, [format!("Verify {visible}.")]);
+        assert_eq!(shared.subject, finding.subject);
+        assert_eq!(shared.facts.table, finding.facts.table);
+        let read = format!("A read from {table}");
         let fix = shared.fix.as_ref().unwrap();
-        assert_eq!(fix.summary, format!("Inspect {visible}"));
-        assert_eq!(fix.cost, Some(format!("Read {visible}")));
-        assert_eq!(finding.subject.name, table);
+        assert_eq!([&shared.title, &shared.summary, &shared.verify[0], &fix.summary], [&read; 4]);
+        assert_eq!(fix.cost, Some(read));
         let replay = redact_finding_in(&shared, &admitted).unwrap();
         assert_eq!(replay.subject, shared.subject);
         assert_eq!(replay.title, shared.title);
@@ -1663,36 +1494,7 @@ fn report_display_and_prose_use_the_admitted_relations_qualifier_policy() {
 }
 
 #[test]
-fn a_qualified_index_subject_keeps_the_table_and_index_without_the_database() {
-    let mut snapshot: SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-    let index = &mut snapshot.indexes[0];
-    index.schema = "tenant43".into();
-    index.table = "orders82".into();
-    index.name = "idx17".into();
-    snapshot.tables[0].schema = index.schema.clone();
-    snapshot.tables[0].name = index.table.clone();
-    let (_, mut finding) = finding_with_current_plan();
-    finding.queries.clear();
-    finding.facts = Default::default();
-    finding.subject = culprit_model::finding::Subject {
-        kind: culprit_model::finding::SubjectKind::Index,
-        name: "tenant43.orders82.idx17".into(),
-    };
-    finding.facts.table = Some("tenant43.orders82".into());
-    finding.title = "Index tenant43.orders82.idx17 on tenant43.orders82".into();
-    let roster = culprit_portable_roster::builtin_roster();
-    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let shared = redact_finding_in(&finding, &admitted).unwrap();
-    assert_eq!(shared.subject.name, "….orders82.idx17");
-    assert_eq!(shared.title, "Index ….orders82.idx17 on ….orders82");
-    let replay = redact_finding_in(&shared, &admitted).unwrap();
-    assert_eq!(replay.subject, shared.subject);
-    assert_eq!(replay.title, shared.title);
-}
-
-#[test]
-fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values() {
+fn a_shared_deadlock_finding_names_its_tables() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
     let report = snapshot.deadlocks.as_mut().unwrap();
     report.scope = Some(culprit_model::MeasurementScope::Database);
@@ -1702,35 +1504,20 @@ fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values()
     finding.queries.clear();
     finding.facts.base.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::Deadlocks);
     finding.facts.messages = Default::default();
-    finding.title = "5 conflicts on shop73.items42 and shop73.orders82".into();
-    finding.verify = vec!["Check shop73.items42 and shop73.orders82.".into()];
+    let tables = MessageValue::list(&["shop73.items42".to_owned(), "shop73.orders82".to_owned()]);
+    let title = message!("check.deadlocks.verify.no_new_key_lookup", tables = tables);
+    finding.verify = vec![title.render()];
+    finding.facts.messages.verify = vec![title.clone()];
+    finding = titled(&finding, title);
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &admitted).unwrap();
-    assert_eq!(shared.title, "? conflicts on shop73.items42 and shop73.orders82");
+    assert_eq!(shared.title, finding.title);
     assert_eq!(shared.verify, finding.verify);
 
     assert!(shared.facts.deadlock_group.is_none());
     let saved: crate::FindingFacts = serde_json::from_slice(&serde_json::to_vec(&finding.facts).unwrap()).unwrap();
     assert_eq!(saved.deadlock_group(), finding.facts.deadlock_group());
-
-    let mut private = finding.clone();
-    private.facts.deadlock_group.as_mut().unwrap().objects.push("PRIVATE_DEADLOCK_GROUP_4079".into());
-    let sanitized = redact_finding_in(&private, &admitted).unwrap();
-    assert!(sanitized.facts.deadlock_group.is_none());
-    assert!(!serde_json::to_string(&sanitized).unwrap().contains("PRIVATE_DEADLOCK_GROUP_4079"));
-    assert!(!sanitized.title.contains("shop73"));
-
-    finding.facts.deadlock_group = None;
-    let forged = redact_finding_in(&finding, &admitted).unwrap();
-    assert!(!forged.title.contains("shop73"), "the finding ID alone cannot authorize an object");
-
-    finding.facts.deadlock_group = Some(snapshot.deadlocks.as_ref().unwrap().deadlocks[0].group());
-    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
-    finding.id = culprit_model::FindingId::parse("deadlocks:key-lookup:shop73.items42").unwrap();
-    let unverified = redact_finding_in(&finding, &admitted).unwrap();
-    assert!(!unverified.title.contains("shop73"));
-    assert!(!unverified.verify[0].contains("items42"));
 }
 
 #[test]
@@ -1760,7 +1547,7 @@ fn f67_explicit_plan_references_resolve_independently() {
         (redacted.summary.clone(), serde_json::to_string(&redacted.fix).unwrap())
     });
     for (summary, fix) in observed {
-        assert_eq!(summary, "Observed …");
+        assert_eq!(summary, "…");
         assert!(!summary.contains("foreign-finding-marker"));
         assert!(!fix.contains("foreign-finding-marker"), "{fix}");
     }
@@ -1768,7 +1555,7 @@ fn f67_explicit_plan_references_resolve_independently() {
     original.facts.recommended_plan =
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     let redacted = redact_finding_in(&original, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     assert!(!redacted.summary.contains("foreign-finding-marker"));
     assert_eq!(
         crate::test_support::granted_fix(&snapshot, redacted.fix.as_ref().unwrap()).as_deref(),
@@ -1790,9 +1577,9 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(redacted.summary, "Observed …");
+    assert_eq!(redacted.summary, "…");
     let fix = redacted.fix.as_ref().unwrap();
-    assert_eq!(fix.summary, "Compare …");
+    assert_eq!(fix.summary, "…");
     assert_eq!(fix.sql, None);
 }
 
@@ -1888,7 +1675,7 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
         ("reused node", node_without_plan_identity),
     ] {
         let shared = redact_finding_in(&case, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …", "{name}");
+        assert_eq!(shared.summary, "…", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1906,9 +1693,9 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
 
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == query_id).unwrap();
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("Fixture"),
+        source: culprit_model::LocalizedText::engine("Fixture"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Fixture"),
+        note: culprit_model::LocalizedText::engine("Fixture"),
         captured_plan_id: Some("retained".into()),
         captured_plan: query.plan.clone(),
     });
@@ -1932,7 +1719,7 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
         ("matched timings", matched_timings),
     ] {
         let shared = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …", "{name}");
+        assert_eq!(shared.summary, "…", "{name}");
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
     }
 }
@@ -1958,7 +1745,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     finding.facts.statement_grant = None;
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(bound.summary, "Observed …");
+    assert_eq!(bound.summary, "…");
     assert!(!bound.summary.contains("foreign-finding-marker"));
     assert_eq!(crate::test_support::granted_fix(&snapshot, bound.fix.as_ref().unwrap()).as_deref(), Some("SELECT …"));
 
@@ -1977,7 +1764,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let masked = |finding: &Finding, snapshot: &SnapshotDraft| {
         let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let shared = redact_finding_in(finding, &checked).unwrap();
-        assert_eq!(shared.summary, "Observed …");
+        assert_eq!(shared.summary, "…");
         assert!(!shared.summary.contains("foreign-finding-marker"));
         assert_eq!(shared.fix.as_ref().unwrap().sql, None);
         assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"));
@@ -2019,9 +1806,9 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
     let current = query.plan.take().unwrap();
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("Fixture"),
+        source: culprit_model::LocalizedText::engine("Fixture"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Fixture"),
+        note: culprit_model::LocalizedText::engine("Fixture"),
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(current.clone()),
     });
@@ -2033,7 +1820,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
 
     let postgres: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -2059,7 +1846,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     );
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
     assert_eq!(
         crate::test_support::granted_fix(&snapshot, shared.fix.as_ref().unwrap()).as_deref(),
         Some(mysql_literal)
@@ -2097,172 +1884,30 @@ fn f83_exact_plan_reference_does_not_narrow_the_display_mask() {
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.impact.label, "…");
     assert_eq!(shared.metrics[0].label, "…");
-    assert_eq!(shared.subject.name, "…");
-    assert_eq!(shared.facts.table.as_deref(), Some("…"));
+    assert_eq!(shared.subject, finding.subject);
+    assert_eq!(shared.facts.table, finding.facts.table);
     assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
     assert_eq!(shared.id, finding.id);
 }
 
 #[test]
-fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
-    let (mut snapshot, mut original) = finding_with_current_plan();
-    let name = "orders 'quoted-display'";
-    let table = &mut snapshot.tables[0];
-    table.name = name.into();
-    let catalog_ref =
-        culprit_model::finding::CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() };
-    original.subject =
-        culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Table, name: name.into() };
-    original.facts.catalog_refs = vec![catalog_ref];
-    original.facts.table = Some(name.into());
-    original.facts.histogram_columns = vec!["column 'arbitrary-display'".into()];
-    original.facts.index_keys = vec!["column 'arbitrary-display'".into()];
-    let catalog = &snapshot.tables[0];
-    for roster in [
-        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
-        culprit_portable_roster::builtin_roster(),
-    ] {
-        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let corroborated = redact_finding_in(&original, &checked).unwrap();
-        assert_eq!(corroborated.subject.name, name);
-        assert_eq!(corroborated.facts.table.as_deref(), Some(name));
-        assert_eq!(corroborated.facts.histogram_columns, ["…"]);
-        assert_eq!(corroborated.facts.index_keys, ["…"]);
-        assert_eq!(corroborated.id, original.id);
-        assert_eq!(corroborated.facts.catalog_refs, original.facts.catalog_refs);
-        assert_eq!(snapshot.table(&catalog.schema, &original.subject.name).unwrap().name, name);
-
-        let mut plugin = original.clone();
-        plugin.queries.clear();
-        plugin.subject.name = r#"Columns at "display-marker-a" and 'display-marker-b'"#.into();
-        plugin.facts.table = Some(plugin.subject.name.clone());
-        let detached = redact_finding_in(&plugin, &checked).unwrap();
-        assert_eq!(detached.subject.name, "…");
-        assert_eq!(detached.facts.table.as_deref(), Some("…"));
-        assert_eq!(detached.facts.catalog_refs, original.facts.catalog_refs);
-        assert!(!serde_json::to_string(&detached).unwrap().contains("display-marker"));
-    }
-
-    let no_snapshot = redact_finding_for_profile(
-        &original,
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec(),
-    )
-    .unwrap();
-    assert_eq!(no_snapshot.subject.name, "…");
-    assert_eq!(no_snapshot.facts.catalog_refs, original.facts.catalog_refs);
-}
-
-#[test]
-fn f83_recorded_display_names_survive_an_unrelated_catalog_link() {
-    let (mut snapshot, mut finding) = finding_with_current_plan();
-    finding.id = culprit_model::FindingId::parse("fixture:display").unwrap();
-    finding.facts.recommended_plan =
-        Some(culprit_model::finding::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
-    finding.facts.runtime_variation = None;
-    let table_name = r#"orders "quoted-identifier""#;
-    snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap().name =
-        table_name.into();
-    let index_name = r#"lookup "recorded-index""#;
-    snapshot.indexes.iter_mut().find(|index| index.schema == "shop" && index.table == "customers").unwrap().name =
-        index_name.into();
-    let column_name = r#"value "recorded-column""#;
-    snapshot.columns.iter_mut().find(|column| column.schema == "shop" && column.table == "customers").unwrap().name =
-        column_name.into();
-    assert!(snapshot.table("shop", "products").is_some());
-    let unrelated = culprit_model::finding::CatalogObjectRef::Table { schema: "shop".into(), table: "products".into() };
-    finding.facts.catalog_refs = vec![unrelated.clone()];
-    finding.facts.table = Some(table_name.into());
-    finding.facts.histogram_columns = vec![column_name.into()];
-    finding.facts.index_keys = vec![column_name.into()];
-    let roster = culprit_portable_roster::builtin_subset(&[
-        culprit_portable_roster::engine_ids::MSSQL,
-        culprit_portable_roster::engine_ids::MYSQL,
-    ])
-    .unwrap();
+fn a_name_that_is_an_expression_loses_its_literal() {
+    let (snapshot, mut finding) = finding_with_current_plan();
+    let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    for (kind, name) in [
-        (culprit_model::finding::SubjectKind::Table, table_name),
-        (culprit_model::finding::SubjectKind::Index, index_name),
-    ] {
-        finding.subject = culprit_model::finding::Subject { kind, name: name.into() };
+    for (name, visible) in
+        [("coalesce(kind, 'literal-873156')", "coalesce(kind, '?')"), ("orders 2026 \"EU\"", "orders 2026 \"EU\"")]
+    {
+        finding.subject =
+            culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Index, name: name.into() };
+        finding.facts.table = Some(name.into());
+        finding.facts.histogram_columns = vec![name.into()];
+        finding.facts.index_keys = vec![name.into()];
         let shared = redact_finding_in(&finding, &checked).unwrap();
-        assert_eq!(shared.subject.name, name);
-        assert_eq!(shared.facts.table.as_deref(), Some(table_name));
-        assert_eq!(shared.facts.histogram_columns, [column_name]);
-        assert_eq!(shared.facts.index_keys, [column_name]);
-        assert_eq!(shared.id, "fixture:display");
-        assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&unrelated));
-    }
-
-    snapshot.tables.retain(|table| table.name != table_name);
-    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    finding.subject =
-        culprit_model::finding::Subject { kind: culprit_model::finding::SubjectKind::Table, name: table_name.into() };
-    let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.subject.name, "…");
-    assert_eq!(shared.facts.table.as_deref(), Some("…"));
-    assert_eq!(shared.id, "fixture:display");
-    assert_eq!(shared.facts.catalog_refs, [unrelated]);
-}
-
-#[test]
-fn f83_column_and_index_names_must_match_their_catalog_binding() {
-    use crate::ResolvedSnapshot;
-    use culprit_model::finding::{CatalogObjectRef, Subject, SubjectKind};
-
-    let report: crate::Report =
-        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.report.json")).unwrap();
-    let name = r#"item "display-canary""#;
-    for (recorded_on, expected) in [(None, "…"), (Some("customers"), "…"), (Some("orders"), name)] {
-        let mut snapshot = report.snapshot.clone();
-        let mut finding = report.findings[0].clone();
-        finding.queries.clear();
-        finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
-        finding.facts.base = culprit_model::FindingFacts {
-            table: Some("shop.orders".into()),
-            histogram_columns: vec![name.into()],
-            index_keys: vec![name.into()],
-            ..Default::default()
-        };
-        let column = snapshot.columns.iter().find(|row| row.table == "orders" && row.name == "status").unwrap();
-        let index =
-            snapshot.indexes.iter().find(|row| row.table == "orders" && row.name == "ix_orders_status").unwrap();
-        let bound_column = if recorded_on == Some("orders") { name } else { column.name.as_str() };
-        let bound_index = if recorded_on == Some("orders") { name } else { index.name.as_str() };
-        let column_ref =
-            CatalogObjectRef::Column { schema: "shop".into(), table: "orders".into(), column: bound_column.into() };
-        let index_ref =
-            CatalogObjectRef::Index { schema: "shop".into(), table: "orders".into(), index: bound_index.into() };
-        if let Some(table) = recorded_on {
-            let mut column = column.clone();
-            column.table = table.into();
-            column.name = name.into();
-            let mut index = index.clone();
-            index.table = table.into();
-            index.name = name.into();
-            snapshot.columns.push(column);
-            snapshot.indexes.push(index);
-        }
-
-        let relation = CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() };
-        for refs in [vec![column_ref, index_ref], vec![relation]] {
-            finding.facts.catalog_refs = refs;
-            for roster in [
-                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap(),
-                culprit_portable_roster::builtin_roster(),
-            ] {
-                let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-                let shared = redact_finding_in(&finding, &checked).unwrap();
-                assert_eq!(shared.subject.name, expected, "{recorded_on:?}");
-                assert_eq!(shared.facts.histogram_columns, [expected], "{recorded_on:?}");
-                assert_eq!(shared.facts.index_keys, [expected], "{recorded_on:?}");
-                assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
-                assert_eq!(shared.id, finding.id);
-                if expected == "…" {
-                    assert!(!serde_json::to_string(&shared).unwrap().contains("display-canary"));
-                }
-            }
-        }
+        assert_eq!(shared.subject.name, visible);
+        assert_eq!(shared.facts.table.as_deref(), Some(visible));
+        assert_eq!(shared.facts.histogram_columns, [visible]);
+        assert_eq!(shared.facts.index_keys, [visible]);
     }
 }
 
@@ -2288,7 +1933,6 @@ fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.metrics[0].label, "…");
     assert_eq!(shared.impact.label, "…");
-    assert_eq!(shared.metrics[1], finding.metrics[1]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("label-canary"));
 }
 
@@ -2297,7 +1941,7 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "rec-unquoted".into(),
             kind: "DropIndex".into(),
@@ -2313,10 +1957,7 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
         "unquoted recommendation reason canary leaked into shared snapshot: {wire}"
     );
     assert!(!wire.contains("Secret"), "unquoted recommendation reason prose leaked into shared snapshot: {wire}");
-    assert_eq!(
-        shared.tuning.as_ref().unwrap().recommendations[0].reason.as_deref(),
-        Some("Recommendation details omitted from shared data.")
-    );
+    assert_eq!(shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].reason.as_deref(), Some("…"));
     let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&again).unwrap());
 }
@@ -2350,8 +1991,8 @@ fn redacted_replica_lag_finding_keeps_last_error_sentence_and_withholds_error_te
     let redacted = redact_finding_in(finding, &admitted).unwrap();
     let redacted_wire = serde_json::to_string(&redacted).unwrap();
     assert!(
-        redacted.summary.contains("The last error was [redacted]."),
-        "redacted level must keep the last_error catalog sentence with withheld placeholder: {}",
+        redacted.summary.contains("The last error was 1062 duplicate key."),
+        "a documented code keeps the name from our own list: {}",
         redacted.summary
     );
     assert!(
@@ -2373,7 +2014,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
     let drop_schema = drop_ix.schema.clone();
     let drop_table = drop_ix.table.clone();
     snapshot.indexes.push(drop_ix);
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+    snapshot.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![
             culprit_mssql::workload_advice::ForcedPlan {
@@ -2474,7 +2115,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
 
     // Snapshot redaction also preserves known Query Store failure codes and omits other text.
     let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let shared_tuning = shared_snap.tuning.as_ref().unwrap();
+    let shared_tuning = shared_snap.mssql().unwrap().tuning.as_ref().unwrap();
     assert_eq!(shared_tuning.forced_plans[0].last_failure_reason.as_deref(), Some("NO_INDEX"));
     assert_eq!(shared_tuning.hints[0].last_failure_reason.as_deref(), Some("QUERY_HINT_ERROR"));
     let shared_wire = serde_json::to_string(&shared_snap).unwrap();
@@ -2514,10 +2155,11 @@ fn redacted_failing_query_finding_withholds_raw_top_error_text() {
         "raw top_error text leaked into redacted failing-query finding: {redacted_wire}"
     );
     assert!(
-        redacted.summary.contains("the recent ones were [redacted]."),
-        "redacted failing-query summary must preserve catalog sentence: {}",
+        redacted.summary.contains("the recent ones were 1062 duplicate key."),
+        "a documented code keeps the name from our own list: {}",
         redacted.summary
     );
+    assert!(redacted.title.contains("(1062 duplicate key)"), "{}", redacted.title);
 
     let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(
@@ -2533,17 +2175,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 1: exact R43b-H2 tampered JSON payload (impossible calendar date 2026-02-31 + smuggled literals & DB qualifier).
     let mut snap1 = base.clone();
-    snap1.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders 'SECRET'".into(),
-                parts: 1,
-                last_part: "p1 'CANARY'".into(),
-                ends_on: "2026-02-31".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap1.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-31".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red1 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap1)).unwrap();
@@ -2555,17 +2194,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 2: valid calendar date 2026-02-28 with smuggled quotes/literals.
     let mut snap2 = base.clone();
-    snap2.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders 'SECRET'".into(),
-                parts: 1,
-                last_part: "p1 'CANARY'".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap2.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red2 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap2)).unwrap();
@@ -2577,17 +2213,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 3: forged stored PartitionExpiryFacts with valid date and 3-part names on an unpartitioned table MUST be dropped (R45b-H1).
     let mut snap3 = base.clone();
-    snap3.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "secret_db.dbo.orders".into(),
-                parts: 3,
-                last_part: "secret_db.dbo.p1".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 5.0,
-            }),
-            ..Default::default()
-        },
+    snap3.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders".into(),
+            parts: 3,
+            last_part: "secret_db.dbo.p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 5.0,
+        }),
         ..Default::default()
     });
     let red3 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap3)).unwrap();
@@ -2599,17 +2232,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     // Case 4: out-of-bounds parts / invalid leap date 2025-02-29 dropped.
     for (parts, date) in [(0, "2026-02-28"), (100_001, "2026-02-28"), (2, "2025-02-29")] {
         let mut snap4 = base.clone();
-        snap4.tables[0].storage = Some(crate::TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                    parent: "dbo.orders".into(),
-                    parts,
-                    last_part: "p1".into(),
-                    ends_on: date.into(),
-                    days_remaining: 2.0,
-                }),
-                ..Default::default()
-            },
+        snap4.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+                parent: "dbo.orders".into(),
+                parts,
+                last_part: "p1".into(),
+                ends_on: date.into(),
+                days_remaining: 2.0,
+            }),
             ..Default::default()
         });
         let red4 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap4)).unwrap();
@@ -2621,17 +2251,14 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 
     // Case 5: forged stored PartitionExpiryFacts with valid 2-part names and bounded numbers on unpartitioned table is still dropped (R45b-H1).
     let mut snap5 = base;
-    snap5.tables[0].storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "dbo.fake_parent".into(),
-                parts: 99_999,
-                last_part: "p1".into(),
-                ends_on: "2026-02-28".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    snap5.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "dbo.fake_parent".into(),
+            parts: 99_999,
+            last_part: "p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     let red5 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap5)).unwrap();
@@ -2649,18 +2276,15 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     part_table.schema = "public".into();
     part_table.name = "events_2026_02".into();
     part_table.partition_of = Some("secret_db.public.events".into());
-    part_table.storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["partition_bound=FOR VALUES FROM ('2026-02-01') TO ('2026-02-28')".into()],
-            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
-                parent: "forged.wrong.parent".into(),
-                parts: 42,
-                last_part: "forged_part".into(),
-                ends_on: "2026-02-26".into(),
-                days_remaining: 1.0,
-            }),
-            ..Default::default()
-        },
+    part_table.storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["partition_bound=FOR VALUES FROM ('2026-02-01') TO ('2026-02-28')".into()],
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "forged.wrong.parent".into(),
+            parts: 42,
+            last_part: "forged_part".into(),
+            ends_on: "2026-02-26".into(),
+            days_remaining: 1.0,
+        }),
         ..Default::default()
     });
     pg_snap.tables.push(part_table);
@@ -2671,20 +2295,20 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
         .and_then(|t| t.storage.as_ref())
         .and_then(|s| s.partition_expiry.as_ref())
         .expect("real expiring partition table must recompute PartitionExpiryFacts");
-    assert_eq!(recomputed.parent, "….public.events");
+    assert_eq!(recomputed.parent, "secret_db.public.events");
     assert_eq!(recomputed.last_part, "events_2026_02");
     assert_eq!(recomputed.ends_on, "2026-02-28");
     assert_eq!(recomputed.parts, 1);
 }
 
 #[test]
-fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_indexes_as_roots() {
+fn sharing_keeps_the_partition_parent_and_masks_a_literal_in_its_place() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     for (parent, expected) in [
-        ("hidden_partition_db.public.events", "….public.events"),
+        ("archive.public.events", "archive.public.events"),
         ("public.events", "public.events"),
-        ("hidden_partition_db.public.'private_partition_literal'", "…"),
+        ("archive.public.'private_partition_literal'", "…"),
     ] {
         snapshot.tables[0].partition_of = Some(parent.into());
         snapshot.indexes[0].partition_of = Some(parent.into());
@@ -2692,152 +2316,28 @@ fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_inde
         assert_eq!(shared.tables[0].partition_of.as_deref(), Some(expected));
         assert_eq!(shared.indexes[0].partition_of.as_deref(), Some(expected));
         let wire = serde_json::to_string(&shared).unwrap();
-        assert!(!wire.contains("hidden_partition_db"));
         assert!(!wire.contains("private_partition_literal"));
     }
 }
 
 #[test]
-fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r45b_h2() {
+fn a_name_chain_keeps_every_part_and_is_refused_with_characters_no_name_has() {
     let roster = culprit_portable_roster::builtin_roster();
-
-    // Two-part-database engines (MySQL, ClickHouse, SQLite): ident_keep_parts = 1.
-    for id in [
-        culprit_portable_roster::engine_ids::MYSQL,
-        culprit_portable_roster::engine_ids::CLICKHOUSE,
-        culprit_portable_roster::engine_ids::SQLITE,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 2-part"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("cat.secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 3-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("srv.cat.secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} 4-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….secret_db.orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} pre-prefixed 3-part must not leak secret_db"
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….orders", g).as_deref(),
-            Some("….orders"),
-            "{id:?} idempotent"
-        );
-        // Built-in two-part qualifiers come strictly from grammar data (Policy N2: SQLite `main` and `temp` only).
-        for &builtin_qualifier in g.redact_two_part_builtin_qualifiers {
-            let two_part = format!("{builtin_qualifier}.orders");
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(&two_part, g).as_deref(),
-                Some(two_part.as_str()),
-                "{id:?} declared builtin {two_part:?} stays intact"
-            );
-            let three_part = format!("cat.{builtin_qualifier}.orders");
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(&three_part, g).as_deref(),
-                Some("….orders"),
-                "{id:?} 3-part {three_part:?} strips leading qualifiers"
-            );
+    for owner in roster.engines() {
+        let shared = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, owner.grammar());
+        for name in ["orders", "shop.orders", "archive.shop.orders", "reports.archive.shop.orders", "….shop.orders"] {
+            assert_eq!(shared(name).as_deref(), Some(name), "{:?}", owner.id());
         }
-    }
-    // Policy N2 explicit checks: SQLite keeps `main` and `temp`, while MySQL `information_schema` and ClickHouse
-    // `system` are not declared two-part builtins and strip to `….<table>`.
-    let sqlite_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar();
-    assert_eq!(sqlite_g.redact_two_part_builtin_qualifiers, &["main", "temp"]);
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("main.orders", sqlite_g).as_deref(),
-        Some("main.orders")
-    );
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("temp.orders", sqlite_g).as_deref(),
-        Some("temp.orders")
-    );
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("cat.main.orders", sqlite_g).as_deref(),
-        Some("….orders")
-    );
-    let mysql_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
-    assert!(mysql_g.redact_two_part_builtin_qualifiers.is_empty());
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("information_schema.tables", mysql_g).as_deref(),
-        Some("….tables")
-    );
-    let clickhouse_g = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
-    assert!(clickhouse_g.redact_two_part_builtin_qualifiers.is_empty());
-    assert_eq!(
-        culprit_model::sql::redact_identifier_chain_for_grammar("system.parts", clickhouse_g).as_deref(),
-        Some("….parts")
-    );
-
-    // Schema-leading engines (PostgreSQL, YugabyteDB, MSSQL): ident_keep_parts = 2.
-    for id in [
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::YUGABYTE,
-        culprit_portable_roster::engine_ids::MSSQL,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("dbo.orders", g).as_deref(),
-            Some("dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("secret_db.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("srv.secret_db.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar("….srv.dbo.orders", g).as_deref(),
-            Some("….dbo.orders")
-        );
-    }
-
-    // All 6 engines reject Unicode Cf / BiDi / format characters in identifier chains.
-    for id in [
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::YUGABYTE,
-        culprit_portable_roster::engine_ids::MYSQL,
-        culprit_portable_roster::engine_ids::MSSQL,
-        culprit_portable_roster::engine_ids::SQLITE,
-        culprit_portable_roster::engine_ids::CLICKHOUSE,
-    ] {
-        let g = crate::test_support::engine(&roster, &id).grammar();
-        for bad in [
-            "dbo.\u{202E}orders",
-            "dbo.\u{200B}orders",
-            "dbo.\u{FEFF}orders",
-            "dbo.\u{2066}orders",
-            "dbo.\u{061C}orders",
-        ] {
-            assert_eq!(
-                culprit_model::sql::redact_identifier_chain_for_grammar(bad, g),
-                None,
-                "{id:?} must reject format/BiDi char in {bad:?}"
-            );
+        for character in ['\u{202E}', '\u{200B}', '\u{FEFF}', '\u{2066}', '\u{061C}'] {
+            assert_eq!(shared(&format!("dbo.{character}orders")), None, "{:?} {character:?}", owner.id());
         }
     }
 }
 
 #[test]
-fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redacts_cleanly() {
+fn a_text_argument_of_any_message_is_withheld_unless_it_names_something() {
     use culprit_model::i18n::{LocalizedText, Message, MessageValue};
+    use culprit_model::redact::shows_argument;
     use std::collections::BTreeMap;
 
     const CANARY: &str = "CANARY_SNAPSHOT_MSG_ARG_9876543";
@@ -2850,35 +2350,20 @@ fn tampered_snapshot_with_canary_in_every_registered_message_key_text_arg_redact
     for key in english.keys() {
         let template = english.message(key).expect("english key has template");
         let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+        let argument = |role: &str| if shows_argument(role) { "shop_archive" } else { CANARY };
         let arguments: BTreeMap<String, MessageValue> =
-            arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
+            arg_kinds.keys().map(|role| (role.clone(), argument(role).into())).collect();
         tampered_notes.push(LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments }));
     }
     assert!(!tampered_notes.is_empty());
 
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
-    if let Some(history) =
-        snapshot.workload.as_mut().and_then(|w| w.queries.first_mut()).and_then(|q| q.plan_history.as_mut())
-    {
-        history.source.set(culprit_model::message!(
-            "model.observation.source.ysql",
-            relation = CANARY,
-            scope = "node",
-            node = "01234567-89ab-cdef-0123-456789abcdef",
-            limited = "yes",
-            role = CANARY
-        ));
-    }
-
-    stamp_snapshot_for_test(&mut snapshot);
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(
-        !wire.contains(CANARY),
-        "tampered snapshot leaked catalog message text-arg canary after redact_snapshot_in"
-    );
+    assert!(!wire.contains(CANARY));
+    assert!(wire.contains("shop_archive"));
 }
 
 #[test]
@@ -2946,12 +2431,11 @@ fn tampered_snapshot_with_nested_and_raw_message_text_leaves_redacts_cleanly() {
         messages: vec![Message::Text { text: CANARY.to_owned() }],
         separator: " ".to_owned(),
     }));
-    tampered_notes.push(LocalizedText::raw(CANARY));
+    tampered_notes.push(LocalizedText::engine(CANARY));
 
     let activity = crate::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
     activity.period.notes = tampered_notes;
 
-    stamp_snapshot_for_test(&mut snapshot);
     let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_observation_messages();
     let wire = serde_json::to_string(&shared).unwrap();

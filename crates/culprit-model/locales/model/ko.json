@@ -1,6 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
+      "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
+      "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
+      "collection.catalog_part.start": "679b14feae87c429159bfe93dccbd6e442aead21da3829460068397c2d7c56ad",
+      "collection.rows_left_out": "45359875ee819aeba36af202d981acd2e0b9ce658fd9aade2a5974f22657a22b",
+      "collection.unread_count": "08d1ca0741d6816eb465e8ba73349002f4219a04a5fc30e918039aa9aefe7556",
       "common.bytes.b": "c4978d3d6812a025cdcc2650c0cd67979a3ed1389c458bfaffdd97dae5b89ef2",
       "common.bytes.gb": "a9fbfbe138b6eaf7aab43a37141b29fd61c22f183b5aede431ca8c21649fd6bb",
       "common.bytes.kb": "eb23672580f49a86fda65396a22c21656df806bca7115a68d0fa11efaccedf5f",
@@ -84,6 +90,7 @@
       "core.sql.lex.unclosed_dollar_quote": "91c6623f2518c7ad8952ed46a846821d1214eadb80f7c396b88c9582b4aa19bd",
       "core.sql.lex.unclosed_quote": "7e9667a75d8ccffe5a7d62370fa2815da6c179e4481d8e2537e341fc22f0ade3",
       "core.sql.lex.unusual_whitespace": "eb7b7fe8089b1e95a46b256279bb8bea8b5d1dc427ce4ab7a893a8fa837a59d9",
+      "model.findings.unlisted": "07457be9cab68aab6d0b8689dbc45490cd6a18c7aed5dc0f8ca9e2cec9440ac2",
       "model.platform.settings.amazon_aurora": "353b57302ce517a2b81160f9087f7577496c640bf54da3e76afc3d76173b7c2e",
       "model.platform.settings.amazon_rds": "4f5b4c546121085baa1e538e11458af4b9a9527ce0ecb433c7f386723e13598c",
       "model.platform.settings.azure_database": "772799be2cca4dc69d2d419d8acce3e8219641c2a4926da0a7ba02b5cebe776b",
@@ -103,7 +110,6 @@
       "model.when.between": "953cf18cd4b27324e799fbeea3c266357a2b624c9fb208cee56ee6956ffea475",
       "model.when.within_day": "2fbc7713f8c27b8c54a12996c6dd8b1669ab36b9ad1fd52ce37b29d397d2ec41",
       "ui.beyond_time.storage.about": "3b5f91276644f5f3877200f3a0cafdcce8242aac1b9022609392442d20aff192",
-      "ui.beyond_time.storage.untimed": "6656eaa14b21365660020c3b1ad449a3f3fa409e25374e76afb8af33a07b6876",
       "ui.health.empty_hint": "3219b94011fc3a7853fe5cb1ffd279f11335479f66acb45c44d7b200419ef475",
       "ui.schema_model.generated_column_missing": "b7bdfa59e3f09ed1ea51ca2268a80f97609ca00e6f6f4578fa83306f4613fdbd",
       "ui.schema_model.index_definition_missing": "cb50a75c39b4231a3a25a14f6ff16be19ed817c72289414c6017259339c6d7b6",
@@ -124,6 +130,12 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "collection.cancellation_unconfirmed": "SQL 취소가 확인되지 않아 문이 서버에서 아직 실행 중일 수 있습니다. 중지되었음을 확인할 때까지 이 연결은 차단됩니다.",
+  "collection.catalog_part.end": "{source}은(는) 개체 ID {from} 이후만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",
+  "collection.catalog_part.middle": "{source}은(는) 개체 ID {from}부터 {to}까지만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 나누어 읽습니다.",
+  "collection.catalog_part.start": "{source}은(는) 개체 ID {to}까지만 읽었습니다. 카탈로그가 한 번의 읽기에 다 들어가지 않아 다음 읽기에서 그다음부터 이어서 읽습니다.",
+  "collection.rows_left_out": "{rows, plural, other {{source}의 #개 행에서 {column} 값이 개수가 될 수 없는 숫자여서 그 행을 제외했으며, 이 소스는 불완전합니다.}}",
+  "collection.unread_count": "{rows, plural, other {{source}의 #개 행에서 {column} 값이 개수가 될 수 없는 숫자여서 그 값 없이 표시합니다.}}",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",
@@ -207,6 +219,7 @@
   "core.sql.lex.unclosed_dollar_quote": "$$로 감싼 문자열이 닫히지 않았습니다",
   "core.sql.lex.unclosed_quote": "따옴표로 감싼 문자열이나 식별자가 닫히지 않았습니다",
   "core.sql.lex.unusual_whitespace": "문자열 바깥에 제어 문자나 비표준 공백이 포함되어 있습니다. 일반 공백으로 다시 입력하세요",
+  "model.findings.unlisted": "{n, plural, other {목록에 없는 진단 항목이 최대 {count}개 더 있을 수 있습니다.}} 검사는 가장 심각한 사례만 표시합니다.",
   "model.platform.settings.amazon_aurora": "클러스터(또는 인스턴스)의 DB 파라미터 그룹",
   "model.platform.settings.amazon_rds": "인스턴스의 DB 파라미터 그룹",
   "model.platform.settings.azure_database": "서버 매개변수(Azure 포털 또는 `az … server parameter set`)",
@@ -226,7 +239,6 @@
   "model.when.between": "{from}부터 {to} 사이에",
   "model.when.within_day": "{day} {from}–{to} UTC에",
   "ui.beyond_time.storage.about": "시간은 엔진 자체의 파일 통계에서 가져옵니다. 각 행에 범위와 복제본 정보가 표시됩니다.",
-  "ui.beyond_time.storage.untimed": "서버가 읽기와 쓰기 횟수는 집계하지만 소요 시간은 측정하지 않습니다.",
   "ui.health.empty_hint": "컴파일, 메모리 부여, 캐시 적중률 및 연결 정보를 확인하려면 서버 통계 뷰를 읽을 수 있는 계정으로 다시 스캔하세요.",
   "ui.schema_model.generated_column_missing": "생성 열의 정의가 없습니다. 테이블을 다시 만들기 전에 데이터베이스에서 원래 테이블 스키마를 내보내세요.",
   "ui.schema_model.index_definition_missing": "{index}의 네이티브 정의를 가져올 수 없었습니다. 이 인덱스를 다시 생성하기 전에 정의를 내보내세요.",

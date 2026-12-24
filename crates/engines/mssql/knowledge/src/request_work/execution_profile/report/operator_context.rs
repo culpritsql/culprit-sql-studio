@@ -87,7 +87,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
         profile_until = MessageValue::Timestamp(observation.profile_observed_until.as_str().to_string()),
         task_at = MessageValue::Timestamp(observation.task_observed_at.as_str().to_string())
     ));
-    if let Some(reads) = &observation.physical_reads {
+    if let Some(reads) = observation.physical_reads {
         messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.reads",
             operator_id = digits(observation.node_id),
@@ -95,13 +95,15 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
             reads = digits(reads)
         ));
     }
-    if observation.read_more_than_returned() {
+    if let Some((read, returned)) = observation.rows_read.zip(observation.rows_returned)
+        && observation.read_more_than_returned()
+    {
         messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.read_output",
             operator_id = digits(observation.node_id),
             thread = digits(observation.thread_id),
-            read = digits(observation.rows_read.clone().unwrap()),
-            returned = digits(observation.rows_returned.clone().unwrap())
+            read = digits(read),
+            returned = digits(returned)
         ));
     }
 }

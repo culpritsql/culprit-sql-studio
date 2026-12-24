@@ -31,7 +31,7 @@ fn measurement(query: &QueryDefinition, plan: Option<NativeDefinitionReference>)
             native: NativeIdentity::new("row"),
             references: StatementReferences { query: Some(reference(query)), plan },
         },
-        executions: "1".into(),
+        executions: culprit_model::Counter::new(1),
         metrics: vec![],
         page_server_reads: None,
         first_execution_at: None,

@@ -3,7 +3,7 @@ use super::{
     MssqlActivityPoint,
     waits::{CurrentWait, current_waits},
 };
-use culprit_model::{ActivityKey, NativeIdentity, Result, SessionAction, plan::ActivityClient};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, Result, SessionAction, plan::ActivityClient};
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
@@ -19,7 +19,7 @@ pub struct LiveParticipant {
 pub struct LiveReading {
     pub census: ActivityFrame<LiveParticipant>,
     pub action_context: Option<NativeReadContext>,
-    pub notes: Vec<String>,
+    pub notes: Vec<culprit_model::i18n::ReportText>,
 }
 
 pub struct ProjectedLive {
@@ -64,8 +64,8 @@ impl<'a, Lock> LiveSessionInput<'a, Lock> {
             state: &row.state,
             command: row.command.as_deref(),
             waiting_on_lock: row.waiting_on_lock,
-            elapsed_ms: row.elapsed_ms.as_deref(),
-            transaction_age_ms: row.transaction_age_ms.as_deref(),
+            elapsed_ms: row.elapsed_ms,
+            transaction_age_ms: row.transaction_age_ms,
             statement_identity: row.statement_identity.as_ref(),
             has_session_generation_authority: row
                 .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
@@ -90,8 +90,8 @@ pub struct LiveSessionInput<'a, Lock> {
     pub state: &'a str,
     pub command: Option<&'a str>,
     pub waiting_on_lock: Option<bool>,
-    pub elapsed_ms: Option<&'a str>,
-    pub transaction_age_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
+    pub transaction_age_ms: Option<Counter>,
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
     pub sql: Option<String>,
@@ -139,8 +139,8 @@ impl LiveReading {
                     state: &point.state,
                     command: point.command.as_deref(),
                     waiting_on_lock: point.waiting_on_lock,
-                    elapsed_ms: point.elapsed_ms.as_deref(),
-                    transaction_age_ms: point.transaction_age_ms.as_deref(),
+                    elapsed_ms: point.elapsed_ms,
+                    transaction_age_ms: point.transaction_age_ms,
                     statement_identity: point.statement_identity.as_ref(),
                     has_session_generation_authority: point.has_session_generation_authority(),
                     sql: row.sql.clone(),
@@ -180,8 +180,8 @@ fn terminate_target<Lock>(
     target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
 
-fn number(value: Option<&str>) -> Option<f64> {
-    value.and_then(|value| value.parse().ok())
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 
 fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&NativeReadContext>) -> Session {
@@ -189,9 +189,10 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
     let client = facts.client;
     let wait = facts.wait;
     let wait_type = wait.and_then(|wait| wait.native_type.clone());
+    // The workers of a parallel request wait for each other, and SQL Server then names the session itself.
     let blocked_by = wait.and_then(|wait| {
         wait.owners.iter().find_map(|owner| match owner {
-            ActivityWaitOwner::Session { id, .. } => Some(id.clone()),
+            ActivityWaitOwner::Session { id, .. } => (*id != facts.key.session.id).then(|| id.clone()),
             ActivityWaitOwner::Transaction { native_id, .. } => Some(native_id.clone()),
             ActivityWaitOwner::Unknown { .. } => None,
         })
@@ -217,13 +218,13 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         command: facts.command.map(str::to_owned),
         waiting_on_lock: facts.waiting_on_lock,
         wait: wait_type,
-        wait_ms: number(wait.and_then(|wait| wait.elapsed_ms.as_deref())),
+        wait_ms: number(wait.and_then(|wait| wait.elapsed_ms)),
         wait_resources: wait.map(|wait| wait.identified_resources.clone()).filter(|resources| !resources.is_empty()),
         blocked_by,
         elapsed_ms: number(facts.elapsed_ms.filter(|_| facts.key.request.is_some())),
         transaction_ms: number(facts.transaction_age_ms),
-        cpu_ms: number(counters.cpu_ms.as_deref()),
-        reads: number(counters.logical_reads.as_deref()),
+        cpu_ms: number(counters.cpu_ms),
+        reads: number(counters.logical_reads),
         sql: facts.sql.clone(),
         maintenance: facts.maintenance,
     }
@@ -246,7 +247,7 @@ mod tests {
         database: &str,
         app: &str,
         request_id: Option<&str>,
-        elapsed_ms: Option<&str>,
+        elapsed_ms: Option<u64>,
     ) -> MssqlActivityPoint {
         ActivityPoint {
             blocking_status: ActivityBlockingStatus::Known,
@@ -267,7 +268,7 @@ mod tests {
             state: if request_id.is_some() { "running".into() } else { "sleeping".into() },
             database: Some(database.into()),
             command: request_id.map(|_| "SELECT".into()),
-            elapsed_ms: elapsed_ms.map(str::to_owned),
+            elapsed_ms: elapsed_ms.map(Counter::new),
             waiting_on_lock: Some(false),
             wait: None,
             query_hash: None,
@@ -301,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn a_session_whose_workers_wait_for_each_other_is_not_blocked() {
+        let blocked_by = |blocker: &str| {
+            let mut row: MssqlActivityPoint = point("51", "shop", "worker", Some("0"), Some(500));
+            row.wait = Some(ActivityWait {
+                class: None,
+                identified_resources: Vec::new(),
+                native_type: Some("CXPACKET".into()),
+                elapsed_ms: None,
+                owners: vec![ActivityWaitOwner::Session { id: blocker.into(), generation: None }],
+                resources: None,
+            });
+            project_session(&LiveSessionInput::from_activity_point(&row, None, true), None).blocked_by
+        };
+        assert_eq!(blocked_by("51"), None);
+        assert_eq!(blocked_by("52").as_deref(), Some("52"));
+    }
+
+    #[test]
     fn terminate_target_excludes_culprit_and_other_databases_and_distinguishes_request_vs_prior_batch() {
         let context = read_context();
         let reading = LiveReading {
@@ -320,16 +339,16 @@ mod tests {
                 },
                 rows: vec![
                     LiveParticipant {
-                        point: point("51", "shop", "Culprit", Some("0"), Some("500")),
+                        point: point("51", "shop", "Culprit", Some("0"), Some(500)),
                         sql: Some("SELECT 1".into()),
                     },
                     LiveParticipant {
-                        point: point("52", "other_db", "worker", Some("0"), Some("900")),
+                        point: point("52", "other_db", "worker", Some("0"), Some(900)),
                         sql: Some("SELECT 2".into()),
                     },
-                    LiveParticipant { point: point("53", "shop", "", None, Some("100")), sql: Some("SELECT 3".into()) },
+                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Some("SELECT 3".into()) },
                     LiveParticipant {
-                        point: point("54", "shop", "worker", Some("0"), Some("250")),
+                        point: point("54", "shop", "worker", Some("0"), Some(250)),
                         sql: Some("SELECT 4".into()),
                     },
                 ],

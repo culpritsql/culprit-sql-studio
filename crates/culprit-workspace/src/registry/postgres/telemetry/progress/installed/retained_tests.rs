@@ -1,4 +1,5 @@
 use super::{test_support::*, *};
+use culprit_model::Counter;
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -7,8 +8,15 @@ use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceWork;
 use culprit_protocol::CollectionBudget;
 
 async fn capture(reader: &mut Reader, original: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
-    capture_from(reader, "fixture.invalid", 9, "42", Some(original), &bounded_budget(&CollectionBudget::default()))
-        .await
+    capture_from(
+        reader,
+        "fixture.invalid",
+        9,
+        "42",
+        Some(original),
+        &Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -30,8 +38,8 @@ async fn one_existing_progress_read_retains_exact_phase_counts_without_promoting
         panic!()
     };
     let PostgresMaintenanceWork::IndexBuild { progress } = &point.work else { panic!() };
-    assert_eq!(progress.blocks_total.as_deref(), Some("9007199254740993"));
-    assert_eq!(progress.blocks_done.as_deref(), Some("0"));
+    assert_eq!(progress.blocks_total, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(progress.blocks_done, Some(Counter::new(0)));
     assert!(point.index_reference().is_none());
     assert!(reader.calls[3].contains("a.backend_start=") && reader.calls[3].contains("a.query_start="));
     assert!(reader.calls[3].contains("p.datid=16384") && reader.calls[3].ends_with("LIMIT 2"));
@@ -209,6 +217,6 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     assert!(snapshot.is_valid());
     let progress = project("42", captured);
     assert_eq!(progress.phase.as_deref(), Some("VACUUM: scanning heap"));
-    assert_eq!(progress.phase_percent, Some(0.2));
+    assert_eq!(progress.phase_fraction, Some(0.2));
     assert_eq!(progress.estimate, None, "one phase never establishes whole-command completion");
 }

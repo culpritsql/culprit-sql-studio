@@ -7,7 +7,7 @@ use super::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
@@ -40,8 +40,9 @@ fn authority(edition: i64) -> Replies {
 }
 
 fn worker_row(edition: i64) -> NativeRow {
-    let raw =
-        replace(&activity_metadata_row(42), &[("edition", Val::Int(edition)), ("blocking_session_id", Val::Int(0))]);
+    let major = Val::Int(if edition == 5 { 12 } else { 16 });
+    let server = [("edition", Val::Int(edition)), ("major", major), ("blocking_session_id", Val::Int(0))];
+    let raw = replace(&activity_metadata_row(42), &server);
     let mut fields: Vec<(String, Val)> = raw.columns().map(|(key, value)| (key.to_owned(), value.clone())).collect();
     fields.extend([
         ("worker_visibility".into(), Val::Int(1)),
@@ -164,6 +165,7 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
         &activity_metadata_row(42),
         &[
             ("edition", Val::Int(edition)),
+            ("major", Val::Int(if edition == 5 { 12 } else { 16 })),
             ("updateability", Val::Text(role.into())),
             ("wait_type", Val::Text("THREADPOOL".into())),
             ("wait_ms", Val::Int(1000)),
@@ -218,7 +220,7 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
 }
 
 async fn shared_instance_worker_request() -> CollectionRequest {
-    let denied = || Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")));
+    let denied = || Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let clock = || {
         NativeRow::of(&[
             ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -300,6 +302,10 @@ async fn shared_azure_node_worker_request() -> CollectionRequest {
     snapshot.observed_from = activity.observed_from.clone();
     snapshot.observed_until = activity.observed_until.clone();
     build_question_request(desc, records.into_iter().next().unwrap())
+}
+
+pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.worker-starvation", database_worker_request(3, true).await, replies(3))
 }
 
 #[tokio::test]
@@ -385,16 +391,6 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&req)).is_err());
     assert!(trace.calls().is_empty());
     assert_eq!(trace.close_count(), 0);
-}
-
-#[tokio::test]
-async fn cancelled_native_read_remains_owned_until_close_and_cannot_finish_a_public_answer() {
-    let req = database_worker_request(3, true).await;
-    let (mut source, trace) = source(replies(3), &req, Some(1));
-    trace.pause_on_query(4);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), source.describe()).await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

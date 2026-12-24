@@ -24,16 +24,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn memory_clerks(&mut self) -> Result<()> {
-        let analysis = resources::memory_clerks_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::memory_clerks(&analysis.report))
-    }
-
-    pub(super) fn tempdb_metadata_memory(&mut self) -> Result<()> {
-        let analysis = resources::tempdb_metadata_memory_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::tempdb_metadata_memory(&analysis.report))
-    }
-
     pub(super) fn performance_counters(&mut self) -> Result<()> {
         let analysis = resources::performance_counters_in(self.capture, self.roster)?;
         self.output.emit_section(
@@ -49,20 +39,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
             &analysis.context,
             || wire::counter_ratios::value(&analysis.report),
             || native::counter_ratios(&analysis.report),
-        )
-    }
-
-    pub(super) fn hyperscale_log_components(&mut self) -> Result<()> {
-        let analysis = resources::hyperscale_log_components_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::hyperscale_log_components(&analysis.report))
-    }
-
-    pub(super) fn configured_log_rates(&mut self) -> Result<()> {
-        let analysis = resources::configured_log_rates_in(self.capture, self.roster)?;
-        self.output.emit_section(
-            &analysis.context,
-            || wire::configured_log_rates::value(&analysis.report),
-            || native::configured_log_rates(&analysis.report),
         )
     }
 

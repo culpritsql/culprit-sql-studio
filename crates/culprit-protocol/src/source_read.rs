@@ -152,6 +152,12 @@ fn belongs_to_episode<Focus: ReadFocus<Answer>, Answer>(focus: &Focus, episode: 
     focus.target().same_resource(&episode.history().scope.target) && focus.matches_prerequisite(episode)
 }
 
+impl<Answer> SourceReadStageState<Answer> {
+    pub fn lacks_permission(&self) -> bool {
+        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } if issue.lacks_permission())
+    }
+}
+
 impl<Answer: PartialEq> SourceReadStageState<Answer> {
     fn permits(&self, next: &Self) -> bool {
         self == next

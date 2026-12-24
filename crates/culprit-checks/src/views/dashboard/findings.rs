@@ -1,13 +1,18 @@
 //! Portable findings dashboard tile.
 
 use culprit_check_kit::workload_finding::window_phrase;
-use culprit_model::{Severity, catalog_key, finding::Finding, format, t, workload::Workload};
+use culprit_model::{
+    Severity, catalog_key,
+    finding::{Finding, RecordedFindingMessages},
+    format, t,
+    workload::Workload,
+};
 
 use super::severity_status;
 use crate::summary::findings::{FindingSummary, MIN_HEADLINE_SHARE};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
-pub fn findings<'a, P, C, V, W, F: 'a>(
+pub fn findings<'a, P, C, V, W, F: RecordedFindingMessages + 'a>(
     workload: Option<&Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Tile {
@@ -28,7 +33,7 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
     let top = &summary.top;
     let touched = summary.impact.share.unwrap_or_default();
     let n = summary.opportunities;
-    let count_str = n.to_string();
+    let count_str = format::digits(n.to_string());
     let takeaway = if n == 0 {
         match workload.map(window_phrase) {
             Some(span) => t!("view.dashboard.findings.nothing_over", span = span),
@@ -43,11 +48,11 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
             "view.dashboard.findings.top_share",
             n = n,
             count = &count_str,
-            top = top.len().to_string(),
+            top = format::digits(top.len().to_string()),
             share = format::percent(touched)
         )
     } else if high > 0 {
-        t!("view.dashboard.findings.high", n = n, count = &count_str, high = high.to_string())
+        t!("view.dashboard.findings.high", n = n, count = &count_str, high = format::digits(high.to_string()))
     } else {
         t!("view.dashboard.findings.none_high", n = n, count = &count_str)
     };
@@ -89,7 +94,7 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
         ));
         let behind = summary.stopped;
         let one = behind.statements + behind.unnamed == 1;
-        let count_str = stopped.to_string();
+        let count_str = format::digits(stopped.to_string());
         tile.detail = Some(match (one, behind.by_first_scan) {
             (true, true) => t!("view.dashboard.findings.stopped.one_by_first_scan", n = stopped, count = count_str),
             (false, true) => t!("view.dashboard.findings.stopped.many_by_first_scan", n = stopped, count = count_str),
@@ -100,8 +105,8 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
     tile.items = top
         .iter()
         .map(|f| {
-            let mut item = TileItem::new(ItemKind::Finding, f.id.as_str(), f.title.clone());
-            item.value = Some(f.impact.label.clone());
+            let mut item = TileItem::new(ItemKind::Finding, f.id.as_str(), f.recorded_title().to_string());
+            item.value = Some(f.recorded_impact().to_string());
             item.share = f.impact.db_time_share;
             item.status = Some(severity_status(f.severity));
             item.finding_id = Some(f.id.to_string());
@@ -110,3 +115,6 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
         .collect();
     tile
 }
+
+#[cfg(test)]
+mod tests;

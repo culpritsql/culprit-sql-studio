@@ -3,7 +3,7 @@
 use culprit_model::EngineOwners;
 use culprit_model::catalog::IndexStat;
 use culprit_model::dialect::{DoubleQuote, GrammarProfile, IdentifierQuote};
-use culprit_model::sql::same_predicate;
+use culprit_model::sql::{redact_expression_for_grammar, same_predicate};
 
 /// Which leading keys must all be bound by equality before an ordered suffix can be used.
 /// A layout the source did not establish cannot prove equivalence or a seek.
@@ -93,7 +93,7 @@ pub fn compare_index_definition(
     let matching_catalog = a.schema.eq_ignore_ascii_case(b.schema)
         && a.table.eq_ignore_ascii_case(b.table)
         && a.kind.eq_ignore_ascii_case(b.kind)
-        // Legacy comparison uses effective uniqueness and cannot distinguish a primary-key constraint.
+        // Effective uniqueness: a primary key counts as a unique index.
         && (a.is_unique || a.is_primary_key) == (b.is_unique || b.is_primary_key)
         && a.is_disabled == b.is_disabled
         && same_ordered_parts(a.columns, b.columns)
@@ -103,11 +103,21 @@ pub fn compare_index_definition(
     if !matching_catalog {
         return IndexDefinitionMatch::Different;
     }
-    sharding
+    // Two shared copies show `?` for the value in a filter, so equal texts can stand for different values.
+    let hides_value =
+        |index: &IndexDefinition<'_>| index.has_filter_facts && index.filter.is_some_and(shows_hidden_value);
+    match sharding {
+        IndexDefinitionMatch::Same if hides_value(a) || hides_value(b) => IndexDefinitionMatch::Unknown,
+        sharding => sharding,
+    }
+}
+
+fn shows_hidden_value(filter: &str) -> bool {
+    filter.contains(['?', '…'])
 }
 
 fn same_ordered_parts(a: &[String], b: &[String]) -> bool {
-    // Legacy comparison folds whole keys and operator classes, including expression literals and quoted names.
+    // Ignores case in the whole key and operator class, also in expression literals and quoted names.
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
@@ -124,11 +134,12 @@ fn same_filter(
 ) -> bool {
     let (a_text, b_text) = (a.filter, b.filter);
     if a.has_filter_facts || b.has_filter_facts {
-        // Retain each view's historical comparison of displayed text for shared snapshots.
-        let (a, b) = (a_text.unwrap_or_default(), b_text.unwrap_or_default());
+        // Only a shared copy has filter facts, because its values are hidden. The other side hides its values here too,
+        // so that a value that only one side shows doesn't count as a change.
+        let [a, b] = [a_text, b_text].map(|text| redact_expression_for_grammar(text.unwrap_or_default(), grammar));
         return match redacted {
-            RedactedFilterComparison::Drift => drift_filter_spelling(grammar, a) == drift_filter_spelling(grammar, b),
-            RedactedFilterComparison::History => a.eq_ignore_ascii_case(b),
+            RedactedFilterComparison::Drift => drift_filter_spelling(grammar, &a) == drift_filter_spelling(grammar, &b),
+            RedactedFilterComparison::History => a.eq_ignore_ascii_case(&b),
         };
     }
     match (a_text, b_text) {
@@ -177,7 +188,7 @@ fn sorted_includes(index: &IndexDefinition<'_>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::profile::engine;
+    use crate::test_support::profile::engine;
 
     fn sample_def<'a>(columns: &'a [String], include: &'a [String]) -> IndexDefinition<'a> {
         IndexDefinition {

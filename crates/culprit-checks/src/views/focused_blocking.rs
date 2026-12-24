@@ -45,7 +45,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
             source: self.frame.source_name().to_owned(),
             context: self.frame.context().clone(),
             source_state,
-            source_reason: snapshot.coverage.stopped.map(|stop| stop.error().message),
+            source_reason: snapshot.coverage.stopped.map(|stop| stop.error().message_source().into()),
             read_complete: self.frame.read_complete(),
             native_rows: snapshot.native_rows,
             observed_rows: observed as u32,
@@ -61,7 +61,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
             relationships,
             blocking,
             maintenance: (maintenance.maintenance_observations > 0).then(|| Box::new(maintenance)),
-            title: t!("view.blocking.title"),
+            title: message!("view.blocking.title").into(),
             limitations,
             investigation: ReportText::from(message!("view.blocking.investigation")),
             verify: ReportText::from(message!("view.blocking.verify")),
@@ -172,3 +172,6 @@ pub fn paired_report<Lock, Command, Wait, Queue, Output>(
         limitations,
     }
 }
+
+#[cfg(test)]
+mod tests;

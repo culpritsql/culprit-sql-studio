@@ -235,35 +235,6 @@ pub struct UuidStorage {
     pub cost_context: &'static str,
 }
 
-/// Analyses the engine can interpret. Each declaration separately lists
-/// the capabilities and observations required on a given scan.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CheckSupport {
-    pub deadlocks: bool,
-    pub over_indexed: bool,
-    pub index_usage: bool,
-    pub filtered_scan: bool,
-    pub scan_heavy: bool,
-    pub duplicate_index: bool,
-    pub unindexed_foreign_key: bool,
-    pub plan_insights: bool,
-    pub repeated_request: bool,
-    pub stale_stats: bool,
-    pub config: bool,
-    pub server_posture: bool,
-    pub network_posture: bool,
-    pub backup_posture: bool,
-    pub operational_signals: bool,
-    pub chatty_query: bool,
-    pub plan_warnings: bool,
-    pub regression: bool,
-    pub big_result: bool,
-    pub failing_query: bool,
-    pub large_rows: bool,
-    pub log_volume: bool,
-    pub planning_time: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CounterResetBasis {
     ServerRestart,
@@ -296,34 +267,8 @@ pub struct UnstableQueryGuidance {
     pub verify_log_key: &'static str,
     pub storage_wait_key: &'static str,
     pub referenced_lock: ReferencedKeyLockKind,
-    pub query_store_waits_only: bool,
     pub can_log_slow_waits: bool,
     pub storage_comparison: StorageWaitComparison,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnDetail {
-    None,
-    Static(&'static str),
-    SessionLength { explanation: &'static str },
-    PooledReuse { fallback: &'static str },
-    ThreadCacheMisses { fallback: &'static str },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnFix {
-    Static(&'static str),
-    ThreadCache { raise: &'static str, kept: &'static str, fallback: &'static str },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ConnectionChurnSpec {
-    pub min_per_second: f64,
-    pub check_long_session_length: bool,
-    pub check_high_pooled_reuse: bool,
-    pub check_thread_cache: bool,
-    pub detail: ConnectionChurnDetail,
-    pub fix: ConnectionChurnFix,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,9 +11,17 @@ pub enum SourceShutdown {
     Unconfirmed,
 }
 
-/// Unconfirmed shutdown takes precedence over both a provisional success and a provisional failure.
+/// Unconfirmed shutdown takes precedence over both a provisional success and a provisional failure. The failure's
+/// diagnostic stays with it, because it says what went wrong first.
 pub fn confirm_shutdown<T>(shutdown: SourceShutdown, result: Result<T>) -> Result<T> {
-    if shutdown == SourceShutdown::Unconfirmed { Err(CollectionStop::CancellationUnconfirmed.error()) } else { result }
+    if shutdown == SourceShutdown::Quiescent {
+        return result;
+    }
+    let unconfirmed = CollectionStop::CancellationUnconfirmed.error();
+    Err(match result {
+        Ok(_) => unconfirmed,
+        Err(cause) => unconfirmed.with_diagnostic_from(&cause),
+    })
 }
 
 #[async_trait]

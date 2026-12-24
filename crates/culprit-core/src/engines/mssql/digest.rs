@@ -17,7 +17,7 @@ impl NativeDigest for Mssql {
             current.increase_since(
                 &earlier,
                 previous,
-                snapshot.escalations_before.as_ref()?,
+                snapshot.mssql()?.escalations_before.as_ref()?,
                 counters.get_or_init(|| snapshot.index_counters()),
             )
         })
@@ -29,7 +29,7 @@ impl NativeDigest for Mssql {
         indexes: &[culprit_model::catalog::IndexStat],
         findings: &[crate::Finding],
     ) -> Option<NativeDigestIndexes> {
-        let tuning = snapshot.tuning.as_ref()?;
+        let tuning = snapshot.mssql()?.tuning.as_ref()?;
         let (creates, drops) = tuning.digest_indexes(indexes, findings.iter().map(|finding| &finding.base));
         Some(NativeDigestIndexes { creates, drops })
     }

@@ -3,15 +3,16 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{EngineId, Environment};
+use crate::{EngineId, Environment, SourceId, i18n::ReportText};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Drift {
     pub a: DriftSide,
     pub b: DriftSide,
-    /// "3 differences: 2 indexes and 1 setting" or "No differences in tables, columns, indexes or settings".
-    pub summary: String,
+    /// "3 differences: 2 indexes and 1 setting" or "No differences in tables, columns, indexes or settings", and what
+    /// wasn't compared in full.
+    pub summary: ReportText,
     pub items: Vec<DriftItem>,
 }
 
@@ -26,6 +27,11 @@ pub struct DriftSide {
     pub version: String,
     pub database: String,
     pub taken_at: String,
+    /// The lists that this scan read less of than the other one, or that neither read. A difference in them can be
+    /// missing, so no items doesn't mean that the databases are the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SourceId>>", optional)]
+    pub unread: Vec<SourceId>,
 }
 
 impl DriftSide {
@@ -81,7 +87,7 @@ pub struct DriftItem {
     /// Table, `table.column`, index or setting name.
     pub subject: String,
     /// One plain sentence: "orders has an index on (customer_id) in alpha that prod lacks".
-    pub title: String,
+    pub title: ReportText,
     /// What each side has (a definition, a type, a value).
     pub a: Option<String>,
     pub b: Option<String>,

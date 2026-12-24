@@ -3,11 +3,9 @@ mod capture_context;
 mod diagnostics;
 mod domain;
 pub use diagnostics::{diagnostic_completion, settled_diagnostic_parent};
-mod native_rows;
 mod publication;
 pub use crate::telemetry::NativeRange;
 pub use capture_context::capture_context;
-pub use native_rows::NativeCaptureRows;
 pub(crate) use publication::publication_content;
 pub use publication::{NativePublication, NativePublicationDomain, publication_input};
 

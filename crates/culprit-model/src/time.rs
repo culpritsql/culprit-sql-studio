@@ -12,7 +12,9 @@ use crate::{
     identity::{DatabaseIdentity, NativeIdentity},
 };
 
-/// Minimum observed period used for rates and growing-window comparisons.
+/// Under this much data a count isn't a rate at all: a threshold on a rate (runs a day, ms a day) needs at least an
+/// hour of it, so minutes of counters can't pass for a busy day. Saying "a day" in a sentence needs
+/// `workload::PER_DAY_MIN_HOURS`.
 pub const RATE_MIN_HOURS: f64 = 1.0;
 
 /// The kind of evidence that a workload records.
@@ -176,8 +178,56 @@ pub fn canonical_local_time(at: &str) -> Option<String> {
 
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
-fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
-    (at.len() <= 64).then(|| chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok()).flatten()
+/// A clock an engine sent without an offset. It has its own type, so it can't pass for a UTC moment.
+pub fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
+    if !crate::wire_leaves::fits_an_instant(at) {
+        return None;
+    }
+    chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok().filter(within_a_minute)
+}
+
+/// Second 60 is refused here for the same reason as in a UTC moment.
+fn within_a_minute(time: &impl chrono::Timelike) -> bool {
+    time.nanosecond() < 1_000_000_000
+}
+
+/// A clock from a log or a database's own text. Only one that names its offset is a moment, so each reader has to say
+/// what it does with the other kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Clock {
+    Utc(DateTime<Utc>),
+    Local(chrono::NaiveDateTime),
+}
+
+impl Clock {
+    /// The clock's own reading as if its zone were UTC. Fit for a difference between two clocks of one source, or for
+    /// a limit that days decide. It is never when something happened.
+    pub fn read_as_utc(self) -> DateTime<Utc> {
+        match self {
+            Self::Utc(time) => time,
+            Self::Local(time) => time.and_utc(),
+        }
+    }
+}
+
+/// Seconds since 1970, with the fraction.
+pub fn seconds(at: DateTime<Utc>) -> f64 {
+    at.timestamp() as f64 + f64::from(at.timestamp_subsec_nanos()) / 1_000_000_000.0
+}
+
+/// Read a date and a time with a `T` or a space between them, and an offset after them if there is one: `Z`, `UTC`,
+/// `+02`, `+0200` or `+02:00`, with or without a space before it.
+pub fn parse_clock(text: &str) -> Option<Clock> {
+    if !crate::wire_leaves::fits_an_instant(text) {
+        return None;
+    }
+    let (date, time) = text.split_at_checked("YYYY-MM-DD".len())?;
+    let iso = format!("{date}T{}", time.strip_prefix([' ', 'T'])?);
+    if let Some(utc) = ["UTC", "Z"].into_iter().find_map(|zone| iso.strip_suffix(zone)) {
+        return parse_local_time(utc.trim_end()).map(|time| Clock::Utc(time.and_utc()));
+    }
+    let offset = DateTime::parse_from_str(&iso, "%Y-%m-%dT%H:%M:%S%.f%#z").ok().filter(within_a_minute);
+    offset.map(|time| Clock::Utc(time.to_utc())).or_else(|| parse_local_time(&iso).map(Clock::Local))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -321,36 +371,13 @@ impl MeasurementContext {
 }
 
 pub fn canonical_time(value: &str) -> Result<String> {
-    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+    UtcInstant::parse(value).map(|time| time.canonical())
 }
 
-/// True iff `value` is the single canonical microsecond UTC RFC 3339 instant
-/// `YYYY-MM-DDTHH:MM:SS.ffffffZ`: always six fractional digits, uppercase `T` and `Z`,
-/// and seconds `00` to `59`. Rejects omitted or differently sized fractions, leap second `:60`,
-/// non-UTC offsets (`+02:00`, `-05:00`, `+00:00`, `-00:00`), missing offsets, lowercase `t`/`z`,
-/// and space separators.
+/// Whether `value` is exactly how PostgreSQL's reads write a moment: UTC as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, always
+/// with six digits. A session's generation and the plan redactor need that one spelling, not only the moment.
 pub fn is_canonical_utc_instant(value: &str) -> bool {
-    use chrono::Timelike as _;
-    let bytes = value.as_bytes();
-    if bytes.len() != 27 {
-        return false;
-    }
-    let valid_syntax = bytes[0..4].iter().all(u8::is_ascii_digit)
-        && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
-        && bytes[10] == b'T'
-        && bytes[11..13].iter().all(u8::is_ascii_digit)
-        && bytes[13] == b':'
-        && bytes[14..16].iter().all(u8::is_ascii_digit)
-        && bytes[16] == b':'
-        && bytes[17..19].iter().all(u8::is_ascii_digit)
-        && &bytes[17..19] != b"60"
-        && bytes[19] == b'.'
-        && bytes[20..26].iter().all(u8::is_ascii_digit)
-        && bytes[26] == b'Z';
-    valid_syntax && parse_utc_instant(value).is_ok_and(|dt| dt.nanosecond() < 1_000_000_000)
+    parse_utc_instant(value).is_ok_and(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true) == value)
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
@@ -445,6 +472,43 @@ pub enum SourceContinuity {
 mod tests {
     use super::*;
     use crate::EngineId;
+
+    #[test]
+    fn a_clock_without_an_offset_and_a_utc_moment_are_never_read_as_each_other() {
+        let clock = "2026-01-02T03:04:05.25";
+        assert_eq!(canonical_local_time(clock).as_deref(), Some("2026-01-02T03:04:05.250"));
+        assert!(parse_utc_instant(clock).is_err());
+        let long = format!("2026-01-02T03:04:05.{}", "0".repeat(50));
+        for other in ["2026-01-02T03:04:05Z", "2026-01-02T03:04:05+02:00", "2026-01-02T03:04:60", &long] {
+            assert!(!valid_local_time(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_clock_is_a_moment_only_when_it_names_its_offset() {
+        let moment = parse_utc_instant("2026-10-15T12:00:01.5Z").unwrap();
+        for utc in [
+            "2026-10-15T12:00:01.5Z",
+            "2026-10-15 12:00:01.5 UTC",
+            "2026-10-15 12:00:01.500000+00",
+            "2026-10-15 14:00:01.5 +0200",
+            "2026-10-15T07:30:01.500-04:30",
+        ] {
+            assert_eq!(parse_clock(utc), Some(Clock::Utc(moment)), "{utc}");
+        }
+        for local in ["2026-10-15 12:00:01.5", "2026-10-15T12:00:01.500"] {
+            assert_eq!(parse_clock(local), Some(Clock::Local(moment.naive_utc())), "{local}");
+        }
+        for neither in [
+            "2026-10-15",
+            "2026-02-30 12:00:01",
+            "2026-10-15 12:00:60 UTC",
+            "2026-10-15 12:00:01 CET",
+            "2026-10-15 12:00:01.1234567891",
+        ] {
+            assert_eq!(parse_clock(neither), None, "{neither}");
+        }
+    }
 
     #[test]
     fn observation_bounds_compare_instants_and_keep_the_original_wire_spelling() {
@@ -662,5 +726,28 @@ mod tests {
         assert!(!a.report_comparison(&b).allows_comparison(), "partial coverage cannot verify disappearance");
         b.period = MeasurementPeriod::Window { span: None, hours: Some(24.8), requested_minutes: Some(60) };
         assert!(!a.report_comparison(&b).allows_comparison(), "different requests still do not compare");
+    }
+
+    #[test]
+    fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {
+        let point = ObservationBounds::new("2026-11-17T08:00:00+02:00", "2026-11-17T06:00:00Z").unwrap();
+        assert!(!point.has_positive_duration());
+        assert!(point.contains("2026-11-17T06:00:00Z"));
+        let span = ObservationBounds::new("2026-11-17T06:00:00.000000001Z", "2026-11-17T06:00:00.000000002Z").unwrap();
+        assert!(span.has_positive_duration());
+        assert!(ObservationBounds::new("2026-11-17T06:00:00.0000000001Z", "2026-11-17T06:00:01Z").is_none());
+    }
+
+    #[test]
+    fn interval_duration_preserves_exact_limits_offsets_and_point_observations() {
+        let point = ObservationBounds::new("2026-11-17T08:00:00+02:00", "2026-11-17T06:00:00Z").unwrap();
+        assert!(point.duration_at_most(std::time::Duration::ZERO));
+        let exact =
+            ObservationBounds::new("2026-11-17T08:00:00.000000001+02:00", "2026-11-17T06:00:01.000000001Z").unwrap();
+        assert!(exact.duration_at_most(std::time::Duration::from_secs(1)));
+        assert!(!exact.duration_at_most(std::time::Duration::from_nanos(999_999_999)));
+        let over = ObservationBounds::new("2026-11-17T06:00:00Z", "2026-11-17T06:00:01.000000001Z").unwrap();
+        assert!(!over.duration_at_most(std::time::Duration::from_secs(1)));
+        assert!(ObservationBounds::new("2026-11-17T06:00:01.000000001Z", "2026-11-17T06:00:01Z").is_none());
     }
 }

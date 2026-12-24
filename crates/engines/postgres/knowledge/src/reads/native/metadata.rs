@@ -12,11 +12,7 @@ pub async fn activity<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Re
     read_context(reader, host, port, MetadataCatalogs::Activity).await
 }
 
-pub async fn operational<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
-    read_context(reader, host, port, MetadataCatalogs::Operational).await
-}
-
-async fn read_context<R: QueryRead>(
+pub(in crate::reads) async fn read_context<R: QueryRead>(
     reader: &mut R,
     host: &str,
     port: u16,

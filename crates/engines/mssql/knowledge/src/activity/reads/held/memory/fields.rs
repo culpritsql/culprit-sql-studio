@@ -1,12 +1,12 @@
 //! One native field table drives optional-column selection, SQL projection, decoding and NULL metadata.
 use super::*;
-use crate::row::optional_counter;
+use culprit_model::Counter;
 
 const OBJECT: &str = "sys.dm_exec_query_memory_grants";
 struct Field {
     name: &'static str,
     optional: bool,
-    assign: fn(&mut NativeExecutionGrant, Option<String>),
+    assign: fn(&mut NativeExecutionGrant, Option<Counter>),
 }
 const FIELDS: &[Field] = &[
     Field { name: "requested_memory_kb", optional: false, assign: |row, value| row.requested_kibibytes = value },
@@ -24,42 +24,42 @@ const FIELDS: &[Field] = &[
 ];
 struct Property {
     name: &'static str,
-    read: fn(&NativeRow, &str) -> Result<Option<String>>,
-    assign: fn(&mut NativeExecutionGrant, String),
+    /// Returns whether the server had a value.
+    read: fn(&mut NativeExecutionGrant, &NativeRow, &str) -> Result<bool>,
 }
 const PROPERTIES: &[Property] = &[
     Property {
         name: "queue_id",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.queue.identity = Some(NativeIdentity::new(value)),
+        read: |grant, row, name| set(&mut grant.queue.identity, optional_counter(row, name)?.map(NativeIdentity::new)),
     },
     Property {
         name: "wait_order",
-        read: |row, name| optional_counter(row, name),
-        assign: |row, value| row.queue.position = Some(value),
+        read: |grant, row, name| set(&mut grant.queue.position, optional_count(row, name)?),
     },
     Property {
         name: "is_next_candidate",
-        read: read_boolean,
-        assign: |row, value| row.queue.next_candidate = Some(value == "1"),
+        read: |grant, row, name| set(&mut grant.queue.next_candidate, crate::row::optional_boolean(row, name)?),
     },
-    Property { name: "is_small", read: read_boolean, assign: |row, value| row.queue.small = Some(value == "1") },
+    Property {
+        name: "is_small",
+        read: |grant, row, name| set(&mut grant.queue.small, crate::row::optional_boolean(row, name)?),
+    },
     Property {
         name: "query_cost",
-        read: read_cost,
-        assign: |row, value| {
-            row.native_properties.insert("query_cost".into(), value);
+        read: |grant, row, name| {
+            let cost = crate::row::optional_nonnegative_number(row, name)?.map(|value| value.to_string());
+            let known = cost.is_some();
+            grant.native_properties.extend(cost.map(|cost| ("query_cost".into(), cost)));
+            Ok(known)
         },
     },
 ];
 fn names() -> impl Iterator<Item = &'static str> {
     FIELDS.iter().map(|field| field.name).chain(PROPERTIES.iter().map(|field| field.name))
 }
-fn read_boolean(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(crate::row::optional_boolean(row, name)?.map(|value| u8::from(value).to_string()))
-}
-fn read_cost(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(crate::row::optional_nonnegative_number(row, name)?.map(|value| value.to_string()))
+pub(super) fn set<T>(slot: &mut Option<T>, value: Option<T>) -> Result<bool> {
+    *slot = value;
+    Ok(slot.is_some())
 }
 
 pub struct Layout {
@@ -119,23 +119,25 @@ impl Layout {
     }
 
     #[cfg(feature = "native-reads")]
-    /// The base layout uses the required columns. Adding the optional joins in inventory order
-    /// covers both their native expressions and the unavailable projections used by older servers.
-    pub(crate) fn declared_layouts() -> [Self; 4] {
-        let required = FIELDS
-            .iter()
-            .filter(|field| !field.optional)
-            .map(|field| field.name)
-            .chain(PROPERTIES.iter().map(|property| property.name))
-            .map(str::to_owned)
-            .collect();
-        let mut available: BTreeSet<_> =
-            names().map(str::to_owned).chain(resource::names().map(resource::inventory_name)).collect();
-        let resources = Self::from_inventory(available.clone(), true, false);
-        available.extend(workload_group::names().map(workload_group::inventory_name));
-        let groups = Self::from_inventory(available.clone(), true, true);
-        available.extend(workload_group::limit_names().map(workload_group::limit_inventory_name));
-        [Self::from_inventory(required, false, false), resources, groups, Self::from_inventory(available, true, true)]
+    /// A database reports only the columns of its grants. An instance adds its semaphores and, from SQL Server 2025,
+    /// its workload groups and their limits. The oldest ones don't count the workers of a grant.
+    pub(crate) fn declared_layouts() -> [Self; 6] {
+        let columns = |worker_counts: bool| {
+            let fields = FIELDS.iter().filter(move |field| worker_counts || !field.optional).map(|field| field.name);
+            fields.chain(PROPERTIES.iter().map(|property| property.name)).map(str::to_owned).collect()
+        };
+        let adding = |columns: &BTreeSet<String>, views: &[String]| columns.iter().chain(views).cloned().collect();
+        let semaphores: Vec<_> = resource::names().map(resource::inventory_name).collect();
+        let groups: Vec<_> = workload_group::names().map(workload_group::inventory_name).collect();
+        let limits: Vec<_> = workload_group::limit_names().map(workload_group::limit_inventory_name).collect();
+        let database = columns(true);
+        let instance = adding(&database, &semaphores);
+        let grouped = adding(&instance, &groups);
+        let limited = adding(&grouped, &limits);
+        let oldest = columns(false);
+        let oldest_instance = adding(&oldest, &semaphores);
+        [database, instance, grouped, limited, oldest, oldest_instance]
+            .map(|columns| Self::from_inventory(columns, true, true))
     }
     pub fn projection(&self) -> String {
         let counters = names()
@@ -157,7 +159,7 @@ impl Layout {
                 continue;
             }
             grant.available_columns.push(field.name.into());
-            let value = optional_counter(row, &format!("grant_{}", field.name))?;
+            let value = optional_count(row, &format!("grant_{}", field.name))?;
             if value.is_none() {
                 grant.native_null_columns.push(field.name.into());
             }
@@ -165,9 +167,8 @@ impl Layout {
         }
         for field in PROPERTIES {
             grant.available_columns.push(field.name.into());
-            match (field.read)(row, &format!("grant_{}", field.name))? {
-                Some(value) => (field.assign)(grant, value),
-                None => grant.native_null_columns.push(field.name.into()),
+            if !(field.read)(grant, row, &format!("grant_{}", field.name))? {
+                grant.native_null_columns.push(field.name.into());
             }
         }
         for (name, alias) in [
@@ -194,7 +195,7 @@ pub fn record_column(grant: &mut NativeExecutionGrant, name: String, null: bool)
         grant.native_null_columns.push(name);
     }
 }
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn columns() -> Vec<NativeRow> {
     names()
         .map(|name| NativeRow::of(&[("name", crate::row::Val::Text(name.into()))]))
@@ -202,7 +203,7 @@ pub fn columns() -> Vec<NativeRow> {
         .collect()
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub fn observed_layout(columns: &[String]) -> Layout {
     let available = names()
         .map(str::to_owned)

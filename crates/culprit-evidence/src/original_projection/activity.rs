@@ -4,7 +4,7 @@ use super::{
     references::{ReferencedRows, validate_capture, verified_range},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{Counter, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, TelemetryStream, WindowActivityPoint, WindowNativeClock,
     activity::{
@@ -22,7 +22,6 @@ pub fn window<S: ActivitySession, L: ActivityLock, B>(
     blocking: Option<B>,
 ) -> WindowActivityPoint<B> {
     let waiting = |row: &ActivityPoint<S, L>| row.waiting_on_lock == Some(true);
-    let elapsed = |value: &str| value.parse::<u64>().ok();
     let observations = rows.by_key().values();
     WindowActivityPoint {
         original,
@@ -36,14 +35,9 @@ pub fn window<S: ActivitySession, L: ActivityLock, B>(
             row.idle && (row.open_transactions.is_some_and(|count| count > 0) || row.transaction_age_ms.is_some())
         }),
         waiting_on_lock_sessions: rows.sessions_with(waiting),
-        max_elapsed_ms: observations.clone().filter_map(|row| row.elapsed_ms.as_deref().and_then(elapsed)).max(),
-        max_wait_ms: observations
-            .clone()
-            .filter_map(|row| row.wait.as_ref()?.elapsed_ms.as_deref().and_then(elapsed))
-            .max(),
-        max_transaction_age_ms: observations
-            .filter_map(|row| row.transaction_age_ms.as_deref().and_then(elapsed))
-            .max(),
+        max_elapsed_ms: observations.clone().filter_map(|row| row.elapsed_ms).map(Counter::get).max(),
+        max_wait_ms: observations.clone().filter_map(|row| row.wait.as_ref()?.elapsed_ms).map(Counter::get).max(),
+        max_transaction_age_ms: observations.filter_map(|row| row.transaction_age_ms).map(Counter::get).max(),
         blocking,
     }
 }

@@ -16,7 +16,7 @@ new: Array<DigestFinding>,
 fixed: Array<DigestFinding>, 
 /**
  * Active both times, more severe now. Findings that count events since startup (lock escalations) are in `again`
- * instead: they turn High when the count grew.
+ * instead: they turn High when the count grew. Also those that only now have a place on a full list, with a `note`.
  */
 worse: Array<DigestFinding>, 
 /**

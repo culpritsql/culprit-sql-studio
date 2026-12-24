@@ -7,6 +7,7 @@ import type { EventsRequest } from "../gen/EventsRequest";
 import { api, type ApiError } from "./api";
 import { dateLocale } from "./format";
 import { t, useLanguage } from "./i18n";
+import { shownConnection } from "./store";
 import { useResource, type ResourceState } from "./use-resource";
 
 /** What each kind of change is called in a legend or a chip, read in the app's language each time it is shown. */
@@ -41,6 +42,7 @@ export const KIND_LABEL: Record<EventKind, string> = {
   get replication() { return t("ui.events.kind.replication"); },
   get "job-execution"() { return t("ui.events.kind.job_execution"); },
   get "native-event"() { return t("ui.events.kind.native_event"); },
+  get "not-compared"() { return t("ui.events.kind.not_compared"); },
   get throttle() {
     return t("ui.events.kind.throttle");
   },
@@ -120,7 +122,8 @@ export function eventRange(connection: string | null, from: number, to: number):
 
 async function eventLog(range: EventRange, cloud: boolean, signal: AbortSignal) {
   const { connection, start, end } = range;
-  return (await api(signal)).events(connection, eventsRequest({ start, end, cloud }));
+  const target = shownConnection(connection);
+  return (await api(signal)).events(target, eventsRequest({ start, end, cloud }));
 }
 
 /** Show fast local results while cloud metrics load. Preserve those results alongside
@@ -153,8 +156,10 @@ export type CloudState = { status: "loading" } | { status: "ready"; signals: Clo
 export function useCloud(connection: string, hours: number, refresh: number): CloudState {
   const language = useLanguage();
   const request = useMemo(() => ({ connection, hours, refresh, language }), [connection, hours, refresh, language]);
-  const cloud = useResource(request, async (key, signal) =>
-    (await api(signal)).cloud(key.connection, eventsRequest({ hours: key.hours, refresh: key.refresh > 0 })));
+  const cloud = useResource(request, async (key, signal) => {
+    const target = shownConnection(key.connection);
+    return (await api(signal)).cloud(target, eventsRequest({ hours: key.hours, refresh: key.refresh > 0 }));
+  });
   switch (cloud.status) {
     case "ready": return { status: "ready", signals: cloud.value };
     case "error": return cloud.error.code === "unsupported" ? { status: "none" } : cloud;

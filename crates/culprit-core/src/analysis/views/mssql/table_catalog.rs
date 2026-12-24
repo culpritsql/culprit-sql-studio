@@ -19,7 +19,7 @@ pub(super) fn scan(snapshot: &Snapshot) -> CatalogScan<'_> {
 }
 
 pub(super) fn table(table: &TableStat) -> Option<Table<'_>> {
-    Some(Table { schema: &table.schema, name: &table.name, is_heap: table.is_heap, native: table.mssql.as_ref()? })
+    Some(Table { schema: &table.schema, name: &table.name, is_heap: table.is_heap, native: table.mssql()? })
 }
 
 pub struct MssqlCatalogEvidence<'a> {

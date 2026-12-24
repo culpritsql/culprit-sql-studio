@@ -5,7 +5,6 @@ use culprit_mssql::native_failures::extended_events::MSSQL_SYSTEM_HEALTH_EVENTS_
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
 use super::{InstalledSource, MssqlBinding};
-use crate::collector::capture;
 use crate::{ProviderReads, TelemetryProvider};
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
@@ -13,6 +12,7 @@ use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;
 use culprit_mssql_provider::native_test_support::{receipt_directory, run_system_health_fixture, save_cost_receipt};
+use culprit_native_collector::collector::capture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;

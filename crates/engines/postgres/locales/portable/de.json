@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.postgres": "0b782e7e70084b19d0a515c6cd3607b95c9f2f48f1f77212c134db9653a446bd",
-      "check.connection_churn.fix.postgres": "53c9f97855af6aa48654b44594499b5d1ca472063c9f2e805fe60c010a83e521",
       "check.unstable_query.wait.storage_checkpoint": "26ee7a28342f85229b14547195e1d44cc08e7f98b6e082e5ac919ea05bb6c9aa",
       "check.untrusted_constraint.fix.validate": "7bf03652f83c094aba0ffa3ec79d479c4569fae0b4c335ec9698a38e9aa0718a",
       "check.untrusted_constraint.summary.data_only": "1a40bf4b1ef55c815acf8d3c4efd4cace583394745a58771f16b29b8048ed63c",
@@ -14,7 +12,6 @@
       "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
       "core.engines.postgres.change_setting": "49fc02fe5618fa0b2c8e790a2edbf360fc8ea029ad3d6b2265127428252c6cca",
       "core.engines.postgres.database_setting": "36809cb5fffccb7502139a0de0c4b673dca2a6551302d9c7f4e051ce45f40407",
-      "core.engines.postgres.deadlocks": "35c1d0b15891aa48757ec466178936e2c2058261b86861f3dd31dbb42a856338",
       "core.engines.postgres.index_advice_sources": "e2dc5c7c4f0fe83c9fe2168f428a26e4a8e7c42e273bfa3eee2847bceaa1de38",
       "core.engines.postgres.limitation.generic_plan": "8aecee9d7eb8b4a7822f1e39de4966c2e81ca3417190db5dce9e7f0178740f12",
       "core.engines.postgres.limitation.logs": "cbe3ee1d42f12fcb51238ca733f69cb236c41504b3ef741d4cb332cbfc49abf7",
@@ -85,7 +82,6 @@
       "provider.postgres.plan.unreadable": "36b56d2776c93e7058ac0a82077c5029af06c858745ce1364368b211180d136b",
       "support.lock_holder.log.postgres": "1bcce5b0a0b31cdecbd21df2182e69779fc8550864bebee402a84ac273a70e02",
       "ui.beyond_time.storage.about_postgres": "5d1101c1bf3ba6bb5b9ab1aa17e1acfd6506622da2df1d00b1dcae5af2e4decb",
-      "ui.beyond_time.storage.untimed_postgres": "baec1ff5acdf47d7ded412ce956bd15aa785df5cdee54f3e548fe67d93fce894",
       "ui.deadlocks.source.postgres": "897a8e4cd409d8c6b4b22fa463e31518f833b7e3d4d1757883b466ab66c273e1",
       "ui.waits_panel.no_history.postgres": "91811a1cad67f26bccce3f3b4a82a092a3b3f6961d00308ddb101da8146a0e51",
       "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92",
@@ -93,8 +89,6 @@
       "view.dashboard.storage.postgres_untimed": "7484496ebd145032304ad2e35c639d25a9ab5ff945e199230b8a845095fc2045"
     }
   },
-  "check.connection_churn.detail.postgres": "Jede neue PostgreSQL-Verbindung startet einen Serverprozess und kostet TLS und Authentifizierung: Millisekunden an CPU-Zeit und einige MB Arbeitsspeicher vor der ersten Abfrage.",
-  "check.connection_churn.fix.postgres": "Verwenden Sie in der Anwendung einen Verbindungspool (jeder gängige Treiber hat einen), oder setzen Sie PgBouncer im Transaktionsmodus davor, damit sich Tausende Clients ein paar Dutzend Serververbindungen teilen.",
   "check.unstable_query.wait.storage_checkpoint": "auf das Speichersystem (beim Schreiben von WAL- oder Datenseiten während eines Checkpoints)",
   "check.untrusted_constraint.fix.validate": "Validieren Sie die Einschränkung: PostgreSQL scannt die Tabelle, nimmt aber nur eine Sperre vom Typ SHARE UPDATE EXCLUSIVE, sodass Lese- und Schreibvorgänge weiterlaufen. Das schlägt fehl, wenn eine Zeile die Einschränkung verletzt; korrigieren Sie diese Zeilen zuerst.",
   "check.untrusted_constraint.summary.data_only": "{names} {n, plural, one {wurde} other {wurden}} mit NOT VALID hinzugefügt: PostgreSQL prüft neue und geänderte Zeilen dagegen, hat aber die damals vorhandenen Zeilen nie geprüft, daher könnten manche davon gegen die Einschränkung verstoßen. Das ist oft Absicht: NOT VALID fügt eine Einschränkung ohne langen Scan unter Sperre hinzu. Der Planer liest sie hier so oder so nicht (Constraint Exclusion betrachtet CHECK-Einschränkungen nur bei Kindtabellen einer Vererbung, sofern constraint_exclusion nicht on ist). Die Validierung bestätigt die alten Zeilen und lässt spätere Schritte ihren eigenen vollständigen Scan überspringen: SET NOT NULL (12+) und ATTACH PARTITION, wenn die Einschränkung sie impliziert.",
@@ -106,7 +100,6 @@
   "core.engines.postgres.accepts": "Eine postgres://- oder JDBC-URL, key=value-Paare von libpq, eine Npgsql-Verbindungszeichenfolge oder host:port/database.",
   "core.engines.postgres.change_setting": "Setzen Sie {name} auf {value} und laden Sie die Konfiguration neu (Einstellungen, die einen Neustart erfordern, wirken erst danach).",
   "core.engines.postgres.database_setting": "Setzen Sie {name} als Eigentümer nur für diese Datenbank auf {value}: Sitzungen, die sich nach der Änderung verbinden, verwenden den Wert, andere Datenbanken auf dem Server behalten ihren.",
-  "core.engines.postgres.deadlocks": "PostgreSQL führt in SQL eine kumulierte Deadlock-Anzahl, die Graphen und Anweisungen stehen aber nur im Serverlog. Importieren Sie die relevanten Logeinträge, um das Muster zu erklären. Mit log_lock_waits werden außerdem Wartevorgänge geloggt, die länger als deadlock_timeout dauern.",
   "core.engines.postgres.index_advice_sources": "PostgreSQL zeichnet keine Anforderungen fehlender Indizes auf. Kandidaten stammen aus erfassten Plänen, die ganze Tabellen lesen, aus Fremdschlüsseln und aus den Tabellenscan-Zählern.",
   "core.engines.postgres.limitation.generic_plan": "Ein neu ermittelter generischer Plan verwendet die Rolle, die Einstellungen und den Suchpfad dieser Verbindung; er kann vom individuellen Plan der Anwendung abweichen. Tatsächliche Zeilen, Überläufe und Zeiten erfordern einen gemessenen Plan.",
   "core.engines.postgres.limitation.logs": "Deadlock-Graphen, Anweisungsfehler und die Ausgabe von auto_explain stehen in den Serverlogs. SQL-Zähler allein können sie nicht rekonstruieren; importieren Sie die relevanten Logs oder korrelieren Sie Anwendungstelemetrie.",
@@ -177,7 +170,6 @@
   "provider.postgres.plan.unreadable": "PostgreSQL hat einen Plan geliefert, den Culprit nicht lesen kann: {error}",
   "support.lock_holder.log.postgres": "log_lock_waits",
   "ui.beyond_time.storage.about_postgres": "Aufgezeichnete durchschnittliche Zeit pro Vorgang. Jede Zeile nennt ihren Geltungsbereich; Lesevorgänge schließen die vom Cache des Betriebssystems bedienten ein.",
-  "ui.beyond_time.storage.untimed_postgres": "PostgreSQL misst die Dauer von Lese- und Schreibvorgängen nicht: Aktivieren Sie track_io_timing, um die Speicherlatenz zu sehen.",
   "ui.deadlocks.source.postgres": "PostgreSQL zählt Deadlocks, bewahrt die Details aber im Serverlog auf.",
   "ui.waits_panel.no_history.postgres": "PostgreSQL führt keinen Warteverlauf. Aktivieren Sie track_io_timing, um Lesevorgänge vom Datenträger pro Anweisung zu messen, und erfassen Sie, worauf Sitzungen gerade warten.",
   "view.dashboard.connections.postgres_old": "PostgreSQL zählt Sitzungen ab Version 14; dieser Server nicht.",

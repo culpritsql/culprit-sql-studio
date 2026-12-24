@@ -16,8 +16,10 @@ mod formats;
 
 use std::collections::HashMap;
 
+use culprit_model::UtcInstant;
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
+use culprit_model::time::{Clock, parse_clock, seconds};
 use culprit_model::workload::{LoggedFailure, QueryStat, RequestEvidence, StatementOrigin, Workload};
 
 pub use formats::formats;
@@ -28,6 +30,14 @@ pub use formats::formats;
 pub struct Moment {
     pub epoch: f64,
     pub zoned: bool,
+}
+
+impl Moment {
+    /// A time as a log writes it, with or without its zone.
+    fn read(text: &str) -> Option<Self> {
+        let clock = parse_clock(text.trim())?;
+        Some(Self { epoch: seconds(clock.read_as_utc()), zoned: matches!(clock, Clock::Utc(_)) })
+    }
 }
 
 /// One statement as the log recorded it.
@@ -179,7 +189,8 @@ impl Aggregator {
         if !print.key.is_empty()
             && let Some(code) = entry.error_code
         {
-            let at = entry.at.filter(|a| a.zoned).map(|a| culprit_model::format::iso_from_epoch(a.epoch));
+            let at = entry.at.filter(|a| a.zoned);
+            let at = at.and_then(|a| UtcInstant::parse(&culprit_model::format::iso_from_epoch(a.epoch)).ok());
             let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| LoggedFailure {
                 query_id: id(&print.key),
                 statement: print.display.clone(),
@@ -190,12 +201,8 @@ impl Aggregator {
             });
             failure.count += 1.0;
             if let Some(at) = at {
-                if failure.first_at.as_ref().is_none_or(|first| &at < first) {
-                    failure.first_at = Some(at.clone());
-                }
-                if failure.last_at.as_ref().is_none_or(|last| &at > last) {
-                    failure.last_at = Some(at);
-                }
+                failure.first_at = failure.first_at.take().into_iter().chain([at.clone()]).min();
+                failure.last_at = failure.last_at.take().max(Some(at));
             }
         }
         if print.key.is_empty() || !entry.ms.is_finite() || entry.ms < 0.0 {

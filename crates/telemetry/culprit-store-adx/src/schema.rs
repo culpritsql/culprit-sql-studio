@@ -182,6 +182,9 @@ impl RowProjection for Schema {
     fn columns(&self) -> &[OutputColumn] {
         self.columns()
     }
+    fn column_type(&self, column: &OutputColumn) -> String {
+        column.kind.kusto_type().into()
+    }
     fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.project(source)
     }

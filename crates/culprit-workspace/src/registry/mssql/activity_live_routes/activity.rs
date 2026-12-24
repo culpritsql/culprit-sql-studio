@@ -7,11 +7,7 @@ use super::*;
 use crate::Provider;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    wait_resources::WaitResourceKind,
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_protocol::SessionStatementContext;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
@@ -23,14 +19,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
 fn azure_platform() -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(5))])
+    culprit_mssql_provider::native_test_support::scripted::azure_metadata()
 }
 
 fn azure_row(id: i64) -> NativeRow {
     NativeRow::of(&[
         ("edition", Val::Int(5)),
-        ("major", Val::Int(16)),
-        ("server_version", Val::Text("16.0.1234.5".into())),
+        ("major", Val::Int(12)),
+        ("server_version", Val::Text("12.0.2000.8".into())),
         ("compatibility_level", Val::Int(150)),
         ("reader_login", Val::Text("monitor".into())),
         ("reader_user", Val::Text("monitor".into())),
@@ -158,7 +154,7 @@ fn plain_activity_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
-        budget: culprit_mssql_provider::capture_budgets::activity(&CollectionBudget::default()),
+        budget: culprit_mssql_provider::capture_budgets::bounded("mssql.activity", &CollectionBudget::default()),
     }
 }
 
@@ -277,7 +273,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         1433,
         culprit_model::Environment::Production,
         Some(1),
-        vec![Ok(vec![azure_row(42)]), Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
+        vec![Ok(vec![azure_row(42)]), Err(scripted::refusal(ErrorCode::PermissionDenied, 300))],
     )
     .unwrap();
     let live = MssqlBinding(driver).live().await.unwrap();
@@ -286,6 +282,24 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     assert!(live.sessions[0].sql.is_none());
     assert_eq!(live.notes.len(), 1);
     assert_eq!(trace.close_count(), 1);
+}
+
+/// SQL Server uses ids below zero for an owner that isn't a session. The live row names every owner that blocks, so what
+/// Live counts from its rows can't miss a wait that the census saw.
+#[tokio::test]
+async fn the_live_row_names_a_blocker_exactly_when_the_census_has_one() {
+    for (id, blocks) in [(-2, true), (-3, true), (-4, false), (-5, false), (-6, false)] {
+        let row = replace(&azure_row(42), &[("blocking_session_id", Val::Int(id)), ("blocker_generation", Val::Null)]);
+        let replies = vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])];
+        let production = culprit_model::Environment::Production;
+        let (driver, _) =
+            scripted::provider_in_environment("fixture.invalid", 1433, production, Some(1), replies).unwrap();
+        let live = MssqlBinding(driver).live().await.unwrap();
+        let census = live.activity_census.unwrap();
+        let owners = &census.observations[0].wait.as_ref().unwrap().owners;
+        assert_eq!((owners.len(), owners[0].is_blocker()), (1, blocks), "{id}");
+        assert_eq!(live.sessions[0].blocked_by, blocks.then(|| id.to_string()), "{id}");
+    }
 }
 
 #[tokio::test]

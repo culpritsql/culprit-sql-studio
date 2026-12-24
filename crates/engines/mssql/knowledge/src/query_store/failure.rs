@@ -38,8 +38,7 @@ pub fn from_runtime<'a>(
     source: &str,
     row: &'a RuntimeMeasurement,
 ) -> Option<QueryHistoryFailure<'a>> {
-    if engine != &crate::ID || source != crate::read_sources::query_store::QUERY_STORE.id || !positive(&row.executions)
-    {
+    if engine != &crate::ID || source != crate::read_sources::query_store::QUERY_STORE.id || row.executions.get() == 0 {
         return None;
     }
     let native = &row.key.native;

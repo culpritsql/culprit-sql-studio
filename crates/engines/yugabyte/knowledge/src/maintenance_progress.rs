@@ -12,18 +12,9 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct YsqlIndexBuildProgress {
-    pub tuples_done: Option<String>,
+    pub tuples_done: Option<Counter>,
     /// DocDB's backfill estimate is separate from PostgreSQL heap work and whole-command completion.
-    pub tuples_total_estimate: Option<String>,
-}
-
-impl YsqlIndexBuildProgress {
-    pub fn is_valid(&self) -> bool {
-        [&self.tuples_done, &self.tuples_total_estimate]
-            .into_iter()
-            .flatten()
-            .all(|value| Counter::parse(value).is_ok())
-    }
+    pub tuples_total_estimate: Option<Counter>,
 }
 
 pub fn limitation() -> String {
@@ -36,8 +27,8 @@ pub(crate) fn commit_context() -> ReportText {
 
 fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
     let labels = [
-        (key!("view.maintenance_progress.metric.ysql_done"), &progress.tuples_done),
-        (key!("view.maintenance_progress.metric.ysql_estimate"), &progress.tuples_total_estimate),
+        (key!("view.maintenance_progress.metric.ysql_done"), progress.tuples_done),
+        (key!("view.maintenance_progress.metric.ysql_estimate"), progress.tuples_total_estimate),
     ];
     (
         ReportText::from(message!("view.maintenance_progress.entry.ysql")),
@@ -79,7 +70,7 @@ impl YsqlMaintenanceProgressObservation {
     }
 
     fn qualified(&self) -> Result<QualifiedProgress<'_>> {
-        let kind = (self.command.is_index_build() && self.progress.is_valid()).then_some("ysql-index-build");
+        let kind = self.command.is_index_build().then_some("ysql-index-build");
         self.point().qualify(kind, true)
     }
 
@@ -149,20 +140,14 @@ pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Res
     Ok((sql, vec![backend, request, node.to_owned()]))
 }
 
-fn unsigned_text(row: &impl NativeRow, column: &str) -> Result<Option<String>> {
-    match row.value(column).ok_or_else(invalid)? {
-        Some(value) => {
-            Counter::parse(value).map_err(|_| invalid())?;
-            Ok(Some(value.to_owned()))
-        }
-        None => Ok(None),
-    }
+fn unsigned_count(row: &impl NativeRow, column: &str) -> Result<Option<Counter>> {
+    row.value(column).ok_or_else(invalid)?.map(Counter::parse).transpose().map_err(|_| invalid())
 }
 
 pub fn decode_index_work(row: &impl NativeRow) -> Result<YsqlIndexBuildProgress> {
     Ok(YsqlIndexBuildProgress {
-        tuples_done: unsigned_text(row, "tuples_done")?,
-        tuples_total_estimate: unsigned_text(row, "tuples_total")?,
+        tuples_done: unsigned_count(row, "tuples_done")?,
+        tuples_total_estimate: unsigned_count(row, "tuples_total")?,
     })
 }
 

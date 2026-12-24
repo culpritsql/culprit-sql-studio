@@ -94,7 +94,7 @@ impl Provider for Replay {
     }
     async fn live(&self) -> Result<LiveState> {
         Ok(LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             activity_census: None,
             session_census: None,
             session_action_route: None,
@@ -306,12 +306,17 @@ async fn read_tools_answer_from_the_saved_report() {
     let args = json!({ "connection": "replay-demo", "id": id });
     let (err, body) = call(&s, "finding", args.clone()).await;
     assert!(!err);
-    assert_eq!(body["brief"], "…");
+    let masked = body["brief"].as_str().unwrap().to_string();
+    assert!(masked.contains("## What's happening") && masked.contains("## How to verify"), "{masked}");
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (err, body) = call(&s, "finding", args).await;
     assert!(!err);
-    assert!(body["brief"].as_str().unwrap().contains("## What's happening"));
+    let whole = body["brief"].as_str().unwrap();
+    let headings = |brief: &str| -> Vec<String> {
+        brief.lines().filter(|line| line.starts_with("## ")).map(str::to_string).collect()
+    };
+    assert_eq!(headings(&masked), headings(whole), "the default access hides values, not parts of the brief");
 
     let (err, body) = call(&s, "top_queries", json!({ "connection": "replay-demo", "by": "cpu", "limit": 3 })).await;
     assert!(!err);
@@ -329,7 +334,7 @@ async fn read_tools_answer_from_the_saved_report() {
 
     let (err, body) = call(&s, "explain", json!({ "connection": "replay-demo", "sql": "SELECT 1;" })).await;
     assert!(!err, "{body}");
-    assert!(body["operators"].as_u64().unwrap() > 0);
+    assert!(!body["tree"].as_str().unwrap().is_empty(), "{body}");
 
     let (err, body) = call(&s, "schema", json!({ "connection": "replay-demo" })).await;
     assert!(!err);
@@ -341,7 +346,7 @@ async fn read_tools_answer_from_the_saved_report() {
 
     let (err, body) = call(&s, "live", json!({ "connection": "replay-demo" })).await;
     assert!(!err);
-    assert_eq!(body["blocked"], 0);
+    assert_eq!((&body["waiting"], &body["incomplete"]), (&json!(0), &json!(false)));
 
     let (err, body) = call(&s, "dashboard", json!({ "connection": "replay-demo" })).await;
     assert!(!err, "{body}");
@@ -493,6 +498,7 @@ async fn verify_and_export(f: Fixture) {
     assert!(!err, "{body}");
     let md = body["markdown"].as_str().unwrap();
     assert!(md.starts_with("## ") && md.contains("How to verify") || md.contains("**Fix.**"), "{md}");
+    assert!(md.contains(" confidence") && md.contains("culprit verify <connection>"), "every export says it all: {md}");
     assert!(!md.contains("replay-demo") && !md.contains("localhost"), "no connection names or hosts in exports");
     assert_eq!(body["redacted"], true);
 
@@ -519,34 +525,109 @@ async fn finding_rejects_an_export_selector() {
 }
 
 #[tokio::test]
+async fn a_finding_of_an_older_scan_can_be_exported() {
+    let f = fixture("export-older-scan");
+    let older = report();
+    reports::save_for_connection(&f.ws, "replay-demo", &older).unwrap();
+    let mut latest = older.clone();
+    latest.snapshot.id = "a-later-scan".into();
+    latest.snapshot.taken_at = "2099-01-01T00:00:00Z".into();
+    // A saved scan is analysed again when it's opened, so a scan without the workload doesn't have the finding.
+    latest.snapshot.workload = None;
+    latest.summary.workload_assessment = None;
+    latest.snapshot.server.capabilities.retain(|capability| !capability.is_workload_source());
+    reports::save_for_connection(&f.ws, "replay-demo", &latest).unwrap();
+    let s = server(&f, Options::default());
+    let id = &older.findings.iter().find(|finding| finding.check.as_str() == "heavy-query").unwrap().id;
+    let latest = json!({"connection": "replay-demo", "finding_id": id});
+    assert!(call(&s, "export_finding", latest.clone()).await.0, "the latest scan doesn't have it");
+    let mut selected = latest;
+    selected["report_id"] = json!(older.snapshot.id);
+    let (failed, export) = call(&s, "export_finding", selected).await;
+    assert!(!failed && export["markdown"].as_str().is_some_and(|text| !text.is_empty()), "{export}");
+}
+
+#[tokio::test]
 async fn malformed_values_are_not_returned_or_audited() {
     const PRIVATE: &str = "private-argument-value-7419";
     let f = fixture("invalid-values");
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let s = server(&f, Options::default());
-    for (tool, mut args, audited_connection) in [
-        ("findings", json!({"category": PRIVATE}), None),
-        ("findings", json!({"connection":PRIVATE, "window":PRIVATE}), None),
-        ("plan_insights", json!({"connection":PRIVATE}), None),
-        ("scan", json!({"window": PRIVATE}), None),
-        ("dashboard", json!({"window": "91d"}), None),
-        ("waits", json!({"seconds": PRIVATE}), None),
-        ("query_progress", json!({"session":PRIVATE}), Some("replay-demo")),
-        ("mark", json!({"text":PRIVATE,"at":PRIVATE}), None),
-        ("events", json!({"since":PRIVATE}), None),
-        ("cloud_metrics", json!({"until":PRIVATE}), None),
-        ("what_changed", json!({"since":PRIVATE}), None),
-        ("verify", json!({"finding_ids":PRIVATE}), None),
-        ("run_query", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
-        ("explain", json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}), Some("replay-demo")),
-        ("explain", json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}), None),
-        ("plan_insights", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
+    for (tool, mut args, audited_connection, said) in [
+        (
+            "findings",
+            json!({"category": PRIVATE}),
+            None,
+            "`category` can't be used. Choose one of these: indexes, queries, maintenance, configuration, posture.",
+        ),
+        (
+            "findings",
+            json!({"connection":PRIVATE, "window":PRIVATE}),
+            None,
+            "`window` can't be used. \"[redacted]\" isn't a window: write it as 6h, 90m, 2d or 1d12h.",
+        ),
+        ("plan_insights", json!({"connection":PRIVATE}), None, "Pass query_id or sql"),
+        ("scan", json!({"window": PRIVATE}), None, "`window` can't be used"),
+        (
+            "dashboard",
+            json!({"window": "91d"}),
+            None,
+            "`window` can't be used. \"[redacted]\" is longer than the 90 days",
+        ),
+        ("waits", json!({"seconds": PRIVATE}), None, "`seconds` can't be used. It has to be a whole number."),
+        (
+            "query_progress",
+            json!({"session":PRIVATE}),
+            Some("replay-demo"),
+            "`session` can't be used. It isn't a session id of this engine.",
+        ),
+        ("mark", json!({"text":PRIVATE,"at":PRIVATE}), None, "`at` can't be used. Write a time with its time zone"),
+        ("events", json!({"since":PRIVATE}), None, "`since` can't be used. Write a time with its time zone"),
+        ("cloud_metrics", json!({"until":PRIVATE}), None, "`until` can't be used. Write a time with its time zone"),
+        ("what_changed", json!({"since":PRIVATE}), None, "`since` can't be used. Write a time with its time zone"),
+        ("verify", json!({"finding_ids":PRIVATE}), None, "`finding_ids` can't be used. It has to be a list."),
+        (
+            "run_query",
+            json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}),
+            Some("replay-demo"),
+            "`sql` can't be used. This text holds more than one statement",
+        ),
+        (
+            "explain",
+            json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}),
+            Some("replay-demo"),
+            "`with_indexes` can't be used. Each entry has to be one CREATE INDEX statement.",
+        ),
+        (
+            "explain",
+            json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}),
+            None,
+            "`with_indexes` can't be used. It has to be text.",
+        ),
+        (
+            "plan_insights",
+            json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}),
+            Some("replay-demo"),
+            "`sql` can't be used. This text holds more than one statement",
+        ),
+        ("findings", json!({"limit": -7419}), None, "`limit` can't be used. It has to be at least 0."),
+        ("scan", json!({"window_days": 74_190_000_000_u64}), None, "`window_days` can't be used. It can be"),
+        ("finding", json!({}), None, "`id` is missing"),
+        ("schema", json!({PRIVATE: PRIVATE}), None, "These exist: `connection`, `report_id`, `table`, `window`"),
+        (
+            "events",
+            json!({"since":"2026-10-11T14:05:00Z","until":"2026-10-11T14:05:00Z"}),
+            None,
+            "`since` can't be used",
+        ),
     ] {
         args.as_object_mut().unwrap().entry("connection").or_insert(json!("replay-demo"));
         let (failed, result) = call(&s, tool, args).await;
         assert!(failed, "{tool}");
         assert_eq!(result["error"]["code"], "invalid_input", "{tool}");
-        assert!(!result.to_string().contains(PRIVATE), "{tool}");
+        let message = result["error"]["message"].as_str().unwrap();
+        assert!(message.contains(said), "{tool}: {message}");
+        assert!(!["7419", PRIVATE].iter().any(|private| result.to_string().contains(private)), "{tool}");
         let entry = f.ws.audit_log(1).unwrap().pop().unwrap();
         assert_eq!(entry.tool, tool);
         assert_eq!(entry.connection.as_deref(), audited_connection, "{tool}");
@@ -584,7 +665,7 @@ async fn capped_denial_keeps_its_operational_audit_row() {
     let (failed, reply) =
         call(&server(&f, Options::default()), "explain", json!({"connection":"replay-demo","sql":"SELECT 1"})).await;
     assert!(failed);
-    assert_eq!(reply, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
+    assert_eq!(reply["error"]["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
     let rows = f.ws.audit_log(10).unwrap();
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -611,7 +692,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let (failed, capped) = call(&s, "query", args).await;
     assert!(failed);
-    assert_eq!(capped, json!({"error":culprit_model::error_detail::DeliveryProblem::Capacity.error()}));
+    assert_eq!(capped["error"]["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
 }
 
 #[path = "tools/acquisition.rs"]

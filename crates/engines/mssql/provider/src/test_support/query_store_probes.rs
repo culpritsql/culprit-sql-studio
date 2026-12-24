@@ -11,7 +11,15 @@ use culprit_model::{NativeQueryIdentity, Result, time::canonical_time, workload:
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use futures_util::FutureExt;
 use serde_json::json;
-use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    panic::AssertUnwindSafe,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 use tokio::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -50,7 +58,9 @@ impl ProbeRead for ReadSession {
         self.owned_application_probe(probe).await
     }
 }
-const OWNED_TABLE_SETUP_SQL: &str = r#"CREATE TABLE /* culprit */ dbo.culprit_owned_compile_probe(id bigint NOT NULL);
+// Each test replaces the table of the one before it. The marker in its probes keeps their Query Store entries apart.
+const OWNED_TABLE_SETUP_SQL: &str = r#"DROP TABLE /* culprit */ IF EXISTS dbo.culprit_owned_compile_probe;
+CREATE TABLE /* culprit */ dbo.culprit_owned_compile_probe(id bigint NOT NULL);
 INSERT /* culprit */ dbo.culprit_owned_compile_probe(id) VALUES(1);
 SELECT /* culprit */ COUNT_BIG(*) AS fixture_rows,MIN(id) AS fixture_value
 FROM dbo.culprit_owned_compile_probe OPTION(MAXDOP 1)"#;
@@ -181,7 +191,9 @@ async fn seed_and_resolve<R: ProbeRead>(
     if value != 1 {
         return Err(progress.reject(SetupFailure::OwnedTableValue));
     }
-    let marker = format!("/* owned compilation stage probe {} */", std::process::id());
+    static PROBE_SETS: AtomicU32 = AtomicU32::new(0);
+    let set = PROBE_SETS.fetch_add(1, Ordering::Relaxed);
+    let marker = format!("/* owned compilation stage probe {} {set} */", std::process::id());
     progress.stage = SetupStage::Probes;
     for index in 0..count {
         let sql = probe_sql(&marker, index, policy);

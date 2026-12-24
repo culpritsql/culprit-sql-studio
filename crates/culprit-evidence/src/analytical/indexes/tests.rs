@@ -22,7 +22,7 @@ impl ObjectTransport for Memory {
             return Ok(ObjectWrite::ConditionNotMet);
         }
         objects.insert(key.into(), bytes);
-        Ok(ObjectWrite::Written)
+        Ok(ObjectWrite::Written(None))
     }
     async fn put_file(&self, _: &str, _: &std::path::Path, _: u64) -> Result<ObjectWrite> {
         unreachable!("projection indexes never spool source payload files")

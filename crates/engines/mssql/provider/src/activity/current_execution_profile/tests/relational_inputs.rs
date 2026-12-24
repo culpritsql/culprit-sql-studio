@@ -2,6 +2,7 @@
 use super::*;
 use crate::read::Parameter;
 use culprit_model::plan_facts::{RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{cache, guard};
 use culprit_mssql_knowledge::request_work::{
     execution_profile::execution_relational_inputs_match, mssql_request_statement_identity,
 };
@@ -38,7 +39,7 @@ fn module_cache(at: &str) -> Rec {
 fn native() -> Vec<ReadResult<Vec<Rec>>> {
     let mut native = replies();
     native[3] = Ok(vec![replace(
-        &current::point("2020-01-01T06:00:00.1Z"),
+        &culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point("2020-01-01T06:00:00.1Z"),
         &[("checked_begin", Val::Int(i64::from(offset())))],
     )]);
     native[6] = Ok(vec![module_cache("2020-01-01T06:00:00.2Z")]);
@@ -55,7 +56,7 @@ fn native() -> Vec<ReadResult<Vec<Rec>>> {
     native[7] = Ok(vec![rows, replace(&guard(), &[("checked_begin", Val::Int(i64::from(offset())))])]);
     native[9] = Ok(vec![module_cache("2020-01-01T06:00:00.7Z")]);
     native[10] = Ok(vec![replace(
-        &current::point("2020-01-01T06:00:00.8Z"),
+        &culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point("2020-01-01T06:00:00.8Z"),
         &[("checked_begin", Val::Int(i64::from(offset())))],
     )]);
     native
@@ -63,7 +64,7 @@ fn native() -> Vec<ReadResult<Vec<Rec>>> {
 #[tokio::test]
 async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_independent_binding_read() {
     let focus = selected_focus().await;
-    let mut reader = reader(current::io(native()));
+    let mut reader = reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native()));
     let point = reader.read_current_execution_profile(&focus).await.unwrap();
     assert!(point.is_valid());
     assert_eq!(reader.query_count(), 15);
@@ -124,7 +125,8 @@ async fn missing_truncated_foreign_or_changed_original_header_never_mints_a_type
         if defect != "changed" {
             native.remove(11).unwrap();
         }
-        let mut reader = reader(current::io(native));
+        let mut reader =
+            reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
         let result = reader.read_current_execution_profile(&selected_focus().await).await;
         if defect == "changed" {
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
@@ -159,7 +161,7 @@ async fn reused_missing_or_unconfirmed_plan_sql_verification_stops_before_final_
             "timed-out" => Err(ReadError::Stopped(CollectionStop::TimedOut)),
             _ => Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
         };
-        let mut io = current::io(native);
+        let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native);
         if defect == "unconfirmed" {
             io.inner.shutdown = SourceShutdown::Unconfirmed;
         }
@@ -179,12 +181,14 @@ async fn reused_missing_or_unconfirmed_plan_sql_verification_stops_before_final_
 #[tokio::test]
 async fn ordinary_current_work_never_requests_module_columns_or_spends_profile_verification() {
     let mut reader = ActivityReader::new(
-        current::io(current::replies()),
+        culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(
+            culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::replies(),
+        ),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     );
-    let origin = current::native_origin().await;
+    let origin = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::native_origin().await;
     reader.read_current_request_work(origin.as_origin()).await.unwrap();
     assert_eq!(reader.query_count(), 10);
     {

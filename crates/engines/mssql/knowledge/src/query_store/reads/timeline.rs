@@ -65,6 +65,7 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     let empty_trend = QueryTrend {
         time_ms: timeline.time_ms.iter().map(|time| time.map(|_| 0.0)).collect(),
         executions: timeline.executions.iter().map(|runs| runs.map(|_| 0.0)).collect(),
+        ..Default::default()
     };
     let mut trends: HashMap<String, QueryTrend> =
         query_ids.iter().map(|id| (id.clone(), empty_trend.clone())).collect();

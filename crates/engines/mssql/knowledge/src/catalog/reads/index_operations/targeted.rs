@@ -9,6 +9,9 @@ use culprit_model::time::canonical_time;
 use culprit_model::{NativeIdentity, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const MAX_TARGETS: usize = 8;
 const PARAMETERS_PER_TARGET: usize = 5;
 
@@ -160,3 +163,6 @@ pub fn query(layout: &Layout, count: usize) -> String {
         .join("\nUNION ALL\n");
     format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{branches}\nOPTION(MAXDOP 1,LOOP JOIN)")
 }
+
+#[cfg(test)]
+mod tests;

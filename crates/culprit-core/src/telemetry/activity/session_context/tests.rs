@@ -14,7 +14,7 @@ fn session_context_fixture(request: bool) -> (ActivityKey, ActivitySessionContex
     };
     let context = ActivitySessionContext {
         lifecycle: if request { SessionLifecycle::Running } else { SessionLifecycle::Idle },
-        login_age_ms: Some("0".into()),
+        login_age_ms: Some(culprit_model::Counter::new(0)),
         last_request_end_age_ms: None,
         client_library: Some("native-driver-context".into()),
         client_process_id: Some("0".into()),
@@ -45,7 +45,7 @@ fn serialization_preserves_zero_unknown_and_independent_native_request_clock_tok
     assert!(context.is_valid_for(&key, false));
     let restored: ActivitySessionContext = serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
     assert_eq!(restored, context);
-    assert_eq!(restored.login_age_ms.as_deref(), Some("0"));
+    assert_eq!(restored.login_age_ms, Some(culprit_model::Counter::new(0)));
     assert!(restored.last_request_end_age_ms.is_none());
     let SessionNativeContext::Mssql(native) = restored.native.as_deref().unwrap() else { panic!("MSSQL test context") };
     assert!(native.tds_protocol_version.is_none());
@@ -54,7 +54,7 @@ fn serialization_preserves_zero_unknown_and_independent_native_request_clock_tok
 
 #[test]
 fn native_context_cannot_borrow_another_login_request_connection_or_a_fabricated_offset() {
-    for change in ["login", "connection", "offset", "precision", "negative"] {
+    for change in ["login", "connection", "offset", "precision"] {
         let (key, mut context) = session_context_fixture(true);
         let SessionNativeContext::Mssql(native) = context.native.as_deref_mut().unwrap() else {
             panic!("MSSQL test context")
@@ -63,10 +63,7 @@ fn native_context_cannot_borrow_another_login_request_connection_or_a_fabricated
             "login" => native.times.login_without_offset = "2020-01-01T07:01:00.0000000".into(),
             "connection" => native.request_connection_id = Some("not-a-native-connection-token".into()),
             "offset" => native.times.last_request_start_without_offset = Some("2020-01-01T07:59:00Z".into()),
-            "precision" => {
-                native.times.last_request_start_without_offset = Some("2020-01-01T07:59:00.1234567891".into())
-            }
-            _ => context.login_age_ms = Some("-1".into()),
+            _ => native.times.last_request_start_without_offset = Some("2020-01-01T07:59:00.1234567891".into()),
         }
         assert!(!context.is_valid_for(&key, false), "{change}");
     }
@@ -227,7 +224,7 @@ fn native_session_elapsed_is_required_nullable_exact_int_and_independent_of_deri
         assert!(context.is_valid_for(&key, true));
         let restored: ActivitySessionContext = serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
         assert_eq!(restored, context);
-        assert_eq!(restored.login_age_ms.as_deref(), Some("0"));
+        assert_eq!(restored.login_age_ms, Some(culprit_model::Counter::new(0)));
         let SessionNativeContext::Mssql(native) = restored.native.as_deref().unwrap() else {
             panic!("MSSQL test context")
         };

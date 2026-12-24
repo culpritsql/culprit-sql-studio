@@ -1,5 +1,7 @@
 //! Explicit original-task investigation. Ordinary activity/page/writer reads never invoke this profile.
 pub mod decode;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 
 use super::*;
@@ -251,7 +253,7 @@ fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
         || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
         || !origin.partition.is_qualified()
         || origin.database_writable.is_none()
-        || RequestLocator::from_identity(origin.statement_identity).is_none()
+        || origin.statement_identity.and_then(RequestLocator::from_identity).is_none()
     {
         return Err(invalid_data());
     }
@@ -320,3 +322,6 @@ fn statement_allowance(
     Ok((remaining / (JSON_BYTES_PER_UTF16_BYTE * 2)).min(MAX_SQL_BYTES as usize).min(budget.max_sql_bytes as usize)
         as u32)
 }
+
+#[cfg(test)]
+mod tests;

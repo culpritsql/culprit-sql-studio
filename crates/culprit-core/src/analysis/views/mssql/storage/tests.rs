@@ -4,6 +4,7 @@ use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::t;
 use culprit_mssql::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_protocol::ObservationReadContext;
 pub(crate) fn read() -> StorageRead {
     let fixture: serde_json::Value =
@@ -26,18 +27,16 @@ pub(crate) fn read() -> StorageRead {
         },
         sources: vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 2)],
         observations: vec![
-            crate::Observation::sample(
-                crate::source_id::FILE_CAPACITY,
-                "filegroup:1",
-                crate::ObservationBody::OperationalSpace(space),
-            ),
-            crate::Observation::sample(
-                crate::source_id::FILE_CAPACITY,
-                file.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
-                )),
-            ),
+            StorageSample {
+                source: crate::source_id::FILE_CAPACITY.into(),
+                key: "filegroup:1".into(),
+                body: StoragePoint::OperationalSpace(space),
+            },
+            StorageSample {
+                source: crate::source_id::FILE_CAPACITY.into(),
+                key: file.key().unwrap(),
+                body: StoragePoint::DatabaseFile(Box::new(file)),
+            },
         ],
         read_complete: true,
     }
@@ -45,12 +44,7 @@ pub(crate) fn read() -> StorageRead {
 #[test]
 fn exact_quantities_zero_unknown_and_native_size_populations_are_not_summed_or_graded() {
     let mut read = read();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-        file,
-    ))) = &mut read.observations[1].body
-    else {
-        panic!()
-    };
+    let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
     file.used_pages = None;
     file.native_type = "2".into();
     file.kind = culprit_model::FileKind::Other;
@@ -68,36 +62,20 @@ fn exact_quantities_zero_unknown_and_native_size_populations_are_not_summed_or_g
     assert!(serde_json::to_value(report).unwrap().get("severity").is_none());
 }
 #[test]
-fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals_with_an_explicit_gap() {
+fn saved_and_shared_storage_say_the_same_as_the_scan() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut read = read();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-        file,
-    ))) = &mut read.observations[1].body
-    else {
-        panic!()
-    };
+    let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
     file.file_guid = Some("private-native-file-guid-canary".into());
     crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let replay = explain_snapshot(&restored).unwrap().unwrap();
-    assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(crate::facts::mssql::storage_read(&shared).is_none());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-file-guid-canary"));
-    assert!(
-        shared
-            .sources
-            .iter()
-            .any(|source| source.source == crate::source_id::FILE_CAPACITY && source.state == SourceState::Unavailable)
-    );
+    for copy in [restored, crate::test_support::shared(&snapshot)] {
+        let replay = explain_snapshot(&copy).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(&original).unwrap(), serde_json::to_value(replay).unwrap());
+    }
 }
 #[test]
 fn original_native_count_partial_bodies_and_oversized_declared_counts_remain_distinct() {
@@ -118,12 +96,7 @@ fn original_native_count_partial_bodies_and_oversized_declared_counts_remain_dis
 fn a_saved_file_cannot_advertise_a_size_meaning_or_usage_its_native_fields_do_not_support() {
     for change in ["filestream", "snapshot", "unavailable_snapshot", "offline_usage"] {
         let mut read = read();
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlDatabaseFile(file),
-        )) = &mut read.observations[1].body
-        else {
-            panic!()
-        };
+        let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
         match change {
             "filestream" => {
                 file.native_type = "2".into();

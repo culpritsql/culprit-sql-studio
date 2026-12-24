@@ -2,8 +2,8 @@
 import type { CollectionBudget } from "./CollectionBudget";
 import type { ReadPhaseAccounting } from "./ReadPhaseAccounting";
 
-export type MssqlQualificationReadWork<Native> = { 
+export type MssqlQualificationReadWork = { 
 /**
  * One parent allowance and absolute lifetime cover both connections and source work.
  */
-aggregate_budget: CollectionBudget, preparation: ReadPhaseAccounting<Native>, observer: ReadPhaseAccounting<Native>, };
+aggregate_budget: CollectionBudget, preparation: ReadPhaseAccounting, observer: ReadPhaseAccounting, };

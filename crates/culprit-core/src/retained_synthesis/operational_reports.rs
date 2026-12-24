@@ -2,7 +2,7 @@
 
 mod mssql;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
+use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, declared_meaning};
 use crate::{LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
@@ -17,7 +17,6 @@ pub fn explain_in(
     verified: &VerifiedOperationalRead,
     owner: Engine,
     roster: &Roster,
-    meaning: &NativeMeaning,
 ) -> Result<LocalSnapshotReport> {
     let read = verified.as_read();
     let source = &read.description;
@@ -34,7 +33,7 @@ pub fn explain_in(
     {
         return Ok(report);
     }
-    if let Some(projection) = meaning.for_original(source)? {
+    if let Some(projection) = declared_meaning(source)? {
         let expected = owner.id();
         OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;
         let report =

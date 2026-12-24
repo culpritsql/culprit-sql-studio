@@ -10,6 +10,3 @@ mod scan_heavy;
 pub(crate) use over_indexed::OverIndexedCheck;
 pub(crate) use overlapping_index::OverlappingIndexCheck;
 pub(crate) use scan_heavy::ScanHeavyCheck;
-
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];

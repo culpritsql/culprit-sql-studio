@@ -5,6 +5,9 @@ use crate::row::NativeRow;
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub async fn initial<R: SqlServerSession>(reader: &mut ActivityReader<R>) -> Result<Context> {
     read_initial(reader, Detail::Activity).await.map(|(context, _)| context)
 }
@@ -36,3 +39,6 @@ pub async fn read_again<R: SqlServerSession>(
 ) -> Result<(Context, NativeRow)> {
     crate::local_source::read_again(&mut reader.io, &reader.host, reader.port, initial, detail).await
 }
+
+#[cfg(test)]
+mod tests;

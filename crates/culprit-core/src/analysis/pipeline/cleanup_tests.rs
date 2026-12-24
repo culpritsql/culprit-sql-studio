@@ -2,6 +2,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup::{self, CleanupEvidence};
 use crate::analysis::waits::snapshot_with;
 use crate::{source_id, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SourceOutcome;
 use culprit_model::SourceState;
@@ -73,11 +74,11 @@ fn transaction() -> MssqlCleanupTransaction {
             generation: "native-transaction-generation".into(),
         },
         observed_time_without_offset: "2020-01-01T08:00:00.1533333".into(),
-        age_seconds: Some("60".into()),
+        age_seconds: Some(Counter::new(60)),
         program: None,
         native_status: Some("sleeping".into()),
-        log_record_count: Some("1".into()),
-        log_bytes_used: Some("0".into()),
+        log_record_count: Some(Counter::new(1)),
+        log_bytes_used: Some(Counter::new(0)),
         begin_lsn: None,
         row_version_participant: false,
         snapshot_isolation: None,
@@ -113,7 +114,7 @@ fn holder(snapshot: &Snapshot, id: &str) -> RetentionObservation {
             protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],
             native_name: "xmin".into(),
             native_value: "1234".into(),
-            transactions_behind: Some("9007199254740993".into()),
+            transactions_behind: Some(Counter::new(9_007_199_254_740_993)),
         }],
         session: Some(NativeActivityIdentity { id: id.into(), generation: "native-backend-generation".into() }),
         unresolved_session_id: None,
@@ -225,7 +226,7 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
         let mut snapshot = snapshot(MSSQL);
         crate::facts::mssql::set_cleanups(&mut snapshot, vec![horizon(true)]);
         let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
-        unavailable.reason = Some("original native permission failure".into());
+        unavailable.reason = Some(culprit_model::LocalizedText::engine("original native permission failure"));
         snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), unavailable.clone()];
         let original = snapshot.sources.clone();
         let report = analyze(snapshot);
@@ -394,7 +395,7 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
     let mut snapshot = snapshot(MSSQL);
     crate::facts::mssql::set_cleanups(&mut snapshot, vec![persistent(), horizon(false)]);
     let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
-    unavailable.reason = Some("original inaccessible source".into());
+    unavailable.reason = Some(culprit_model::LocalizedText::engine("original inaccessible source"));
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
     let report = analyze(snapshot);
     let explained = report.sections.cleanup().unwrap();
@@ -408,7 +409,7 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
 fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_not_create_a_cleanup_report() {
     let mut snapshot = snapshot(MSSQL);
     let mut source = outcome("embedded.cleanup-source", SourceState::Unavailable);
-    source.reason = Some("native source not available".into());
+    source.reason = Some(culprit_model::LocalizedText::engine("native source not available"));
     crate::facts::mssql::set_cleanups(
         &mut snapshot,
         vec![CleanupSnapshot {

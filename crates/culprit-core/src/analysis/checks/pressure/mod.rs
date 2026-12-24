@@ -19,8 +19,6 @@ pub(crate) use culprit_model::{
 
 pub(crate) mod health;
 pub(crate) mod held_cleanup;
-#[cfg(test)]
-pub(crate) mod kit;
 pub(crate) mod network_wait;
 #[cfg(test)]
 mod resource_accounting_tests;
@@ -60,22 +58,6 @@ pub(crate) use network_wait::network_wait;
 pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
-
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &MemoryGrantCheck,
-    &MemoryQueueCheck,
-    &CompilePressureCheck,
-    &CompileQueueCheck,
-    &CompilationPolicyCheck,
-    &SyncStatsRefreshCheck,
-    &WorkerPressureCheck,
-    &HeldCleanupCheck,
-    &NetworkWaitCheck,
-    &TierLimitCheck,
-    &CheckpointPressureCheck,
-    &RowLockWaitsCheck,
-];
 
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 #[cfg(test)]

@@ -16,6 +16,12 @@ pub struct PayloadObject {
     pub sha256: String,
     pub bytes: u64,
 }
+impl PayloadObject {
+    /// Its digest says all there is to know about it, so a store neither keeps it nor asks for it.
+    pub fn is_empty(&self) -> bool {
+        self.bytes == 0
+    }
+}
 impl From<&BatchManifest> for PayloadObject {
     fn from(batch: &BatchManifest) -> Self {
         Self { object: batch.object.clone(), sha256: batch.sha256.clone(), bytes: batch.bytes }
@@ -97,6 +103,14 @@ pub async fn reopen<D: RangeDomain>(store: &dyn RecoveryRead<D>, range_id: &str)
 pub enum RecoveryOrder {
     OldestFirst,
     NewestFirst,
+}
+/// Unpublished ranges in the order asked for. Whoever scans them opens only the manifests that it doesn't hold yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPage {
+    pub range_ids: Vec<String>,
+    /// Commits whose index the archive has lost, by its key. Nothing else says which ranges these were.
+    pub lost: Vec<String>,
+    pub next_cursor: Option<String>,
 }
 #[derive(Clone)]
 pub struct RecoveryPage<D: RangeDomain> {

@@ -14,3 +14,4 @@ pub mod pending;
 pub mod range;
 pub mod receipts;
 pub mod recovery;
+pub mod sign_in;

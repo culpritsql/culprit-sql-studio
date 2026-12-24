@@ -10,8 +10,7 @@ use crate::{
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
-use culprit_model::UtcInstant;
-use culprit_model::{ObservationBounds, valid_digest};
+use culprit_model::{UtcInstant, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -134,9 +133,25 @@ fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
 }
 
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// The server's clock can go back. A sample with an earlier time can't extend the incident.
+    pub(super) fn was_seen_after(&self, at: &UtcInstant) -> bool {
+        self.lifecycle != DiagnosticLifecycle::Resolved && self.last_seen_at > *at
+    }
+
+    /// A complete scope without the participant ends the incident even while the server's clock is behind, because the
+    /// collector knows which capture is the later one. Every other proof is only as good as its time.
+    pub fn is_ended_by(&self, proof: &DiagnosticRecoveryProof, at: &UtcInstant) -> bool {
+        self.last_seen_at <= *at
+            || matches!(
+                proof,
+                DiagnosticRecoveryProof::CompleteScope { capture }
+                    if capture.capture.was_taken_after(&self.latest.capture)
+            )
+    }
+
     pub fn observe(&mut self, at: &UtcInstant, reference: &DiagnosticEvidenceRef) -> culprit_model::Result<()> {
         if self.lifecycle == DiagnosticLifecycle::Resolved
-            || self.last_seen_at.datetime() > at.datetime()
+            || self.last_seen_at > *at
             || self.latest == *reference && self.last_seen_at != *at
         {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
@@ -188,7 +203,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
         valid_digest(&self.id)
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
-            && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
+            && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
             && self.expected_id().is_ok_and(|expected| expected == self.id)
@@ -214,6 +229,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         (self.analysis != DiagnosticAnalysisStatus::Analyzed || self.report.is_some())
             && (!matches!(self.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Unresolved)
                 || self.issue.is_some())
+            && (self.analysis != DiagnosticAnalysisStatus::Recorded || self.issue.is_none())
             && (self.report.is_none() || self.report_origin().is_some())
     }
 
@@ -246,8 +262,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         &self.first == evidence
             && &self.latest == evidence
             && self.peak.is_none()
-            && self.first_seen_at == at
-            && self.last_seen_at == at
+            && UtcInstant::parse(at).is_ok_and(|at| self.first_seen_at == at && self.last_seen_at == at)
             && self.lifecycle == DiagnosticLifecycle::Uncertain
             && self.recovery.is_none()
     }
@@ -276,17 +291,11 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             (
                 RecoveryBasis::Subject(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
-            ) => {
-                subject == &observation.native_key && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-            }
+            ) => subject == &observation.native_key && self.last_seen_at <= *observed_at,
             (
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
-            ) => {
-                has_epoch
-                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-                    && trigger.accepts_recovery(point)
-            }
+            ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
             (RecoveryBasis::Population | RecoveryBasis::Participant, DiagnosticRecoveryProof::CompleteScope { .. })
             | (RecoveryBasis::Participant, DiagnosticRecoveryProof::FocusedParticipantGone { .. }) => has_epoch,
             _ => false,
@@ -317,8 +326,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
 
     fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
         self.check_origin(next)?;
-        if self.last_seen_at.datetime() > next.last_seen_at.datetime()
-            || self.latest == next.latest && self.last_seen_at != next.last_seen_at
+        if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
         }
@@ -362,5 +370,55 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             return Err(TransitionViolation::Investigation);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ActivityPopulation, CollectionTarget, SourcePartition, diagnostic_scope::DiagnosticPopulation};
+    use culprit_model::{EngineId, identity::ConfiguredConnectionIdentity};
+
+    #[test]
+    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+        let evidence: DiagnosticEvidenceRef = serde_json::from_value(serde_json::json!({
+            "capture": { "observation_id": "source" }, "manifest_sha256": "", "source_scope_id": "",
+            "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
+            "batch_id": "", "record_id": "", "payload_sha256": "", "representation_version": 1, "row_ordinal": 0,
+        }))
+        .unwrap();
+        let route = culprit_model::Digest::sha256(b"route");
+        let route =
+            ConfiguredConnectionIdentity::new("test", route.as_str(), "main", EngineId::from_static("postgres"))
+                .unwrap();
+        let scope = DiagnosticScope {
+            target: CollectionTarget::ConfiguredConnection(route),
+            partition: SourcePartition::Target,
+            source: "waits".into(),
+            population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
+            measurement_scope: culprit_model::MeasurementScope::Server,
+            native_epoch: None,
+        };
+        let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
+        let history = EpisodeHistory::<(), (), (), ()> {
+            id: String::new(),
+            scope,
+            signal: (),
+            revision: super::super::EpisodeRevision::FIRST,
+            lifecycle: DiagnosticLifecycle::Uncertain,
+            analysis: DiagnosticAnalysisStatus::Pending,
+            report: None,
+            source_reads: (),
+            issue: None,
+            first_seen_at: seen.clone(),
+            last_seen_at: seen,
+            first: evidence.clone(),
+            peak: None,
+            latest: evidence.clone(),
+            recovery: None,
+            investigation_event: None,
+        };
+        assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
+        assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
     }
 }

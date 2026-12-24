@@ -1,8 +1,9 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
-use super::{DerivedIncident, capture, incident};
+use super::{DerivedCaller, DerivedIncident, DerivedIncidentQuery, capture, incident};
 use culprit_model::{
     i18n::{Message, MessageValue, scope},
     message,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
@@ -147,19 +148,33 @@ fn language_refresh_never_shifts_original_evidence_or_reasons() {
 #[test]
 fn matching_display_text_cannot_authorize_untyped_or_hidden_arguments() {
     let mut row = recorded();
+    // Saved bytes can hold an argument the product never writes.
+    let saved = |mut message: serde_json::Value, name: &str, argument: serde_json::Value| -> Message {
+        message["arguments"][name] = argument;
+        serde_json::from_value(message).unwrap()
+    };
+    let condition = || serde_json::to_value(message!("view.incident_history.condition", kind = "blocked")).unwrap();
+    let revision = || {
+        serde_json::to_value(message!(
+            "view.incident_history.revision",
+            condition = "observation",
+            revision = MessageValue::Digits("2".into())
+        ))
+        .unwrap()
+    };
     let originals = [
         Message::from(row.victim_summary.clone()),
-        message!("view.incident_history.condition", kind = "blocked"),
-        message!("view.incident_history.condition", kind = MessageValue::keyword("not-a-condition")),
+        saved(condition(), "kind", serde_json::json!({"kind": "text", "value": "blocked"})),
+        saved(condition(), "kind", serde_json::json!({"kind": "keyword", "value": "not-a-condition"})),
         message!(
             "view.incident_history.revision",
             condition = "observation",
             revision = MessageValue::Digits("not-a-number".into())
         ),
-        message!(
-            "view.incident_history.revision",
-            condition = Message::from("raw nested text"),
-            revision = MessageValue::Digits("2".into())
+        saved(
+            revision(),
+            "condition",
+            serde_json::json!({"kind": "message", "value": {"kind": "text", "text": "raw nested text"}}),
         ),
     ];
     for original in originals {
@@ -180,7 +195,7 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
     scope("fr", || {
         let mut read: DerivedIncident = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(bytes, serde_json::to_vec(&read).unwrap());
-        read.refresh_language().unwrap();
+        read.refresh_for_reader().unwrap();
         assert_eq!(read.messages, original.messages);
         assert_eq!(read.revision_reference, original.revision_reference);
         assert_eq!(read.entry.title.as_str(), original.messages.title.render());
@@ -191,6 +206,32 @@ fn a_reader_can_choose_a_language_without_rewriting_archived_evidence() {
             assert_ne!(read.entry.title, original.entry.title);
         }
     });
+}
+
+#[test]
+fn nobody_reads_the_password_in_the_name_of_a_caller() {
+    let client = || ActivityClient {
+        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+        user: Some("reader".into()),
+        host: None,
+    };
+    let evidence = super::reference("original");
+    let query = DerivedIncidentQuery::from_event(
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        Some(client()),
+        evidence.clone(),
+    );
+    let mut row = recorded();
+    row.caller = Some(DerivedCaller { client: Some(client()), session_context: None, evidence });
+    row.candidate_queries = vec![query.clone()];
+    row.candidate_queries[0].caller = row.caller.clone();
+    let mut read = row.clone();
+    read.refresh_for_reader().unwrap();
+    for caller in [query.caller, read.caller, read.candidate_queries.remove(0).caller] {
+        let client = caller.unwrap().client.unwrap();
+        assert_eq!(client.application.as_deref(), Some("App=orders;Pwd=…"));
+        assert_eq!(client.user.as_deref(), Some("reader"));
+    }
 }
 
 #[test]
@@ -236,6 +277,29 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     row.victim_summary.push_str("stale");
     let before = row.clone();
     assert!(row.redact_for_grammar(owner.grammar()).is_err());
-    assert!(row.refresh_language().is_err());
+    assert!(row.refresh_for_reader().is_err());
     assert_eq!(row, before);
+}
+
+#[test]
+fn a_stored_incident_keeps_its_session_and_slot_and_hides_the_value_the_engine_quoted() {
+    let mut row = recorded();
+    let victim = message!("view.metadata_queue.candidate.victim", session = "61");
+    let slot = message!("incident.native.slot.reason", slot = "slot_2", reason = "row 'customer-804512' was removed");
+    row.entry.title = victim.clone().into();
+    row.victim_summary = victim.render();
+    row.mechanism = Some(slot.render());
+    row.messages = DerivedIncidentMessages {
+        title: victim.clone(),
+        victim_summary: victim.clone(),
+        mechanism: Some(slot),
+        ..row.messages
+    };
+    assert!(row.is_valid());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    row.redact_for_grammar(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar()).unwrap();
+    assert_eq!(row.entry.title.as_str(), victim.render());
+    assert_eq!(row.victim_summary, victim.render());
+    let mechanism = row.mechanism.unwrap();
+    assert!(mechanism.contains("slot_2") && !mechanism.contains("804512"), "{mechanism}");
 }

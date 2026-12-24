@@ -82,7 +82,13 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         );
         assert_eq!(replay.captured_references().unwrap().len(), points);
         assert!(replay.read_complete, "{case:?}");
-        let section = culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
+        let section = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
+            &capture,
+            &culprit_portable_roster::builtin_roster(),
+            culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+        )
+        .unwrap()
+        .report;
         case.assert_public_section(&serde_json::to_value(section).unwrap(), true);
         assert_eq!(capture.metrics().proof_bytes, proofs);
         assert_eq!(capture.metrics().pages, points as u32);
@@ -334,8 +340,13 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
             assert!(!operational.read_complete);
             assert!(operational.captured_references().unwrap().is_empty());
             assert_eq!(operational.source_coverage("suspect_pages").unwrap().records, 1);
-            let section =
-                culprit_core::retained_synthesis::collected_resources::suspect_pages(&capture).unwrap().report;
+            let section = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
+                &capture,
+                &culprit_portable_roster::builtin_roster(),
+                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+            )
+            .unwrap()
+            .report;
             crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::Active
                 .assert_public_section(&serde_json::to_value(section).unwrap(), false);
         }

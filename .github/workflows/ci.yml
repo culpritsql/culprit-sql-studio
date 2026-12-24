@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# A full run takes about two hours. On main it finishes, and only the newest waiting push runs next; guards.yml checks
+# every push. A pull request only needs its latest commit.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,37 +22,6 @@ env:
   CULPRIT_KEYCHAIN: "off"
 
 jobs:
-  fmt:
-    permissions:
-      contents: read
-    name: Format
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          toolchain: 1.100.1
-          components: rustfmt
-      - run: cargo fmt --all --check
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Python tooling and translation freshness
-        run: |
-          python3 -B -m unittest discover -s dev -p test_catalog.py
-          python3 -B -m unittest discover -s dev -p test_smoke_providers.py
-          python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
-          python3 -B -m unittest discover -s dev -p test_check_boundaries.py
-          python3 -B dev/warehouse-read-boundary.py --self-test
-          python3 -B -m unittest discover -s dev -p test_generated_bindings.py
-          python3 -B -m unittest discover -s dev -p test_dependency_page.py
-          python3 -B -m unittest discover -s dev -p test_coverage.py
-          python3 -B dev/dependency_page.py --check
-          python3 -B -m unittest discover -s dev -p test_browser_builders.py
-          python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
-          python3 dev/catalog.py stale --check
-          python3 -B dev/catalog.py ownership --check
-
   check:
     permissions:
       contents: read
@@ -73,9 +44,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --exclude culprit-app --all-targets -- -D warnings
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Adapter build dependency boundaries
-        if: runner.os == 'Linux'
-        run: python3 -B dev/check-boundaries.py
       - name: Check engine ownership diagnostics
         if: runner.os == 'Linux'
         run: |
@@ -95,6 +63,9 @@ jobs:
         run: |
           cargo clippy --locked -p culprit-workspace --no-default-features --tests -- -D warnings
           cargo check --locked -p culprit-workspace --no-default-features --features notify-all --lib
+      - name: Test what a build without a provider or a login service answers
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p culprit-workspace --no-default-features --features sqlite -- ::disabled_ unavailable_rds_bundle_ fail_closed_without_collector scan_admits_an_engine_without_a_driver
       - name: Test plugins without bundled providers
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
       - name: Test
@@ -109,6 +80,38 @@ jobs:
       - name: Typecheck, test and lint the UI
         working-directory: app
         run: bun run check
+
+  # Checking the whole workspace together turns on every feature, which hides a package that needs one it doesn't ask
+  # for. Its own tests can turn that feature on too, so its code is also checked without them. Rules are tested in their
+  # owner's package, so each must compile alone. The `app` job covers the app.
+  alone:
+    name: Each package compiles alone
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check each package
+        run: |
+          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name | select(. != "culprit-app")')
+          failed=()
+          for package in $packages; do
+            echo "::group::$package"
+            cargo check --locked -p "$package" && cargo check --locked -p "$package" --all-targets || failed+=("$package")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Packages that don't compile when built alone: ${failed[*]}"
+            exit 1
+          fi
+      - name: TLS settings reach every driver as shown
+        run: |
+          cargo test --locked -p culprit-workspace --features connection-tls-tests --lib -- connection:: import::
 
   wasm:
     permissions:
@@ -175,12 +178,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { fixture: postgres, os: ubuntu-latest }
-          - { fixture: mysql, os: ubuntu-latest }
+          # `more` names the fixtures that this one's build can test too.
+          - fixture: postgres
+            os: ubuntu-latest
+            more: "postgres-subscription-errors postgres-short-blocker postgres-output-consumer postgres-vacuum-horizon postgres-structured-logs postgres-readable-secondary"
+          - fixture: mysql
+            os: ubuntu-latest
+            more: "mysql-metadata-context mysql-group-replication mysql-settings mysql-settings-healthy mysql-automatic-blocking mysql-automatic-recovery"
           - { fixture: mysql-5.7, os: ubuntu-latest }
           - { fixture: mariadb-10.6, os: ubuntu-latest }
           - { fixture: mariadb-10.11, os: ubuntu-latest }
-          - { fixture: mariadb-11.8, os: ubuntu-latest }
+          - fixture: mariadb-11.8
+            os: ubuntu-latest
+            more: "mariadb-metadata-context mariadb-galera mariadb-settings mariadb-settings-healthy mariadb-automatic-blocking"
           - { fixture: mssql, os: ubuntu-latest }
           # These fixture digests pin the native arm64 images used for provider verification.
           - { fixture: timescale, os: ubuntu-24.04-arm }
@@ -203,44 +213,9 @@ jobs:
             mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
           fi
           python3 -B dev/smoke-providers.py ${{ matrix.fixture }}
-      - name: Reproduce a logical subscription conflict on an owned publisher and subscriber
-        if: matrix.fixture == 'postgres'
-        run: python3 -B dev/smoke-providers.py postgres-subscription-errors
-      - name: Replay a twenty-second wait between ordinary PostgreSQL captures
-        if: matrix.fixture == 'postgres'
-        run: python3 -B dev/smoke-providers.py postgres-short-blocker
-      - name: Exercise refused acquisition on its own SQL Server fixture
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: |
-          python3 -B dev/smoke-providers.py mssql --test culprit-workspace \
-            registry::mssql::refused_connection::owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original
-      - name: Exercise index catalog scale in a genuinely empty owned database
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: python3 -B dev/smoke-providers.py mssql-empty-catalog
-      - name: Exercise selected database counters in their own native namespace
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: python3 -B dev/smoke-providers.py mssql-database-counters
-      - name: Exercise boxed Query Store history in its own fresh database
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: python3 -B dev/smoke-providers.py mssql-query-history
-      - name: Exercise original scalar grant queue in its own fresh database
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: python3 -B dev/smoke-providers.py mssql-scalar-grant
-      - name: Exercise native full-text metadata and population on its explicit owned installation
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
-        run: python3 -B dev/smoke-providers.py mssql-fulltext
+      - name: Test the servers that need their own settings or a second member
+        if: ${{ !cancelled() && matrix.more }}
+        run: python3 -B dev/smoke-providers.py ${{ matrix.more }}
       - name: Keep SQL Server native source and cancellation receipts
         if: always() && matrix.fixture == 'mssql'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -249,9 +224,66 @@ jobs:
           path: ${{ runner.temp }}/native-provider-cost-receipts
           if-no-files-found: warn
           retention-days: 7
+
+  # Beside the tests of the job above, these could reach its time limit.
+  mssql-servers:
+    name: SQL Server tests that need their own server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # The first two count what a server has seen, so nothing else may have used it. The last one takes all its workers.
+      - name: Exercise contended writers, refused acquisition and worker starvation on their own SQL Server fixture
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: |
+          mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
+          python3 -B dev/smoke-providers.py mssql \
+            --test culprit-workspace local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources \
+            --test culprit-workspace registry::mssql::refused_connection::owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original \
+            --test culprit-workspace checks_synthesis::explanations::context_tests::native_worker_starvation::
+      - name: Exercise index catalog scale in a genuinely empty owned database
+        if: ${{ !cancelled() }}
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: python3 -B dev/smoke-providers.py mssql-empty-catalog
+      - name: Exercise selected database counters in their own native namespace
+        if: ${{ !cancelled() }}
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: python3 -B dev/smoke-providers.py mssql-database-counters
+      - name: Exercise boxed Query Store history in its own fresh database
+        if: ${{ !cancelled() }}
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: python3 -B dev/smoke-providers.py mssql-query-history
+      - name: Exercise original scalar grant queue in its own fresh database
+        if: ${{ !cancelled() }}
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: python3 -B dev/smoke-providers.py mssql-scalar-grant
+      - name: Exercise native full-text metadata and population on its explicit owned installation
+        if: ${{ !cancelled() }}
+        env:
+          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-own-server-cost-receipts
+        run: python3 -B dev/smoke-providers.py mssql-fulltext
+      - name: Keep SQL Server native source and cancellation receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-own-server-cost-receipts
+          path: ${{ runner.temp }}/native-own-server-cost-receipts
+          if-no-files-found: warn
+          retention-days: 7
       # SQL Server Agent's real worker needs a supported native x64 host; metadata success alone is insufficient.
       - name: Capture Agent metadata and genuine failure/success history on native x64
-        if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: 12
         env:
           CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-agent-job-receipts
@@ -262,9 +294,10 @@ jobs:
           # No kill-after shortcut may drop that cleanup; the step ceiling also covers its three 120 s commands.
           timeout --signal=TERM 300s python3 -B dev/smoke-providers.py mssql-agent \
             --test culprit-workspace registry::mssql::native_captures::jobs::owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs \
-            --test culprit-workspace registry::mssql::native_captures::jobs::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader
+            --test culprit-workspace registry::mssql::native_captures::jobs::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader \
+            --test culprit-workspace registry::mssql::native_captures::cdc::
       - name: Keep Agent metadata and execution acceptance receipts
-        if: always() && matrix.fixture == 'mssql'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-agent-job-receipts
@@ -281,17 +314,11 @@ jobs:
       matrix:
         include:
           - suite: PostgreSQL
-            fixtures: '["postgres-replication", "postgres-16-replication"]'
-            crate: ""
-            filter: ""
+            fixtures: "postgres-replication postgres-16-replication"
           - suite: MySQL and MariaDB
-            fixtures: '["mysql-replication", "mysql-no-performance-schema", "mariadb-replication", "mariadb-no-performance-schema", "mysql-moving-replication"]'
-            crate: ""
-            filter: ""
+            fixtures: "mysql-replication mysql-no-performance-schema mariadb-replication mariadb-no-performance-schema mysql-moving-replication"
           - suite: SQL Server
-            fixtures: '["mssql", "mssql-hadr"]'
-            crate: culprit-workspace
-            filter: "registry::mssql::native_captures::replication::owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement"
+            fixtures: "mssql mssql-hadr --test culprit-workspace registry::mssql::native_captures::replication::owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,23 +330,10 @@ jobs:
       # Native semantics and lifecycle checks; these small fixtures do not qualify production work cost.
       - name: Exercise native replication, visibility, limits and shutdown
         env:
-          REPLICATION_FIXTURES: ${{ matrix.fixtures }}
-          REPLICATION_CRATE: ${{ matrix.crate }}
-          REPLICATION_FILTER: ${{ matrix.filter }}
           CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-replication-cost-receipts
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          Path(os.environ["CULPRIT_NATIVE_COST_RECEIPT_DIR"]).mkdir(mode=0o700)
-          command = ["python3", "-B", "dev/smoke-providers.py", *json.loads(os.environ["REPLICATION_FIXTURES"])]
-          if os.environ["REPLICATION_FILTER"]:
-              command += ["--test", os.environ["REPLICATION_CRATE"], os.environ["REPLICATION_FILTER"]]
-          subprocess.run(command, check=True)
-          PY
+          mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
+          python3 -B dev/smoke-providers.py ${{ matrix.fixtures }}
       - name: Exercise replication and retained cache populations on the same owned SQL Server AG pair
         if: ${{ !cancelled() && matrix.suite == 'SQL Server' }}
         env:
@@ -350,6 +364,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Run the offline adapter conformance suites
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --test all adapter_conformance::"
+      # These modules hold tests that need no server, beside the live ones. No other job builds them.
+      - name: Test the parts of the live fixtures that need no server
+        run: |
+          cargo test --locked -p culprit-workspace -p culprit-mysql-provider --lib --features culprit-workspace/store-adx,culprit-workspace/recovery-azure,culprit-workspace/postgres-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/mssql-native-tests -- \
+            native_captures:: registry::mssql::re registry::mysql::fixture:: context_tests:: tests::monitoring:: transaction_metadata:: native_test_support::
       - name: Blob conditional writes and recovery in an owned Azurite fixture
         run: python3 -B dev/smoke-delivery.py
       # Functional mappings, completion gates, duplicate handling and complete observation sets only.
@@ -360,6 +379,8 @@ jobs:
         run: python3 -B dev/smoke-s3.py
       - name: Execute ClickHouse delivery, exact receipts and canonical views
         run: python3 -B dev/smoke-clickhouse.py
+      - name: Read a live ClickHouse source with its own SQL
+        run: python3 -B dev/smoke-clickhouse-source.py
 
   dependencies:
     name: Dependencies
@@ -500,7 +521,7 @@ jobs:
 
   app:
     name: Desktop app (${{ matrix.os }})
-    needs: [fmt, check]
+    needs: check
     strategy:
       fail-fast: false
       matrix:

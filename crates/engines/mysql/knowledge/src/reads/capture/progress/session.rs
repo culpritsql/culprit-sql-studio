@@ -2,7 +2,7 @@
 use super::*;
 use crate::activity::{ProgressSessionPoint as Point, decode_progress_session, progress_session_query};
 use crate::reads::session::Value;
-use culprit_model::t;
+use culprit_model::message;
 
 pub(super) struct Capture {
     point: Option<Point>,
@@ -54,10 +54,10 @@ impl Capture {
         let mut progress = MysqlProgress::unobserved(session, context.observed_until.clone());
         progress.running = None;
         let Some(point) = self.point else {
-            progress.note = Some(t!("provider.mysql.progress.unavailable"));
+            progress.note = Some(message!("provider.mysql.progress.unavailable").into());
             return progress;
         };
-        progress.note = Some(t!("provider.mysql.progress.independent_session"));
+        progress.note = Some(message!("provider.mysql.progress.independent_session").into());
         let session_context = point.context(context);
         progress.running = match point.command.as_str() {
             "Sleep" => Some(false),
@@ -69,7 +69,7 @@ impl Capture {
         progress.state = point.state.clone().or(Some(point.command));
         if let Some((index, total, percent)) = point.stage {
             progress.phase = Some(super::live::mariadb_phase(point.state.as_deref(), index, total));
-            progress.phase_percent = percent;
+            progress.phase_fraction = percent;
         }
         progress.session_context = Some(Box::new(session_context));
         progress

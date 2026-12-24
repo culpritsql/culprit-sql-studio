@@ -1,11 +1,8 @@
 use std::collections::BTreeMap;
 
-use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
-use culprit_mssql::query_store::compilation::CompileHistory;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
-use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
 use culprit_model::{Digest, plan::PortablePlan, workload::Workload};
 
@@ -23,7 +20,7 @@ pub struct WorkloadNative {
 pub struct QueryNative {
     pub direct_plan: Option<PlanAttachment>,
     pub history_plan: Option<PlanAttachment>,
-    pub costs: Option<QueryCostsNative>,
+    pub costs: Option<crate::NativeQueryCosts>,
     pub wait_categories: BTreeMap<usize, String>,
     pub variant_page_server_reads: BTreeMap<usize, Box<PageServerReadSummary>>,
 }
@@ -92,14 +89,6 @@ fn plan_binding(
 ) -> culprit_model::error::Result<Digest> {
     Digest::json(&("workload-plan-attachment-v1", query, query_id, slot, plan_id, plan, facts))
         .map_err(|_| invalid_slot())
-}
-
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
-#[serde(deny_unknown_fields)]
-pub struct QueryCostsNative {
-    pub compile_history: Option<CompileHistory>,
-    pub clickhouse: Option<Box<ClickHouseQueryResources>>,
-    pub docdb: Option<DocdbStatementMetrics>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

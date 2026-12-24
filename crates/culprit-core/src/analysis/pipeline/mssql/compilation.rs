@@ -25,7 +25,7 @@ pub(crate) fn explain(
             definitions: None,
         };
         crate::analysis::compilation::qualify(evidence)
-            .and_then(|current| current.explain(snapshot.compilations_before.as_ref()))
+            .and_then(|current| current.explain(snapshot.mssql().and_then(|facts| facts.compilations_before.as_ref())))
     } else {
         Err(culprit_model::error::Error::invalid(culprit_model::t!("view.compilation.invalid")))
     };

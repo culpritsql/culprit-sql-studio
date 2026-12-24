@@ -45,7 +45,7 @@ mod native_tests {
         let template = &metrics.client.templates[0];
         assert_eq!(template.completed_tasks, 1);
         assert_eq!(template.failures, 0);
-        assert_eq!(template.rows_decoded, "0");
+        assert_eq!(template.rows_decoded, culprit_model::Counter::new(0));
         eprintln!(
             "owned writer payload SQL compiled: native_queries=1,decoded_rows=0,shutdown=Quiescent,writer_qualification=false,native_cost_qualified=false"
         );

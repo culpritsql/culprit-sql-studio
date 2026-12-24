@@ -1,6 +1,6 @@
 //! A recent client is a consistent session across all MARS rows. Its request connections are separate observations.
 use super::{Field, MssqlIdleSessionConnection, MssqlSessionContext, t};
-use culprit_model::plan::ActivityClient;
+use culprit_model::{ClientName, Counter, plan::ActivityClient};
 use culprit_protocol::activity::ActivityCounters;
 use culprit_protocol::reports::session_census_report::RecentClientDisposition;
 use std::collections::BTreeSet;
@@ -16,18 +16,18 @@ pub struct RecentSession<'a> {
 
 #[derive(PartialEq, Eq)]
 struct ClientDetails<'a> {
-    last_end_age_ms: Option<&'a str>,
+    last_end_age_ms: Option<Counter>,
     application: Option<&'a str>,
-    login: Option<&'a str>,
+    login: Option<ClientName>,
     protocol: Option<&'a str>,
-    physical_reads: Option<&'a str>,
+    physical_reads: Option<Counter>,
     idle_connection: Option<&'a MssqlIdleSessionConnection>,
 }
 
 impl MssqlSessionContext {
     pub fn recent_session<'a>(
         &'a self,
-        last_end_age_ms: Option<&'a str>,
+        last_end_age_ms: Option<Counter>,
         client: Option<&'a ActivityClient>,
         counters: &'a ActivityCounters,
     ) -> RecentSession<'a> {
@@ -35,9 +35,9 @@ impl MssqlSessionContext {
             client: ClientDetails {
                 last_end_age_ms,
                 application: client.and_then(|client| client.application.as_deref()),
-                login: client.and_then(|client| client.user.as_deref()),
+                login: client.and_then(|client| client.user.as_ref()).map(ClientName::shown),
                 protocol: self.tds_protocol_version.as_deref(),
-                physical_reads: counters.physical_reads.as_deref(),
+                physical_reads: counters.physical_reads,
                 idle_connection: self.idle_connection.as_ref(),
             },
             request_connections: self.request_connection_id.as_deref().into_iter().collect(),
@@ -60,8 +60,8 @@ impl<'a> RecentSession<'a> {
         if program.is_some_and(excluded_label) {
             return RecentClientDisposition::Excluded;
         }
-        match self.client.last_end_age_ms.and_then(|age| age.parse::<u64>().ok()) {
-            Some(age) if age >= u64::from(COMPLETION_WINDOW_MS) => RecentClientDisposition::OutsideWindow,
+        match self.client.last_end_age_ms {
+            Some(age) if age.get() >= u64::from(COMPLETION_WINDOW_MS) => RecentClientDisposition::OutsideWindow,
             Some(_) if program.is_some() => RecentClientDisposition::Recent,
             _ => RecentClientDisposition::Unknown,
         }
@@ -77,7 +77,7 @@ impl<'a> RecentSession<'a> {
         let mut primary = Observations::default();
         let mut request_connections = BTreeSet::<&str>::new();
         for session in sessions.clone() {
-            logins.observe(session.client.login);
+            logins.observe(session.client.login.as_deref());
             protocols.observe(session.client.protocol);
             primary.observe(match session.client.idle_connection {
                 Some(MssqlIdleSessionConnection::Observed { connection_id, .. }) => Some(connection_id),

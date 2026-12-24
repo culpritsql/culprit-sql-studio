@@ -4,6 +4,7 @@ use crate::{
     local_source::Context,
     read::{NativeRead, Parameter, ReadError},
 };
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
 use culprit_mssql_knowledge::catalog::reads::index_operations::{self, Layout};
@@ -84,9 +85,7 @@ pub(in crate::activity::page_targets::native_tests) fn counter_delta(
         return Err(invalid("native index generation changed during fixture measurement"));
     }
     let value = |row: &MssqlIndexOperations| {
-        row.counter(counter)
-            .and_then(|value| value.parse::<u64>().ok())
-            .ok_or_else(|| invalid("required native index counter is unknown"))
+        row.counter(counter).map(Counter::get).ok_or_else(|| invalid("required native index counter is unknown"))
     };
     value(after)?.checked_sub(value(before)?).ok_or_else(|| invalid("native index counter reset during fixture work"))
 }
@@ -251,17 +250,15 @@ pub(super) async fn read_indexes<R: NativeRead>(reader: &mut R, layout: &Layout)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instance::test_support::{epoch, metadata};
+    use crate::read::ReadResult;
     use crate::read::SqlServerSession;
-    use crate::{
-        activity::page_targets::tests::boxed_context,
-        index_operations::tests::{layout_row, row},
-        instance::test_support::{epoch, metadata},
-        read::ReadResult,
-        read_metrics::Metrics,
-        resources::test_support::{FakeRead, replace},
-        value::{Rec, Val},
-    };
+    use crate::read_metrics::Metrics;
+    use crate::resources::test_support::{FakeRead, replace};
+    use crate::value::{Rec, Val};
     use culprit_model::{Error, ErrorCode, ResetMarker};
+    use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::boxed_context;
+    use culprit_mssql_knowledge::catalog::reads::index_operations::fixture::{layout_row, row};
     use culprit_read::ReadTaskOutcome;
     use std::time::Duration;
 

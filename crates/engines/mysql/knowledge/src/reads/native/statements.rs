@@ -80,6 +80,10 @@ impl Layout {
             overflow_calls: overflow.first().map(|row| integer(row, "calls")).transpose()?.unwrap_or(0),
         })
     }
+    /// The layout of a server with every column that a read can use. A server without an optional one sends less.
+    pub(crate) fn known() -> Self {
+        Self { columns: workload::known_digest_columns(), cpu_enabled: true, digest_enabled: true, overflow_calls: 0 }
+    }
     pub fn has(&self, name: &str) -> bool {
         self.columns.contains(name)
     }

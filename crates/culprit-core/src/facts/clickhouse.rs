@@ -1,7 +1,15 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
+use crate::redact::SourceLabels;
 use crate::telemetry::SnapshotInput;
+use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_protocol::CollectionSubject;
 
@@ -15,6 +23,60 @@ mod tests;
 pub(crate) mod validation;
 
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+
+impl From<ClickhouseFact> for EngineFact {
+    fn from(fact: ClickhouseFact) -> Self {
+        Self::Clickhouse(fact)
+    }
+}
+
+impl EngineFact {
+    pub(crate) fn is_recorded_execution_selection(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
+        matches!(self, Self::Clickhouse(fact) if fact.is_recorded_execution_selection(dataset))
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(
+        &self,
+        dataset: crate::telemetry::SnapshotDataset,
+        scope: &crate::telemetry::DiagnosticScope,
+    ) -> bool {
+        matches!(self, Self::Clickhouse(fact) if fact.matches_recorded_execution_scope(dataset, scope))
+    }
+}
+
+impl RequiredAnswers for ClickhouseFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        None
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        self.redact_sample();
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        self.withdraw_for_sharing(hidden)
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        _: &mut SourceLabels,
+    ) -> FactShareDisposition {
+        FactShareDisposition::Keep
+    }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
+}
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
@@ -129,13 +191,6 @@ impl Snapshot {
     }
 }
 
-pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut ClickHouseObservation> {
-    snapshot.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_mut()),
-        _ => None,
-    })
-}
-
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {
     Observation::server(
         culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
@@ -154,7 +209,7 @@ pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservati
 pub(crate) fn split_workload(
     captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
 ) -> culprit_model::error::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
-    use crate::{QueryCostsNative, QueryNative, WorkloadNative};
+    use crate::{NativeQueryCosts, QueryNative, WorkloadNative};
 
     let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
     let positioned = captured.into_positioned()?;
@@ -164,10 +219,7 @@ pub(crate) fn split_workload(
         .map(|(position, distribution)| {
             (
                 position,
-                QueryNative {
-                    costs: Some(QueryCostsNative { clickhouse: Some(Box::new(distribution)), ..Default::default() }),
-                    ..Default::default()
-                },
+                QueryNative { costs: Some(NativeQueryCosts::Clickhouse(Box::new(distribution))), ..Default::default() },
             )
         })
         .collect();
@@ -210,7 +262,8 @@ pub fn bind_activity(
     if !focus.matches_original_scope(frame.context()) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let read = frame.focused(&focus.original.key, &focus.statement_identity)?;
+    let statement = focus.request_origin().recorded_statement()?;
+    let read = frame.focused(&focus.original.key, statement)?;
     let snapshot = CurrentRequestWorkSnapshot::from_read(
         CurrentRequestWorkProfile::ClickHouseProcess,
         read,

@@ -2,19 +2,14 @@
 import type { ActivityCensusRead } from "./ActivityCensusRead";
 import type { Blocking } from "./Blocking";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
+import type { ReportText } from "./ReportText";
 import type { Session } from "./Session";
 import type { SessionAction } from "./SessionAction";
 import type { SessionActionRoute } from "./SessionActionRoute";
 import type { SessionCensusReport } from "./SessionCensusReport";
 import type { WaitStat } from "./WaitStat";
 
-export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<string>, taken_at: string, sessions: Array<Session>, 
-/**
- * The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
- * while running nothing. Set when the read is bound to its engine (`classify_sessions`), so nothing
- * downstream infers it from the native `state` text.
- */
-idle_in_transaction?: Array<string>, waits: Array<WaitStat<string>>, 
+export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<ReportText>, taken_at: string, sessions: Array<Session>, waits: Array<WaitStat<string>>, 
 /**
  * What Live may do to other sessions on this connection; empty on production connections.
  */
@@ -30,4 +25,18 @@ session_action_route?: SessionActionRoute,
 /**
  * Who blocks whom, as chains under each head blocker, when anyone waits on a lock.
  */
-blocking: Blocking<NativeLockEvidence> | null, };
+blocking: Blocking<NativeLockEvidence> | null, 
+/**
+ * The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
+ * while running nothing. Nothing downstream infers it from the native `state` text.
+ */
+idle_in_transaction?: Array<string>, 
+/**
+ * Someone who waits for a lock may be missing from `blocking`, so no chains doesn't mean that nobody waits.
+ */
+blocking_incomplete: boolean, 
+/**
+ * The one part the engine's read says itself: its notes are about something else than who waits for whom.
+ * Without it, a note means that a waiting session may be missing.
+ */
+notes_beside_blocking?: boolean, };

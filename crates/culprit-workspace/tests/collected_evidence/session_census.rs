@@ -355,7 +355,7 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             assert_eq!(exported.key, key);
             assert!(
                 serde_json::to_string(&exported).unwrap().contains("37dd5a75-5bb6-4487-89a7-a6b1b0d1ca12"),
-                "ordinary evidence export retains the original transport; explicit sharing withdraws it"
+                "an evidence export retains the original connection"
             );
         }
         assert_eq!(fixture.recovery_object_reads(), before);

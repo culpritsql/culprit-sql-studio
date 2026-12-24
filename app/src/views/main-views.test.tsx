@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import demo from "../../../fixtures/demo/pg-demo.report.json";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
+import type { Tile } from "../gen/Tile";
 import { duration } from "../lib/format";
 import { t } from "../lib/i18n";
 import { fromRust, partial } from "../test/fixtures";
 import { setState } from "../lib/store";
-import Dashboard from "./Dashboard";
+import Dashboard, { DbTimeTile } from "./Dashboard";
 import Overview from "./Overview";
 import Queries from "./Queries";
 import { honest } from "../lib/rates";
@@ -37,6 +38,23 @@ test("Overview renders the report's takeaway as text and switches units only wit
   const daily = renderToStaticMarkup(<Overview report={report} />);
   expect(daily).toContain(t("ui.overview.db_time_per_day"));
   expect(daily).toContain(duration(12345));
+});
+
+test("the charts on both pages flag the report's plan changes", () => {
+  const report = fromRust<Report>(demo);
+  report.summary.new_plans = [{ query: "1", plan: "77", at: "2026-10-11T09:00:00Z", share: 0.4 }];
+  const tile = partial<Tile>({ key: "db-time", status: "info", title: "", takeaway: "", detail: null, metrics: [], items: [] });
+  const flag = `<span>${t("ui.trends.plan", { id: "77" })}</span>`;
+  expect(renderToStaticMarkup(<DbTimeTile tile={tile} report={report} />)).toContain(flag);
+  // Findings keeps its chart folded until someone opens it.
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "open" } });
+  try {
+    expect(renderToStaticMarkup(<Overview report={report} />)).toContain(flag);
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });
 
 test("Queries offers native sort controls and identifies the ordered column", () => {

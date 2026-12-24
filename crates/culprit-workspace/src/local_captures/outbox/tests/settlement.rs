@@ -120,13 +120,15 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             let case = page_server_read_evidence_cases().remove(0);
             LocalCaptureFixture::query_history(case.source, case.records).await
         }
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-        ) => {
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+        )) => {
             let (source, rows) = hyperscale_log_component_evidence_cases().remove(0);
             LocalCaptureFixture::snapshot(source, rows).await
         }
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks) => {
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        )) => {
             let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
             LocalCaptureFixture::snapshot(source, rows).await
         }
@@ -138,7 +140,9 @@ pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureF
             );
             LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await
         }
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PoolSettings) => {
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::PoolSettings,
+        )) => {
             let (source, rows) = crate::capture_fixtures::pool_settings::pool_settings_evidence(
                 crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
             );

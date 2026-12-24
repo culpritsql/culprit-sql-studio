@@ -28,19 +28,14 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<StorageReport>
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    explain(&StorageRead::from_borrowed(&read.description, &read.observations, read.read_complete)?)
+    explain(&StorageRead::from_source(&read.description, &read.observations, read.read_complete)?)
 }
 
 pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let rows = read
-        .observations
-        .iter()
-        .map(culprit_mssql::resources::space::read::StorageEvidence::storage_row)
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+    let rows: Vec<_> = read.observations.iter().map(|row| row.storage_row()).collect();
     let file_summary = crate::analysis::views::mssql::file_summary::explain(read);
     owner::render(read.target.clone(), read.context.clone(), &read.sources, &rows, read.read_complete, file_summary)
 }

@@ -12,10 +12,10 @@ import { SignalEvidence, TableSignalFacts } from "./report-evidence";
 const table = partial<TableStat>({ schema: "sales", name: "orders" });
 const index = partial<IndexStat>({
   schema: table.schema, table: table.name, name: "orders_by_id", columns: ["id"],
-  contention: {
+  native: { engine: "mssql", facts: { contention: {
     row_lock_wait_ms: 200, row_lock_waits: 2, page_lock_wait_ms: 0, page_lock_waits: 0,
     page_latch_wait_ms: 1_000, page_latch_waits: 1, sequential_key: true, lock_escalations: 3,
-  },
+  } } },
 });
 
 const member = { kind: "index", schema: index.schema, table: index.table, index: index.name } as const;
@@ -38,7 +38,7 @@ function labels(markup: string): string[] {
 }
 
 test("native table facts keep their positions relative to shared constraint status", () => {
-  const ysql = partial<TableStat>({ ...table, storage: { docdb: { tablets: 0, hash_key_columns: null, colocated: true } } });
+  const ysql = partial<TableStat>({ ...table, native: { engine: "yugabyte", facts: { tablets: 0, hash_key_columns: null, colocated: true } } });
   const placement = renderToStaticMarkup(<TableSignalFacts report={reportFor("yugabyte")} table={ysql} />);
   expect(labels(placement)).toEqual(["DocDB tablets", "Sharding", "Validation deferred"]);
   expect(placement).toContain('<div class="v">0</div>');
@@ -50,8 +50,12 @@ test("native table facts keep their positions relative to shared constraint stat
     expect(labels(markup)).toEqual(["HOT updates", "Empty space", "Not validated"]);
     expect(markup).toContain("fillfactor 100 · 0 moved to a new page");
   }
-  expect(labels(renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99 }} />)))
-    .toEqual(["Empty space", "Not validated"]);
+  const quiet = renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99 }} />);
+  expect(labels(quiet)).toEqual(["Empty space", "Not validated"]);
+  expect(quiet).toContain("25% of the table, estimated");
+  const unmeasured = renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99, data_bytes: null }} />);
+  expect(labels(unmeasured)).toEqual(["Empty space", "Not validated"]);
+  expect(unmeasured).not.toContain("of the table");
 
   const contention = renderToStaticMarkup(<TableSignalFacts report={reportFor("mssql")} table={table} />);
   expect(labels(contention)).toEqual(["Lock waits", "Page latch waits", "Untrusted"]);
@@ -92,7 +96,7 @@ test("native finding evidence keeps index scope and requires the recorded compar
   expect(render()).not.toContain("unrelated");
   expect(render()).toContain("second_member");
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
-  report.snapshot.escalations_before = { taken_at: "2026-01-02T03:04:05Z", tables: {} };
+  report.snapshot.native = { engine: "mssql", facts: { escalations_before: { taken_at: "2026-01-02T03:04:05Z", tables: {} } } };
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
   finding.metrics = [{ key: "check.lock_escalations.metric.since_previous", label: "Escalations", unit: "count", text: null, value: 0 }];
   expect(render()).toContain("None since the previous scan");

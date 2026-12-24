@@ -3,7 +3,7 @@ use crate::telemetry::{CollectionDescription, DiagnosticScope, NativeDataset, Sn
 use culprit_evidence::analytical::publication::CaptureContext;
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_model::{Result, SourceContinuity};
-use culprit_protocol::source_observation::SourceObservationEnvelope;
+use culprit_protocol::{SourcePartition, source_observation::SourceObservationEnvelope};
 
 impl PublishedSource for CollectionDescription {
     type NativeDataset = NativeDataset;
@@ -19,6 +19,10 @@ impl PublishedSource for CollectionDescription {
 
     fn continuity(&self) -> &SourceContinuity {
         &self.continuity
+    }
+
+    fn partition(&self) -> &SourcePartition {
+        &self.partition
     }
 }
 

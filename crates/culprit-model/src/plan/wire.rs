@@ -13,7 +13,9 @@ use serde::{
 };
 use ts_rs::TS;
 
-use crate::{EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, ResolveResult, Result, Roster};
+use crate::{
+    EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, ResolveResult, Result, Roster, format,
+};
 
 use super::{
     MAX_PLAN_DEPTH, NativePlanFacts, NodeKind, PlanFacts, PlanIndexHint, PlanKind, PlanNode, PlanWarning, PortablePlan,
@@ -296,22 +298,6 @@ impl PlanAdmission for Roster {
     fn advice_fragments(&self, id: &EngineId) -> Option<crate::AdviceFragmentSet> {
         self.resolve(id).ok().map(|engine| engine.dialect().advice_fragments())
     }
-}
-
-/// Admit typed owner claims without flattening the value into serialized data.
-pub fn admit_plan_owners(
-    value: &(impl EngineOwners<EngineId> + ?Sized),
-    admission: &dyn PlanAdmission,
-) -> ResolveResult<()> {
-    admit_owners(value, |id| admission.admit(id))
-}
-
-/// The same owner check at a boundary that returns a localized model error.
-pub fn require_plan_owners(
-    value: &(impl EngineOwners<EngineId> + ?Sized),
-    admission: &dyn PlanAdmission,
-) -> Result<()> {
-    admit_plan_owners(value, admission).map_err(Into::into)
 }
 
 fn admit_owners(
@@ -654,7 +640,10 @@ fn validate_header(version: u32, engine: &EngineId, native: Option<&EngineId>) -
 
 fn check_wire_size(bytes: usize) -> Result<()> {
     if bytes > super::MAX_PLAN_BYTES {
-        return Err(Error::invalid(crate::t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string())));
+        return Err(Error::invalid(crate::t!(
+            "engine.plans.too_large",
+            size = format::digits((bytes / (1024 * 1024)).to_string())
+        )));
     }
     Ok(())
 }

@@ -50,7 +50,9 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
         auditing_enabled: Some(false),
         backup_retention_days: Some(0),
         last_full_backup_days: Some(12.0),
+        days_without_full_backup: None,
         last_integrity_check_days: Some(45.0),
+        days_without_integrity_check: None,
         exported_log_types: None,
         coverage_notes: Vec::new(),
     })));
@@ -144,11 +146,11 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let original = original.checked_pair().unwrap();
     let another = another.checked_pair().unwrap();
     let slots = Contributions::default();
-    let same = Scan::open(original.base(), owner, &slots).unwrap();
-    let different = Scan::open(another.base(), owner, &slots).unwrap();
+    let same = Scan::open(original.base(), owner, &slots, crate::engines::builtin_analysis_policies()).unwrap();
+    let different = Scan::open(another.base(), owner, &slots, crate::engines::builtin_analysis_policies()).unwrap();
     let observed = culprit_model::PostureSnapshot { public_network_access: Some(true), ..Default::default() };
     let input = PostureInput::bind(original.base(), Some(&observed));
     let bound = public_endpoint::bind(input);
-    assert_eq!(bound.run(&same).unwrap().len(), 1);
+    assert_eq!(bound.run(&same).unwrap().listed.len(), 1);
     assert!(bound.run(&different).is_err());
 }

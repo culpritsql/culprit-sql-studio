@@ -130,7 +130,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
                 }),
             },
         },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![
             RuntimeMetric {
                 minimum: Some(MeasurementValue::Real(2.5)),
@@ -189,7 +189,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     assert_eq!(wire["QueryDefinitionId"], references.query.unwrap().definition_id.unwrap());
     assert_eq!(wire["PlanDefinitionId"], references.plan.unwrap().definition_id.unwrap());
     assert_eq!(wire.get("NativeCohort"), Some(&json!(cohort)));
-    assert_eq!(wire["Executions"], executions);
+    assert_eq!(wire["Executions"], json!(executions));
     assert_eq!(wire.get("PageServerReads"), Some(&json!(page_server_reads)));
     for (column, instant) in [("FirstExecutionAt", first_execution_at), ("LastExecutionAt", last_execution_at)] {
         let expected = chrono::DateTime::parse_from_rfc3339(&instant.unwrap()).unwrap();
@@ -408,10 +408,10 @@ fn wait_counter_projection_preserves_unknown_reset_and_exact_cumulative_totals()
         wait_type: "LCK_M_X".into(),
         scope: culprit_model::MeasurementScope::Database,
         reset: culprit_model::time::ResetMarker::Unknown,
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "101".into(),
-        signal_wait_time_ms: "7".into(),
-        max_wait_time_ms: "23".into(),
+        waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+        wait_time_ms: culprit_model::Counter::new(101),
+        signal_wait_time_ms: culprit_model::Counter::new(7),
+        max_wait_time_ms: culprit_model::Counter::new(23),
     };
     assert!(native.is_valid());
     let projected = wire(

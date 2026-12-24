@@ -1,11 +1,12 @@
 //! Age of the oldest recorded MultiXact and the risk of refusing row-locking writes.
 
+use crate::PostgresCheck;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words, evidence::requirements::Requirement,
 };
 use culprit_model::{
-    CheckId, MetricKey, Result, Unit,
+    MetricKey, Result, Unit,
     finding::{DashboardSignalSlot, Subject, SubjectKind},
 };
 use std::sync::LazyLock;
@@ -67,7 +68,7 @@ pub fn words(case: &MultixactAge<'_>) -> Words {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("multixact-age").expect("declared check ID"),
+        PostgresCheck::MultixactAge,
         Category::Maintenance,
         &[Requirement::Additional(&[crate::scan_sources::MULTIXACTS.name])],
         || culprit_check_kit::CheckText {

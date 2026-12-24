@@ -362,7 +362,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         Some(Box::new(culprit_core::analysis::current_request_work::explain(&work, true).unwrap()));
     assert_ne!(progress.current_work_report.as_ref().unwrap().context.target.engine(), progress.engine);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.current_work_report.is_none());
@@ -380,7 +380,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         .unwrap();
     progress.plan = Some(excluded);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.plan.is_none());
@@ -405,7 +405,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         culprit_portable_roster::builtin_roster(),
     ] {
         ws.roster = Arc::new(roster);
-        let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+        let direct =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
         let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
         assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
         assert_eq!(agent.message, culprit_model::t!("collection.invalid_source"));
@@ -416,7 +417,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     progress.plan = None;
     progress.session = "43".into();
     *state.progress.lock().unwrap() = Some(progress);
-    let error = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+    let error =
+        ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
@@ -457,14 +459,16 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
         assert!(reply.plan.unwrap().view.is_some());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 1);
 
         progress.plan = Some(shallow_foreign.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
         assert!(reply.plan.is_none(), "installing both engines cannot make a foreign plan part of this request");
         assert!(reply.nodes.is_empty() && reply.request_key.is_none());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
@@ -475,7 +479,11 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
             progress.plan = Some(invalid.clone());
             *state.progress.lock().unwrap() = Some(progress.clone());
             PLAN_PRESENTATIONS.with(|count| count.set(0));
-            let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+            let reply = ws
+                .execution()
+                .query_progress(&ws.connections().select("pilot").unwrap(), "42", true)
+                .await
+                .unwrap_err();
             assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
             assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
         }
@@ -505,7 +513,8 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         assert!(progress.session_context.as_ref().unwrap().is_valid());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
         assert_eq!(
             serde_json::to_value(reply).unwrap(),
@@ -525,7 +534,7 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     assert!(census.frame().is_ok());
     census.observations.resize(MAX_ACTIVITY_FRAME_OBSERVATIONS + 1, census.observations[0].clone());
     let live = LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census)),
         session_census: None,
@@ -548,7 +557,7 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     ] {
         ws.roster = Arc::new(roster);
         CENSUS_PRESENTATIONS.with(|count| count.set(0));
-        let error = ws.execution().live("pilot").await.unwrap_err();
+        let error = ws.execution().live(&ws.connections().select("pilot").unwrap()).await.unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), structural);
         assert_eq!(CENSUS_PRESENTATIONS.with(std::cell::Cell::get), 0);
     }
@@ -622,8 +631,9 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
         state.release_progress.notify_one();
         result.unwrap();
     };
-    let execution = ws.execution();
-    let (result, ()) = tokio::join!(execution.query_progress("pilot", "42", false), replace);
+    let (connections, execution) = (ws.connections(), ws.execution());
+    let shown = connections.select("pilot").unwrap();
+    let (result, ()) = tokio::join!(execution.query_progress(&shown, "42", false), replace);
     let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -669,7 +679,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
     let mut mssql: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
     let live = LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census.clone())),
         session_census: None,
@@ -737,7 +747,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
                 census.observations.pop();
             }
             *state.live.lock().unwrap() = Some(LiveState {
-                idle_in_transaction: Vec::new(),
+                finished: Default::default(),
                 activity_census: Some(Box::new(census)),
                 ..live.clone()
             });
@@ -800,7 +810,7 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
     let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census)),
         session_census: None,
@@ -851,7 +861,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
         connection.input = format!("postgres://reader@{endpoint}").into();
         ws.connections().replace(connection).unwrap();
         *state.live.lock().unwrap() = Some(LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             taken_at: "2020-01-01T12:00:01Z".into(),
             activity_census: Some(Box::new(read.clone())),
             session_census: None,
@@ -896,7 +906,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
         assert!(census.live_frame().is_ok());
         let state = Arc::new(State { live_database: Some(native), ..Default::default() });
         *state.live.lock().unwrap() = Some(LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             taken_at: "2020-01-01T12:00:01Z".into(),
             activity_census: Some(Box::new(census)),
             session_census: None,
@@ -925,7 +935,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
         ] {
             ws.roster = Arc::new(roster);
-            let reply = ws.execution().live("pilot").await;
+            let reply = ws.execution().live(&ws.connections().select("pilot").unwrap()).await;
             if admitted {
                 let context = reply.unwrap().into_live().session_census.unwrap().context;
                 assert_eq!(context.target.database().unwrap().database, "Orders");
@@ -945,7 +955,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
     let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: None,
         session_census: None,
@@ -1339,7 +1349,7 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 }
 #[tokio::test]
-async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_sharing_withdraws_it() {
+async fn saved_and_shared_scans_reread_the_current_accounting_without_the_source() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = saved(home.path(), &state);
@@ -1356,19 +1366,11 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     );
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
     let saved = ws.reports().latest("pilot", Default::default()).unwrap().unwrap();
-    let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) = saved.snapshot.provider_acquisition()
-    else {
-        panic!("saved original")
-    };
-    assert_eq!(summary.as_ref(), &expected);
+    assert_eq!(saved.snapshot.provider_acquisition(), Some(&expected));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     let shared =
         culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&saved.snapshot)).unwrap();
-    assert!(matches!(
-        shared.provider_acquisition(),
-        Some(culprit_core::RecordedProviderAcquisition::Unavailable { .. })
-    ));
-    assert!(!serde_json::to_string(&shared).unwrap().contains(&expected.observation_id));
+    assert_eq!(shared.provider_acquisition(), Some(&expected));
 }
 
 #[tokio::test]

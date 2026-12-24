@@ -56,7 +56,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
         DefinitionPayload::sql_with_grammar("SELECT * FROM dbo.Orders WHERE CustomerId=@id", owner.grammar())
     };
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[1] else { panic!() };
-    runtime.executions = "100".into();
+    runtime.executions = culprit_model::Counter::new(100);
     runtime.metrics = vec![
         RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1000.0),
         RuntimeMetric::average(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Milliseconds, 100.0),

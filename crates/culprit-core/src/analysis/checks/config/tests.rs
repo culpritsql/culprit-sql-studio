@@ -3,7 +3,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;
 use crate::analysis::waits::snapshot_with;
 use crate::test_support::granted_fix;
-use crate::{Pressure, TableStorage, WaitStat};
+use crate::{Pressure, WaitStat};
 use culprit_model::Severity;
 use culprit_model::SignalScope;
 use culprit_model::{
@@ -246,7 +246,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
             assert!(matches!(declaration.requires, [Requirement::Settings, Requirement::ConfigurationApplicability]));
             assert!(std::ptr::eq(declaration.requires, culprit_check_kit::settings::CONFIGURATION.requires));
             for owner in roster.engines() {
-                assert_eq!(declaration.applies(owner), engine.id() == owner.id());
+                assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
         }
         for other in owners.iter().filter(|id| **id != engine.id()) {
@@ -289,7 +289,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
         let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
         let scan = inputs.scan(&contributions).unwrap();
-        let findings = diagnosis.run(&scan).unwrap();
+        let findings = diagnosis.run(&scan).unwrap().listed;
         findings.iter().find(|finding| finding.id == "config:read-committed-snapshot").unwrap().summary.clone()
     };
     assert!(summary(&initial).contains("nearly all for a read from"));
@@ -588,11 +588,8 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
     s.tables[0].updates = Some(2_000_000.0);
     let f = found(&check_config(&s), "config:autovacuum-scale").cloned().unwrap();
     assert!(f.title.starts_with("Autovacuum waits for 30% of"), "{}", f.title);
-    s.tables[0].storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: vec!["autovacuum_vacuum_scale_factor=0.01".into()],
-            ..Default::default()
-        },
+    s.tables[0].storage = Some(culprit_model::catalog::TableStorage {
+        options: vec!["autovacuum_vacuum_scale_factor=0.01".into()],
         ..Default::default()
     });
     assert!(found(&check_config(&s), "config:autovacuum-scale").is_none(), "it has its own factor");
@@ -690,10 +687,17 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
         let owner = crate::analysis::checks::signals::test_access(draft).resolved();
         let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
-        let scan = culprit_check_kit::Scan::open(snapshot.base(), owner, &contributions).unwrap();
+        let scan = culprit_check_kit::Scan::open(
+            snapshot.base(),
+            owner,
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         culprit_sqlite_knowledge::checks::ConfigDiagnosis
             .run(&scan)
             .unwrap()
+            .listed
             .into_iter()
             .map(Finding::from)
             .collect::<Vec<_>>()

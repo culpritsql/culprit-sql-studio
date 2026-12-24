@@ -2,6 +2,6 @@
 
 export type OutboxLimits = { 
 /**
- * Payloads, manifests and reservations. The journal has a separate fixed size ceiling.
+ * Payloads, manifests, reservations and what the journal keeps about them.
  */
 max_bytes: number, max_captures: number, };

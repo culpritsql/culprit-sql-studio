@@ -3,6 +3,7 @@ use crate::{
     facts::{EngineFact, MssqlFact},
     telemetry::{TuningFact, TuningObservation},
 };
+use culprit_model::Counter;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     i18n::Message,
@@ -17,7 +18,7 @@ fn forced(scope: QueryStoreScope) -> TuningObservation {
             plan_scope: scope,
             query_id: "3".into(),
             plan_id: "9".into(),
-            failures: "9007199254740993".into(),
+            failures: Counter::new(9_007_199_254_740_993),
             last_failure_reason: Some("NO_PLAN".into()),
             last_execution_at: None,
             forcing: None,
@@ -59,14 +60,8 @@ fn empty_unavailable_and_partial_sources_keep_their_distinct_outcomes() {
     assert!(explain(&[], &[outcome(SourceState::Collected)]).is_err());
 }
 #[test]
-fn contradictory_source_states_duplicate_native_keys_and_invalid_counts_are_rejected() {
+fn contradictory_source_states_and_duplicate_native_keys_are_rejected() {
     let row = forced(QueryStoreScope::Local);
     assert!(explain(&[&row], &[outcome(SourceState::Unavailable)]).is_err());
     assert!(explain(&[&row, &row], &[outcome(SourceState::Partial)]).is_err());
-    let mut invalid = row;
-    let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid.fact else {
-        unreachable!()
-    };
-    value.failures = "-1".into();
-    assert!(explain(&[&invalid], &[outcome(SourceState::Partial)]).is_err());
 }

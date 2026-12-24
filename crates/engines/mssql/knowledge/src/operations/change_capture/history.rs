@@ -1,7 +1,7 @@
-//! Keep local CDC and change-feed evidence independent through replay and sharing.
+//! Keep local CDC and change-feed evidence independent through replay.
 use super::{ChangeCaptureSource, MssqlChangeCaptureFamily, MssqlDataset};
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_protocol::capture_history::{OperationalReceipt, RecordedRead};
+use culprit_protocol::capture_history::{OperationalReceipt, RecordedRead, SavedCapture};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -26,10 +26,12 @@ impl<Read> RecordedChangeCaptureHistories<Read> {
             MssqlChangeCaptureFamily::ChangeFeed => &self.change_feed,
         }
     }
+}
 
-    pub(crate) fn withdraw_for_sharing(&mut self) {
-        for recorded in self.cdc.iter_mut().chain(&mut self.change_feed) {
-            recorded.withhold_for_sharing(culprit_model::message!("view.change_capture.history.sharing_withheld"));
+impl<Read: SavedCapture> RecordedChangeCaptureHistories<Read> {
+    pub fn prepare_for_sharing(&mut self, grammar: &culprit_model::GrammarProfile) {
+        for read in self.cdc.iter_mut().chain(&mut self.change_feed) {
+            read.prepare_for_sharing(culprit_model::message!("view.change_capture.history.invalid"), grammar);
         }
     }
 }

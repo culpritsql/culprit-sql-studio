@@ -57,6 +57,14 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     ) -> Result<AnalyticalReadPage> {
         resources::read(self, contract, request, byte_limit).await
     }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        resources::unanalyzed(self, contract, request, byte_limit).await
+    }
     async fn incident_candidates(
         &self,
         contract: &Contract,
@@ -176,6 +184,15 @@ impl AnalyticalReadStore for ClickHouseReadStore {
 fn range_parameter(range: &dyn RangeProof) -> BTreeMap<String, String> {
     BTreeMap::from([("range".into(), range.range_id().to_owned())])
 }
+/// The nanoseconds since 1970 that `fromUnixTimestamp64Nano` takes.
+fn nanos(value: &str) -> Result<String> {
+    culprit_model::parse_utc_instant(value)
+        .ok()
+        .and_then(|at| at.timestamp_nanos_opt())
+        .map(|value| value.to_string())
+        .ok_or_else(invalid)
+}
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
@@ -183,6 +200,8 @@ fn invalid() -> culprit_model::Error {
 mod fleet;
 mod incidents;
 mod resources;
+#[cfg(feature = "write")]
+pub(crate) mod tables;
 
 #[cfg(test)]
 mod tests {

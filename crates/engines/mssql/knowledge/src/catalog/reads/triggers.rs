@@ -8,6 +8,9 @@ pub const MAX_APPLICATION_TRIGGERS: usize = 20_000;
 pub use crate::catalog::sql::TriggerSelection as Selection;
 pub use crate::catalog::sql::triggers as select_sql;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<MssqlDmlTrigger>> {
     let rows = super::bounded_rows(reader, &select_sql(Selection::ActiveTables), MAX_APPLICATION_TRIGGERS).await?;
     let triggers = rows.iter().map(MssqlDmlTrigger::decode).collect::<Result<Vec<_>>>()?;
@@ -16,3 +19,6 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Mssql
     }
     Ok(triggers)
 }
+
+#[cfg(test)]
+mod tests;

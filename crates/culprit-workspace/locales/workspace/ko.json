@@ -17,7 +17,10 @@
       "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
       "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece",
       "engine.store.sync_unconfirmed": "e8e89b374bda44c09f758424f3dbbf796f8e944672e84e63082c854c33aebca7",
-      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd"
+      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd",
+      "service.cli.send_again": "f939727b70a92c2121d18fb337715f992111229e5a30bd87fae2ec7628cfd8c2",
+      "service.cli.sent_again": "b4474d88f58dd2dac5820740f34585e20567347b59e8b6d863b25fcda850a09a",
+      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c"
     }
   },
   "engine.agent.capture_requires_query": "이 캡처 분석에는 쿼리 수준 액세스가 필요합니다.",
@@ -36,5 +39,8 @@
   "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다",
   "engine.ssh.target_refused": "승인되지 않은 대상으로의 SSH 터널 전달을 거부했습니다",
   "engine.store.sync_unconfirmed": "연결 파일이 변경되었지만 다시 시작하면 변경 내용이 사라질 수 있습니다. 다시 시도하기 전에 연결 목록을 새로 고치세요.",
-  "engine.workspace.wait_sample_duration": "대기 샘플링 시간을 {min}초에서 {max}초 사이로 지정하세요."
+  "engine.workspace.wait_sample_duration": "대기 샘플링 시간을 {min}초에서 {max}초 사이로 지정하세요.",
+  "service.cli.send_again": "전송이 제쳐 둔 캡처를 다음 시작 때 다시 보냅니다. 먼저 수집기를 중지하세요.",
+  "service.cli.sent_again": "수집기를 다음에 시작할 때 다시 보내는 캡처: {count}개.",
+  "service.cli.still_running": "수집기가 아직 이 상태 디렉터리를 사용하고 있습니다. 먼저 중지하세요."
 }

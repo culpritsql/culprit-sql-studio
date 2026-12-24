@@ -5,7 +5,8 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticSignal};
-use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_model::ActivityScopeBasis;
+use culprit_protocol::{ActivityCondition, collector_fleet::MissingIdentity};
 
 impl DiagnosticEpisode {
     pub fn matches_current_request_work_focus(&self, focus: &ActivityRequestFocus) -> bool {
@@ -27,11 +28,19 @@ impl DiagnosticEpisode {
         {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(focus) = self.original_request_focus(source, original, reference)? else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        let focus = match self.original_request_focus(source, original, reference)? {
+            Ok(focus) => focus,
+            Err(part) => return Ok(part.into()),
         };
-        if !focus.is_current_request_work_focus() || focus.partition.native_epoch().is_none() {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        if let Some(part) = focus.partition.missing_part() {
+            return Ok(part.into());
+        }
+        if !focus.is_current_request_work_focus() {
+            // The engine decides whether the database of the session is enough. Ask it about the same row.
+            let mut known = focus;
+            known.original.scope = ActivityScopeBasis::RequestDatabase;
+            let database = known.is_current_request_work_focus();
+            return Ok(if database { MissingIdentity::Database } else { MissingIdentity::Statement }.into());
         }
         if !self.matches_current_request_work_focus(&focus) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

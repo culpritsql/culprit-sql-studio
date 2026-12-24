@@ -5,7 +5,7 @@ mod decode;
 mod investigations;
 mod mssql;
 mod prepared;
-pub(crate) use prepared::{MssqlPreparedFact, PreparedNative};
+pub(crate) use prepared::PreparedNative;
 mod worker_contexts;
 
 /// Only owner-curated coverage crosses a selected-read binding. The union is transparent
@@ -28,4 +28,4 @@ pub use mssql::{
     database_counter_contexts::restore as restore_database_counter,
     page_target_contexts::restore as restore_page_target,
 };
-pub(crate) use prepared::prepare_postgres_publication;
+pub(crate) use prepared::{prepare_mssql_publication, prepare_postgres_publication};

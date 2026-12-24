@@ -1,148 +1,146 @@
-//! Rule N1 failing-first corpus: dotted names of 3+ parts keep the last two behind one `…`; empty parts keep only last.
+//! A dotted name keeps all its parts. Only literals and parts that can't be a name are masked.
 
-use super::{assert_sql_clean, grammar_of};
-use culprit_model::sql::redact_sql_for_grammar;
+use super::{assert_expr_clean, assert_sql_clean, grammar_of};
+use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
 #[test]
-fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
-    let mssql = culprit_portable_roster::engine_ids::MSSQL;
-    assert_eq!(
-        assert_sql_clean(&mssql, "SELECT * FROM prod_srv.prod_db.dbo.orders", &["prod_srv", "prod_db"]),
-        "SELECT * FROM ….dbo.orders"
-    );
-    assert_eq!(
-        assert_sql_clean(&mssql, "SELECT * FROM [prod_srv].[prod_db].[dbo].[orders]", &["prod_srv", "prod_db"]),
-        "SELECT * FROM ….[dbo].[orders]"
-    );
-    assert_eq!(
-        assert_sql_clean(&mssql, "SELECT * FROM prod_srv..dbo.orders", &["prod_srv", "dbo"]),
-        "SELECT * FROM ….orders"
-    );
-    assert_eq!(assert_sql_clean(&mssql, "SELECT * FROM db..t", &["db"]), "SELECT * FROM ….t");
-    // Second pass passes `…` through unchanged (idempotent).
-    assert_eq!(redact_sql_for_grammar("SELECT * FROM ….dbo.orders", grammar_of(&mssql)), "SELECT * FROM ….dbo.orders");
-
-    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
-        assert_eq!(
-            assert_sql_clean(&engine, "SELECT * FROM prod_db.public.orders", &["prod_db"]),
-            "SELECT * FROM ….public.orders",
-            "{engine:?}"
-        );
-        assert_eq!(
-            assert_sql_clean(&engine, r#"SELECT * FROM "prod_db"."public"."orders""#, &["prod_db"]),
-            r#"SELECT * FROM …."public"."orders""#,
-            "{engine:?}"
-        );
-    }
-
-    assert_eq!(
-        assert_sql_clean(
-            &culprit_portable_roster::engine_ids::MYSQL,
-            "SELECT `shop`.`orders`.`id` FROM orders",
-            &["shop"]
-        ),
-        "SELECT ….`orders`.`id` FROM orders"
-    );
-
+fn a_dotted_name_keeps_every_part_beside_a_masked_literal() {
     for engine in super::all_engines() {
-        assert_eq!(
-            assert_sql_clean(&engine, "SELECT prod_db.orders.* FROM orders", &["prod_db"]),
-            "SELECT ….orders.* FROM orders",
-            "{engine:?}"
-        );
-        // R42a-H2: empty parts before `*` (`secret_db...*`, `secret_db..*`, `secret_db....*`) keep only `*`.
-        for sql in [
-            "SELECT secret_db...* FROM orders",
-            "SELECT secret_db..* FROM orders",
-            "SELECT secret_db....* FROM orders",
-            "SELECT secret_srv.secret_db..* FROM orders",
+        for name in [
+            "orders",
+            "shop.orders",
+            "archive.shop.orders",
+            "reports.archive.shop.orders",
+            "archive..orders",
+            "….shop.orders",
         ] {
+            let sql = |value: &str| format!("SELECT a.id, {name}.* FROM {name} a WHERE a.note = {value}");
+            assert_eq!(assert_sql_clean(&engine, &sql("'CANARY'"), &["CANARY"]), sql("'?'"), "{engine:?}");
+            let expression = |value: &str| format!("{name}.id = {value}");
             assert_eq!(
-                assert_sql_clean(&engine, sql, &["secret_db", "secret_srv"]),
-                "SELECT ….* FROM orders",
-                "{engine:?} on {sql}"
+                assert_expr_clean(&engine, &expression("'CANARY'"), &["CANARY"]),
+                expression("'?'"),
+                "{engine:?}"
             );
         }
     }
+    for (engine, name) in [
+        (MSSQL, "[reports].[archive].[shop].[orders]"),
+        (POSTGRES, r#""archive"."shop"."orders""#),
+        (YUGABYTE, r#""archive"."shop"."orders""#),
+        (MYSQL, "`archive`.`orders`"),
+        (CLICKHOUSE, "“archive”.“orders”"),
+        (SQLITE, r#""archive"."orders""#),
+    ] {
+        let sql = |value: &str| format!("SELECT id FROM {name} WHERE note = {value}");
+        assert_eq!(assert_sql_clean(&engine, &sql("'CANARY'"), &["CANARY"]), sql("'?'"), "{engine:?}");
+    }
 }
 
 #[test]
-fn columns_and_relation_targets_keep_their_own_qualifiers() {
-    for engine in super::all_engines() {
-        let grammar = grammar_of(&engine);
-        let (relation, column) = if grammar.two_part_relation_leads_with_database {
-            ("orders", "orders.id")
-        } else {
-            ("public.orders", "public.orders.id")
+fn schema_changes_and_writes_keep_the_whole_target() {
+    for (engine, sql) in [
+        (
+            MYSQL,
+            "CREATE VIEW IF NOT EXISTS archive.today AS SELECT a.id FROM archive.orders a JOIN archive.lines b ON a.id = b.id",
+        ),
+        (POSTGRES, "DROP TABLE IF EXISTS archive.shop.orders, archive.shop.lines"),
+        (SQLITE, "CREATE INDEX IF NOT EXISTS archive.by_status ON orders (status)"),
+        (MYSQL, "DROP INDEX by_status ON archive.orders"),
+        (POSTGRES, "CREATE TABLE copy (LIKE archive.shop.orders INCLUDING ALL)"),
+        (MYSQL, "ALTER TABLE archive.orders RENAME TO archive.old_orders"),
+        (POSTGRES, "ALTER SEQUENCE IF EXISTS archive.shop.ids RESTART"),
+    ] {
+        assert_eq!(assert_sql_clean(&engine, sql, &[]), sql, "{engine:?}");
+    }
+    for (engine, sql, expected) in [
+        (
+            MYSQL,
+            "INSERT LOW_PRIORITY IGNORE archive.orders VALUES (1)",
+            "INSERT LOW_PRIORITY IGNORE archive.orders VALUES (?)",
+        ),
+        (MSSQL, "DELETE TOP (10) archive.dbo.orders WHERE id = 1", "DELETE TOP (?) archive.dbo.orders WHERE id = ?"),
+        (
+            MSSQL,
+            "UPDATE TOP (10) archive.dbo.orders SET active = 1",
+            "UPDATE TOP (?) archive.dbo.orders SET active = ?",
+        ),
+    ] {
+        assert_eq!(assert_sql_clean(&engine, sql, &[]), expected, "{engine:?}");
+    }
+}
+
+#[test]
+fn a_shared_plan_and_deadlock_show_a_name_that_leaves_out_only_its_schema() {
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, classify_in, redact_in};
+    let source: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mut plan = source.queries().iter().find_map(|query| query.plan.as_ref()).unwrap().portable().clone();
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        plan.engine = owner.id();
+        let policy = crate::test_support::engine(&roster, &owner.id()).plan_policy();
+        let mut share = |name: &str| {
+            let process = DeadlockProcess { id: "p".into(), procedure: Some(name.into()), ..Default::default() };
+            let resource = DeadlockResource {
+                id: "r".into(),
+                kind: "keylock".into(),
+                object: Some(name.into()),
+                index: None,
+                holders: vec![],
+                waiters: vec![],
+            };
+            let mut graph = Deadlock::new("pasted", None, vec![process], vec![resource]);
+            classify_in(owner.spec(), &mut graph);
+            redact_in(&mut graph, owner.spec());
+            plan.root.facts.user_functions = vec![name.into()];
+            plan.root.facts.table_missing = Some(name.into());
+            let input = culprit_plans::insights::PlanInput::for_policy(&plan, policy).unwrap();
+            let shared = culprit_plans::redact::portable(input);
+            let wire = serde_json::to_string(&(&graph, &shared)).unwrap();
+            let facts = shared.root.facts;
+            let names = [
+                graph.processes.remove(0).procedure,
+                graph.resources.remove(0).object,
+                facts.user_functions.into_iter().next(),
+                facts.table_missing,
+            ];
+            (names, wire)
         };
-        let sql = format!("SELECT {column}, canary_db.{column} FROM canary_db.{relation}");
-        let expected = format!("SELECT {column}, ….{column} FROM ….{relation}");
-        assert_eq!(assert_sql_clean(&engine, &sql, &["canary_db"]), expected, "{engine:?}");
-        let expression = format!("{column} = canary_db.{column}");
-        assert_eq!(super::assert_expr_clean(&engine, &expression, &["canary_db"]), format!("{column} = ….{column}"));
-    }
-}
-
-#[test]
-fn schema_ddl_keeps_target_position_through_modifiers_lists_and_index_owners() {
-    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
-    for engine in [MYSQL, CLICKHOUSE, SQLITE] {
-        let sql = "CREATE VIEW IF NOT EXISTS private_db.today AS SELECT a.id FROM private_db.orders a JOIN private_db.lines b ON a.id = b.id";
-        let expected = "CREATE VIEW IF NOT EXISTS ….today AS SELECT a.id FROM ….orders a JOIN ….lines b ON a.id = b.id";
-        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
-    }
-    for engine in [POSTGRES, YUGABYTE, MSSQL] {
-        let sql = "DROP TABLE IF EXISTS private_db.shop.orders, private_db.shop.lines";
-        let expected = "DROP TABLE IF EXISTS ….shop.orders, ….shop.lines";
-        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
-    }
-    for (engine, sql, expected) in [
-        (
-            SQLITE,
-            "CREATE INDEX IF NOT EXISTS private_db.by_status ON orders (status)",
-            "CREATE INDEX IF NOT EXISTS ….by_status ON orders (status)",
-        ),
-        (MYSQL, "DROP INDEX by_status ON private_db.orders", "DROP INDEX by_status ON ….orders"),
-        (
-            POSTGRES,
-            "CREATE TABLE copy (LIKE private_db.shop.orders INCLUDING ALL)",
-            "CREATE TABLE copy (LIKE ….shop.orders INCLUDING ALL)",
-        ),
-        (MYSQL, "CREATE TABLE private_db.copy LIKE private_db.orders", "CREATE TABLE ….copy LIKE ….orders"),
-        (
-            MYSQL,
-            "ALTER TABLE private_db.orders RENAME TO private_db.old_orders",
-            "ALTER TABLE ….orders RENAME TO ….old_orders",
-        ),
-        (
-            POSTGRES,
-            "ALTER SEQUENCE IF EXISTS private_db.shop.ids RESTART",
-            "ALTER SEQUENCE IF EXISTS ….shop.ids RESTART",
-        ),
-    ] {
-        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
-    }
-}
-
-#[test]
-fn dml_keeps_the_target_when_the_introducing_preposition_is_optional() {
-    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
-    for (engine, sql, expected) in [
-        (
-            MYSQL,
-            "INSERT LOW_PRIORITY IGNORE private_db.orders VALUES (1)",
-            "INSERT LOW_PRIORITY IGNORE ….orders VALUES (?)",
-        ),
-        (MYSQL, "REPLACE private_db.orders VALUES (1)", "REPLACE ….orders VALUES (?)"),
-        (
-            MYSQL,
-            "UPDATE LOW_PRIORITY IGNORE private_db.orders SET active = 1",
-            "UPDATE LOW_PRIORITY IGNORE ….orders SET active = ?",
-        ),
-        (MSSQL, "DELETE TOP (10) private_db.dbo.orders WHERE id = 1", "DELETE TOP (?) ….dbo.orders WHERE id = ?"),
-        (MSSQL, "UPDATE TOP (10) private_db.dbo.orders SET active = 1", "UPDATE TOP (?) ….dbo.orders SET active = ?"),
-    ] {
-        assert_eq!(assert_sql_clean(&engine, sql, &["private_db"]), expected, "{engine:?}");
+        // SQLite can read a name in double quotes as a text.
+        let quoted = |name: &str| match owner.id() == SQLITE {
+            true => format!("[{name}]"),
+            false => owner.grammar().quote_strict(name).unwrap(),
+        };
+        for name in
+            ["sales..orders".into(), "server.sales..orders".into(), format!("{}..{}", quoted("sales"), quoted("a.b"))]
+        {
+            assert_eq!(share(&name).0, std::array::from_fn(|_| Some(name.clone())), "{:?}", owner.id());
+        }
+        for refused in [
+            ".Alice",
+            "..Alice",
+            "Alice.",
+            "Alice..",
+            "Alice...orders",
+            "Alice..dbo.orders",
+            "\"\"..Alice",
+            "sales..'Alice'",
+            "sales..'Alice",
+            "sales..\"Alice",
+            "sales..`Alice",
+            "sales..[Alice",
+            "sales..4217",
+            "sales..-4217",
+            "sales..--Alice",
+            "sales../*Alice*/orders",
+            "sales.. Alice",
+            "sales..orders Alice",
+        ] {
+            let (names, wire) = share(refused);
+            assert_eq!(names, [None, None, None, None], "{:?} {refused}", owner.id());
+            assert!(!wire.contains("Alice") && !wire.contains("4217"), "{:?} {refused}: {wire}", owner.id());
+        }
     }
 }
 

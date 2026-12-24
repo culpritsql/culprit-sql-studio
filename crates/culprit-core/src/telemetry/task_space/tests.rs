@@ -1,5 +1,6 @@
 use super::{TaskSpaceObservation, TaskSpaceSnapshot};
 use crate::telemetry::TelemetryRecord;
+use culprit_model::Counter;
 use culprit_model::plan::{ActivityClient, REDACTION_VERSION};
 use culprit_model::{
     ActivityScopeBasis,
@@ -16,10 +17,10 @@ fn observation() -> TaskSpaceObservation {
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "0".into() },
         native_database_id: "2".into(),
         bytes_per_page: 8192,
-        user_allocated_pages: Some("18446744073709551615".into()),
-        user_deallocated_pages: Some("0".into()),
+        user_allocated_pages: Some(Counter::new(u64::MAX)),
+        user_deallocated_pages: Some(Counter::new(0)),
         internal_allocated_pages: None,
-        internal_deallocated_pages: Some("9007199254740993".into()),
+        internal_deallocated_pages: Some(Counter::new(9_007_199_254_740_993)),
         request: Some(super::super::activity::tests::request("42")),
         before_check: None,
         after_check: None,
@@ -61,7 +62,7 @@ fn task_counts_preserve_exact_values_zero_null_and_native_tuple_without_inventin
     assert_eq!(encoded["user_allocated_pages"], "18446744073709551615");
     assert_eq!(encoded["user_deallocated_pages"], "0");
     assert!(encoded["internal_allocated_pages"].is_null());
-    row.user_allocated_pages = Some("1".into());
+    row.user_allocated_pages = Some(Counter::new(1));
     row.request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "later-request-context".into();
     assert_eq!(
         row.key().unwrap(),
@@ -89,7 +90,7 @@ fn changed_missing_and_unverified_contexts_preserve_counters_but_cannot_publish_
         row.request.as_mut().unwrap().statement =
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
         assert!(row.is_valid());
-        assert_eq!(row.user_deallocated_pages.as_deref(), Some("0"));
+        assert_eq!(row.user_deallocated_pages, Some(Counter::new(0)));
     }
     let row = checked();
     assert_eq!(row.request_context(), TaskRequestContext::CheckedAtBounds);
@@ -141,16 +142,12 @@ fn source_bounds_and_uniqueness_include_independent_request_check_clocks() {
 }
 
 #[test]
-fn missing_native_measurements_are_not_zero_and_invalid_units_or_counts_are_rejected() {
+fn missing_native_measurements_are_not_zero_and_invalid_units_are_rejected() {
     let mut row = observation();
     row.user_allocated_pages = None;
     row.user_deallocated_pages = None;
     row.internal_deallocated_pages = None;
     assert!(row.is_valid());
-    for invalid in ["-1", "1.5", "18446744073709551616"] {
-        row.internal_allocated_pages = Some(invalid.into());
-        assert!(!row.is_valid());
-    }
     row.internal_allocated_pages = None;
     row.bytes_per_page = 0;
     assert!(!row.is_valid());
@@ -218,7 +215,7 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
 }
 
 #[test]
-fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_counter_evidence() {
+fn a_shared_task_shows_its_client_and_hides_the_values_of_its_statement() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut scan: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -247,9 +244,9 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     crate::facts::mssql::set_task_space(&mut scan, Some(evidence)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
     let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
-    assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
-    assert!(task.request.as_ref().unwrap().client.is_none());
-    assert!(task.request.as_ref().unwrap().database.is_some());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("task-private-canary"));
+    assert_eq!(task.request.as_ref().unwrap().client, row.request.as_ref().unwrap().client);
+    assert_eq!(task.request.as_ref().unwrap().database, row.request.as_ref().unwrap().database);
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());

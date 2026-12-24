@@ -13,11 +13,12 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
     const view = sectionBody(fixture, "native", "index_configuration")![0]!;
     const entry = view.entries[0]!;
     const index = report.snapshot.indexes[0]!;
-    const native = selected.mssql!.configuration!;
+    if (selected.native?.engine !== "mssql") throw new Error("The selected index must be SQL Server's");
+    const native = selected.native.facts.configuration!;
     native.parent_schema = entry.parent_schema = index.schema;
     native.parent_name = entry.parent_name = index.table;
     native.name = entry.index_name = index.name;
-    index.mssql = { columnstore: null, configuration: native };
+    index.native = { engine: "mssql", facts: { columnstore: null, configuration: native, contention: null } };
     if (mode === "health") {
       view.entries = Array.from({ length: 12 }, (_, position) => ({
         ...structuredClone(entry), index_id: entry.index_id + position,
@@ -85,7 +86,9 @@ test("Schema discloses the same qualified values and withdraws a changed native 
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    report.snapshot.indexes[0]!.mssql!.configuration!.parent_object.created_without_offset = "2000-01-01T00:00:00.0000000";
+    const native = report.snapshot.indexes[0]!.native;
+    if (native?.engine !== "mssql") throw new Error("The report must hold SQL Server's facts of the index");
+    native.facts.configuration!.parent_object.created_without_offset = "2000-01-01T00:00:00.0000000";
     setState({ report: { ...current, report } });
   }, "/src/lib/store.ts");
   await expect(summary).toHaveCount(0);

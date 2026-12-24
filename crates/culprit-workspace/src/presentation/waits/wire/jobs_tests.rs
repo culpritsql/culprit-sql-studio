@@ -1,4 +1,5 @@
 use super::*;
+use crate::presentation::sections::BRIEF_ENTRY_LIMIT;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{Report, telemetry::*};
@@ -35,7 +36,7 @@ fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
 
 fn publish(output: &mut Value, report: &Report) -> culprit_model::error::Result<()> {
     let admitted = crate::resolve_report(report, crate::fixture_admission::fixture_roster())?;
-    ReportSections::retained(&admitted)?.write_json(output, Some(JOB_ENTRY_LIMIT));
+    ReportSections::retained(&admitted)?.write_json(output, true);
     Ok(())
 }
 
@@ -197,8 +198,8 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
     let report = report();
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
-    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), JOB_ENTRY_LIMIT);
-    assert_eq!(output["job_rows"], json!({"available": 9, "presented": JOB_ENTRY_LIMIT}));
+    assert_eq!(output["job_section"]["rows"].as_array().unwrap().len(), BRIEF_ENTRY_LIMIT);
+    assert_eq!(output["job_rows"], json!({"available": 9, "presented": BRIEF_ENTRY_LIMIT}));
     assert_eq!(output["job_section"]["header"]["observed_rows"], 9);
     assert_eq!(output["job_section"]["header"]["status"], "partial");
     assert!(output["job_section"]["header"]["provenance"]["database"].is_null());
@@ -218,25 +219,22 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
     }
 }
 #[test]
-fn disclosure_masks_a_scheduler_identity_in_both_saved_arguments_and_rendered_words() {
+fn a_shared_section_names_the_job_in_both_saved_arguments_and_rendered_words() {
     use culprit_model::message;
 
     let report = report();
     let snapshot = resolved(&report);
     let admitted = crate::resolve_report(&report, snapshot.roster()).unwrap();
     let mut output = json!({});
-    ReportSections::retained(&admitted)
-        .unwrap()
-        .projected(SqlDisclosure::redacted(snapshot.engine()), &IdentityMasker::unstamped())
-        .write_json(&mut output, Some(JOB_ENTRY_LIMIT));
+    let shared = crate::presentation::disclosure::report(&admitted).unwrap();
+    publish(&mut output, &shared).unwrap();
     let rows: Vec<JobEntryRow> = serde_json::from_value(output["job_section"]["rows"].clone()).unwrap();
     let failed = rows.iter().find(|row| row.source.as_str() == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
     let job = failed.job_id.as_deref().unwrap();
-    assert_eq!(job, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(job, "1000");
     let expected = message!("view.jobs.run.failed_title", job = job);
     assert_eq!(failed.entry.title.source(), Some(&expected));
     assert_eq!(failed.entry.title.text(), expected.render());
-    assert!(!serde_json::to_string(&failed.entry.title).unwrap().contains("1000"));
     assert!(failed.entry.explanation.source().unwrap().matches_rendering(failed.entry.explanation.text()));
 
     let original = culprit_core::analysis::jobs::published_section(snapshot).unwrap().unwrap();
@@ -251,7 +249,7 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     publish(&mut expected, &report).unwrap();
     let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
     stale.header.provenance.taken_at = culprit_model::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
-    stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
+    stale.rows[0].entry.explanation = culprit_model::LocalizedText::engine("STALE-PRIVATE-EXPLANATION");
     report.set_jobs(Some(Box::new(stale)));
     let mut stale = report.sections.job_history().unwrap().clone();
     let mut forged = stale.clone();
@@ -351,7 +349,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
     report.snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("Native permission denied.")),
+        reason: Some(culprit_model::LocalizedText::engine("Native permission denied.")),
     });
     assert!(report.sections.job_history().is_some());
     let mut output = json!({});
@@ -548,11 +546,11 @@ fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
             Metric::said_text("view.mysql_events.field.name", "FOREIGN-SCHEDULER-CANARY"),
         ],
         entry: culprit_model::SectionEntry {
-            title: "Agent context".into(),
-            explanation: "Original service observations".into(),
+            title: culprit_model::LocalizedText::engine("Agent context"),
+            explanation: culprit_model::LocalizedText::engine("Original service observations"),
             values: vec![],
-            investigation: vec!["Inspect the recorded service state.".into()],
-            verification: vec!["Compare a new bounded observation.".into()],
+            investigation: vec![culprit_model::LocalizedText::engine("Inspect the recorded service state.")],
+            verification: vec![culprit_model::LocalizedText::engine("Compare a new bounded observation.")],
         },
     };
     let mut history = row.clone();
@@ -587,11 +585,11 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
                 Metric::text("unselected definer", "PRIVATE-DEFINER-CANARY").keyed("unselected-event-definer"),
             ],
             entry: culprit_model::SectionEntry {
-                title: culprit_model::t!("view.mysql_events.event.title").into(),
-                explanation: culprit_model::t!("view.mysql_events.event.unknown").into(),
+                title: culprit_model::message!("view.mysql_events.event.title").into(),
+                explanation: culprit_model::message!("view.mysql_events.event.unknown").into(),
                 values: vec![],
-                investigation: vec![culprit_model::t!("view.mysql_events.investigate").into()],
-                verification: vec![culprit_model::t!("view.mysql_events.verify").into()],
+                investigation: vec![culprit_model::message!("view.mysql_events.investigate").into()],
+                verification: vec![culprit_model::message!("view.mysql_events.verify").into()],
             },
         };
         let observation_key = row.observation_key.clone();

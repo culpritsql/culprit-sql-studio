@@ -244,7 +244,7 @@ fn rfc3339(t: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 fn expired(expires_at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(expires_at).map(|t| t < now()).unwrap_or(true)
+    culprit_model::parse_utc_instant(expires_at).map(|t| t < now()).unwrap_or(true)
 }
 
 fn older_than(path: &Path, age: Duration) -> bool {
@@ -327,7 +327,7 @@ impl Queue {
     }
 
     // A desktop decision that read the request must publish before withdrawal removes both files.
-    fn lock_decisions(&self) -> Result<fs::File> {
+    fn lock_decisions(&self) -> Result<private_fs::FileLock> {
         let path = self.dir.join("decisions");
         private_fs::lock(&path).map_err(|error| io_error(&path, error))
     }
@@ -486,10 +486,6 @@ impl AgentRead<'_> {
         ))
     }
 
-    pub fn identity_masker(&self) -> Result<crate::presentation::mask::IdentityMasker<'static>> {
-        self.workspace.identity_masker_for_route(self.admission.route())
-    }
-
     /// A grant edit fences the old read. An offline operation may start again on
     /// the same saved connection, but may never carry its old report across the fence.
     pub fn is_grant_change_from(&self, original: &AgentRead<'_>) -> bool {
@@ -554,11 +550,6 @@ impl AgentRead<'_> {
 
     fn reports_directory(&self) -> PathBuf {
         self.workspace.paths.reports_dir(&self.admission.route().stored.id)
-    }
-
-    /// The current owner metadata and grant come from the same store snapshot, even after a rename.
-    pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
-        self.workspace.connections().connection_by_id(&self.admission.route().stored.id)
     }
 
     /// Recheck the grant and exact route of the original connection before publishing.
@@ -724,26 +715,6 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub fn export_finding(
-        &self,
-        id: &str,
-        format: culprit_model::plan::export::ExportFormat,
-        options: &culprit_model::plan::export::ExportOptions,
-    ) -> Result<culprit_model::plan::export::ExportFile> {
-        if !options.redact {
-            self.require_query_grant()?;
-        }
-        let name = &self.admission.route().name;
-        let public_id = self.access().selector_for_error(id);
-        let missing = Error::not_found(t!("engine.share.no_finding", id = public_id, name = name))
-            .with_hint(t!("engine.share.no_finding_hint", name = name));
-        let (report, index) =
-            self.select_report_finding(None, None, id, missing)?.ok_or_else(|| crate::share::not_scanned(name))?;
-        let file = crate::share::finding_export(&report, self.workspace.roster(), index, format, options);
-        // Publishing a rendered document still requires the exact route that admitted the read.
-        self.finish_visible_read(file)
-    }
-
     /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
     pub async fn scan(
         &self,
@@ -851,17 +822,9 @@ impl AgentRead<'_> {
         self.admission
             .run_agent_error_route(async |route| {
                 if indexes.is_empty() {
-                    execution
-                        .explain_on(
-                            &route.name,
-                            Some(route),
-                            sql,
-                            culprit_model::interactive::ExplainMode::Estimated,
-                            false,
-                        )
-                        .await
+                    execution.explain_on(route, sql, culprit_model::interactive::ExplainMode::Estimated).await
                 } else {
-                    execution.explain_hypothetical_on(&route.name, Some(route), sql, indexes).await
+                    execution.explain_hypothetical_on(route, sql, indexes).await
                 }
             })
             .await
@@ -974,30 +937,6 @@ impl Workspace {
     fn bind_agent_route(&self, route: crate::connection::SavedRoute) -> AgentRead<'_> {
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
         AgentRead { workspace: self, admission: culprit_model::error::bind_agent_error_route(route, query_granted) }
-    }
-
-    /// Read saved agent metadata without selecting a profile or opening a provider.
-    pub fn agent_connection_metadata(&self, name: &str) -> Result<AgentConnectionMetadata> {
-        Ok(AgentConnectionMetadata::new(name.to_owned(), self.store.get(name)?))
-    }
-
-    /// Freeze each visible route after testing its grant on one validated store snapshot.
-    pub fn visible_agent_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
-        self.store
-            .capture_agent_rows(|rows| {
-                rows.iter()
-                    .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
-                    .map(|(name, _)| name.clone())
-                    .collect()
-            })?
-            .into_iter()
-            .map(|(name, row)| self.bind_agent_read(&name, row))
-            .collect()
-    }
-
-    /// List saved agent metadata without selecting profiles.
-    pub fn agent_connections(&self) -> Result<Vec<AgentConnectionMetadata>> {
-        Ok(self.store.list()?.into_iter().map(|(name, row)| AgentConnectionMetadata::new(name, row)).collect())
     }
 
     fn queue(&self) -> Queue {
@@ -1182,7 +1121,7 @@ impl Workspace {
     fn serialize_bounded_audit(&self, entry: &AuditEntry, statement: AuditStatement) -> Result<Vec<u8>> {
         if statement.destination != self.audit_file()
             || entry.ts.len() > MAX_AUDIT_TIMESTAMP_BYTES
-            || chrono::DateTime::parse_from_rfc3339(&entry.ts).is_err()
+            || culprit_model::parse_utc_instant(&entry.ts).is_err()
         {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
@@ -1488,7 +1427,6 @@ mod tests {
             })
             .unwrap();
         ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
-        assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
         let occupied: Error = read.live().await.unwrap_err();
         assert_eq!(serde_json::to_value(&vacant).unwrap(), serde_json::to_value(occupied).unwrap());
         let sql = "SELECT 1";

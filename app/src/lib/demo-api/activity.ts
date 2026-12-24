@@ -41,7 +41,7 @@ export function demoActivity(
       return (await waitsSample())?.reports[reportName(name)] ?? null;
     },
     // The demo replays a sample captured from the demo database, at a tenth of the real time.
-    waitSample: async (name, seconds) => {
+    waitSample: async ({ name }, seconds) => {
       knownConnection(name, "wait_sample");
       const sample = (await waitsSample())?.samples[reportName(name)];
       await delay(seconds * 100);
@@ -55,7 +55,7 @@ export function demoActivity(
         dashboard: { ...dashboard, headline: view.dashboard.headline, attention: view.dashboard.attention, tiles: dashboard.tiles.map((t) => t.key === "now" ? now : t) },
       };
     },
-    live: async (name) => (await liveView(name)).live!,
+    live: async ({ name }) => (await liveView(name)).live!,
     interruptSession: async (request) => {
       await delay(300);
       const name = request.route.connection;
@@ -66,7 +66,7 @@ export function demoActivity(
       if (request.action === "terminate") endedSessions.set(name, new Set([...(endedSessions.get(name) ?? []), eligible[0]!.id]));
       return "signal-sent";
     },
-    deadlocks: async (name, sinceHours) => {
+    deadlocks: async ({ name }, sinceHours) => {
       const engine = knownConnection(name, DEADLOCKS)?.engine ?? fallbackEngine;
       const samples = await deadlockSample();
       const sample = samples?.[reportName(name)] ?? samples?.[engine];

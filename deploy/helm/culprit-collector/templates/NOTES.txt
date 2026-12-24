@@ -7,6 +7,8 @@ Replicas: {{ .Values.replicaCount }}
 NOTE: replicaCount is 0 (safe default).
 1. Apply warehouse schema DDL once (no local CLI installation needed):
    docker run --rm {{ include "culprit-collector.image" . }} collect schema --store {{ .Values.collector.target.kind }} --format json
+   A warehouse that an older collector has used needs two new columns instead:
+   https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#move-a-collector-to-072
 2. Initialize the new Blob/S3 recovery namespace once (--set activation.initNamespaceJob.enabled=true or `culprit collect service init`).
 3. Verify no previous collector owner has in-flight SQL work, then activate with:
    --set replicaCount=1 --set activation.sourceQuiescent=true

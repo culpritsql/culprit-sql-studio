@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::{
     activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockMode},
     backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
@@ -121,9 +122,9 @@ fn database_log(source: &CollectionDescription) -> OperationalSpace {
         database: Some(db_name),
         scope: FileScope::Database,
         native_name: None,
-        total_bytes: Some("1000000000".into()),
-        used_bytes: Some("920000000".into()),
-        limit_bytes: Some("1000000000".into()),
+        total_bytes: Some(Counter::new(1_000_000_000)),
+        used_bytes: Some(Counter::new(920_000_000)),
+        limit_bytes: Some(Counter::new(1_000_000_000)),
         growth_enabled: Some(false),
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
         parts: vec![],
@@ -141,11 +142,11 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         3,
     );
     let log = database_log(&source);
-    let data = |name: &str, used: &str| OperationalSpace {
+    let data = |name: &str, used: u64| OperationalSpace {
         kind: FileKind::Data,
         population: StoragePopulation::WritableOnlineDataFilegroups,
         native_name: Some(name.into()),
-        used_bytes: Some(used.into()),
+        used_bytes: Some(Counter::new(used)),
         reuse_wait: None,
         ..log.clone()
     };
@@ -157,8 +158,8 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         ))
     };
     let mut records = vec![
-        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", "5000000")),
-        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", "950000000")),
+        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", 5_000_000)),
+        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", 950_000_000)),
         record(source_id::LOG_CAPACITY, "private-point-1", log),
     ];
     for log_position in [2, 0] {
@@ -1071,6 +1072,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: shared_basis.original().clone(),
             step_id: digest(b"deadlock-gold-step"),
@@ -1133,13 +1135,13 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let report = replay_deadlocks(&db_basis);
     assert!(report.recent_only);
     let note = report.note.unwrap();
-    assert_eq!(note, "Some deadlocks may be missing from the retained history.");
+    assert_eq!(note.text(), "Some deadlocks may be missing from the retained history.");
     let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     assert_eq!(deadlock_finding.inputs, vec![db_basis.reference(0).unwrap()]);
-    assert!(deadlock_finding.finding.caveats.contains(&note));
+    assert!(deadlock_finding.finding.caveats.contains(&note.to_string()));
 }
 
 #[tokio::test]
@@ -1150,10 +1152,10 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
         4,
     );
     let records = [
-        ("ALPHA_WAIT", "9007199254740992", "7"),
-        ("ZETA_WAIT", "9007199254740993", "0"),
-        ("BETA_WAIT", "9007199254740992", "2"),
-        ("LAZYWRITER_SLEEP", "9907199254740993", "9"),
+        ("ALPHA_WAIT", 9007199254740992, 7),
+        ("ZETA_WAIT", 9007199254740993, 0),
+        ("BETA_WAIT", 9007199254740992, 2),
+        ("LAZYWRITER_SLEEP", 9907199254740993, 9),
     ]
     .into_iter()
     .map(|(name, total, tasks)| {
@@ -1163,10 +1165,10 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
             wait_type: name.into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: tasks.into(),
-            wait_time_ms: total.into(),
-            signal_wait_time_ms: "0".into(),
-            max_wait_time_ms: "0".into(),
+            waiting_tasks_count: culprit_model::Counter::new(tasks),
+            wait_time_ms: culprit_model::Counter::new(total),
+            signal_wait_time_ms: Counter::new(0),
+            max_wait_time_ms: Counter::new(0),
         })
     })
     .collect();
@@ -1183,7 +1185,7 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
     assert_eq!(native.observations.len(), 4);
     assert_eq!(
         native.observations.iter().find(|row| row.wait_type == "ZETA_WAIT").unwrap().wait_time_ms,
-        "9007199254740993"
+        Counter::new(9_007_199_254_740_993)
     );
 }
 
@@ -1201,10 +1203,10 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
             wait_type: "WAIT_ON_SYNC_STATISTICS_REFRESH".into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: "18".into(),
-            wait_time_ms: "12000".into(),
-            signal_wait_time_ms: "120".into(),
-            max_wait_time_ms: "2400".into(),
+            waiting_tasks_count: Counter::new(18),
+            wait_time_ms: Counter::new(12_000),
+            signal_wait_time_ms: Counter::new(120),
+            max_wait_time_ms: Counter::new(2400),
         }),
         TelemetryRecord::WaitCounter(WaitCounterObservation {
             mechanism: None,
@@ -1212,10 +1214,10 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
             wait_type: "SLEEP_TASK".into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: "500".into(),
-            wait_time_ms: "900000".into(),
-            signal_wait_time_ms: "10".into(),
-            max_wait_time_ms: "5000".into(),
+            waiting_tasks_count: Counter::new(500),
+            wait_time_ms: Counter::new(900_000),
+            signal_wait_time_ms: Counter::new(10),
+            max_wait_time_ms: Counter::new(5000),
         }),
     ];
     let fixture = Fixture::new(source, records).await;
@@ -1270,6 +1272,8 @@ fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription,
                     complete_scope: false,
                     error_code: None,
                     stopped: None,
+                    unread_counts: Vec::new(),
+                    part: None,
                 }],
             },
             header: None,
@@ -1321,6 +1325,32 @@ fn captured_backup_metadata_explains_its_native_retention_limit() {
         coverage.reason.as_ref().and_then(culprit_model::LocalizedText::source),
         Some(&culprit_model::message!("view.backup_history.limit.retained"))
     );
+}
+
+/// A history that was cleaned up, or that another replica keeps, looks the same as one of a database without backups.
+#[test]
+fn an_empty_backup_history_never_becomes_the_age_of_a_backup() {
+    let (_, mut source, _) = azure_backup_input(0);
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope, ..
+            })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    let created = "2025-03-25T12:00:00.0000000".to_owned();
+    scope.native_database.qualifiers.insert("database_created_without_offset".into(), created);
+    let retained = RetainedCaptureBuffer::new(source, "azure-no-backup", Vec::new());
+    let report = retained_projection_report(&retained.projection()).unwrap();
+    let posture = report.snapshot.posture().unwrap();
+    assert_eq!(posture.last_full_backup_days, None);
+    assert!(posture.days_without_full_backup.is_some_and(|days| days > 360.0));
+    let found = report.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
+    assert_eq!(found.severity, culprit_model::Severity::Medium);
+    assert!(found.title.contains("has no full backup"), "{}", found.title);
 }
 
 #[test]
@@ -1492,6 +1522,8 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     complete_scope: false,
                     error_code: Some(ErrorCode::Unsupported),
                     stopped: None,
+                    unread_counts: Vec::new(),
+                    part: None,
                 }],
             },
             header: None,
@@ -1624,21 +1656,20 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     };
     let db_buf = RetainedCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
     let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };
-    assert!(retained.processes.iter().all(|process| process.database.is_none()));
+    assert!(retained.processes.iter().all(|process| process.database.as_deref() == Some(canary_db)));
     let db_basis = db_buf.projection();
     let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     let json = serde_json::to_string(&deadlock_finding).unwrap();
-    assert!(!json.contains(canary_db), "retained deadlock finding leaked db canary: {json}");
-    assert!(json.contains("….dbo.Orders"), "retained deadlock finding must retain placeholder schema.table: {json}");
+    let table = format!("{canary_db}.dbo.Orders");
+    assert!(json.contains(&table), "a stored deadlock finding names its table: {json}");
 
     // Exercise the incident explanation path (`explanations.rs:527`) on the same canary deadlock capture (R47a-M3).
     let expected_rcsi = format!(
-        "{}{}{}",
+        "{}[{canary_db}]{}",
         culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
         culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
     let incident_explanation =
@@ -1669,11 +1700,9 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     }
     let victim_summary =
         incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
-    assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
-    assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
+    assert!(victim_summary.contains(&table), "an incident explanation names the table: {victim_summary}");
     let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
-    assert!(!action.contains(canary_db), "incident explanation action leaked db: {action}");
     let mechanism = incident_explanation.mechanism.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
     let verify = incident_explanation.verify.as_ref().map(|message| message.render()).unwrap_or_default();

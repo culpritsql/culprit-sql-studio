@@ -1,4 +1,4 @@
-use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
+use culprit_model::dialect::{Dialect, EmptyIdentifier};
 use culprit_model::{Error, Result, t};
 
 /// The pure ClickHouse SQL dialect.
@@ -11,23 +11,6 @@ impl Dialect for ClickHouse {
         }
         Ok(format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`")))
     }
-    fn create_index(&self, _: &NewIndex) -> Option<String> {
-        None
-    }
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.qualified(&[schema, table]), self.quote(index)) {
-            (Ok(table), Ok(index)) => format!("ALTER TABLE {table} DROP INDEX {index};"),
-            _ => String::new(),
-        }
-    }
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
-    }
-    fn end_session(&self, session: &str) -> Option<String> {
-        validate_session_id(session).is_ok().then(|| {
-            format!("KILL QUERY WHERE query_id = '{}' SYNC;", session.replace('\\', "\\\\").replace('\'', "\\'"))
-        })
-    }
 
     fn create_index_advice(&self, _: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         None
@@ -38,15 +21,9 @@ impl Dialect for ClickHouse {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ALTER_TABLE)
-            .qualified_relation(
-                &[schema, table],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::DROP_INDEX_MID)
-            .schema_object(index, EngineQuote)
+            .identifier(index, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -57,12 +34,10 @@ impl Dialect for ClickHouse {
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::StringLiteral, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::StringLiteral, AdviceSql};
         validate_session_id(session).ok()?;
         let mut b = AdviceSql::builder();
-        b.fragment(frag::KILL_QUERY_PREFIX)
-            .sensitive(SensitiveKind::QueryId, session, StringLiteral)
-            .fragment(frag::SYNC_SEMI);
+        b.fragment(frag::KILL_QUERY_PREFIX).identifier(session, StringLiteral).fragment(frag::SYNC_SEMI);
         Some(b.build())
     }
 

@@ -1,29 +1,31 @@
 use crate::analysis::views::mssql::storage::explain;
 use crate::telemetry::StorageRead;
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
-use culprit_mssql::operations::storage::OperationalSample;
-use culprit_mssql::resources::space::{OperationalSpace, SpaceReading, StoragePopulation};
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
+use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 use culprit_mssql_portable::reports::storage::StorageEntry;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
     let mut read = super::super::tests::read();
-    let crate::ObservationBody::OperationalSpace(mut space) = read.observations.remove(0).body else { unreachable!() };
+    let StoragePoint::OperationalSpace(mut space) = read.observations.remove(0).body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = culprit_model::FileKind::Log;
     space.scope = culprit_model::resources::FileScope::Server;
     space.database = None;
     space.native_name = Some("tempdb".into());
-    space.used_bytes = Some("1".into());
+    space.used_bytes = Some(Counter::new(1));
     space.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     space.parts.clear();
-    read.observations = vec![crate::Observation::allocation_sample(
-        crate::source_id::LOG_CAPACITY,
-        SpaceReading { key: "shared-tempdb-log".into(), space },
-    )];
+    read.observations = vec![StorageSample {
+        source: crate::source_id::LOG_CAPACITY.into(),
+        key: "shared-tempdb-log".into(),
+        body: StoragePoint::OperationalSpace(space),
+    }];
     let owner = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
@@ -46,7 +48,7 @@ fn read() -> StorageRead {
 }
 
 fn space_mut(read: &mut StorageRead) -> &mut OperationalSpace {
-    let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { unreachable!() };
+    let StoragePoint::OperationalSpace(space) = &mut read.observations[0].body else { unreachable!() };
     space
 }
 
@@ -99,16 +101,16 @@ fn exact_native_reuse_categories_choose_only_their_recorded_follow_up_and_never_
 #[test]
 fn native_nulls_zero_and_contradictory_quantities_do_not_invent_log_or_filesystem_headroom() {
     for (total, used, expected) in [
-        (Some("0"), Some("0"), Some("0")),
-        (Some("5"), Some("0"), Some("5")),
-        (Some("5"), None, None),
-        (None, Some("0"), None),
-        (Some("1"), Some("2"), None),
+        (Some(0), Some(0), Some("0")),
+        (Some(5), Some(0), Some("5")),
+        (Some(5), None, None),
+        (None, Some(0), None),
+        (Some(1), Some(2), None),
     ] {
         let mut read = read();
         let space = space_mut(&mut read);
-        space.total_bytes = total.map(str::to_owned);
-        space.used_bytes = used.map(str::to_owned);
+        space.total_bytes = total.map(Counter::new);
+        space.used_bytes = used.map(Counter::new);
         space.limit_bytes = None;
         space.growth_enabled = None;
         let report = explain(&read).unwrap();
@@ -129,11 +131,11 @@ fn independent_data_capacity_and_partial_log_visibility_never_supply_the_log_fre
     let mut data = read.observations[0].clone();
     data.source = crate::source_id::TEMP_CAPACITY.into();
     data.key = "shared-tempdb".into();
-    let crate::ObservationBody::OperationalSpace(space) = &mut data.body else { unreachable!() };
+    let StoragePoint::OperationalSpace(space) = &mut data.body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbDataFiles;
     space.kind = culprit_model::FileKind::Temp;
-    space.total_bytes = Some("18446744073709551615".into());
-    space.used_bytes = Some("18446744073709551615".into());
+    space.total_bytes = Some(Counter::new(u64::MAX));
+    space.used_bytes = Some(Counter::new(u64::MAX));
     read.observations.push(data);
     read.sources.push(StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1));
     let report = explain(&read).unwrap();

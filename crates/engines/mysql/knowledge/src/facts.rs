@@ -94,13 +94,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         matches!(self, Self::MysqlEventsScope { .. })
     }
 
-    pub fn as_cluster_health(&self) -> Option<&ClusterHealth> {
-        match self {
-            Self::ClusterHealth(c) => Some(c),
-            _ => None,
-        }
-    }
-
     /// Only the registered instance sources produce these live samples. A retained
     /// error log can also be qualified by its enclosing import, outside this path.
     pub fn instance_record(&self) -> culprit_model::Result<(&'static str, String)> {
@@ -130,7 +123,23 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
-            _ => {}
+            // Names, IDs, states, clocks and counts.
+            Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_) => {}
+            // What a read was asked. The request in it comes from a row that is already in the archive.
+            Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::GroupReplication(_)
+            | Self::Galera(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_) => {}
         }
     }
 
@@ -169,7 +178,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
-        if let Some(point) = self.statement_event_work() {
+        if let Some(point) = self.current_request_work() {
             fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &point.statement);
         }
     }
@@ -181,7 +190,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn statement_event_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
+    pub fn current_request_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
         match self {
             Self::CurrentRequestWork(row) => Some(row),
             _ => None,

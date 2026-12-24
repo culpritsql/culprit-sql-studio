@@ -122,19 +122,4 @@ impl<'a> StatementTables<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{TableCatalogIndex, folded_key};
-    use culprit_model::catalog::TableMatch;
-
-    #[test]
-    fn ambiguous_tables_prove_presence_but_only_a_unique_component_match_selects_a_row() {
-        let names = [("a.b", "c"), ("a", "b.c"), ("a", "c"), ("A", "C")];
-        let index = TableCatalogIndex::new(names.into_iter().map(|(schema, name)| folded_key(schema, name)));
-        let lookup = |schema: Option<&str>, table: &str| index.lookup(schema.map(str::to_owned), table.to_owned());
-        assert_eq!(lookup(Some("a.b"), "c"), Some(TableMatch::Unique(0)));
-        assert_eq!(lookup(Some("a"), "b.c"), Some(TableMatch::Unique(1)));
-        assert_eq!(lookup(None, "c"), Some(TableMatch::Ambiguous));
-        assert_eq!(lookup(Some("a"), "c"), Some(TableMatch::Ambiguous));
-        assert_eq!(lookup(Some("b"), "c"), None);
-    }
-}
+mod tests;

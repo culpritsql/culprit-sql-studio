@@ -158,7 +158,7 @@ fn encoded_digest(value: &impl Serialize) -> Result<String> {
 fn available_native(value: &MssqlCachedPayload) -> bool {
     value.is_valid()
         && value.payload.is_available()
-        && value.source_utf16_bytes.as_deref().is_some_and(|bytes| bytes.parse::<u64>().is_ok_and(|bytes| bytes > 0))
+        && value.source_utf16_bytes.is_some_and(|bytes| bytes.get() > 0)
         && value.native_sha256.is_some()
 }
 fn bindings<'de, D: Deserializer<'de>>(

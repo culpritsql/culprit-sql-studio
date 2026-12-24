@@ -17,7 +17,7 @@ use culprit_protocol::{
 };
 use serde::Serialize;
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
     /// The same request may have reservations and allocations. Each belongs to its own capture.
     pub fn matches_request_measurement(&self, dataset: MssqlDataset, context: &NativeReadContext) -> bool {
         match (dataset, self) {
@@ -60,7 +60,40 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
             (MssqlDataset::MissingIndexes, Self::MssqlMissingIndex(_)) => {
                 source == read_sources::catalog::MISSING_INDEXES.id && target.database().is_some()
             }
-            _ => false,
+            // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
+            (
+                MssqlDataset::Cdc
+                | MssqlDataset::ChangeFeed
+                | MssqlDataset::BackupHistory
+                | MssqlDataset::ColumnstoreRowgroups
+                | MssqlDataset::TableMemory
+                | MssqlDataset::FullTextPopulations
+                | MssqlDataset::NumaNodes
+                | MssqlDataset::ProcessCpu
+                | MssqlDataset::DatabasePerformanceCounters
+                | MssqlDataset::SuspectPages
+                | MssqlDataset::HyperscaleLogComponents
+                | MssqlDataset::WaitCounters
+                | MssqlDataset::PlanCacheSummary
+                | MssqlDataset::CacheEntryMemory
+                | MssqlDataset::Tuning
+                | MssqlDataset::StatementGrants
+                | MssqlDataset::CurrentRequestMemory
+                | MssqlDataset::PageWaitTargets
+                | MssqlDataset::PageWaitWriters
+                | MssqlDataset::PageTaskHolders
+                | MssqlDataset::TaskSpace
+                | MssqlDataset::MemoryFailures
+                | MssqlDataset::IndexOperations
+                | MssqlDataset::MissingIndexes
+                | MssqlDataset::QueryCompilation
+                | MssqlDataset::CompilerAdmission
+                | MssqlDataset::WorkerStarvation
+                | MssqlDataset::CurrentExecutionProfile
+                | MssqlDataset::CachedRuntime
+                | MssqlDataset::CachedDefinitions,
+                _,
+            ) => false,
         }
     }
 
@@ -104,7 +137,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
     }
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
     Source: ActivityFocusSource + OperationalSource<Row>,

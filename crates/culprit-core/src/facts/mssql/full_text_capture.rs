@@ -1,7 +1,5 @@
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationFrame, FullTextPopulationOrigin};
@@ -9,7 +7,7 @@ use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationTarget;
 
-pub fn full_text_target(request: &CollectionRequest) -> Result<&MssqlFullTextPopulationTarget> {
+fn full_text_target(request: &CollectionRequest) -> Result<&MssqlFullTextPopulationTarget> {
     let super::MssqlFact::FullTextPopulationsSelection(target) =
         super::selected_snapshot::selected_target(request, MssqlDataset::FullTextPopulations)?
     else {
@@ -38,8 +36,15 @@ fn bind_frame(frame: FullTextPopulationFrame, request: &CollectionRequest) -> Re
     super::selected_snapshot::bounded_observation(observation, &request.budget)
 }
 
-pub fn prepare_full_text_capture(request: &CollectionRequest) -> Result<FrozenBinding<FullTextPopulationFrame>> {
-    request.validate()?;
-    full_text_target(request)?;
-    Ok(FrozenBinding::new(request.clone(), bind_frame))
+impl CaptureBinding for MssqlFullTextPopulationTarget {
+    type Frame = FullTextPopulationFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        full_text_target(request).cloned()
+    }
+
+    fn bind(frame: FullTextPopulationFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }

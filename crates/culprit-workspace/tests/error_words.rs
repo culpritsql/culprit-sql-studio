@@ -154,7 +154,11 @@ async fn refusals_say_what_they_said() {
     ));
     out.push(said(dir, "index advice", ws.reports().index_advice("dev", Default::default())));
     out.push(said(dir, "waits", ws.reports().waits("dev", Default::default())));
-    out.push(said(dir, "drift", ws.reports().drift("dev", "prod")));
+    out.push(said(
+        dir,
+        "drift",
+        ws.drift(&ws.connections().select("dev").unwrap(), &ws.connections().select("prod").unwrap()),
+    ));
     out.push(said(
         dir,
         "report at",
@@ -173,14 +177,18 @@ async fn refusals_say_what_they_said() {
     out.push(said(
         dir,
         "analyze a write on production",
-        ws.execution().explain("prod", "DELETE FROM orders", ExplainMode::Analyze, true).await,
+        ws.execution()
+            .explain(&ws.connections().select("prod").unwrap(), "DELETE FROM orders", ExplainMode::Analyze)
+            .await,
     ));
     out.push(said(
         dir,
         "with an index that isn't one",
-        ws.execution().explain_hypothetical("dev", "SELECT 1", &["DROP TABLE orders".into()]).await,
+        ws.require_local_saved_report("dev")
+            .unwrap()
+            .explain_hypothetical("SELECT 1", &["DROP TABLE orders".into()])
+            .await,
     ));
-    out.push(said(dir, "verify no index", ws.execution().verify_index("dev", "SELECT 1", &[]).await));
     let production = crate::session_actions::support::unbound_request("prod", SessionAction::Cancel);
     out.push(said(dir, "cancel on production", ws.execution().interrupt_session(&production).await));
     out.push(said(

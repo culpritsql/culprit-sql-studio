@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog } from "../components/ui/Dialog";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
-import { api, errorMessage, isArchiveWeb } from "../lib/api";
+import { api, isArchiveWeb } from "../lib/api";
 import { contextPreview } from "../lib/context-preview";
 import { admitEngine, unsupportedEngineMessage } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
+import { useArtifact } from "../lib/use-artifact";
 import { RetainedNativeFailures } from "./report-evidence";
 
 type OpenArtifact = (signal: AbortSignal) => Promise<NativeLogAnalysis | null>;
@@ -18,37 +19,12 @@ export function NativeEventsImport({ open = openArtifact }: { open?: OpenArtifac
 }
 
 function EventSelection({ open }: { open: OpenArtifact }) {
-  const pending = useRef<AbortController | null>(null);
   const choose = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [analysis, setAnalysis] = useState<NativeLogAnalysis | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const { artifact: analysis, busy, error, select, cancel } = useArtifact(open);
   function close() {
-    pending.current?.abort();
-    pending.current = null;
-    setBusy(false);
+    cancel();
     setVisible(false);
-  }
-  async function select() {
-    pending.current?.abort();
-    const owner = new AbortController();
-    pending.current = owner;
-    setBusy(true);
-    setAnalysis(null);
-    setError(null);
-    try {
-      const result = await open(owner.signal);
-      if (!owner.signal.aborted && pending.current === owner) setAnalysis(result);
-    } catch (failure) {
-      if (!owner.signal.aborted && pending.current === owner) setError(errorMessage(failure).message);
-    } finally {
-      if (pending.current === owner) {
-        pending.current = null;
-        setBusy(false);
-      }
-    }
   }
   return <>
     <button type="button" className="btn ghost" onClick={() => setVisible(true)}>{t("native_events.import.open")}</button>

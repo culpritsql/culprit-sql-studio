@@ -4,6 +4,7 @@ use super::{
 };
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::CaptureRevision;
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
@@ -83,7 +84,7 @@ fn canonical_counter_byte_changes_cannot_be_attached_to_an_original_manifest_rec
     else {
         panic!()
     };
-    runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "9007199254740994".into();
+    runtime.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = Counter::new(9_007_199_254_740_994);
     assert!(changed.observations[0].is_valid(), "a valid changed counter still is a different original body");
     assert!(!changed.is_valid());
     assert!(changed.captured_references().is_err());

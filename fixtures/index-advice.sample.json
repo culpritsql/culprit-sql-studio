@@ -77,7 +77,19 @@
         "writes_per_day": null
       }
     ],
-    "taken_at": "2026-10-11T16:05:40Z"
+    "taken_at": "2026-10-11T16:05:40Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 10420224.0,
+      "needed_share": null
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "mssql-demo": {
     "candidates": [
@@ -252,7 +264,24 @@
       "Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up."
     ],
     "tables": [],
-    "taken_at": "2026-10-11T12:13:47Z"
+    "taken_at": "2026-10-11T12:13:47Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 28459008.0,
+      "needed_share": 0.0751174029654745
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "mssql-demo-staging": {
     "candidates": [
@@ -334,7 +363,29 @@
       "No plans were captured, so plan-based candidates are missing."
     ],
     "tables": [],
-    "taken_at": "2026-10-11T12:15:12Z"
+    "taken_at": "2026-10-11T12:15:12Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 28459008.0,
+      "needed_share": null
+    },
+    "unjudged": [
+      {
+        "gap": "no-query-history",
+        "list": "candidates",
+        "why": "New indexes can't be judged without query history."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "mysql-demo": {
     "candidates": [],
@@ -414,7 +465,19 @@
         "writes_per_day": null
       }
     ],
-    "taken_at": "2026-10-11T12:09:00Z"
+    "taken_at": "2026-10-11T12:09:00Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 11468800.0,
+      "needed_share": null
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "pg-demo": {
     "candidates": [
@@ -560,7 +623,19 @@
       "Index usage counters have counted for 6 h 59 min; an index has to go unread for a week before it's listed to clean up."
     ],
     "tables": [],
-    "taken_at": "2026-10-11T11:54:21Z"
+    "taken_at": "2026-10-11T11:54:21Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 14311424.0,
+      "needed_share": 0.27566136201980307
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "sqlite-demo": {
     "candidates": [
@@ -663,7 +738,24 @@
       "Index usage counters aren't readable: unused indexes and the runtime impact of overlaps are unknown. Duplicate and prefix coverage checks use the recorded definitions."
     ],
     "tables": [],
-    "taken_at": "2026-10-16T21:01:15Z"
+    "taken_at": "2026-10-16T21:01:15Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": 3649536.0,
+      "needed_share": 0.9887727501019123
+    },
+    "unjudged": [
+      {
+        "gap": "no-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged: the usage counters aren't readable."
+      },
+      {
+        "gap": "no-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged: the usage counters aren't readable."
+      }
+    ]
   },
   "timescale-demo": {
     "candidates": [],
@@ -676,7 +768,24 @@
       "Index usage counters have counted for 34 min; an index has to go unread for a week before it's listed to clean up."
     ],
     "tables": [],
-    "taken_at": "2026-10-23T21:32:41Z"
+    "taken_at": "2026-10-23T21:32:41Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": null,
+      "needed_share": null
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "yugabyte-demo": {
     "candidates": [],
@@ -690,6 +799,23 @@
       "Left out 1 candidate without sufficient current measured workload, or for a table that is gone or queries that are history."
     ],
     "tables": [],
-    "taken_at": "2026-10-24T06:52:49.190547Z"
+    "taken_at": "2026-10-24T06:52:49.190547Z",
+    "totals": {
+      "freed_at_least": false,
+      "freed_bytes": null,
+      "needed_share": null
+    },
+    "unjudged": [
+      {
+        "gap": "no-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged: the usage counters aren't readable."
+      },
+      {
+        "gap": "no-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged: the usage counters aren't readable."
+      }
+    ]
   }
 }

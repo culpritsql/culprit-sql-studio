@@ -1,7 +1,7 @@
 //! Wording of observed cleanup holders, independent of the capture source.
 
 use culprit_model::resources::{CleanupHolder, OpenTransaction};
-use culprit_model::{format, t};
+use culprit_model::{ClientName, format, t};
 
 /// What holds cleanup back, and how far behind when known: "session 4242, 5.0M transactions behind".
 pub fn cleanup_holder_phrase(h: &OpenTransaction) -> String {
@@ -41,7 +41,7 @@ pub struct RetainedCleanup {
     pub horizon: culprit_model::resources::CleanupHorizon,
     pub complete: bool,
     pub tied: u32,
-    pub program: Option<String>,
+    pub program: Option<ClientName>,
 }
 
 /// Owner terminology for a cleanup mechanism whose normalized transaction needs native explanation.

@@ -14,6 +14,18 @@ use tokio_util::sync::CancellationToken;
 const MAX_CONNECTIONS: usize = 8;
 const MAX_REQUEST_BYTES: usize = 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
+
+/// Where the probes come from.
+trait Accept {
+    fn accept(&self) -> impl Future<Output = std::io::Result<TcpStream>> + Send;
+}
+impl Accept for TcpListener {
+    async fn accept(&self) -> std::io::Result<TcpStream> {
+        Ok(self.accept().await?.0)
+    }
+}
+
 pub struct HealthServer {
     listener: TcpListener,
     health: CollectorHealth,
@@ -23,28 +35,35 @@ impl HealthServer {
         Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| locate_error!(failed()))?, health })
     }
     pub async fn run(self, cancellation: &CancellationToken) -> Result<()> {
-        let Self { listener, health } = self;
-        let mut tasks = JoinSet::new();
-        let result = loop {
-            tokio::select! {
-                biased;
-                _=cancellation.cancelled()=>break Ok(()),
-                result=tasks.join_next(),if !tasks.is_empty()=>{
-                    if result.is_some_and(|r|r.is_err()){break Err(locate_error!(failed()));}
-                },
-                accepted=listener.accept(),if tasks.len()<MAX_CONNECTIONS=>{
-                    let (socket,_)=match accepted {Ok(pair)=>pair,Err(_)=>break Err(locate_error!(failed()))};
-                    let health=health.clone();
-                    let language = culprit_model::i18n::LanguageContext::current();
-                    tasks.spawn(async move{let _=language.run_async(reply(socket,health)).await;});
-                },
-            }
-        };
-        drop(listener);
-        // Every accepted socket has a deadline. Shutdown retains ownership until these tasks end.
-        while tasks.join_next().await.is_some() {}
-        result
+        serve(self.listener, self.health, cancellation).await
     }
+}
+async fn serve(listener: impl Accept, health: CollectorHealth, cancellation: &CancellationToken) -> Result<()> {
+    let mut tasks = JoinSet::new();
+    let result = loop {
+        tokio::select! {
+            biased;
+            _=cancellation.cancelled()=>break Ok(()),
+            result=tasks.join_next(),if !tasks.is_empty()=>{
+                if result.is_some_and(|r|r.is_err()){break Err(locate_error!(failed()));}
+            },
+            accepted=listener.accept(),if tasks.len()<MAX_CONNECTIONS=>{
+                // The machine can be out of file descriptors for a moment, or the caller is gone already. That is no
+                // reason to end the collector, and a caller that waits is accepted at the next try.
+                let Ok(socket)=accepted else {
+                    tokio::select!{_=cancellation.cancelled()=>{},_=tokio::time::sleep(ACCEPT_PAUSE)=>{}}
+                    continue;
+                };
+                let health=health.clone();
+                let language = culprit_model::i18n::LanguageContext::current();
+                tasks.spawn(async move{let _=language.run_async(reply(socket,health)).await;});
+            },
+        }
+    };
+    drop(listener);
+    // Every accepted socket has a deadline. Shutdown retains ownership until these tasks end.
+    while tasks.join_next().await.is_some() {}
+    result
 }
 async fn reply(mut socket: TcpStream, health: CollectorHealth) -> Result<()> {
     let Some(request) = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut socket))
@@ -86,12 +105,9 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
     Ok(match request {
         "GET /live HTTP/1.1" | "GET /live HTTP/1.0" => ("200 OK", "text/plain", b"live\n".to_vec()),
         "GET /ready HTTP/1.1" | "GET /ready HTTP/1.0" => {
-            let ready = health.ready()?;
-            if ready {
-                ("200 OK", "text/plain", b"ready\n".to_vec())
-            } else {
-                ("503 Service Unavailable", "text/plain", b"not ready\n".to_vec())
-            }
+            let (ready, waits) = health.readiness()?;
+            let (status, state) = if ready { ("200 OK", "ready") } else { ("503 Service Unavailable", "not ready") };
+            (status, "text/plain", format!("{state}\n{}", waits.concat()).into_bytes())
         }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {
             // Keep the request task and its capacity slot until formatting finishes. A network deadline
@@ -129,18 +145,46 @@ mod tests {
         let worker = tokio::spawn(async move { server.run(&ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
+        health.archive(Some(&crate::health::tests::outage(None))).unwrap();
+        assert!(get(address, "/ready").await.contains("\r\n\r\nnot ready\narchive-awaited: "));
+        assert!(get(address, "/metrics").await.contains("culprit_collector_archive_silent_seconds 90\n"));
         health.initialized().unwrap();
         health.outbox(&crate::health::tests::status(0)).unwrap();
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 200"));
         health.outbox(&crate::health::tests::status(1)).unwrap();
+        health.source_disabled().unwrap();
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
         let metrics = get(address, "/metrics").await;
         assert!(metrics.contains("culprit_collector_outbox_source_debts 1"));
-        assert!(!metrics.contains("private-connection-canary"));
+        assert!(metrics.contains("{connection=\"private-connection-canary\","));
         assert!(get(address, "/not-a-route").await.starts_with("HTTP/1.1 404"));
         cancellation.cancel();
         tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap().unwrap();
         // The joined owner has dropped its listener. Probing its old port races another test acquiring that port.
+    }
+
+    /// Out of file descriptors for the first tries.
+    struct Exhausted(TcpListener, std::sync::atomic::AtomicU32);
+    impl Accept for Exhausted {
+        async fn accept(&self) -> std::io::Result<TcpStream> {
+            if self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
+                return Err(std::io::Error::other("too many open files"));
+            }
+            Accept::accept(&self.0).await
+        }
+    }
+    #[tokio::test]
+    async fn a_connection_that_cannot_be_accepted_ends_neither_the_probes_nor_the_process() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let cancellation = CancellationToken::new();
+        let ending = cancellation.clone();
+        let exhausted = Exhausted(listener, 0.into());
+        let health = crate::health::tests::health();
+        let worker = tokio::spawn(async move { serve(exhausted, health, &ending).await });
+        assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
+        cancellation.cancel();
+        tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap().unwrap();
     }
 }

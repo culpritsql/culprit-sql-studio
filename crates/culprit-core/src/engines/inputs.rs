@@ -237,7 +237,6 @@ mod tests {
             purpose: BaselinePurpose::WorkloadTrend,
             scan: ScanReference::from(&mysql),
             measurement: None,
-            redaction_stamps: None,
         });
 
         for (location, candidate) in

@@ -25,7 +25,7 @@ pub struct MssqlProgress {
     pub plan: Option<PlanWire<MssqlPlanFacts>>,
     pub nodes: Vec<NodeProgress>,
     pub command_completion: Option<CommandCompletion>,
-    pub note: Option<String>,
+    pub note: Option<culprit_model::i18n::ReportText>,
 }
 
 impl MssqlProgress {
@@ -144,6 +144,8 @@ pub fn node_progress<'a>(
         elapsed_ms: c.elapsed,
         cpu_ms: c.cpu,
         logical_reads: c.reads,
+        fraction: None,
+        over_estimate: None,
     };
     let Some(plan) = plan else {
         // No plan to place operators in: judge each on its own counters.
@@ -249,9 +251,10 @@ mod tests {
             ]);
             node_progress([&row], None).unwrap().remove(0)
         };
-        let absent = progress(Val::Null);
+        let mut absent = progress(Val::Null);
+        absent.assess();
         assert_eq!((absent.rows, absent.est_rows), (None, Some(0.0)));
-        assert_eq!(absent.fraction(), None);
+        assert_eq!(absent.fraction, None);
         let zero = progress(Val::Int(0));
         assert_eq!(zero.rows, Some(0.0));
         assert_eq!(zero.state, NodeState::Done);

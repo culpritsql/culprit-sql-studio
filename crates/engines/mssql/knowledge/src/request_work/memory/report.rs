@@ -179,12 +179,12 @@ fn participant_words<Request>(
     let observation = participant.observation();
     if let Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) = participant.mechanism() {
         return ParticipantWords {
-            title: observation.granted_kibibytes.as_ref().map_or_else(
+            title: observation.granted_kibibytes.map_or_else(
                 || message!("view.request_memory.output_wait.title"),
                 |value| {
                     message!(
                         "view.request_memory.output_wait.title.amount",
-                        granted = MessageValue::Digits(value.clone())
+                        granted = MessageValue::Digits(value.into())
                     )
                 },
             ),
@@ -195,23 +195,20 @@ fn participant_words<Request>(
     }
     let (title, explanation, investigation) = match observation.state {
         ExecutionGrantState::Waiting => (
-            observation.requested_kibibytes.as_ref().map_or_else(
+            observation.requested_kibibytes.map_or_else(
                 || message!("view.request_memory.waiting.title"),
                 |value| {
-                    message!(
-                        "view.request_memory.waiting.title.amount",
-                        requested = MessageValue::Digits(value.clone())
-                    )
+                    message!("view.request_memory.waiting.title.amount", requested = MessageValue::Digits(value.into()))
                 },
             ),
             message!("view.request_memory.waiting.explanation"),
             message!("view.request_memory.waiting.investigation"),
         ),
         ExecutionGrantState::Granted => (
-            observation.granted_kibibytes.as_ref().map_or_else(
+            observation.granted_kibibytes.map_or_else(
                 || message!("view.request_memory.granted.title"),
                 |value| {
-                    message!("view.request_memory.granted.title.amount", granted = MessageValue::Digits(value.clone()))
+                    message!("view.request_memory.granted.title.amount", granted = MessageValue::Digits(value.into()))
                 },
             ),
             message!("view.request_memory.granted.explanation"),
@@ -275,13 +272,13 @@ fn render<Request: RequestObservation>(
     }
     queue_details(observation, &mut details);
     for (value, metric_key) in [
-        (&observation.requested_kibibytes, key!("view.request_memory.metric.requested")),
-        (&observation.granted_kibibytes, key!("view.request_memory.metric.granted")),
-        (&observation.used_kibibytes, key!("view.request_memory.metric.used")),
-        (&observation.wait_ms, key!("view.request_memory.metric.wait")),
+        (observation.requested_kibibytes, key!("view.request_memory.metric.requested")),
+        (observation.granted_kibibytes, key!("view.request_memory.metric.granted")),
+        (observation.used_kibibytes, key!("view.request_memory.metric.used")),
+        (observation.wait_ms, key!("view.request_memory.metric.wait")),
     ] {
         if let Some(value) = value {
-            details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.clone()))]));
+            details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.into()))]));
         }
     }
     MemoryParticipantExplanation {
@@ -306,8 +303,8 @@ fn queue_details<Request>(observation: &ExecutionGrantObservation<Request>, deta
         Some(false) => message!("view.request_memory.queue.not_next"),
         None => message!("view.request_memory.queue.unknown"),
     });
-    if let Some(position) = &observation.queue.position {
-        details.push(message!("view.request_memory.queue.position", position = MessageValue::Digits(position.clone())));
+    if let Some(position) = observation.queue.position {
+        details.push(message!("view.request_memory.queue.position", position = MessageValue::Digits(position.into())));
     }
     if let Some(small) = observation.queue.small {
         details.push(if small {
@@ -355,9 +352,9 @@ impl ReservationDemand {
             return None;
         }
         let native = first.observation().resource_observation.as_ref()?;
-        let native_count = native.grantee_count.as_deref()?.parse::<u64>().ok()?;
-        let native_reserved = native.granted_kibibytes.as_deref()?.parse::<u64>().ok()?;
-        let native_waiting = native.waiter_count.as_deref()?.parse::<u64>().ok()?;
+        let native_count = native.grantee_count?.get();
+        let native_reserved = native.granted_kibibytes?.get();
+        let native_waiting = native.waiter_count?.get();
         if native_count == 0 || native_reserved == 0 || native_waiting == 0 {
             return None;
         }
@@ -519,15 +516,15 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
     let group = participant.observation().workload_group_tempdb.as_ref()?;
     let mut words =
         vec![message!("view.request_memory.tempdb.context", group = MessageValue::Digits(group.group_id.clone()))];
-    words.push(group.current_kibibytes.as_ref().map_or_else(
+    words.push(group.current_kibibytes.map_or_else(
         || message!("view.request_memory.tempdb.current_unknown"),
-        |value| message!("view.request_memory.tempdb.current", value = MessageValue::Digits(value.clone())),
+        |value| message!("view.request_memory.tempdb.current", value = MessageValue::Digits(value.into())),
     ));
-    if let Some(value) = &group.peak_kibibytes {
-        words.push(message!("view.request_memory.tempdb.peak", value = MessageValue::Digits(value.clone())));
+    if let Some(value) = group.peak_kibibytes {
+        words.push(message!("view.request_memory.tempdb.peak", value = MessageValue::Digits(value.into())));
     }
-    if let Some(count) = &group.limit_violations {
-        words.push(message!("view.request_memory.tempdb.violations", count = MessageValue::Digits(count.clone())));
+    if let Some(count) = group.limit_violations {
+        words.push(message!("view.request_memory.tempdb.violations", count = MessageValue::Digits(count.into())));
     }
     words.push(group.statistics_started_without_offset.as_ref().map_or_else(
         || message!("view.request_memory.tempdb.statistics_unknown"),
@@ -551,172 +548,4 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::GrantStatementRelationship;
-    use super::*;
-    use crate::request_work::memory::ExecutionGrantQueue;
-    use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};
-    use culprit_protocol::SourcePartition;
-
-    fn context() -> NativeReadContext {
-        let member = SharedResourceIdentity {
-            engine: crate::ID,
-            kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("host"),
-            native: NativeIdentity::new("instance"),
-        };
-        NativeReadContext {
-            target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
-            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("epoch-1".into()) },
-            observed_from: "2020-01-01T08:00:00Z".into(),
-            observed_until: "2020-01-01T08:02:00Z".into(),
-            database_writable: Some(true),
-        }
-    }
-
-    #[test]
-    fn renders_waiting_before_granted_with_queue_and_source_limitations() {
-        let ctx = context();
-        let make = |id: &str, state: ExecutionGrantState| ExecutionGrantObservation::<
-            crate::activity::MssqlActivityPoint,
-        > {
-            source: "current-request-memory".into(),
-            identity: NativeIdentity::new(id).qualified("requested_without_offset", "2020-01-01T10:00:00.003"),
-            observed_at: "2020-01-01T08:01:00Z".into(),
-            state,
-            scope: None,
-            resource: None,
-            request: None,
-            request_association: RequestGrantAssociation::MissingRequest,
-            statement_relationship: GrantStatementRelationship::Unresolved,
-            requested_without_offset: "2020-01-01T10:00:00.003".into(),
-            granted_without_offset: (state == ExecutionGrantState::Granted).then_some("2020-01-01T10:00:00.006".into()),
-            requested_kibibytes: Some("2048".into()),
-            granted_kibibytes: (state == ExecutionGrantState::Granted).then_some("1024".into()),
-            required_kibibytes: None,
-            used_kibibytes: Some("0".into()),
-            maximum_used_kibibytes: None,
-            ideal_kibibytes: None,
-            wait_ms: None,
-            timeout_seconds: None,
-            degree_of_parallelism: None,
-            reserved_workers: None,
-            used_workers: None,
-            maximum_used_workers: None,
-            workload_group: None,
-            queue: ExecutionGrantQueue {
-                identity: None,
-                position: (state == ExecutionGrantState::Waiting).then_some("2".into()),
-                next_candidate: (state == ExecutionGrantState::Waiting).then_some(true),
-                small: (state == ExecutionGrantState::Waiting).then_some(false),
-            },
-            resource_observation: None,
-            workload_group_tempdb: None,
-            native_properties: Default::default(),
-            available_columns: vec![],
-            native_null_columns: vec![],
-        };
-        let granted = make("1", ExecutionGrantState::Granted);
-        let waiting = make("2", ExecutionGrantState::Waiting);
-        let source = SourceOutcome {
-            source: SourceId::parse("current-request-memory").unwrap(),
-            state: SourceState::Collected,
-            reason: None,
-        };
-        let obs = [&granted, &waiting];
-        let cases = qualified_participants(&ctx, &obs, Some(&source)).unwrap();
-        let presentation = render_participants(&ctx, &obs, cases, Some(&source));
-        assert_eq!(presentation.entries.len(), 2);
-        assert_eq!(presentation.entries[0].observation_identity.id, "2");
-        assert!(presentation.entries[0].explanation.contains(&t!("view.request_memory.queue.next")));
-        assert!(presentation.limitations.iter().any(|text| text == &t!("view.request_memory.limit.unowned")));
-    }
-
-    #[test]
-    fn qualified_participants_enforces_mssql_generation_authority_against_unestablished_and_foreign_generations() {
-        use culprit_model::{
-            ActivityKey, ActivityScopeBasis, MeasurementScope, NativeActivityIdentity,
-            plan::{DefinitionPayload, PayloadUnavailable},
-        };
-        use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters};
-
-        let ctx = context();
-        let make_obs = |generation: &str| {
-            let point = crate::activity::MssqlActivityPoint {
-                key: ActivityKey {
-                    session: NativeActivityIdentity { id: "51".into(), generation: generation.into() },
-                    request: Some(NativeActivityIdentity {
-                        id: "0".into(),
-                        generation: "2020-01-01T08:00:30.000".into(),
-                    }),
-                    transaction: None,
-                },
-                idle: false,
-                blocking_status: ActivityBlockingStatus::Known,
-                scope: ActivityScopeBasis::RequestDatabase,
-                state: "running".into(),
-                database: Some("shop".into()),
-                command: Some("SELECT".into()),
-                last_request_age_ms: None,
-                open_transactions: Some(0),
-                elapsed_ms: Some("100".into()),
-                transaction_age_ms: None,
-                session_counters: ActivityCounters::default(),
-                request_counters: Some(ActivityCounters::default()),
-                wait: None,
-                waiting_on_lock: None,
-                query_hash: None,
-                statement_identity: Some(NativeIdentity::new("stmt-1")),
-                client: None,
-                statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                statement_maintenance: None,
-                session_context: None,
-            };
-            ExecutionGrantObservation {
-                source: "current-request-memory".into(),
-                identity: NativeIdentity::new("1").qualified("requested_without_offset", "2020-01-01T10:00:00.003"),
-                observed_at: "2020-01-01T08:01:00Z".into(),
-                state: ExecutionGrantState::Granted,
-                scope: Some(MeasurementScope::Database),
-                resource: None,
-                request: Some(point),
-                request_association: RequestGrantAssociation::GenerationChecked,
-                statement_relationship: GrantStatementRelationship::Unresolved,
-                requested_without_offset: "2020-01-01T10:00:00.003".into(),
-                granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
-                requested_kibibytes: Some("2048".into()),
-                granted_kibibytes: Some("1024".into()),
-                required_kibibytes: None,
-                used_kibibytes: Some("0".into()),
-                maximum_used_kibibytes: None,
-                ideal_kibibytes: None,
-                wait_ms: None,
-                timeout_seconds: None,
-                degree_of_parallelism: None,
-                reserved_workers: None,
-                used_workers: None,
-                maximum_used_workers: None,
-                workload_group: None,
-                queue: ExecutionGrantQueue { identity: None, position: None, next_candidate: None, small: None },
-                resource_observation: None,
-                workload_group_tempdb: None,
-                native_properties: Default::default(),
-                available_columns: vec![],
-                native_null_columns: vec![],
-            }
-        };
-        let source = SourceOutcome {
-            source: SourceId::parse("current-request-memory").unwrap(),
-            state: SourceState::Collected,
-            reason: None,
-        };
-        for rejected in ["1900-01-01T00:00:00.0000000", "2020-01-01T11:50:00.000000Z"] {
-            let obs = make_obs(rejected);
-            let cases = qualified_participants(&ctx, &[&obs], Some(&source)).unwrap();
-            assert!(cases[0].qualified_request().is_none(), "must reject {rejected:?}");
-        }
-        let established = make_obs("2020-01-01T07:00:00.1533333");
-        let cases = qualified_participants(&ctx, &[&established], Some(&source)).unwrap();
-        assert!(cases[0].qualified_request().is_some());
-    }
-}
+mod tests;

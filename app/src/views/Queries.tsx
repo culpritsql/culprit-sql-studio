@@ -14,7 +14,7 @@ import { Id } from "../components/ui/Id";
 import { InfoTip } from "../components/ui/InfoTip";
 import { Menu, MenuItem } from "../components/ui/Menu";
 import { TimedText } from "../components/ui/When";
-import { NativeQueryWork } from "./engine-panels";
+import { NativeQueryWork, nativeCompileHistory } from "./engine-panels";
 import { RESOURCE_MEASURES, formatResource, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, runsFigure, runsNote, type ResourceMeasure } from "./query-measurements";
 import { queryLookup, type PlanVariant, type QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
@@ -23,6 +23,7 @@ import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "../components/OpenQueryInEditor";
 import { regressedQueryIds } from "../lib/findings";
+import { slowerPlan } from "../lib/health";
 import { count, duration, oneLine, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
@@ -162,9 +163,9 @@ function value(entry: QueryEntry, key: SortKey): number {
     case "max":
       return q.max_time_ms ?? 0;
     case "rows":
-      return q.executions > 0 ? (q.rows ?? 0) / q.executions : 0;
+      return entry.figures.rowsPerRun ?? 0;
     case "reads":
-      return readsPerRun(q) ?? 0;
+      return readsPerRun(q, entry.figures) ?? 0;
   }
 }
 
@@ -316,8 +317,8 @@ export default function Queries({ report }: { report: Report }) {
                     <td className="r"><RunsCell f={f} perDay={rates.perDay} /></td>
                     <td className="r">{duration(f.mean)}</td>
                     <td className="r col-optional">{duration(q.max_time_ms)}</td>
-                    <td className="r col-optional">{q.rows != null && q.executions > 0 ? count(q.rows / q.executions) : "—"}</td>
-                    <td className="r col-optional">{count(readsPerRun(q))}</td>
+                    <td className="r col-optional">{count(f.rowsPerRun)}</td>
+                    <td className="r col-optional">{count(readsPerRun(q, f))}</td>
                   </tr>
                 );
               })}
@@ -377,15 +378,14 @@ function runsMetric(stated: Figures, rates: Honest): { value: string; label: str
 /** Share, runs, average, slowest and per-run work, each a number over a short label. */
 function QueryMetrics({ query, stated, rates, readsLabel }: { query: QueryStat; stated: Figures; rates: Honest; readsLabel: string }) {
   const runs = runsMetric(stated, rates);
-  const perRun = (total: number) => count(total / Math.max(1, query.executions));
   return (
     <div className="qd-metrics">
       <Metric value={percent(stated.share)} label={t("ui.queries.metric.share")} />
       <Metric value={runs.value} label={runs.label} />
       <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
       <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />
-      {query.rows != null && <Metric value={perRun(query.rows)} label={t("ui.queries.metric.rows")} />}
-      {query.logical_reads != null && <Metric value={perRun(query.logical_reads)} label={readsLabel} />}
+      {stated.rowsPerRun != null && <Metric value={count(stated.rowsPerRun)} label={t("ui.queries.metric.rows")} />}
+      {stated.readsPerRun != null && <Metric value={count(stated.readsPerRun)} label={readsLabel} />}
     </div>
   );
 }
@@ -514,7 +514,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
             {w.timeline && query.trend && <QueryTrend query={query} timeline={w.timeline} onSince={compareSince} />}
             <RuntimeSpread query={query} engine={engine} windowed={w.windowed} product={report.snapshot.server.product} kind={workloadKind(w)} />
             {query.requests && <RequestGroups requests={query.requests} />}
-            <QueryCostsPanel report={report} query={query} />
+            <QueryCostsPanel report={report} query={query} compileHistory={nativeCompileHistory(report, query)} />
             <NativeQueryWork query={query} target={report.snapshot.identity ?? null} />
           </>
         )}
@@ -548,11 +548,10 @@ function VariantSeen({ variant }: { variant: PlanVariant }) {
 }
 
 /** The plans a query used, one button each; the one that took the most time first. */
-function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: string | null; onChoose: (id: string | null) => void }) {
+export function PlanVariants({ report, query, planId, onChoose }: { report: Report; query: QueryStat; planId: string | null; onChoose: (id: string | null) => void }) {
   const variants = query.plans;
   const cachedHistory = query.plan_history?.kind === "cache";
   if (variants.length < 2 && !(cachedHistory && variants.length > 0)) return null;
-  const best = variants.length > 1 ? Math.min(...variants.map((v) => v.mean_time_ms)) : null;
   return (
     <div className="plan-variants" role="group" aria-label={t("ui.queries.plans")}>
       {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} aria-pressed={planId === null} onClick={() => onChoose(null)}>
@@ -568,7 +567,7 @@ function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: s
           </span>
           <span className="v-stats">
             {withElements(t("ui.queries.variant_stats", { duration: slot(0), n: v.executions, runs: count(v.executions) }), [
-              <b key="avg" className={!cachedHistory && best != null && v.mean_time_ms > best * 2 ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
+              <b key="avg" className={slowerPlan(report, query.id, v.id) ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
             ])}
             <VariantSeen variant={v} />
           </span>
@@ -749,7 +748,7 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
 
   return (
     <section className="query-plans">
-      <PlanVariants query={query} planId={planId} onChoose={requestPlan} />
+      <PlanVariants report={report} query={query} planId={planId} onChoose={requestPlan} />
       {source === "actual" && <LastActualRun connection={connection} engine={report.snapshot.server.engine} query={query} planId={planId} reportId={report.snapshot.id} look={look} actions={controls} />}
       {ready && <PlanSurface key={`${query.id}-${planId}`} plan={ready} query={planQuery ? { ...planQuery, plan_id: planId } : undefined} focus={planId === capturedId ? focus : null} look={look} actions={controls} kindLabel={sourceLabel} />}
       {source === "plan" && !ready && <PlanHead kindLabel={sourceLabel} actions={controls} />}

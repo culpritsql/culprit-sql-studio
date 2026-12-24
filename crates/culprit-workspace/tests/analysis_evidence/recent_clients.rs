@@ -190,7 +190,7 @@ fn recent_group_cap_preserves_available_counts_and_unknown_primary_connection_st
         .map(|index| {
             let mut row = first.clone();
             row.key.session.id = (61 + index).to_string();
-            row.client.as_mut().unwrap().application = Some(format!("fixture-client-{index}"));
+            row.client.as_mut().unwrap().application = Some(format!("fixture-client-{index}").into());
             let Some(SessionNativeContext::Mssql(native)) =
                 row.session_context.as_deref_mut().unwrap().native.as_deref_mut()
             else {

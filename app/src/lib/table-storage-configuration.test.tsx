@@ -11,9 +11,9 @@ import { StorageConfiguration } from "../views/mssql/StorageConfiguration";
 import { t } from "./i18n";
 
 function table(memory: boolean | null, code: number | null, description: string | null): TableStat {
-  return partial<TableStat>({ mssql: { temporal_configuration: null, storage_configuration: {
+  return partial<TableStat>({ native: { engine: "mssql", facts: { storage_configuration: {
     memory_optimized: memory, durability: code, durability_desc: description,
-  } } });
+  } } } });
 }
 function render(value: TableStat, sourceState: SourceState | null = "collected", engine: Engine = "mssql"): string {
   return renderToStaticMarkup(<StorageConfiguration engine={engine} table={value} sourceState={sourceState} />);
@@ -45,7 +45,7 @@ test("source refusal withholds settings while partial and unknown scope keep the
   expect(render(value, "partial")).toContain(t("view.table_catalog.partial"));
   expect(render(value, null)).toContain(t("view.table_catalog.unknown_source"));
   expect(render(value, "collected", "postgres")).toBe("");
-  expect(render(partial<TableStat>({ mssql: { storage_configuration: null } }))).toBe("");
+  expect(render(partial<TableStat>({ native: { engine: "mssql", facts: {} } }))).toBe("");
 });
 
 test("native description is bounded escaped text including control characters", () => {
@@ -55,13 +55,29 @@ test("native description is bounded escaped text including control characters", 
 });
 
 
+test("the header names an unmeasured size as unknown and draws no split for it", () => {
+  const report = fromRust<Report>(demo);
+  const selected = { ...report.snapshot.tables[0]!, total_bytes: null };
+  const header = (sizes: Partial<TableStat>) => renderToStaticMarkup(<Header report={report} table={{ ...selected, ...sizes }} findings={[]} />);
+  const both = header({ data_bytes: 3072, index_bytes: 1024 });
+  expect(both).toContain('<div class="v">4.0 KB</div>');
+  expect(both).toContain("3.0 KB data · 1.0 KB indexes");
+  expect(both).toContain("td-split-bar");
+  const one = header({ data_bytes: 3072, index_bytes: null });
+  expect(one).toContain('<div class="v">—</div>');
+  expect(one).toContain("3.0 KB data · — indexes");
+  expect(one).not.toContain("td-split-bar");
+  expect(header({ data_bytes: 3072, index_bytes: null, total_bytes: 4096 })).toContain('<div class="v">4.0 KB</div>');
+  expect(header({ data_bytes: null, index_bytes: null })).not.toContain("td-split");
+});
+
 test("the existing table header exposes its captured child and never borrows another table’s configuration", () => {
   const report = fromRust<Report>(demo);
   const selected = report.snapshot.tables[0]!;
-  selected.mssql = table(true, 1, "SCHEMA_ONLY").mssql;
+  selected.native = table(true, 1, "SCHEMA_ONLY").native;
   const html = renderToStaticMarkup(<Header report={report} table={selected} findings={[]} />);
   expect(html).toContain(t("view.table_storage.title"));
   expect(html).toContain("<code>SCHEMA_ONLY</code>");
-  const other = { ...selected, name: "IndependentTable", mssql: undefined };
+  const other = { ...selected, name: "IndependentTable", native: undefined };
   expect(renderToStaticMarkup(<Header report={report} table={other} findings={[]} />)).not.toContain(t("view.table_storage.title"));
 });

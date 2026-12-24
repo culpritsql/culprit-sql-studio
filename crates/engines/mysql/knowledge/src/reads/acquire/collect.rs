@@ -78,7 +78,7 @@ async fn acquire_with_event_validation(
     };
     let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
     let tables_result = tables(&mut reader, &db).await;
-    let columns_result = columns(&mut reader, &db).await;
+    let columns_result = columns(&mut reader, &db, &probe).await;
     let indexes_result = indexes(&mut reader, &db, &probe).await;
     let fks_result = foreign_keys(&mut reader, &db).await;
     let mut settings_result = settings(&mut reader, probe.flavor).await;
@@ -91,7 +91,7 @@ async fn acquire_with_event_validation(
         });
     }
     let waits_result = crate::reads::acquire::pressure::waits(&mut reader).await;
-    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader).await;
+    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader, &probe.user).await;
 
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).
@@ -463,14 +463,12 @@ mod tests {
             let (_, missing, _) = coverage.finish();
             assert!(missing[0].fix.is_none());
             let sql = &missing[0].action.as_ref().unwrap().sql;
-            assert_eq!(
-                sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';")
-            );
-            assert_eq!(
-                sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                format!("GRANT SELECT ON {privilege} TO [login-name]@[server];")
-            );
+            for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                assert_eq!(
+                    sql.render(level, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';")
+                );
+            }
         }
     }
 

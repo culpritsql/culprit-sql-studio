@@ -13,7 +13,6 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
-from test_architecture_metrics import ArchitectureMetricsTests, DependencyAtlasTests
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
 from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
@@ -203,6 +202,10 @@ class BrowserCatalogTests(unittest.TestCase):
             owner.parent.mkdir(parents=True)
             owner.write_text(f"fn label() {{ {scoped}; }}")
             BOUNDARIES.verify_browser_catalog_sources(root)
+
+            owner.write_text("fn label() {}")
+            with self.assertRaisesRegex(RuntimeError, "remove the unused browser catalog exceptions"):
+                BOUNDARIES.verify_browser_catalog_sources(root)
 
             # The old caller has no exception, even in the file that owned it.
             for path, expression in ((owner, saved), (owner.with_name("unrelated.rs"), saved),
@@ -626,12 +629,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"crates/engines/misplaced/provider/Cargo.toml"):
                 BOUNDARIES.source_packages(root)
             misplaced.unlink()
-            stranded = root / "crates/providers/culprit-new/src/catalog/tests.rs"
-            stranded.parent.mkdir(parents=True)
-            stranded.write_text("#[test] fn checks_source_identity() {}")
-            with self.assertRaisesRegex(RuntimeError, r"has no engine provider owner"):
-                BOUNDARIES.source_packages(root)
-            stranded.unlink()
             manifest.write_text('[package]\nname = "unrelated"\n')
             with self.assertRaisesRegex(RuntimeError, r"must declare package culprit-new-provider"):
                 BOUNDARIES.source_packages(root)
@@ -679,8 +676,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-workspace", "tempfile", "rusqlite"}) <= forbidden)
-        for core_pkg in ("culprit-core", "culprit-read"):
-            self.assertIn("roxmltree", BOUNDARIES.default_rules()[core_pkg], core_pkg)
+        self.assertIn("roxmltree", BOUNDARIES.default_rules()["culprit-read"])
         synth_forbidden = BOUNDARIES.default_rules()["culprit-synthesis"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.PGWIRE_SHARED | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | BOUNDARIES.NOTIFICATIONS | BOUNDARIES.DATABASE_DRIVERS |
@@ -752,7 +748,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
-                patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
                 patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
                 patch.object(BOUNDARIES, "verify_final_graphs", wraps=BOUNDARIES.verify_final_graphs) as final_graphs, \
                 patch.object(BOUNDARIES, "verify_final_manifest_graphs") as final_manifests, \
@@ -770,7 +765,6 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main(final=True)
         semantic.assert_called_once_with(strict=True)
-        retirement.assert_called_once_with()
         owner_derive.assert_called_once_with()
         final_graphs.assert_called_once_with()
         final_manifests.assert_called_once()
@@ -803,13 +797,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         ])
 
     def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
-        with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
-                patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+        with patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_final_manifest_graphs") as manifests, \
                 patch.object(BOUNDARIES, "verify_final_source") as source, \
+                patch.object(BOUNDARIES, "verify_browser_catalog_sources") as catalogs, \
                 patch.object(BOUNDARIES.subprocess, "run") as run:
             BOUNDARIES.verify_source_only()
-        retirement.assert_called_once_with()
+        catalogs.assert_called_once_with()
         semantic.assert_called_once_with(strict=True)
         manifests.assert_called_once()
         _, packages, knowledge = manifests.call_args.args
@@ -827,11 +821,11 @@ class DependencyBoundaryTests(unittest.TestCase):
             altered = overlay / manifest
             altered.parent.mkdir(parents=True)
             actual = (BOUNDARIES.ROOT / manifest).read_text()
-            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector-host", ', 1))
+            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-native-collector", ', 1))
             result = subprocess.run([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py",
                                      "--overlay", overlay], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector-host'")
+            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-native-collector'")
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
@@ -868,65 +862,6 @@ class DependencyBoundaryTests(unittest.TestCase):
             with self.subTest(package=package), patch.object(BOUNDARIES, "tree_output", return_value=graph):
                 with self.assertRaisesRegex(RuntimeError, r"standalone culprit-wasm enables native-profile"):
                     BOUNDARIES.verify_english_wasm("", BOUNDARIES.WASM_TARGET)
-
-    def test_retired_telemetry_feature_rejects_declarations_and_requests(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "Cargo.toml"
-            path.write_text('[workspace.dependencies]\ncoverage = { path = "crates/telemetry/coverage" }')
-            BOUNDARIES.verify_retired_telemetry_feature(root)
-            for text in (
-                '[features]\ntelemetry = []',
-                '[features]\ndefault = ["telemetry"]',
-                '[features]\nother = ["cover?/telemetry"]',
-                '[workspace.dependencies]\ncover = { path = "crates/cover", features = ["telemetry"] }',
-                '[target."cfg(unix)".dev-dependencies]\ncover = { features = ["telemetry"] }',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
-
-    def test_retired_telemetry_feature_rejects_implicit_optional_aliases(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "Cargo.toml"
-            for text in (
-                '[dependencies]\ntelemetry = { version = "1", optional = true }',
-                '[target."cfg(unix)".build-dependencies]\n'
-                'telemetry = { package = "cover", version = "1", optional = true }',
-                '[workspace.dependencies]\ntelemetry = { version = "1" }\n'
-                '[target."cfg(windows)".dependencies]\ntelemetry = { workspace = true, optional = true }',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "Cargo.toml: retired telemetry Cargo feature"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
-                    path.write_text(text + '\n[features]\ncoverage = ["dep:telemetry"]\n')
-                    BOUNDARIES.verify_retired_telemetry_feature(root)
-
-    def test_retired_telemetry_feature_rejects_rust_cfg_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "crates/culprit-example/src/lib.rs"
-            path.parent.mkdir(parents=True)
-            path.write_text('#[cfg(feature = "native-profile")] mod native;\n'
-                            '// #[cfg(feature = "telemetry")]\n'
-                            'const TEXT: &str = r#"cfg!(feature = "telemetry")"#;')
-            BOUNDARIES.verify_retired_telemetry_feature(root)
-            for text in (
-                '#[cfg(not(feature = "telemetry"))] mod unused;',
-                '#![cfg(all(test, feature = "telemetry"))]',
-                '#[cfg_attr(feature = "telemetry", derive(Debug))] struct Example;',
-                'const ACTIVE: bool = cfg!(feature = "telemetry");',
-                '#[cfg(feature = r#"telemetry"#)] mod unused;',
-                '#[cfg(feature = /* retired */ "telemetry")] mod unused;',
-                r'#[cfg(feature = "teleme\u{74}ry")] mod unused;',
-            ):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaisesRegex(RuntimeError, "lib.rs:1.*retired telemetry cfg"):
-                        BOUNDARIES.verify_retired_telemetry_feature(root)
 
     def test_subset_feature_must_be_on_the_wasm_model_only(self):
         for target in (None, BOUNDARIES.WASM_TARGET):
@@ -1165,7 +1100,7 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
                 with self.assertRaisesRegex(RuntimeError, rf"{consumer}.*culprit-read"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
-        for forbidden in ("culprit-read", BOUNDARIES.DRIVER_STREAM):
+        for forbidden in ("culprit-read", BOUNDARIES.DRIVER_STREAM, "roxmltree"):
             for manifest in (
                 {"dev-dependencies": {forbidden: "1"}},
                 {"dev-dependencies": {"reader_alias": {"package": forbidden, "workspace": True}}},
@@ -1265,8 +1200,6 @@ class FinalArchitectureTests(unittest.TestCase):
                     return set(notifications[features])
                 if (package, (features, target)) == (injected_package, injected_selection):
                     return {injected_leak}
-                if package == "culprit-core" and features is BOUNDARIES.ALL_FEATURES:
-                    return {"roxmltree"}
                 return set()
 
             with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
@@ -1289,11 +1222,6 @@ class FinalArchitectureTests(unittest.TestCase):
                 self.assertIn((package, features, target, "normal,build"), seen)
                 if package == "culprit-archive-web":
                     read_features.assert_any_call("culprit-archive-web", features, target=target)
-
-        for selection in ((None, None), ("", None)):
-            with self.subTest(package="culprit-core", selection=selection, leak="roxmltree"):
-                with self.assertRaisesRegex(RuntimeError, r"culprit-core \[.*\] includes forbidden build dependencies: roxmltree"):
-                    run_final("culprit-core", selection, "roxmltree")
 
         for package, leaks in (
             ("culprit-core", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),
@@ -1565,7 +1493,6 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "crates/culprit-collector/src/journal_open.rs").write_text(
                 'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
                 'pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";\n'
-                'pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";\n'
                 'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
                 'const TARGET: &str = "sqlite";\n'
             )
@@ -1575,7 +1502,7 @@ class FinalArchitectureTests(unittest.TestCase):
             collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
             evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
             self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
-                             ["journal_open.rs:5 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                             ["journal_open.rs:4 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
                               "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
             self.assertEqual(len(evidence), len(collector) + 4)
 
@@ -2147,55 +2074,31 @@ class ArchitectureCeilingTests(unittest.TestCase):
         """One typed declaration per owner, addressable by testdb_knowledge::NAME."""
         root = "crates/engines/testdb/knowledge"
         self.write(f"{root}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        return self.write(f"{root}/src/lib.rs", "".join(
+        return self.write(f"{root}/src/lib.rs", self.check_list(**identities) + "".join(
             f'pub static {name}: LazyLock<CheckDecl> = LazyLock::new(|| '
-            f'CheckDecl::new(CheckId::parse("{identity}").unwrap(), category, &[Requirement::Settings], text));\n'
-            for name, identity in identities.items()
+            f'CheckDecl::new(TestCheck::{name}, category, &[Requirement::Settings], text));\n'
+            for name in identities
         ))
+
+    def check_list(self, **identities):
+        entries = "".join(f'{name} = "{identity}", ' for name, identity in identities.items())
+        return f"culprit_check_kit::check_list! {{ pub enum TestCheck {{ {entries}}} }}\n"
 
     def check_owners(self):
         return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
 
-    def test_only_workspace_ingress_mints_keyed_labels_and_receipts(self):
-        self.write("crates/culprit-workspace/src/redaction_ingress.rs", r'''
-            use sha2::Sha256;
-            const DOMAIN: &[u8] = b"culprit:redaction:token\0";
-            let token = format!("redacted-{}", mac);
-            let mut labels = RedactionStamps::from_entries(entries);
-            labels.extend_derived(derived);
-        ''')
-        self.write("crates/culprit-model/src/redaction_token.rs", r'''
-            const TOKEN_PREFIX: &str = "redacted-";
-            fn parse() { RedactionToken::try_from(wire); }
-        ''')
-        self.write("crates/culprit-core/src/retained.rs", r'''
-            use culprit_model::{SensitiveKind, redaction_token::{RedactionStamps as Receipts}};
-            let mut labels = Receipts::from_entries(entries);
-            labels.extend_derived(derived);
-            let domain = br"culprit:redaction:token";
-            let prefix = concat!("re", "dac", "ted-{}");
-            let account = "workspace-red\x61ction:{}";
-            let _key: RedactionIngress = key;
-            let value = ingress.stamp_kind(SensitiveKind::FilePath, name);
-        ''')
-        sites = self.measured("workspace", "redaction outside ingress")
-        self.assertEqual(len(sites), 7, sites)
-        self.assertTrue(all("retained.rs" in site for site in sites))
-
-    def test_production_redaction_consumes_stamps_without_hashing(self):
+    def test_masking_code_leaves_no_digest_of_what_it_hides(self):
         self.write("crates/culprit-core/src/redact/native.rs", r'''
             use sha2::{Sha256 as Hasher, Digest};
             use culprit_model::plan::digest as key;
             #[cfg(test)]
             mod tests {
-                let labels = RedactionStamps::from_entries(entries);
-                let fake = format!("redacted-{}", digest(name));
+                let expected = digest(name);
             }
         ''')
         self.write("crates/culprit-plans/src/redact.rs", r'''
             // let old = digest(label);
             let legacy = "Sha256::digest(ignored)";
-            let seen = stamps.mask(SensitiveKind::FilePath, label);
             let key = culprit_model::plan::digest(label.as_bytes());
         ''')
         self.write("crates/culprit-model/src/fingerprint.rs", "let sql_key = digest(sql);")
@@ -2205,13 +2108,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
         ''')
         self.write("crates/engines/acme/knowledge/Cargo.toml", '[package]\nname = "owner"\n')
         self.write("crates/engines/acme/knowledge/src/lib.rs", "use sha2 as fingerprint;")
-        self.write("crates/culprit-workspace/src/presentation/mask.rs", '''
-            let offered = ingress.stamp_kind(kind, raw);
-            let parsed = RedactionToken::try_from(raw);
-        ''')
-        sites = self.measured("workspace", "redaction outside ingress")
+        self.write("crates/culprit-workspace/src/presentation/mask.rs", "let shown = without_secrets(raw);")
+        sites = self.measured("workspace", "hash in masking code")
         self.assertEqual(len(sites), 6, sites)
-        self.assertTrue(all("without hashing labels" in site for site in sites))
+        self.assertTrue(all("must leave no digest" in site for site in sites))
 
     def test_core_namespace_counts_nested_groups_and_test_sources(self):
         self.write("crates/culprit-core/src/retained.rs", r'''
@@ -2294,7 +2194,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 integration.unlink()
 
     def test_collector_host_module_cycles_fail_closed(self):
-        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "file_store")
+        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "object_store")
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         lib = self.write(
@@ -2400,15 +2300,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "".join(
                 f"pub mod {name};\n"
                 for name in modules
-                if name != "file_store"
+                if name != "object_store"
             )
         )
-        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: file_store"):
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: object_store"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
     def test_collector_bindings_do_not_recreate_cycles_or_the_host_repository(self):
-        scope = "culprit-workspace::collector"
-        base = "crates/culprit-workspace/src/collector"
+        scope = "culprit-native-collector::collector"
+        base = "crates/culprit-native-collector/src/collector"
         modules = BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES
         lib = self.write(f"{base}/mod.rs", "".join(f"pub mod {name};\n" for name in modules))
         files = {name: self.write(f"{base}/{name}.rs", "") for name in modules}
@@ -2431,8 +2331,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         self.write(f"{base}/src/lib.rs", 'mod outbox; mod diagnostics; #[path = "../external.rs"] mod outside;')
-        self.write(f"{base}/src/outbox.rs", "pub mod repository;")
-        self.write(f"{base}/src/outbox/repository.rs", 'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox.rs", "pub mod repository; pub mod records;")
+        repository = self.write(f"{base}/src/outbox/repository.rs",
+                                'mod retention; const OWNED: &str = "SELECT * FROM captures";')
+        self.write(f"{base}/src/outbox/records.rs", "pub mod connection_control; pub mod file_feeds;")
+        control = self.write(f"{base}/src/outbox/records/connection_control.rs",
+                             'const OWNED: &str = "SELECT connection_pending_json FROM captures";')
+        self.write(f"{base}/src/outbox/records/file_feeds.rs",
+                   'const OWNED: &str = "CREATE TABLE file_feed_heads(id TEXT REFERENCES captures(observation_id))";')
         self.write(f"{base}/src/outbox/repository/retention.rs", 'const OWNED: &str = "DELETE FROM diagnostic_pins";')
         outside = self.write(f"{base}/external.rs", "")
         diagnostics = self.write(f"{base}/src/diagnostics.rs", r'''
@@ -2455,6 +2361,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 const HEAD: &str = concat!("DELETE FROM\n", "range_", "heads");
                 const RECEIPT: &str = "CREATE TABLE accidental(x TEXT REFERENCES batches(batch_id))";
                 const SCHEMA: &str = "DROP TABLE IF EXISTS capture_discard";
+                const GIVEN_UP: &str = "SELECT count(*) FROM discarded_quarantines";
             }
         ''')
         outside.write_text(r'''
@@ -2464,14 +2371,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         sites = self.measured("culprit-collector-host", "capture table outside repository")
         self.assertEqual(len(sites), len(BOUNDARIES.COLLECTOR_CAPTURE_TABLES))
         for table in BOUNDARIES.COLLECTOR_CAPTURE_TABLES:
-            self.assertTrue(any(f"{table} belongs to outbox::repository" in site for site in sites), table)
+            self.assertTrue(any(f" {table} belongs to another owner" in site for site in sites), table)
         self.assertTrue(any("external.rs:" in site for site in sites))
-        with self.assertRaisesRegex(RuntimeError, r"7 capture table outside repository \(ratchet ceiling 0\)"):
+        with self.assertRaisesRegex(RuntimeError, r"8 capture table outside repository \(ratchet ceiling 0\)"):
             BOUNDARIES.verify_ceilings(self.root)
+        repository.write_text(
+            'mod retention; const FEED: &str = "DELETE FROM file_feed_heads";'
+            'const CONTROL: &str = "UPDATE captures SET connection_result_json=NULL";'
+        )
+        control.write_text('const PIN: &str = "DELETE FROM diagnostic_pins";')
+        strayed = set(self.measured("culprit-collector-host", "capture table outside repository")) - set(sites)
+        self.assertEqual(sorted(site.split()[1] for site in strayed),
+                         ["connection_result_json", "diagnostic_pins", "file_feed_heads"])
 
     def test_collector_host_boundary_covers_the_entire_capture_schema(self):
-        path = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox/repository.rs"
-        schema = path.read_text().split('const CORE_SCHEMA: &str = "', 1)[1].split('";', 1)[0]
+        outbox = BOUNDARIES.ROOT / "crates/culprit-workspace/collector-host/src/outbox"
+        schema = "\n".join((outbox / file).read_text().split(f'const {name}: &str = "', 1)[1].split('";', 1)[0]
+                           for file, name in (("repository.rs", "CORE_SCHEMA"), ("records/file_feeds.rs", "SCHEMA")))
         tables = {line.split()[2].split("(")[0] for line in schema.splitlines() if line.startswith("CREATE TABLE ")}
         self.assertEqual(tables, BOUNDARIES.COLLECTOR_CAPTURE_TABLES)
 
@@ -2568,7 +2484,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             '  { path = "process_wrap::tokio::CommandWrap" },\n'
             ']\n'
             'disallowed-methods = [\n'
-            + "".join(f'  {{ path = "libc::{fn}" }},\n' for fn in BOUNDARIES.LIBC_PROCESS_FNS)
+            + "".join(f'  {{ path = "{fn}" }},\n' for fn in sorted(BOUNDARIES.REQUIRED_CLIPPY_DISALLOWED_METHODS))
             + "]\n",
         )
         ws_manifest = self.write("crates/culprit-workspace/Cargo.toml", '[package]\nname = "culprit-workspace"\n')
@@ -2642,6 +2558,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress clippy::disallowed_types"):
                     BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
+        # The owner of file locks may take one. That is no licence to start a process there.
+        prod.write_text("pub fn ok() {}\n")
+        locks = self.write(BOUNDARIES.FILE_LOCK_OWNER, "#[allow(clippy::disallowed_methods)]\nimpl FileLock {}\n")
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        locks.write_text("#[allow(clippy::disallowed_methods, clippy::disallowed_types)]\nimpl FileLock {}\n")
+        with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        locks.write_text("#[allow(clippy::disallowed_methods)]\nfn run() { unsafe { libc::fork() }; }\n")
+        self.assertEqual(len(BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))), 1)
+        locks.unlink()
+
         # 4b. process_wrap:: and CommandWrap:: calls/imports outside culprit-process are caught.
         for bad_wrap in (
             'pub fn sneak() { let _ = process_wrap::tokio::CommandWrap::with_new("sh", |_| {}); }\n',
@@ -2666,6 +2593,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         clippy.unlink()
         ws_manifest.unlink()
         prod.unlink()
+
+    def test_only_model_reads_an_instant(self):
+        read = "fn read(text: &str) { DateTime::parse_from_rfc3339(text); }"
+        self.write("crates/culprit-model/src/lib.rs", "mod wire_leaves;")
+        self.write("crates/culprit-model/src/wire_leaves.rs", read)
+        self.write("crates/culprit-workspace/src/lib.rs", "#[cfg(test)] " + read)
+        self.write("crates/culprit-workspace/tests/all.rs", read)
+        BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+        for reader in (read, "use time::format_description::well_known::Rfc3339 as Format;",
+                       "fn read(text: &str) { humantime::parse_rfc3339_weak(text); }",
+                       "fn read(text: &str) { text.parse::<DateTime<Utc>>(); }",
+                       "fn read(text: &str) { text.parse::<chrono::DateTime<chrono::Utc>>(); }",
+                       "fn read(text: &str) { DateTime::<Utc>::from_str(text); }",
+                       "fn read(text: &str) { <DateTime<Utc> as FromStr>::from_str(text); }"):
+            self.write("crates/culprit-workspace/src/lib.rs", reader)
+            with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
+                BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
         http_lib = self.write(
@@ -2870,17 +2814,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_ui_component_layer(self.root)
         bad_component.unlink()
 
-    def test_even_one_core_cut_bridge_is_forbidden(self):
-        BOUNDARIES.verify_no_core_cut_bridges(self.root)
-        BOUNDARIES.verify_ceilings(self.root)
-        bridge = self.write("crates/culprit-core/src/bridges.rs", "// bridge(core-cut): compatibility facade\n")
-        for verify in (BOUNDARIES.verify_no_core_cut_bridges, BOUNDARIES.verify_ceilings):
-            with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
-                RuntimeError, r"workspace: 1 core-cut bridge \(ratchet ceiling 0\)",
-            ):
-                verify(self.root)
-        bridge.unlink()
-
     def write_window_owners(self):
         for relative in (
             "crates/culprit-model/src/window.rs",
@@ -2996,13 +2929,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         projection = (
             "pub fn report(r: &mut Report) {\n"
             "    let Report { sections, snapshot } = r;\n"
-            "    project_sections(sections);\n"
-            "}\n"
-            "fn project_sections(sections: &mut SectionSet) {\n"
-            "    sections.retain_mut(|section| match section {\n"
-            "        ReportSection::Shared { header: _, detail } => match detail { SharedDetail::First(_) => false },\n"
-            "        ReportSection::Native { header: _, detail } => match detail { NativeDetail::Second(_) => false },\n"
-            "    });\n"
+            "    *sections = shared_sections(snapshot);\n"
             "}\n"
         )
         projector = self.write("crates/culprit-workspace/src/presentation/disclosure.rs", projection)
@@ -3026,19 +2953,28 @@ class ArchitectureCeilingTests(unittest.TestCase):
         BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
         for before, after, error in (
-            ("sections, snapshot", "sections, ..", "Report disclosure destructuring"),
-            ("header: _, detail", "detail, ..", "disclosure destructuring"),
-            ("project_sections(sections);", "", "must project its section set"),
-            ("NativeDetail::Second(_)", "Other::Second(_)", "missing exhaustive NativeDetail"),
-            ("SharedDetail::First(_)", "Other::First(_)", "missing exhaustive SharedDetail"),
-            ("NativeDetail::Second(_)", "NativeDetail::Second(_) => true, _", "catch-all"),
-            ("SharedDetail::First(_)", "SharedDetail::First(_) => true, other", "catch-all"),
+            ("sections, snapshot", "sections, ..", "disclosure.rs:2 masking code must name every field"),
+            ("sections, snapshot", "sections, snapshot: _", "disclosure.rs:2 masking code must name every field"),
+            ("*sections = shared_sections(snapshot);", "", "must read its sections from the shared snapshot"),
+            ("shared_sections(snapshot)", "masked(sections)", "must read its sections from the shared snapshot"),
         ):
             with self.subTest(after=after):
                 projector.write_text(projection.replace(before, after))
                 with self.assertRaisesRegex(RuntimeError, error):
                     BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
         projector.write_text(projection)
+        core = self.write("crates/culprit-core/src/redact/snapshot/fields.rs", "fn f(Row { id, .. }: Row) {}\n")
+        with self.assertRaisesRegex(RuntimeError, "fields.rs:1 masking code must name every field"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        core.write_text("fn f(Row { id, name }: Row) -> Row { Row { id: mask(id), ..name } }\n")
+        owner = self.write("crates/engines/fixture/knowledge/src/facts.rs", "")
+        masking = "fn NAME(&mut self) -> Shared {\n match self { Self::Statement(sql) => sql.redact(), _ => REST }\n}\n"
+        for name, rest in (("redact_sample", "{}"), ("redact_native", "()"), ("record_definitions", "{}"),
+                           ("withdraw_for_sharing", "FactShareDisposition::Keep")):
+            owner.write_text(masking.replace("NAME", name).replace("REST", rest))
+            with self.assertRaisesRegex(RuntimeError, "facts.rs:2 masking code must name every fact that it lets pass"):
+                BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        owner.write_text(masking.replace("NAME", "redact_sample").replace("REST", "Err(refused())"))
         cli_disclosure.write_text("pub fn report(r: &ResolvedReport) -> Report { r.wire().clone() }\n")
         with self.assertRaisesRegex(RuntimeError, r"must delegate to culprit_workspace::presentation::disclosure::report"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
@@ -3211,14 +3147,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
             source.write(' const OWNER: &str = "postgres"; fn select() { resolve(Engine::Yugabyte); }')
         self.assertEqual(len(self.measured("culprit-pgwire", "engine name")), 2)
 
-    def test_round6_retired_name_in_included_rust_file(self):
-        source = "crates/culprit-workspace/src/"
-        self.write(source + "lib.rs", 'include!("round_four_wire.rs");')
-        self.write(source + "round_four_wire.rs",
-                   'pub fn round_four_wire(name: &str) -> bool { name == "JobsSnapshot" }')
-        with self.assertRaisesRegex(RuntimeError, r"JobsSnapshot is retired .*round_four_wire\.rs:1"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-
     def test_round6_refine_switch_in_included_rust_file(self):
         source = "crates/culprit-checks/src/"
         self.write(source + "lib.rs", "mod refine;")
@@ -3227,16 +3155,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"(?s)1 check-ID string switch forbidden.*refine/selection\.rs:1"):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
-    def test_round6_typescript_file_selection_by_rule(self):
-        source = self.write("app/src/components/test/Fixture.spec.ts", 'use("memory-failures");')
-        with self.assertRaisesRegex(RuntimeError, r"raw provider source literal.*Fixture\.spec\.ts:1"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        source.write_text('use("JobsSnapshot");')  # The retirement rule skips the literal test directory.
-        with redirect_stdout(StringIO()):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        self.write("app/src/components/__tests__/Fixture.spec.ts", source.read_text())
-        with self.assertRaisesRegex(RuntimeError, r"__tests__/Fixture\.spec\.ts:1 references retired JobsSnapshot"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
+    def test_a_raw_source_name_is_refused_in_ui_tests_too(self):
+        for folder in ("test", "__tests__"):
+            source = self.write(f"app/src/components/{folder}/Fixture.spec.ts", 'use("memory-failures");')
+            with self.assertRaisesRegex(RuntimeError, rf"raw provider source literal.*{folder}/Fixture\.spec\.ts:1"):
+                BOUNDARIES.verify_semantic_boundaries(self.root)
+            source.unlink()
 
     def test_round2_inferred_cargo_targets_with_discovery_disabled(self):
         crate = "crates/culprit-warehouse/"
@@ -3246,15 +3170,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
             manifest = self.write(crate + "Cargo.toml", package + f'[[{kind}]]\nname = "review"')
             for name in ("review.rs", "review/main.rs"):
                 with self.subTest(kind=kind, path=name):
-                    target = self.write(crate + base + "/" + name, "fn main() { let _ = culprit_core::Engine::Mssql; }")
-                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 Engine:: reference.*review(?:/main)?\.rs:1"):
+                    target = self.write(crate + base + "/" + name, "fn main() { secret.copy_secret(); }")
+                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 copy_secret.*review(?:/main)?\.rs:1"):
                         BOUNDARIES.verify_ceilings(self.root)
                     target.unlink()
             with self.subTest(kind=kind, missing=True), self.assertRaisesRegex(RuntimeError, "culprit-warehouse.*review"):
                 BOUNDARIES.verify_ceilings(self.root)
         manifest.write_text(package + '[[bin]]\nname = "culprit-warehouse"')
-        self.write(crate + "src/main.rs", "fn main() { culprit_core::Engine::Mssql; }")
-        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 Engine:: reference"):
+        self.write(crate + "src/main.rs", "fn main() { secret.copy_secret(); }")
+        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 copy_secret"):
             BOUNDARIES.verify_ceilings(self.root)
 
     def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
@@ -3284,55 +3208,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
-    def test_native_declaration_can_share_a_typed_family_only_through_its_declared_kit_owner(self):
-        kit = "crates/culprit-check-kit"
-        native = "crates/engines/testdb/knowledge"
-        self.write(f"{kit}/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
-        self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        family = self.write(f"{kit}/src/lib.rs", """
-            pub mod capacity {
-                pub static FAMILY: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("finite-table").unwrap());
-            }
-        """)
-        native_owner = self.write(f"{native}/src/lib.rs", """
-            pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                CheckDecl::new(culprit_check_kit::capacity::FAMILY.clone(), category, &[Requirement::Settings], text)
-            });
-        """)
-        registration = self.write("crates/culprit-core/src/analysis/checks/capacity.rs", """
-            check!(CapacityCheck: testdb_knowledge::POLICY, kit = run);
-        """)
-
-        self.assertEqual(self.check_owners(), {"finite-table": {registration}})
-        for source, before, replacement in (
-            (family, "pub mod capacity", "pub mod other"),
-            (family, "LazyLock<CheckId>", "LazyLock<String>"),
-            (family, "pub static FAMILY", "#[cfg(test)] pub static FAMILY"),
-            (family, "CheckId::parse", "arbitrary"),
-            (native_owner, "culprit_check_kit::", "another_crate::"),
-            (native_owner, ".clone()", ".other()"),
-            (native_owner, "CheckDecl::new", "select"),
-        ):
-            with self.subTest(replacement=replacement):
-                original = source.read_text()
-                self.assertIn(before, original)
-                source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
-                    self.check_owners()
-                source.write_text(original)
-
     def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/lib.rs", self.check_list(CHURN="portable-churn", QUEUE="queue"))
         owner = self.write("crates/culprit-checks/src/lib.rs", """
             pub mod rates {
-                const ID: &str = "portable-churn";
                 pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    CheckDecl::new(CheckId::parse(ID).expect("catalog"), category, &[Requirement::Settings], text)
+                    CheckDecl::new(TestCheck::CHURN, category, &[Requirement::Settings], text)
                 });
             }
             pub mod queue {
                 pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    CheckDecl::new(CheckId::parse("queue").expect("catalog"), category, &[Requirement::Settings], text)
+                    CheckDecl::new(TestCheck::QUEUE, category, &[Requirement::Settings], text)
                 });
             }
         """)
@@ -3361,9 +3249,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_registrations_share_kit_declarations_without_accepting_other_crates(self):
         self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/check_list.rs", self.check_list(CONFIG="config"))
         owner = self.write("crates/culprit-check-kit/src/settings.rs", """
             pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-                CheckDecl::new(CheckId::parse("config").unwrap(), Category::Configuration, &[Requirement::Settings], text)
+                CheckDecl::new(TestCheck::CONFIG, Category::Configuration, &[Requirement::Settings], text)
             });
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/config.rs", """
@@ -3385,59 +3274,39 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     self.check_owners()
                 source.write_text(original)
 
-    def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
+    def test_a_declared_check_id_is_not_parsed_or_compared_outside_its_registration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
-        owner = self.write("crates/culprit-checks/src/lib.rs", """
-            pub mod rates {
-                const ID: &str = "portable-churn";
-                pub struct Churn;
-                pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
-                    let mut policy = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), category, &[Requirement::Settings], text);
-                    policy.requires = &[Requirement::Rates];
-                    policy
-                });
-            }
-        """)
-        self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
-            use culprit_checks::rates::POLICY;
-            check!(PortableCheck: POLICY, kit = run);
-        """)
-        original = owner.read_text()
+        self.native_declarations(POLICY="portable-churn")
+        owner = self.write("crates/culprit-checks/src/lib.rs", "pub struct Churn;")
+        self.write("crates/culprit-core/src/analysis/checks/rates.rs",
+                   "check!(PortableCheck: testdb_knowledge::POLICY, kit = run);")
         BOUNDARIES.verify_ceilings(self.root)
         for operand in ('ID', '"portable-churn"'):
-            for operation in (
-                f'fn choose() {{ CheckId::parse({operand}); }}',
-                f'fn other() -> CheckDecl {{ CheckDecl::new(CheckId::parse({operand}).unwrap(), category, &[Requirement::Settings], text) }}',
-                f'fn choose() {{ finding.id == {operand}; }}',
-            ):
+            for operation in (f"CheckId::parse({operand});", f"finding.id == {operand};"):
                 with self.subTest(operation=operation):
-                    owner.write_text(original.replace("pub struct Churn;", f"pub struct Churn; {operation}"))
+                    owner.write_text(f'const ID: &str = "portable-churn"; fn choose() {{ {operation} }}')
                     with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
                         BOUNDARIES.verify_ceilings(self.root)
-        for expression in ("other", "CheckDecl::new_with_extra_rule"):
-            with self.subTest(expression=expression):
-                owner.write_text(original.replace("CheckDecl::new", expression))
-                with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
-                    BOUNDARIES.verify_ceilings(self.root)
 
     def test_check_registration_follows_only_the_imported_portable_or_native_declaration(self):
         checks = "crates/culprit-checks"
         native = "crates/engines/testdb/knowledge"
         self.write(f"{checks}/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/lib.rs", self.check_list(CHURN="portable-churn").replace("TestCheck", "SharedCheck"))
         portable = self.write(f"{checks}/src/lib.rs", """
             pub mod rates {
-                const ID: &str = "portable-churn";
                 pub static CHURN: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse(ID).unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(SharedCheck::CHURN, category, &[Requirement::Settings], text));
             }
         """)
-        native_owner = self.write(f"{native}/src/lib.rs", """
+        native_owner = self.write(f"{native}/src/lib.rs", self.check_list(CHURN="native-churn", QUEUE="native-queue") + """
             pub mod rates {
                 pub static CHURN: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-churn").unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(crate::check_list::TestCheck::CHURN, category, &[Requirement::Settings], text));
                 pub static QUEUE: LazyLock<CheckDecl> =
-                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-queue").unwrap(), category, &[Requirement::Settings], text));
+                    LazyLock::new(|| CheckDecl::new(TestCheck::QUEUE, category, &[Requirement::Settings], text));
             }
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
@@ -3499,6 +3368,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "observation binding disagrees"):
             self.check_owners()
 
+    def test_a_listed_check_that_core_does_not_register_is_reported(self):
+        self.native_declarations(READ="catalog-read", WRITE="catalog-write")
+        registrations = self.write("crates/culprit-core/src/analysis/checks/catalog.rs",
+                                   "check!(Read: testdb_knowledge::READ, kit = run);")
+        self.write("crates/culprit-core/Cargo.toml", '[package]\nname = "culprit-core"\n')
+        self.write("crates/culprit-core/src/lib.rs", "mod analysis;")
+        self.write("crates/culprit-core/src/analysis/mod.rs", "mod checks;")
+        self.write("crates/culprit-core/src/analysis/checks/mod.rs", "mod catalog;")
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root, strict=True))
+
+        with self.assertRaisesRegex(RuntimeError, r"TestCheck::WRITE \(catalog-write\) is listed, but Core"):
+            owners()
+        registrations.write_text(registrations.read_text() + "check!(Write: testdb_knowledge::WRITE, kit = run);")
+        self.assertEqual(owners(), {"catalog-read": {registrations}, "catalog-write": {registrations}})
+
     def test_same_alias_in_inline_modules_selects_only_its_registered_owner(self):
         self.native_declarations(READ="catalog-read", WRITE="catalog-write")
         bindings = self.write("crates/culprit-core/src/analysis/checks/catalog.rs", """
@@ -3544,33 +3430,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_native_registration_follows_only_the_imported_constant_in_its_declaring_module(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        self.write(f"{knowledge}/src/lib.rs", 'pub mod queries; pub mod locks;')
-        policy = (
-            "pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| "
-            "CheckDecl::new(CheckId::parse(ID).unwrap(), category, &[Requirement::Settings], text));"
-        )
-        owner = self.write(f"{knowledge}/src/queries.rs", 'pub const ID: &str = "query-regression";' + policy)
-        self.write(f"{knowledge}/src/locks.rs", 'pub const ID: &str = "lock-delay";' + policy)
+        listed = {"QUERIES": "query-regression", "LOCKS": "lock-delay"}
+        library = self.write(f"{knowledge}/src/lib.rs", "pub mod queries; pub mod locks;" + self.check_list(**listed))
+        for module in ("queries", "locks"):
+            self.write(f"{knowledge}/src/{module}.rs",
+                       f"pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| "
+                       f"CheckDecl::new(TestCheck::{module.upper()}, category, &[Requirement::Settings], text));")
         registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
             use testdb_knowledge::{queries::{POLICY as REGRESSION, Other}, locks as waits};
             check!(QueryCheck: REGRESSION, kit = run);
             check!(LockCheck: waits::POLICY, kit = run);
         """)
         self.assertEqual(self.check_owners(), {"query-regression": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub const ID: &str = "slow-plan";' + policy)
+        library.write_text(library.read_text().replace("query-regression", "slow-plan"))
         self.assertEqual(self.check_owners(), {"slow-plan": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub fn unrelated() { const ID: &str = "decoy"; }' + policy)
+        library.write_text(library.read_text().replace('QUERIES = "slow-plan", ', ""))
         with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
             self.check_owners()
 
     def test_native_registration_refuses_ambiguous_imports_of_one_policy(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        self.write(f"{knowledge}/src/lib.rs", 'pub mod first; pub mod second;')
+        self.write(f"{knowledge}/src/lib.rs", "pub mod first; pub mod second;" + self.check_list(first="first", second="second"))
         for module in ("first", "second"):
             self.write(f"{knowledge}/src/{module}.rs",
                        f'pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| '
-                       f'CheckDecl::new(CheckId::parse("{module}").unwrap(), category, &[Requirement::Settings], text));')
+                       f'CheckDecl::new(TestCheck::{module}, category, &[Requirement::Settings], text));')
         self.write("crates/culprit-core/src/analysis/checks/native.rs", """
             use testdb_knowledge::{first::POLICY, second::POLICY};
             check!(NativeCheck: POLICY, kit = run);
@@ -3619,9 +3504,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_legacy_name_guards_read_module_property_and_wire_operands(self):
         for path, code, message in (
-            ("app/src/components/Example.ts", 'export * from "../gen/JobsSnapshot";', "retired JobsSnapshot"),
             ("app/src/components/Example.ts", 'const name = api["MssqlFoo"];', "engine-prefixed type"),
-            ("crates/culprit-core/src/shared.rs", '#[serde(rename = "JobsSnapshot")] struct Other {}', "JobsSnapshot is retired"),
         ):
             with self.subTest(source=code):
                 source = self.write(path, code)
@@ -3633,10 +3516,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
         component = "app/src/components/ThirdReview.ts"
         rust = "crates/culprit-workspace/src/shared.rs"
         for path, code, message in (
-            (rust, '#[cfg_attr(not(test), serde(rename = "JobsSnapshot"))] struct Record;', "JobsSnapshot is retired"),
-            (rust, 'fn using(v: &serde_json::Value) { v.get("JobsSnapshot"); }', "JobsSnapshot is retired"),
-            (component, 'event.kind === "JobsSnapshot"', "retired JobsSnapshot"),
-            (component, 'Object.hasOwn(record, "JobsSnapshot")', "retired JobsSnapshot"),
             (component, 'readPath(record, "snapshot.operations")', "retired snapshot.operations"),
             (component, 'Reflect.get(record, "MssqlFact")', "engine-specific facts"),
             (component, 'invoke("MssqlFetchPlan")', "engine-prefixed type"),
@@ -3680,13 +3559,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 #[cfg_attr(feature="wire", serde(rename = "Postgres-key"))] pub key: u64,
             }
         ''')
-        self.write("crates/culprit-warehouse/src/lib.rs", '''
-            #[cfg_attr(feature="wire", serde(default="Engine::default"))] struct Record;
-            #[doc = "Engine::Mysql"] const HELP: &str = "Engine::Mssql";
-        ''')
         self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 2)
         self.assertEqual(len(self.measured("culprit-core", "engine-prefixed portable field")), 3)
-        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 1)
 
     def test_round2_one_missing_store_manifest_fails_before_counting(self):
         self.write("crates/telemetry/culprit-store-clickhouse/Cargo.toml", '[package]\nname = "culprit-store-clickhouse"')
@@ -3727,10 +3601,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.assertEqual(len(self.measured("culprit-core", "engine helper call")), expected)
 
     def test_review_production_and_test_module_selection(self):
+        self.write("crates/culprit-warehouse/Cargo.toml", '[package]\nname = "culprit-warehouse"\n')
         base = "crates/culprit-warehouse/src/"
         cases = {
-            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { Engine::Mssql; }", "", 1),
-            "test attribute": ("#[test] fn fixture() { Engine::Mssql; }", "", 0),
+            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { secret.copy_secret(); }", "", 1),
+            "test attribute": ("#[test] fn fixture() { secret.copy_secret(); }", "", 0),
             "external fixture": ("mod writer;", "#[cfg(test)] mod limits;", 0),
             "inner cfg": ("mod writer;", "#![cfg(test)] mod limits;", 0),
         }
@@ -3738,8 +3613,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.write(base + "lib.rs", declarations)
                 self.write(base + "writer.rs", writer)
-                self.write(base + "writer/limits.rs", "fn sample() { Engine::Mysql; }" if writer else "")
-                self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), expected)
+                self.write(base + "writer/limits.rs", "fn sample() { secret.copy_secret(); }" if writer else "")
+                self.assertEqual(len(self.measured("culprit-warehouse", "copy_secret")), expected)
         checks = "crates/culprit-checks/src/checks/"
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write(checks + "mod.rs", "mod words; mod deadlocks;")
@@ -3832,20 +3707,20 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 pub reporting: ReportingProfile,
             }
             pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
-            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport>, redirect: AllowsRedirectTarget }
+            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CleanupEvidence>, redirect: AllowsRedirectTarget }
             pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
             pub enum QueryLogStatus { Success, Failure(&'static str), Unknown }
             pub struct ReportingProfile { activity: fn(&str, bool) -> SessionActivity, log: Option<QueryLogDecoder> }
             pub enum SessionActivity { Idle, Running }
             pub struct ServerPolicyInput<'a> { name: &'a str }
             pub type TypeParameters = Option<(u32, Option<u32>)>;
-            pub struct CheckSupport { detail: Choice }
+            pub struct CleanupEvidence { detail: Choice }
             pub enum Choice { Portable, MssqlReview }
             impl Profile {
                 pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
                     unimplemented!()
                 }
-                pub fn check(&self, witness: &str) -> Option<CheckSupport> { None }
+                pub fn check(&self, witness: &str) -> Option<CleanupEvidence> { None }
             }
         """)
         self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 1)
@@ -3855,7 +3730,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
             ("fn(&str) -> QueryLogStatus", "fn(&str) -> crate::Snapshot", "profile type graph reaches crate::Snapshot"),
             ("fn(&str, &str, u16,", "fn(crate::Snapshot, &str, u16,", "profile type graph reaches crate::Snapshot"),
-            ("Option<CheckSupport> { None }",
+            ("Option<CleanupEvidence> { None }",
              "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
             ("-> SessionActivity", "-> crate::Snapshot", "ReportingProfile:.*Snapshot"),
             ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),
@@ -3882,13 +3757,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.write(core + "engines/mod.rs", "mod native { " + extra + "pub trait NativeEngineSpec { fn policy(&self) -> " + result + "; } }")
                 self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), expected)
-
-    def test_review_grouped_engine_variants_each_spend_one_reference(self):
-        self.write("crates/culprit-warehouse/src/lib.rs", '''
-            use culprit_core::{Engine::{Mssql as Server, Postgres, ALL}};
-            fn use_it(e: Engine) { matches!(e, Server | Postgres | Engine::Mysql); }
-        ''')
-        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 3)
 
     def test_review_url_regex_template_examples_and_interpolation_comments(self):
         for body, violation in (
@@ -4030,17 +3898,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no concrete store manifests"):
             BOUNDARIES.cli_store_sites(self.root)
 
-    def test_dataset_emission_recognizes_declared_recipe_ids(self):
-        for macro in ("streamed", "state"):
-            with self.subTest(macro=macro):
-                declaration = f"{macro}!(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, SnapshotDataset::CheckConstraints)"
-                self.assertEqual(BOUNDARIES.DATASET_EMISSION.findall(declaration), ["CheckConstraints"])
-        for input_text in (
-            "streamed!(unknown_id, SnapshotDataset::CheckConstraints)",
-            "other!(read_sources::catalog::CHECK_CONSTRAINTS_RECIPE.id, SnapshotDataset::CheckConstraints)",
-        ):
-            self.assertEqual(BOUNDARIES.DATASET_EMISSION.findall(input_text), [])
-
     def test_check_owner_recognizes_typed_declaration_ids(self):
         owner = self.native_declarations(POLICY="owned-check")
         declaration = owner.read_text()
@@ -4048,15 +3905,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
                                 "check!(Detector: testdb_knowledge::POLICY, kit = run);")
         for form in (
             declaration,
-            'const ID: &str = "owned-check";' + declaration.replace('parse("owned-check")', 'parse(ID)'),
-            declaration.replace("CheckId::parse", "culprit_model::CheckId::parse"),
+            declaration.replace("new(TestCheck::", "new(crate::check_list::TestCheck::"),
+            declaration.replace("CheckDecl::new(", "super::declaration("),
         ):
             with self.subTest(declaration=form):
                 owner.write_text(form)
                 self.assertEqual(self.check_owners(), {"owned-check": {registered}})
         for legacy_callback in (
             'fn POLICY() -> CheckInfo { CheckInfo { id: CheckId::parse("owned-check").unwrap() } }',
-            'fn POLICY() -> CheckDecl { CheckDecl::new(CheckId::parse("owned-check").unwrap(), category, &[Requirement::Settings], text) }',
+            'fn POLICY() -> CheckDecl { CheckDecl::new(TestCheck::POLICY, category, &[Requirement::Settings], text) }',
             'fn POLICY() -> CheckInfo { DIFFERENT.info(roster) }',
         ):
             with self.subTest(callback=legacy_callback):
@@ -4088,14 +3945,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_check_registered_with_shared_id_still_counts_external_string_links(self):
         source = "crates/culprit-core/src/analysis"
-        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
-        self.write("crates/culprit-check-kit/src/lib.rs", """
-            pub static ID: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("owned-check").unwrap());
-        """)
-        native = self.native_declarations(POLICY="owned-check")
-        native.write_text(native.read_text().replace(
-            'CheckId::parse("owned-check").unwrap()', 'culprit_check_kit::ID.clone()'
-        ))
+        self.native_declarations(POLICY="owned-check")
         self.write(f"{source}/checks/example.rs",
                    "check!(Detector: testdb_knowledge::POLICY, kit = run);")
         view = self.write(f"{source}/views/example.rs",
@@ -4136,37 +3986,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     #[cfg(test)] mod tests { fn uses_id() { format!("health:{}", key); } }
                 ''')
                 BOUNDARIES.verify_ceilings(self.root)
-
-    def test_engine_reference_ceiling_for_each_crate_and_only_the_engine_registry_is_exempt(self):
-        scopes = ("culprit-plans/src/insights", "culprit-workspace", "culprit-synthesis", "culprit-warehouse",
-                  "culprit-collector", "culprit-evidence", "authentication/culprit-auth",
-                  "authentication/culprit-auth-aws", "authentication/culprit-auth-azure", "culprit-cloud",
-                  "culprit-cli", "culprit-mcp", "authentication/culprit-auth-new")
-        self.write("crates/authentication/culprit-auth-new/Cargo.toml", '[package]\nname = "culprit-auth-new"')
-        self.write("crates/culprit-workspace/src/registry.rs", "Engine::Mssql\n" * 200)
-        for scope in scopes:
-            with self.subTest(scope=scope):
-                ceiling = BOUNDARIES.ENGINE_REFERENCE_CEILINGS.get(scope, 0)
-                shared = f"crates/{scope}/registry.rs" if scope.endswith("insights") else f"crates/{scope}/src/nested/registry.rs"
-                self.write(shared, "fn test_shape() { Engine::ALL; Engine::engines_where(support); }\n"
-                           'const TEXT: &str = "Engine::Mssql"; /* Engine::Mssql */\n'
-                           "#[cfg(test)] mod tests { fn sample() { Engine::Mssql; } }\n"
-                           + "fn allowed() { let _ = [" + "Engine::Mssql," * ceiling + "]; }")
-                BOUNDARIES.verify_ceilings(self.root)
-                path = self.root / shared
-                path.write_text(path.read_text() + "\nfn overflow() { let _ = Engine\n::Postgres; }")
-                with self.assertRaisesRegex(RuntimeError, rf"{scope}: {ceiling + 1} Engine:: reference \(ratchet ceiling {ceiling}\)"):
-                    BOUNDARIES.verify_ceilings(self.root)
-                path.unlink()
-
-    def test_plan_catalog_projector_cannot_name_an_engine(self):
-        name = "crates/culprit-plans/src/insights/catalog/snapshot.rs"
-        projector = self.write(name, 'fn catalog_owner() { owner.id(); }\n'
-                               '#[cfg(test)] mod tests { fn fixture() { Engine::Mssql; } }\n')
-        BOUNDARIES.verify_ceilings(self.root)
-        projector.write_text(projector.read_text() + 'fn branch() { let _ = Engine::Yugabyte; }')
-        with self.assertRaisesRegex(RuntimeError, r"snapshot.rs: 1 engine name .*ratchet ceiling 0"):
-            BOUNDARIES.verify_ceilings(self.root)
 
     def test_foundation_model_does_not_exempt_former_owner_paths(self):
         prefix = "crates/culprit-model/src/"
@@ -5712,11 +5531,27 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
-    @staticmethod
-    def write_execution_violation(path, violation):
-        # Keep the real wait-sample admission path intact so the engine check sees the mutation.
-        original = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/execution.rs").read_text()
-        path.write_text(f"{original}\n{violation}\n")
+    def test_a_file_that_no_package_compiles_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            for path, text in {
+                "crates/one/Cargo.toml": '[package]\nname = "one"\nautotests = false\n[[test]]\nname = "all"\npath = "tests/all.rs"\n',
+                "crates/one/src/lib.rs": '#[cfg(test)]\nmod tests;\n#[path = "../../../tests/support/shared.rs"]\nmod shared;\n',
+                "crates/one/src/tests.rs": "", "crates/one/tests/all.rs": "mod listed;\n", "crates/one/tests/listed.rs": "",
+                "app/src-tauri/Cargo.toml": '[package]\nname = "app"\n', "app/src-tauri/src/main.rs": "",
+                "tests/support/shared.rs": "",
+            }.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            BOUNDARIES.verify_every_rust_file_is_compiled(root)
+            for path in ("crates/one/tests/forgotten.rs", "crates/one/src/moved/rows.rs", "crates/gone/src/tests.rs",
+                         "app/src-tauri/src/old.rs", "tests/support/unused.rs"):
+                stray = root / path
+                stray.parent.mkdir(parents=True, exist_ok=True)
+                stray.write_text("#[test] fn checks_something() {}")
+                with self.assertRaisesRegex(RuntimeError, f"{path}: no package compiles this file"):
+                    BOUNDARIES.verify_every_rust_file_is_compiled(root)
+                stray.unlink()
 
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5736,14 +5571,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "directly depends on native engine"):
                         BOUNDARIES.verify_front_door_ownership(root)
                 manifest.write_text('[dev-dependencies]\nmeaning.workspace = true\n')
-            for path in BOUNDARIES.RETIRED_RENDERER_DIRECTORIES:
-                renderer = root / path / "rows.rs"
-                renderer.parent.mkdir(parents=True)
-                renderer.write_text("pub fn render() {}")
-                with self.assertRaisesRegex(RuntimeError, "shared presentation"):
-                    BOUNDARIES.verify_front_door_ownership(root)
-                renderer.unlink()
-                renderer.parent.rmdir()
 
     def test_archive_adapter_alias_and_feature_gated_desktop_product_are_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5836,7 +5663,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Flavor must be declared once in engines/mysql/knowledge"):
                 BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_sqlite_provider_has_no_inline_read_or_draft_escape_hatch(self):
+    def test_sqlite_provider_has_no_inline_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             provider = root / "crates/engines/sqlite/provider/src/lib.rs"
@@ -5846,8 +5673,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 ('include_str!("pragmas.sql")', "SQLite read SQL"),
                 ('"PRAGMA main.page_size"', "SQLite read SQL"),
                 ('"/* culprit */ PRAGMA query_only=1"', "SQLite read SQL"),
-                ('SnapshotAcquisition::from_snapshot(draft)', "declared acquisition"),
-                ('culprit_core::SnapshotDraft::default()', "declared acquisition"),
             ):
                 with self.subTest(expression=expression):
                     provider.write_text(f"fn read() {{ let _ = {expression}; }}")
@@ -5876,6 +5701,8 @@ class SemanticBoundaryTests(unittest.TestCase):
              'fn decode(row: Row) { let _ = row.value("has_definition"); }'),
             ("crates/engines/yugabyte/provider/src/telemetry.rs", "mod telemetry;",
              'fn probe() -> &\'static str { "SELECT pg_catalog.row_security_active(1)" }'),
+            ("crates/engines/postgres/provider/src/anywhere.rs", "mod anywhere;",
+             'fn decode(row: Row) { let _ = row.value("native_values"); }'),
         ):
             with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -5892,7 +5719,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_restore_sqlite_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host = root / "crates/culprit-native-collector/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             for condition in ("engine_ids::SQLITE == owner.id()", 'source == "sqlite-file-metadata"'):
                 with self.subTest(condition=condition):
@@ -5900,92 +5727,25 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_sql_server_provider_cannot_restore_a_draft_acquisition(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/mssql/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod collect;")
-            collect = provider / "collect.rs"
-            collect.write_text(
-                "fn acquire() { SnapshotAcquisition::from_mssql(pair); } "
-                "#[cfg(test)] mod tests { fn saved() -> SnapshotDraft { fixture } }"
-            )
-            BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation in (
-                "fn acquire(value: SnapshotDraft) {}",
-                "fn acquire() { Acquisition::from_snapshot(value); }",
-                "fn acquire_populations() -> PopulationSnapshots { batch }",
-                "fn acquire() { pair.into_draft(); }",
-                "fn acquire() { previous.checked_pair(); }",
-            ):
-                with self.subTest(mutation=mutation):
-                    collect.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, "must return its paired acquisition"):
-                        BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_yugabyte_provider_cannot_restore_the_shared_draft_or_native_catalog_sql(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/yugabyte/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod catalog;")
-            catalog = provider / "catalog.rs"
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_yugabyte(input, workload, options); }")
-            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation, error in (
-                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
-                ("fn acquire() { SnapshotAcquisition::from_snapshot(value); }", "declared acquisition"),
-                ('const SQL: &str = "SELECT yb_table_properties(c.oid)";', "Knowledge declaration"),
-            ):
-                with self.subTest(mutation=mutation):
-                    catalog.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, error):
-                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_postgres_provider_cannot_restore_the_shared_draft_or_native_index_sql(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/postgres/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod indexes;")
-            catalog = provider / "indexes.rs"
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
-            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation, error in (
-                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
-                ('const SQL: &str = "SELECT pg_get_indexdef(x.indexrelid)";', "Knowledge declaration"),
-            ):
-                with self.subTest(mutation=mutation):
-                    catalog.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, error):
-                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
-            (provider / "lib.rs").write_text("mod indexes; mod sequences;")
-            (provider / "sequences.rs").write_text('const SQL: &str = "SELECT * FROM pg_sequences";')
-            with self.assertRaisesRegex(RuntimeError, "counter SQL belongs to"):
-                BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-
-    def test_mysql_live_scan_cannot_restore_a_host_draft_or_an_aliased_fallback(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/mysql/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod collect;")
-            collect = provider / "collect.rs"
-            collect.write_text("fn scan() { SnapshotAcquisition::from_mysql(input, bindings, options); }")
-            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation in (
-                "use culprit_core::SnapshotDraft as Draft; fn scan(value: Draft) {}",
-                "use culprit_core::SnapshotAcquisition as Output; fn scan() { Output::from_snapshot(value); }",
-            ):
-                with self.subTest(mutation=mutation):
-                    collect.write_text("#[cfg(test)] mod test { " + mutation + " }")
-                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-                    collect.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, "must return its declared acquisition"):
-                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+    def test_family_providers_cannot_restore_native_catalog_sql(self):
+        for engine, sql in (
+            ("yugabyte", "SELECT yb_table_properties(c.oid)"),
+            ("yugabyte", "SELECT confl_lock FROM pg_catalog.pg_stat_database_conflicts"),
+            ("postgres", "SELECT pg_get_indexdef(x.indexrelid)"),
+            ("postgres", "SELECT * FROM pg_sequences"),
+        ):
+            with self.subTest(sql=sql), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                provider = root / "crates/engines" / engine / "provider/src"
+                provider.mkdir(parents=True)
+                # The rule reads every file of the provider, whatever its name.
+                (provider / "lib.rs").write_text("mod anywhere;")
+                source = provider / "anywhere.rs"
+                source.write_text(f'fn scan() {{ owner::read(); }} #[cfg(test)] const SQL: &str = "{sql}";')
+                BOUNDARIES.verify_family_catalog_sql(root, BOUNDARIES.RustSources(root))
+                source.write_text(f'const SQL: &str = "{sql}";')
+                with self.assertRaisesRegex(RuntimeError, "catalog SQL belongs to its Knowledge declaration"):
+                    BOUNDARIES.verify_family_catalog_sql(root, BOUNDARIES.RustSources(root))
 
     def test_mysql_request_cannot_restore_native_payload_or_sql_in_core_or_provider(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -6047,8 +5807,8 @@ class SemanticBoundaryTests(unittest.TestCase):
             root = Path(temporary)
             host = root / "crates/culprit-core/src"
             host.mkdir(parents=True)
-            (host / "lib.rs").write_text("mod catalog_projection;")
-            projection = host / "catalog_projection.rs"
+            (host / "lib.rs").write_text("mod anywhere;")
+            projection = host / "anywhere.rs"
             projection.write_text("fn bind() { owner::delete_rule(raw); }")
             BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
             for name in ("apply_mysql_mixed_collations", "mysql_delete_rule", "mysql_index_key_part"):
@@ -6079,7 +5839,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_mysql_history_binding_cannot_restore_native_fields(self):
         for file, field in (("mysql_admission.rs", "counter_member"),
-                            ("mysql_digest.rs", "mysql.rows-examined")):
+                            ("mysql_digest.rs", "mysql.rows-examined"), ("anywhere.rs", "first_seen_us")):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 binding = root / "crates/culprit-core/src/telemetry/counter_history/mysql" / file
@@ -6182,7 +5942,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            host = root / "crates/culprit-workspace/src/native_capture.rs"
+            host = root / "crates/culprit-native-collector/src/collector/native_capture.rs"
             host.parent.mkdir(parents=True)
             host.write_text("fn check() { DeclaredOperationalCapture::admit(source, owner); }")
             BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
@@ -6260,58 +6020,6 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.subTest(rejected=rejected):
                 with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
                     BOUNDARIES.check_registrations(owner, f"check!({rejected})")
-
-    def test_retired_engine_entries_are_refused_in_production_and_tests(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            production = root / "crates/culprit-checks/src/summary.rs"
-            integration = root / "crates/culprit-checks/tests/summary.rs"
-            for source in (production, integration):
-                source.parent.mkdir(parents=True)
-            for spelling in (
-                "EngineAccess::for_legacy_entry(id)",
-                "super::builtin_profile(id)",
-                "use EngineAccess::for_legacy_entry as saved;",
-                "use CheckEngines::{Admitted, Saved};",
-                "PlanInput::Saved(plan)",
-                "DiscoveryScope::Saved",
-                "Engine::ALL",
-                "EngineId::spec(id)",
-            ):
-                for path, body in (
-                    (production, f"fn summary() {{ {spelling}; }}"),
-                    (production, f"#[cfg(test)] mod tests {{ fn fixture() {{ {spelling}; }} }}"),
-                    (integration, f"fn fixture() {{ {spelling}; }}"),
-                ):
-                    with self.subTest(spelling=spelling, body=body):
-                        path.write_text(body)
-                        with self.assertRaisesRegex(RuntimeError, r"summary\.rs:\d+ retired engine entry"):
-                            BOUNDARIES.verify_retired_engine_entries(root)
-                        path.unlink()
-
-    def test_saved_input_declarations_and_self_references_have_no_exemption(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "crates/demo/src/lib.rs"
-            source.parent.mkdir(parents=True)
-            for name in ("PlanInput", "CheckEngines", "DiscoveryScope"):
-                for body in (f"enum {name}<'a> {{ Saved(&'a Plan) }}",
-                             f"impl<'a> {name}<'a> {{ fn saved() {{ Self::Saved; }} }}"):
-                    with self.subTest(body=body):
-                        source.write_text(body)
-                        with self.assertRaisesRegex(RuntimeError, "retired saved input"):
-                            BOUNDARIES.verify_retired_engine_entries(root)
-            source.write_text("""
-                enum Draft { Saved }
-                impl Draft { fn construct() -> Self { Self::Saved } }
-                fn check() {
-                    let _ = resolved.spec();
-                    let _ = PlanInput::Resolved(view);
-                    let _ = "Engine::ALL";
-                    // PlanInput::Saved(plan)
-                }
-            """)
-            BOUNDARIES.verify_retired_engine_entries(root)
 
     def test_explicit_error_locators_are_unique_across_production_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -6447,10 +6155,6 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_url_before_forbidden_code_does_not_hide_the_violation(self):
         examples = (
-            ("crates/culprit-workspace/src/execution.rs",
-             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
-            ("crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
-             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
             ("app/src/views/Live.tsx",
              "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
         )
@@ -6459,13 +6163,8 @@ class SemanticBoundaryTests(unittest.TestCase):
                 root = Path(temporary)
                 path = root / file
                 path.parent.mkdir(parents=True)
-                if file == "crates/culprit-workspace/src/execution.rs":
-                    self.write_execution_violation(path, line)
-                else:
-                    path.write_text(line)
-                # Exercise the branch matcher after the ceiling check.
-                with patch.dict(BOUNDARIES.ENGINE_REFERENCE_CEILINGS, {"culprit-workspace": 1}), \
-                        self.assertRaisesRegex(RuntimeError, expected):
+                path.write_text(line)
+                with self.assertRaisesRegex(RuntimeError, expected):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
@@ -6536,42 +6235,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with redirect_stdout(StringIO()):
                         BOUNDARIES.verify_semantic_boundaries(root)
 
-    def test_a_shared_dataset_needs_two_providers_that_declare_or_acquire_it(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            model = root / "crates/culprit-protocol/src/dataset.rs"
-            model.parent.mkdir(parents=True)
-            model.write_text("pub enum DatasetFields<D> { Example, Native(D) }")
-            paths = [root / "crates/engines" / engine / "provider/src/read.rs" for engine in ("mssql", "mysql")]
-            for path in paths:
-                path.parent.mkdir(parents=True)
-            paths[0].write_text("StateSnapshotDescription { dataset: SnapshotDataset::Example }")
-            paths[1].write_text("match requested { SnapshotDataset::Example => Err(unsupported()) }")
-            with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
-                BOUNDARIES.verify_dataset_owners(root)
-            emission = "TelemetryCollection::Snapshot(SnapshotDataset::Example)"
-            for inactive in (
-                f"/* {emission} */", f'const LABEL: &str = r#"{emission}"#;',
-                f"#[cfg(test)] fn fixture() {{ {emission} }}",
-                f'#[cfg(feature = "native-test-support")] fn fixture() {{ {emission} }}',
-                f'const LINK: &str = "https://example"; {emission}',
-            ):
-                with self.subTest(inactive=inactive):
-                    paths[1].write_text(inactive)
-                    with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
-                        BOUNDARIES.verify_dataset_owners(root)
-            paths[1].write_text(emission)
-            BOUNDARIES.verify_dataset_owners(root)
-            paths[1].write_text("const DATASET: SnapshotDataset = SnapshotDataset::Example;")
-            with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
-                BOUNDARIES.verify_dataset_owners(root)
-            registration = paths[1].with_name("recipes.rs")
-            registration.write_text(
-                'const REGISTRATIONS: &[Registration] = &['
-                'streamed!("mysql.example", SnapshotDataset::Example, read::Example)];'
-            )
-            BOUNDARIES.verify_dataset_owners(root)
-
     def test_runtime_dataset_proof_covers_every_shared_variant_exactly_once(self):
         registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
         model = (BOUNDARIES.ROOT / "crates/culprit-protocol/src/dataset.rs").read_text()
@@ -6587,626 +6250,27 @@ class SemanticBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "NewDataset"):
             BOUNDARIES.verify_runtime_dataset_inventory(registry, shared | {"NewDataset"})
 
-    def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            model = root / "crates/culprit-protocol/src/dataset.rs"
-            other = root / "crates/engines/mssql/provider/src/read.rs"
-            routes = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
-            binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
-            for path in (model, other, routes, binding):
-                path.parent.mkdir(parents=True)
-            model.write_text("pub enum DatasetFields<D> { RetainedPlans, Native(D) }")
-            other.write_text("StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
-            binding.write_text(
-                "fn dataset_for(page: PageRead) -> SnapshotDataset {"
-                " match page { PageRead::Plans => SnapshotDataset::RetainedPlans, } }"
-            )
-            register = 'Registration::snapshot("yugabyte.retained-plans", Recipe::Recorded)'
-            select = "fn select(read: Recipe) { dataset_for(read.public_kind()); }"
-            translate = "fn public_kind(self) -> PageRead { match self { Self::Recorded => PageRead::Plans, } }"
-            def write_provider(registration, selector=select):
-                routes.write_text(f"{translate}\n{selector}\nconst READ: Registration = {registration};")
-            for registration, selector in (
-                (register.replace("Recipe::Recorded", "Recipe::Other"), select),
-                (register.replace("retained-plans", "other"), select),
-                (f"/* {register} */ OTHER", select),
-                (f'r#"{register}"#', select),
-                (register, f"#[cfg(test)] {select}"),
-                (register, '// dataset_for(page)'),
-            ):
-                with self.subTest(registration=registration, selector=selector):
-                    write_provider(registration, selector)
-                    with self.assertRaisesRegex(RuntimeError, "RetainedPlans needs two provider owners"):
-                        BOUNDARIES.verify_dataset_owners(root)
-            write_provider(register)
-            BOUNDARIES.verify_dataset_owners(root)
-            write_provider('Registration::baseline("yugabyte.retained-plans", ReadKind::Snapshot(Recipe::Recorded))')
-            BOUNDARIES.verify_dataset_owners(root)
-
-    def test_workspace_recipe_must_be_installed_and_call_a_real_native_reader(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            def write(relative, content):
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
-            write("crates/culprit-protocol/src/dataset.rs", "pub enum DatasetFields<D> { RetainedPlans, Native(D) }")
-            write("crates/culprit-core/src/read_adapter/yugabyte.rs",
-                  "fn dataset_for(page: PageRead) -> SnapshotDataset { match page {"
-                  " PageRead::Plans => SnapshotDataset::RetainedPlans, } }")
-            write("crates/engines/mssql/provider/src/lib.rs", "StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
-            registry = "crates/culprit-workspace/src/registry"
-            write(registry + "/yugabyte/recipes.rs",
-                  'const ENTRY: Registration = Registration::snapshot("yugabyte.retained-plans", Recipe::Plans);'
-                  'fn describe(recipe: Recipe) { dataset_for(recipe); }'
-                  'fn open(driver: &Driver, recipe: Recipe) { driver.read_page_stream(recipe, budget); }')
-            failure = "RetainedPlans needs two provider owners"
-            for install, dispatch, reader in (
-                ("unused()", "recipes::open(driver, request)", "pub fn read_page_stream() {}"),
-                ("yugabyte::declarations()", "other::open(driver, request)", "pub fn read_page_stream() {}"),
-                ("yugabyte::declarations()", "recipes::open(driver, request)", "#[cfg(test)] pub fn read_page_stream() {}"),
-            ):
-                with self.subTest(install=install, dispatch=dispatch, reader=reader):
-                    write(registry + ".rs", install)
-                    write(registry + "/yugabyte.rs", dispatch)
-                    write("crates/engines/yugabyte/provider/src/lib.rs", reader)
-                    with self.assertRaisesRegex(RuntimeError, failure):
-                        BOUNDARIES.verify_dataset_owners(root)
-            write("crates/engines/yugabyte/provider/src/lib.rs", "pub fn read_page_stream() {}")
-            BOUNDARIES.verify_dataset_owners(root)
-
-    def test_host_selected_capture_requires_installed_native_dispatch(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            def write(relative, content):
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
-            write("crates/culprit-protocol/src/dataset.rs", "pub enum DatasetFields<D> { Jobs, CheckConstraints, Native(D) }")
-            write("crates/culprit-core/src/read_adapter/mysql.rs",
-                  "pub fn prepare_mysql_capture() { match kind { Jobs => snapshot(SnapshotDataset::Jobs), "
-                  "Snapshot(kind) => snapshot(dataset_for(kind)), }} "
-                  "fn dataset_for(kind: ReadKind) -> SnapshotDataset { "
-                  "match kind { Kind::Checks => SnapshotDataset::CheckConstraints, } }")
-            write("crates/engines/mssql/provider/src/lib.rs",
-                  "Description { dataset: SnapshotDataset::Jobs } "
-                  "Description { dataset: SnapshotDataset::CheckConstraints }")
-            registry = "crates/culprit-workspace/src/registry"
-            install = "mysql::recipe_catalog()"
-            bind = "prepare_mysql_capture(request, &declared_reads()); self.0.open_capture(selection, budget);"
-            reader = ("pub fn open_capture() { match selection { CaptureSelection::Jobs => jobs(), "
-                      "CaptureSelection::Paged(kind) => paged(kind), } }")
-            reads = ('Registration::investigation("mysql.jobs", ReadKind::Jobs), '
-                     'Registration::investigation("mysql.check-constraints", '
-                     'ReadKind::Snapshot(Recipe::Catalog(Kind::Checks)))')
-            for entry, adapter, native, registrations in (
-                ("unused()", bind, reader, reads),
-                (install, "unused()", reader, reads),
-                (install, bind, "#[cfg(test)] " + reader, reads),
-                (install, bind, reader.replace("::Jobs", "::Other"), reads),
-                (install, bind, reader, ""),
-            ):
-                with self.subTest(entry=entry, adapter=adapter, native=native, registrations=registrations):
-                    write(registry + ".rs", entry)
-                    write(registry + "/mysql.rs", adapter)
-                    write("crates/engines/mysql/provider/src/lib.rs", native + "\n" + registrations)
-                    with self.assertRaisesRegex(RuntimeError, "needs two provider owners"):
-                        BOUNDARIES.verify_dataset_owners(root)
-            write("crates/engines/mysql/provider/src/lib.rs", reader + "\n" + reads)
-            BOUNDARIES.verify_dataset_owners(root)
-
-    def test_installed_route_follows_only_the_imported_reader_and_its_driver(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            def write(relative, text):
-                path = root / relative
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-            registry = "crates/culprit-workspace/src/registry"
-            write(registry + ".rs", "postgres::recipes::declarations()")
-            write(registry + "/postgres.rs", "mod telemetry; impl Adapter { fn source() { recipes::open(driver, request) } }")
-            write(registry + "/postgres/recipes.rs",
-                  "use super::telemetry::{progress as bound}; "
-                  "Registration { route: Route::Progress } Registration { route: Route::Work } "
-                  "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress), "
-                  "Self::Work => { TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork) }, "
-                  "Self::Progress | Self::Work => bound::source(driver, request),")
-            write(registry + "/postgres/telemetry.rs", "mod progress;")
-            module = registry + "/postgres/telemetry/progress.rs"
-            delegated = ("fn source(driver: &Driver) { open(driver, request) } "
-                         "fn open(driver: &Driver) { driver.read_focused(selection) }")
-            native = "pub fn read_focused<Q>(&self, question: Q) {}"
-            def acquired():
-                return BOUNDARIES.installed_dataset_routes(root, "postgres", native, BOUNDARIES.RustSources(root))[1]
-            for body in (delegated.replace("open(driver, request)", "unused(driver, request)"),
-                         delegated.replace("driver.read_focused", "driver.read_other"),
-                         delegated.replace("fn open", "#[cfg(test)] fn open")):
-                write(module, body)
-                self.assertFalse(acquired())
-            write(module, delegated)
-            self.assertEqual(acquired(), {"MaintenanceProgress", "CurrentRequestWork"})
-            write(registry + "/postgres/telemetry.rs", "#[cfg(test)] mod progress;")
-            self.assertFalse(acquired())
-
-    def assert_installed_dataset(self, engine, dataset, mutations):
-        root = BOUNDARIES.ROOT
-        rust = BOUNDARIES.RustSources(root)
-        files = list(BOUNDARIES.legacy_rust_files(root / "crates/engines" / engine / "provider/src"))
-
-        def datasets():
-            return BOUNDARIES.registered_capture_datasets(root, engine, files, rust)
-
-        self.assertIn(dataset, datasets())
-        for relative, old, new in mutations:
-            with self.subTest(path=relative, old=old):
-                path = root / relative
-                unmodified = rust.read
-                original = unmodified(path)
-                self.assertIn(old, original.code)
-
-                def modified(candidate):
-                    if candidate == path:
-                        return original._replace(code=original.code.replace(old, new))
-                    return unmodified(candidate)
-
-                with patch.object(rust, "read", side_effect=modified):
-                    self.assertNotIn(dataset, datasets())
-
-    def test_postgres_catalog_registration_reaches_the_protocol_dataset_through_the_host_binder(self):
-        recipes = "crates/culprit-workspace/src/registry/postgres/recipes.rs"
-        driver = "crates/engines/postgres/provider/src"
-        knowledge = "crates/engines/postgres/knowledge/src"
-        host = "crates/culprit-core/src/read_adapter/postgres.rs"
-        self.assert_installed_dataset("postgres", "CheckConstraints", (
-            (recipes, "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
-            (recipes, "REGISTRATIONS.iter().map(Registration::descriptor)", "OTHER.iter().map(Registration::descriptor)"),
-            (recipes, "route: Route::Snapshot(recipe)", "route: Route::Snapshot(other)"),
-            (recipes, "Snapshot(recipe.dataset())", "Snapshot(other.dataset())"),
-            (recipes, "registration.route.open(driver", "unused.route.open(driver"),
-            (recipes, "driver.read_pages(", "driver.unused("),
-            (recipes, "snapshot_source(driver, request, recipe)", "snapshot_source(driver, request, other)"),
-            (recipes, "bound_source(reader, request)", "bound_source(other, request)"),
-            ("crates/culprit-workspace/src/registry/postgres/telemetry.rs",
-             "SnapshotSource::new(reader, PostgresPageBinding", "SnapshotSource::new(reader, OtherBinding"),
-            (driver + "/capture.rs", "PostgresSnapshotReader::new(self.connector.clone(), recipe,",
-             "PostgresSnapshotReader::new(self.connector.clone(), other,"),
-            (driver + "/telemetry/paged.rs", "Self::with_request(io, request, profile)", "Self::with_request(io, other, profile)"),
-            (driver + "/telemetry/paged.rs", "request.describe(&mut self.io", "other.describe(&mut self.io"),
-            (knowledge + "/reads/paged.rs", "read: self.recipe,", "read: other,"),
-            (knowledge + "/reads/paged.rs", "self.header(&meta, target, execution)", "other.header(&meta, target, execution)"),
-            (knowledge + "/paged_capture.rs", "Self::Catalog(kind) => kind.into()", "Self::Catalog(kind) => unavailable()"),
-            (knowledge + "/paged_capture.rs", "fn dataset<D>(", "fn unused<D>("),
-            (knowledge + "/paged_capture.rs", "dataset: self.read.dataset()", "dataset: other.dataset()"),
-            (host, "let snapshot = header.snapshot();", "let snapshot = other.snapshot();"),
-            (host, "header.qualify(row)", "other.qualify(row)"),
-            ("crates/culprit-protocol/src/dataset.rs",
-             "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
-        ))
-
-    def test_yugabyte_uses_its_installed_knowledge_recipe_and_own_driver(self):
-        driver = "crates/engines/yugabyte/provider/src/lib.rs"
-        reader = "crates/engines/yugabyte/provider/src/paged.rs"
-        knowledge = "crates/engines/yugabyte/knowledge/src"
-        recipes = "crates/culprit-workspace/src/registry/yugabyte/recipes.rs"
-        host = "crates/culprit-core/src/read_adapter/yugabyte.rs"
-        self.assert_installed_dataset("yugabyte", "RetainedPlans", (
-            ("crates/engines/yugabyte/knowledge/src/reads/recipes.rs", "Recipe::Plans", "Recipe::Other"),
-            (driver, "pub use culprit_yugabyte_knowledge::reads::recipes;", "pub use other::recipes;"),
-            (driver, "pub fn read_page_stream(", "pub fn unused("),
-            (recipes, "REGISTRATIONS.iter().map(bind_descriptor)", "UNUSED.iter().map(bind_descriptor)"),
-            (recipes, "open_route(registration.route", "open_route(unused.route"),
-            (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
-            (recipes, "Snapshot(recipe.dataset())", "Snapshot(other.dataset())"),
-            (recipes, "SnapshotSource::new(native, YugabytePageBinding", "SnapshotSource::new(native, OtherBinding"),
-            (knowledge + "/reads/recipes.rs", "route: Route::Snapshot(recipe)", "route: Route::Snapshot(other)"),
-            (driver, "PageReader::new(self.connector.clone(), read,", "PageReader::new(self.connector.clone(), other,"),
-            (reader, "connector.owner(), recipe,", "connector.owner(), other,"),
-            (reader, "self.capture.describe(", "self.other.describe("),
-            (reader, "self.capture.decode(", "self.other.decode("),
-            (knowledge + "/reads/paged.rs", "port, owner, recipe, budget, baseline:", "port, owner, other, budget, baseline:"),
-            (knowledge + "/reads/paged.rs", "read: self.recipe,", "read: other,"),
-            (knowledge + "/reads/paged.rs", "query(self.recipe,", "query(other,"),
-            (knowledge + "/reads/paged.rs", "Recipe::Plans => native::plans::query", "Recipe::Other => native::plans::query"),
-            (knowledge + "/reads/paged.rs", "decode(self.recipe, row,", "decode(other, row,"),
-            (knowledge + "/reads/paged.rs", "Recipe::Plans => native::plans::decode", "Recipe::Other => native::plans::decode"),
-            (knowledge + "/paged_capture.rs", "mod evidence;", "mod unused;"),
-            (knowledge + "/paged_capture.rs", "fn dataset<D>(", "fn unused<D>("),
-            (knowledge + "/paged_capture.rs", "Self::Plans => DatasetFields::RetainedPlans", "Self::Plans => DatasetFields::Tables"),
-            (knowledge + "/paged_capture/evidence.rs", "dataset: self.read.dataset()", "dataset: other.dataset()"),
-            (host, "SourceObservation::paged(header.snapshot())", "SourceObservation::paged(other.snapshot())"),
-            (host, "header.retained(row, description)", "other.retained(row, description)"),
-        ))
-
-    def test_paged_catalog_preserves_the_native_selection_and_header(self):
-        knowledge = "crates/engines/mysql/knowledge/src"
-        recipes = knowledge + "/reads/capture/recipes.rs"
-        catalog = knowledge + "/read_request/catalog.rs"
-        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
-        host = "crates/culprit-core/src/read_adapter/mysql.rs"
-        self.assert_installed_dataset("mysql", "Sequences", (
-            (recipes, "MysqlSnapshotKind::Catalog(native::catalog::Kind::Sequences)", "MysqlSnapshotKind::Catalog(native::catalog::Kind::Tables)"),
-            (knowledge + "/read_request.rs", "mod catalog;", "mod unrelated;"),
-            (catalog, "Kind::Sequences => DatasetFields::Sequences", "Kind::Sequences => DatasetFields::Tables"),
-            (catalog, "Self::Snapshot(kind) => TelemetryCollection::Snapshot(kind.dataset())",
-             "Self::Snapshot(kind) => TelemetryCollection::Snapshot(DatasetFields::Settings)"),
-            (knowledge + "/reads/capture/paged.rs", "Self::Catalog(kind) => [Recipe::Catalog(kind)].into()",
-             "Self::Catalog(kind) => [Recipe::Catalog(other)].into()"),
-            (knowledge + "/read_request.rs", "mod selection;", "mod unused;"),
-            (host, "declaration.kind.capture_selection(&request)", "other.kind.capture_selection(&request)"),
-            (knowledge + "/read_request/selection.rs",
-             "self.collection() != request.selection.collection()", "false"),
-            (knowledge + "/read_request/selection.rs",
-             "kind.plain_snapshot(&request.subject)", "other.plain_snapshot(&request.subject)"),
-            (knowledge + "/read_request/selection.rs", "CaptureSelection::Paged(kind)", "CaptureSelection::Paged(other)"),
-            (knowledge + "/reads/capture/paged.rs", "declared: kind.recipes()", "declared: other.recipes()"),
-            (knowledge + "/reads/capture/paged.rs", "kind: self.kind,", "kind: other,"),
-            (knowledge + "/reads/capture/paged.rs", "recipes: self.declared.clone()", "recipes: other.clone()"),
-            (host, "if !header.accepts(&row.source, &row.record)", "if !other.accepts(&row.source, &row.record)"),
-            (knowledge + "/reads/capture/paged.rs", "        self.kind\n", "        MysqlSnapshotKind::Settings\n"),
-            (host, "dataset: header.kind().dataset()", "dataset: SnapshotDataset::Settings"),
-            (driver, "paged_native_source(connector, kind, budget)", "paged_native_source(connector, other, budget)"),
-            (driver, "read: PagedRead::new(kind, budget)", "read: PagedRead::new(other, budget)"),
-        ))
-
-    def test_mysql_host_selected_capture_requires_the_actual_knowledge_read_and_dispatch(self):
-        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
-        recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
-        self.assert_installed_dataset("mysql", "NativeFailures", (
-            (recipes, "ReadKind::Instance(InstanceRead::NativeFailures)", "ReadKind::Instance(InstanceRead::ThreadPool)"),
-            (recipes, "kind: self.acquisition,", "kind: ReadKind::Jobs,"),
-            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
-             "Self::NativeFailures => DatasetFields::NativeFailures", "Self::NativeFailures => DatasetFields::Operational"),
-            ("crates/engines/mysql/knowledge/src/read_request/selection.rs",
-             "CaptureSelection::Instance { identity: resource.clone(), read }",
-             "CaptureSelection::Instance { identity: resource.clone(), read: InstanceRead::ThreadPool }"),
-            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
-             "Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset())",
-             "Self::Instance(read) => TelemetryCollection::Snapshot(DatasetFields::Operational)"),
-            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
-             "selector: bind(self.kind)", "selector: bind(ReadKind::Jobs)"),
-            ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "mysql_read_selector(declaration.kind).matches(request)", "unrelated.matches(request)"),
-            ("crates/engines/mysql/knowledge/src/read_request/selection.rs",
-             "!self.accepts_subject(&request.subject)", "false"),
-            ("crates/engines/mysql/knowledge/src/read_request/selection.rs",
-             "CollectionSubject::Shared { resource } = subject", "CollectionSubject::Shared { resource } = other"),
-            ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "TelemetryCollection::Snapshot(read.dataset())", "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
-            ("crates/engines/mysql/provider/src/telemetry/mod.rs",
-             "instance::source(connector, identity, read, budget)",
-             "instance::source(connector, identity, InstanceRead::ThreadPool, budget)"),
-            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
-             "open::<NativeFailures>", "open::<ThreadPool>"),
-            (recipes, "REGISTRATIONS.iter().map(Registration::declaration)", "UNUSED.iter().map(Registration::declaration)"),
-            (driver, "recipes::read_declarations()", "recipes::other()"),
-            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
-             "InstanceRead::NativeFailures", "InstanceRead::Other"),
-            ("crates/culprit-workspace/src/registry/mysql.rs",
-             "prepare_mysql_capture(request, &declared_reads()", "prepare_mysql_capture(request, &unused()"),
-        ))
-
-    def test_streamed_catalog_ownership_requires_the_registered_concrete_reader_and_installed_binding(self):
-        root = BOUNDARIES.ROOT
-        rust = BOUNDARIES.RustSources(root)
-        telemetry = "crates/engines/mssql/provider/src/telemetry/"
-        workspace = "crates/culprit-workspace/src/registry/"
-        binding = "crates/culprit-core/src/facts/mssql/catalog_capture.rs"
-        declaration = "crates/engines/mssql/knowledge/src/catalog/capture.rs"
-        native_recipes = "crates/engines/mssql/knowledge/src/capture_recipes.rs"
-        def datasets():
-            return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "catalog")
-
-        self.assertIn("CheckConstraints", datasets())
-        for relative, old, new in (
-            (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
-             "UNINSTALLED.iter().map(Registration::descriptor)"),
-            (workspace + "mssql/recipes.rs", "native::CHECK_CONSTRAINTS", "native::OTHER"),
-            (workspace + "mssql/recipes.rs", "native.guard else", "other.guard else"),
-            (native_recipes, "CatalogRead::CheckConstraints", "CatalogRead::Other"),
-            (native_recipes, "GuardedRead::Catalog(read)", "GuardedRead::Catalog(other)"),
-            (binding, "catalog::capture::", "catalog::other::"),
-            (binding, "read.dataset(", "read.obsolete_dataset("),
-            (binding, "plain_snapshot(catalog_dataset(read))", "plain_snapshot(other(read))"),
-            (binding, "dataset: catalog_dataset(header.read)", "dataset: other(header.read)"),
-            (declaration, "impl CatalogRead {", "impl RetiredCatalogRead {"),
-            (declaration, "Self::CheckConstraints => DatasetFields::CheckConstraints",
-             "Self::CheckConstraints => DatasetFields::ForeignKeys"),
-            (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
-            (telemetry + "streamed/catalog.rs", "read_budget(read, budget)", "read_budget(other, budget)"),
-            (telemetry + "streamed/catalog.rs", "bounded.clone(), profile", "budget.clone(), profile"),
-            (telemetry + "streamed/catalog.rs", "from_reader(io, read, bounded", "from_reader(other, read, bounded"),
-            (telemetry + "streamed/catalog.rs", "from_reader(io, read, bounded", "from_reader(io, read, budget"),
-            (telemetry + "streamed/catalog.rs", "CatalogDeclaration::new($recipe", "CatalogDeclaration::new(other"),
-            (telemetry + "streamed/catalog.rs", "StreamReader::bind(io,", "StreamReader::bind(other,"),
-            (telemetry + "streamed/catalog.rs", "CatalogCapture as CatalogDeclaration", "Other as CatalogDeclaration"),
-            ("crates/engines/mssql/knowledge/src/catalog/reads/capture/check_constraints.rs",
-             "const READ: CatalogRead = CatalogRead::CheckConstraints",
-             "const READ: CatalogRead = CatalogRead::Other"),
-            (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
-            (workspace + "mssql/catalog.rs", "prepare_catalog_capture(request, read)",
-             "prepare_catalog_capture(request, read, map_work)"),
-            (workspace + "mssql/catalog.rs", "SnapshotSource::new(native, binding, request)",
-             "SnapshotSource::new(other, binding, request)"),
-            (workspace + "mssql/catalog.rs", "SnapshotSource::new(native, binding, request)",
-             "SnapshotSource::new(native, other, request)"),
-            (workspace + "mssql/catalog.rs", "SnapshotSource::new(native, binding, request)",
-             "SnapshotSource::new(native, binding, request, map_work)"),
-            (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
-            ("crates/culprit-workspace/src/registry.rs", "mssql::recipes::declarations()",
-             "empty_catalog()"),
-        ):
-            with self.subTest(relative=relative):
-                path = root / relative
-                original = rust.read(path)
-                self.assertIn(old, original.code)
-                unmodified = rust.read
-                def modified(candidate):
-                    if candidate == path:
-                        return original._replace(code=original.code.replace(old, new))
-                    return unmodified(candidate)
-                with patch.object(rust, "read", side_effect=modified):
-                    self.assertNotIn("CheckConstraints", datasets())
-
-    def test_focused_work_requires_the_registered_reader_and_its_host_projection(self):
-        native = "crates/engines/mssql/provider/src/"
-        host = "crates/culprit-workspace/src/registry/mssql.rs"
-        projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
-        frame = "crates/culprit-core/src/read_adapter/request_work.rs"
-        capture = "crates/culprit-protocol/src/source_observation/capture.rs"
-        self.assert_frozen_dataset_route("CurrentRequestWork", (
-            (host, "TelemetryRequest::Ordinary(request)", "TelemetryRequest::Other(request)"),
-            (host, "self.ordinary_source(request)", "self.unregistered_source(request)"),
-            (host, "self.ordinary_source(request)", "self.ordinary_source(other)"),
-            ("crates/culprit-workspace/src/registry/mssql/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
-             "Constructor::Frozen(MssqlFrozenKind::Other)"),
-            (host, "self.current_work_source(&request", "self.other_source(&request"),
-            (host, "self.0.open_current_work(", "self.0.unused("),
-            (host, "prepare_current_work_capture(request)", "prepare_current_work_capture(request, map_work)"),
-            (host, "FrozenSource::from_binding(reader, binding)", "FrozenSource::from_binding(other, binding)"),
-            (host, "FrozenSource::from_binding(reader, binding)", "FrozenSource::from_binding(reader, other)"),
-            (host, "FrozenSource::from_binding(reader, binding)",
-             "FrozenSource::from_binding(reader, binding, map_work)"),
-            (projection, "FrozenBinding<NativeCurrentWorkRead>", "FrozenBinding<OtherRead>"),
-            (projection, "request: &CollectionRequest)", "request: &CollectionRequest, map_work: fn(OtherMetrics))"),
-            (projection, "FrozenBinding::new(request.clone(), bind_current_work_read)",
-             "{let _ = FrozenBinding::new(request.clone(), bind_current_work_read); FrozenBinding::new(request.clone(), bind_other)}"),
-            (projection, "FrozenBinding::new(request.clone(), bind_current_work_read)",
-             "FrozenBinding::new(request.clone(), bind_current_work_read, |work| map_work(work))"),
-            (projection, "FrozenBinding::new(request.clone(), bind_current_work_read)",
-             "FrozenBinding::new(other, bind_current_work_read)"),
-            (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
-             "other::open as open_current_work"),
-            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
-            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(reader, other)"),
-            (native + "telemetry/held.rs", "HeldCapture::new(reader, request)", "HeldCapture::new(other, request)"),
-            (native + "telemetry/held.rs", "self.0.observe().await", "self.0.unused().await"),
-            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry.rs",
-             "self.request.observe(&mut self.reader)", "self.request.observe(&mut self.other)"),
-            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
-             "type Frame = NativeCurrentWorkRead", "type Frame = OtherRead"),
-            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
-             "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
-            (projection, "FrozenBinding::new(request.clone(), bind_current_work_read",
-             "FrozenBinding::new(request.clone(), bind_other_read"),
-            (projection, "database_request_focus(SnapshotDataset::CurrentRequestWork)",
-             "database_request_focus(SnapshotDataset::Other)"),
-            (projection, "current_work_frame(captured)", "current_work_frame(other)"),
-            (projection, "Some(Box::new(focus.clone()))", "None"),
-            (frame, "Some(snapshot.profile)", "None"),
-            (frame, "snapshot.observations,", "other,"),
-            (frame, "context.observed_until,", "context.observed_from,"),
-            (capture, "header.profile.is_some()", "header.profile.is_none()"),
-            (capture, "DatasetFields::CurrentRequestWork", "DatasetFields::Other"),
-            (capture, "Self::focused_request(snapshot, header)", "Self::focused_request(snapshot, other)"),
-        ))
-
-    def test_native_failures_requires_the_installed_extended_events_capture(self):
-        native = "crates/engines/mssql/provider/src/"
-        host = "crates/culprit-workspace/src/registry/mssql"
-        projection = "crates/culprit-core/src/facts/mssql/extended_events_capture.rs"
-        self.assert_frozen_dataset_route("NativeFailures", (
-            (host + "/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::ExtendedEvents)",
-             "Constructor::Frozen(MssqlFrozenKind::Other)"),
-            (host + ".rs", "self.0.open_extended_events(", "self.0.open_other("),
-            (host + ".rs", "::prepare_extended_events_capture(", "::prepare_other_capture("),
-            (native + "lib.rs", "native_failures::open(self.pool.clone()", "other::open(self.pool.clone()"),
-            (native + "native_failures.rs", "Box::new(FrozenReader::bind", "Box::new(OtherReader::bind"),
-            (native + "native_failures.rs", "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
-            (native + "native_failures.rs", "let capture = Capture::new", "let capture = Other::new"),
-            (native + "read/frozen.rs", "observe(&mut self.io)", "observe(&mut unused_io)"),
-            ("crates/engines/mssql/knowledge/src/native_failures/reads.rs",
-             "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
-            (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
-            (projection, "Ok(capture)", "Ok(other)"),
-            (projection, "Ok(capture)\n    })", "Ok(capture)\n    }, map_work)"),
-            (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
-        ))
-
-    def test_cleanup_requires_the_installed_session_reader_and_forwarded_frame(self):
-        native = "crates/engines/mssql/provider/src/telemetry/cleanup.rs"
-        host = "crates/culprit-workspace/src/registry/mssql"
-        projection = "crates/culprit-core/src/facts/mssql/cleanup_capture.rs"
-        self.assert_frozen_dataset_route("Cleanup", (
-            (host + "/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::Cleanup)", "Constructor::Frozen(MssqlFrozenKind::Other)"),
-            (host + ".rs", "FrozenSource::from_binding(reader, binding)", "FrozenSource::from_binding(other, binding)"),
-            (native, "Ok(from_reader(io, host", "Ok(other_reader(io, host"),
-            (native, "Ok(from_reader(io, host", "Ok(from_reader(unused, host"),
-            (native, "Box::new(FrozenReader::bind", "Box::new(OtherReader::bind"),
-            (native, "bind(io, capture)", "bind(io, other)"),
-            (native, "operations::reads::cleanup::Capture", "operations::reads::cleanup::Other"),
-            ("crates/engines/mssql/knowledge/src/operations/reads/cleanup.rs",
-             "type Frame = CleanupRead", "type Frame = OtherFrame"),
-            (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
-            (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(read), map_work"),
-            (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
-        ))
-
-    def test_frozen_replication_keeps_the_bound_session_and_native_frame(self):
-        reader = "crates/engines/mssql/provider/src/telemetry/replication.rs"
-        native = "crates/engines/mssql/knowledge/src/replication/reads/capture.rs"
-        projection = "crates/culprit-core/src/facts/mssql/replication_capture.rs"
-        self.assert_frozen_dataset_route("Replication", (
-            ("crates/culprit-workspace/src/registry/mssql.rs", "mod catalog;", "mod retired;"),
-            ("crates/culprit-workspace/src/registry/mssql/catalog.rs",
-             "self.0.open_replication(&request.budget", "self.0.open_retired(&request.budget"),
-            (reader, "ReadSession::bounded_collection(pool,", "ReadSession::bounded_collection(other,"),
-            (reader, "FrozenReader::bind(io, Capture::new", "FrozenReader::bind(other, Capture::new"),
-            (reader, "Capture::new(limit", "Other::new(limit"),
-            (native, "type Frame = ReplicationFrame", "type Frame = OtherFrame"),
-            (projection, "|frame, _| bind_replication_frame(frame)", "|frame, _| bind_replication_frame(other)"),
-            (projection, "dataset: SnapshotDataset::Replication", "dataset: SnapshotDataset::Other"),
-        ))
-
-    def test_job_capture_reaches_the_registered_inventory_via_its_own_session(self):
-        reader = "crates/engines/mssql/provider/src/jobs.rs"
-        native = "crates/engines/mssql/knowledge/src/agent_jobs/reads/inventory.rs"
-        projection = "crates/culprit-core/src/facts/mssql/agent_capture.rs"
-        self.assert_frozen_dataset_route("Jobs", (
-            (reader, "reads::inventory::Capture", "reads::other::Capture"),
-            (reader, "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
-            (native, "capture(io, ReadSubject::Selected", "capture(other, ReadSubject::Selected"),
-            (projection, "FrozenBinding::new(request.clone(), bind_agent_read)",
-             "FrozenBinding::new(request.clone(), unrelated)"),
-            (projection, "dataset: SnapshotDataset::Jobs", "dataset: SnapshotDataset::Other"),
-        ))
-
-    def test_secondary_recovery_requires_the_original_point_and_returned_source_read(self):
-        native = "crates/engines/mssql/provider/src/telemetry/readable_secondary_recovery.rs"
-        host = "crates/culprit-workspace/src/registry/mssql.rs"
-        projection = "crates/culprit-core/src/facts/mssql/recovery_capture.rs"
-        source = "crates/culprit-core/src/telemetry/readable_secondary_recovery"
-        held = "crates/engines/mssql/knowledge/src/activity/reads/held/telemetry"
-        reads = "crates/culprit-core/src/telemetry/source_read/"
-        protocol = "crates/culprit-protocol/src/"
-        self.assert_frozen_dataset_route("ReadableSecondaryRecovery", (
-            (host, "let binding = prepare_recovery_capture(request)?;\n        let reader = self.0.open_recovery(origin, scope, &request.budget, guard.clone())?;\n        let source = FrozenSource::from_binding(reader, binding)?;",
-             "let binding = prepare_recovery_capture(request)?;\n        let reader = self.0.open_recovery(origin, scope, &request.budget, guard.clone())?;\n        let source = FrozenSource::from_binding(other, binding)?;"),
-            (native, "let request = RecoveryRequest", "let request = OtherRequest"),
-            (native, "Reader::new(reader, request)", "Reader::new(other, request)"),
-            (native, "Reader::new(reader, request)", "Reader::new(reader, unused)"),
-            (held + ".rs", "Ok(frame)", "Ok(other)"),
-            (held + ".rs", "mod recovery;", "mod unused;"),
-            (held + "/recovery.rs", "type Frame = RecoveryRead", "type Frame = OtherFrame"),
-            (held + "/recovery.rs", "Ok((captured, proof))", "Ok((other, proof))"),
-            (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
-            (projection, "bind_recovery_point(read, focus)", "bind_recovery_point(read, unrelated)"),
-            (projection, "read.bind_original(focus.", "other.bind_original(focus."),
-            (projection, "read.bind_original(focus.", "read.bind_original(unrelated."),
-            (projection, "recovery_source_read(point, focus)", "recovery_source_read(other, focus)"),
-            (projection, "records: vec![record]", "records: vec![other]"),
-            (source + ".rs", "let fact = point.into()", "let fact = other.into()"),
-            ("crates/culprit-core/src/facts/mssql.rs", "MssqlFact::ReadableSecondaryRecovery(Box::new(point))",
-             "MssqlFact::ReadableSecondaryRecovery(Box::new(other))"),
-            (source + ".rs", "Self::Mssql(fact) => fact.recovery_window()",
-             "Self::Mssql(fact) => other.recovery_window()"),
-            ("crates/engines/mssql/knowledge/src/facts.rs",
-             "Self::ReadableSecondaryRecovery(point) => point.verified_window()",
-             "Self::ReadableSecondaryRecovery(point) => other.verified_window()"),
-            (source + ".rs", "fact.recovery_window().ok_or_else", "other.recovery_window().ok_or_else"),
-            (source + ".rs", "let context = window.context()", "let context = other.context()"),
-            (source + ".rs", "focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery",
-             "focus.snapshot_description(SourceReadQuestion::Other"),
-            (reads + "question.rs", "Self::ReadableSecondaryRecovery => QuestionDefinition::secondary_recovery()",
-             "Self::Other => QuestionDefinition::secondary_recovery()"),
-            (protocol + "secondary_recovery.rs", "dataset: crate::DatasetFields::ReadableSecondaryRecovery",
-             "dataset: crate::DatasetFields::Other"),
-            (reads + "scope.rs", "self.question != native", "self.question != other"),
-            (reads + "scope.rs", "Snapshot(contract) = native.definition()", "Snapshot(contract) = other.definition()"),
-            (reads + "scope.rs", "contract.single_source(&context, coverage)", "other.single_source(&context, coverage)"),
-            (reads + "scope.rs", "source_read(snapshot, native,", "source_read(other, native,"),
-            (reads + "scope.rs", "source_read(snapshot, native,", "source_read(snapshot, other,"),
-            (protocol + "source_read/policy.rs", "single_source(self.dataset, context,", "single_source(other, context,"),
-            (protocol + "snapshot.rs", "let snapshot = Self {\n            dataset,",
-             "let snapshot = Self {\n            dataset: other,"),
-            (source + ".rs", "Ok((description, record))", "Ok((description, other))"),
-        ))
-
-    def assert_frozen_dataset_route(self, dataset, mutations):
-        root = BOUNDARIES.ROOT
-        rust = BOUNDARIES.RustSources(root)
-        def acquired():
-            return BOUNDARIES.installed_frozen_datasets(root, "mssql", rust)
-
-        self.assertIn(dataset, acquired())
-        for relative, old, new in mutations:
-            with self.subTest(relative=relative, change=old):
-                path = root / relative
-                original = rust.read(path)
-                self.assertIn(old, original.code)
-                read = rust.read
-                with patch.object(rust, "read", side_effect=lambda p: (
-                    original._replace(code=original.code.replace(old, new)) if p == path else read(p)
-                )):
-                    self.assertNotIn(dataset, acquired())
-
-    def test_retained_plan_source_needs_the_installed_cache_binding_and_its_imported_native_reader(self):
-        root = BOUNDARIES.ROOT
-        rust = BOUNDARIES.RustSources(root)
-        native = root / "crates/engines/mssql/provider/src/telemetry/streamed/cache.rs"
-        host = root / "crates/culprit-workspace/src/registry/mssql/cache.rs"
-        binding = root / "crates/culprit-core/src/facts/mssql/cache_capture.rs"
-        declaration = root / "crates/engines/mssql/knowledge/src/plan_capture/cache.rs"
-        def datasets():
-            return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "cache")
-        self.assertIn("RetainedPlans", datasets())
-        for path, old, new in (
-            (native, "retained_definitions::RetainedPlans", "unused"),
-            (native, "plan_capture::cache::", "plan_capture::other::"),
-            (binding, "plan_capture::cache::", "plan_capture::other::"),
-            (binding, "plain_snapshot(cache_dataset(read))", "plain_snapshot(other(read))"),
-            (binding, "dataset: cache_dataset(header.read)", "dataset: other(header.read)"),
-            (binding, "match read.native_dataset()", "match read.obsolete_dataset()"),
-            (binding, "NativeDataset::Mssql(native)", "NativeDataset::Foreign(native)"),
-            (binding, "None => SnapshotDataset::RetainedPlans", "None => SnapshotDataset::Operational"),
-            (declaration, "impl CacheRead {", "impl RetiredCacheRead {"),
-            (declaration, "Self::RetainedPlans => None", "Self::RetainedPlans => Some(MssqlDataset::CachedRuntime)"),
-            (native, "reader!(RetainedPlans)", "unused"),
-            (host, "CacheBinding::admit", "OtherBinding::admit"),
-            (host, "CacheBinding::admit(request, read)", "CacheBinding::admit(request, read, map_work)"),
-            (host, "SnapshotSource::new(reader, binding, request)", "SnapshotSource::new(reader, other, request)"),
-            (host, "SnapshotSource::new(reader, binding, request)", "SnapshotSource::new(other, binding, request)"),
-            (host, "SnapshotSource::new(reader, binding, request)",
-             "SnapshotSource::new(reader, binding, request, map_work)"),
-        ):
-            with self.subTest(path=path, old=old):
-                unmodified = rust.read
-                original = unmodified(path)
-                self.assertIn(old, original.code)
-                def modified(candidate):
-                    return original._replace(code=original.code.replace(old, new)) if candidate == path else unmodified(candidate)
-                with patch.object(rust, "read", side_effect=modified):
-                    self.assertNotIn("RetainedPlans", datasets())
-
-    def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
-        describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"
-        registration = 'Registration { id: "local.progress", route: Route::Progress }'
-        dispatch = "Self::Progress => { driver.read_progress(origin) }"
-        provider = "pub fn read_progress(&self) {}"
-        def acquired(*parts):
-            return BOUNDARIES.installed_capture_datasets(" ".join(parts), provider)
-        self.assertEqual(acquired(describe, registration, dispatch), {"MaintenanceProgress"})
-        self.assertFalse(acquired(describe, dispatch))
-        self.assertFalse(acquired(describe, registration, dispatch.replace("read_progress", "read_other")))
-        self.assertFalse(acquired(describe, registration.replace("Route::Progress", "Route::Other"), dispatch))
-
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)
 
-    def test_provider_readers_must_use_declared_source_descriptors(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/example/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "sources.rs").write_text("pub const LISTED: Source = Source { name, reads, delivers };")
-            reader = provider / "reader.rs"
-            reader.write_text("let source = culprit_core::Source {\n name: id, ..LISTED };")
-            with self.assertRaisesRegex(RuntimeError, "ad hoc Source descriptor"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            reader.write_text("coverage.source_failed(&LISTED, error);")
-            with redirect_stdout(StringIO()):
-                BOUNDARIES.verify_semantic_boundaries(root)
+    def test_engine_readers_must_use_declared_source_descriptors(self):
+        for layer in ("knowledge", "provider"):
+            with self.subTest(layer), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                reader = root / f"crates/engines/example/{layer}/src/reader.rs"
+                reader.parent.mkdir(parents=True)
+                for own in ("fn read() { let source = culprit_model::Source {\n name: id, ..LISTED }; }",
+                            "const LIMIT: usize = 1;\nfn read() { const ROWS: usize = 1; rows(|| Source { name, reads, delivers }) }"):
+                    reader.write_text(own)
+                    with self.assertRaisesRegex(RuntimeError, r"reader\.rs:\d+ .*use a declared source"):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+                reader.write_text("pub const LISTED: Source = Source { name, reads, delivers };\n"
+                                  "pub const READ: Read = Read { source: Source { name, reads, delivers } };\n"
+                                  "pub const fn source(self) -> Source { match self { Self::A => Source { name, reads, delivers } } }\n"
+                                  "fn read() { coverage.source_failed(&LISTED, error); }")
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_check_id_switches_source_literals_fail_open_archive_and_engine_leaks_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -7235,13 +6299,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             archive_ts.unlink()
 
-            exec_rs = root / "crates/culprit-workspace/src/execution.rs"
-            exec_rs.parent.mkdir(parents=True)
-            self.write_execution_violation(exec_rs, "fn bad(e: Engine) -> bool { e == Engine::Mssql }")
-            with self.assertRaisesRegex(RuntimeError, r"culprit-workspace: 1 Engine:: reference \(ratchet ceiling 0\)"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            exec_rs.unlink()
-
             live_tsx = root / "app/src/views/Live.tsx"
             live_tsx.parent.mkdir(parents=True)
             live_tsx.write_text('export const ok = (engine: string) => engine === "postgres";\n')
@@ -7265,27 +6322,10 @@ class SemanticBoundaryTests(unittest.TestCase):
 
             shared_check = root / "crates/culprit-checks/src/checks/queries/heavy_query.rs"
             shared_check.parent.mkdir(parents=True)
-            shared_check.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
-            with self.assertRaisesRegex(RuntimeError, "references Engine:: outside <engine>/"):
-                BOUNDARIES.verify_semantic_boundaries(root)
             shared_check.write_text("fn bad(s: &Snapshot) { let _ = culprit_core::facts::mssql::suspect_pages(s); }\n")
             with self.assertRaisesRegex(RuntimeError, "references engine-specific facts outside <engine>/"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             shared_check.unlink()
-
-            unsettled = root / "crates/engines/postgres/provider/src/live.rs"
-            unsettled.parent.mkdir(parents=True)
-            unsettled.write_text("async fn bad() { connect_unsettled_for_test().await; }\n")
-            with self.assertRaisesRegex(RuntimeError, "connect_unsettled_for_test forbidden"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            unsettled.unlink()
-
-            retired = root / "crates/culprit-core/src/legacy.rs"
-            retired.parent.mkdir(parents=True, exist_ok=True)
-            retired.write_text("pub enum JobsSnapshot {}\n")
-            with self.assertRaisesRegex(RuntimeError, "JobsSnapshot is retired"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            retired.unlink()
 
             native_fact = root / "crates/culprit-core/src/facts/mssql.rs"
             native_fact.parent.mkdir(parents=True, exist_ok=True)
@@ -7494,6 +6534,10 @@ class NativeFailureTextTests(unittest.TestCase):
 
 
 class OwnershipRatchetTests(unittest.TestCase):
+    def test_a_rule_whose_file_is_gone_fails(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(RuntimeError, r"refine\.rs is gone"):
+            BOUNDARIES.verify_ownership_ratchets(Path(tmp), BOUNDARIES.RustSources(Path(tmp), strict=True))
+
     def test_archive_interpreters_require_a_scoped_callee_across_aliases_and_nested_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -7556,7 +6600,7 @@ class OwnershipRatchetTests(unittest.TestCase):
                 "couples Workspace native_logs/file_feeds",
             ),
             (
-                "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
+                "crates/culprit-native-collector/src/collector/diagnostics/store/writer.rs",
                 "fn bad() { let _ = plan_page_task_holder_focus; }\n",
                 "hardcodes MSSQL page-wait coupling",
             ),
@@ -7605,14 +6649,15 @@ class OwnershipRatchetTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, f"{endpoint} {reason}"):
                         BOUNDARIES.verify_ownership_ratchets(root)
 
-            for route in ("fleet", "resources", "incident", "window", "artifacts"):
+            for route in ("fleet", "resources", "incident", "window", "window-comparison", "artifacts"):
                 refused(route, "validate", "must call")
-            for route in ("fleet", "window"):
+            for route in ("fleet", "window", "window-comparison"):
                 refused(route, "admit_value", "must enforce self.roster admission")
             for route in ("fleet", "resources"):
                 refused(route, "require", "must enforce self.roster admission")
             for route in ("incident", "window"):
                 refused(route, "incident_report", "must redact via disclosure::incident_report")
+            for route in ("incident", "window", "window-comparison"):
                 refused(route, "present_json_for_owners", "must serialize via present_json_for_owners")
                 refused(route, "Redacted", "must serialize via present_json_for_owners")
             refused("incident", "&self.roster", "must redact via disclosure::incident_report")

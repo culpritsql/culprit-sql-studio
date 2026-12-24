@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::Parameter;
+use crate::resources::test_support::refusal;
 use crate::{
     live::tests::support::{authority, platform, session, signalled, target},
     resources::test_support::{FakeRead, replace},
@@ -44,6 +45,39 @@ async fn one_held_native_owner_rechecks_original_generation_and_returns_only_sig
     assert!(dispatch.sql.contains(ESTABLISHED_SESSION_SQL));
     assert!(
         matches!(&dispatch.parameters[1], Parameter::Text(value) if value == &target().activity.session.generation)
+    );
+}
+
+/// The session can change after the last read, so the batch with the KILL compares everything once more.
+#[tokio::test]
+async fn the_batch_that_ends_a_session_checks_every_condition_first() {
+    let mut reader = ready();
+    terminate(&mut reader).await.unwrap();
+    let dispatch = &reader.calls[4];
+    assert_eq!(
+        dispatch.sql,
+        r#"DECLARE /* culprit */ @signalled bit=0;
+IF DB_NAME()=@P3
+ AND CONVERT(nvarchar(32),DATABASEPROPERTYEX(DB_NAME(),'Updateability'))=CASE @P4 WHEN 1 THEN N'READ_WRITE' ELSE N'READ_ONLY' END
+ AND EXISTS(SELECT 1 FROM sys.dm_exec_sessions s
+   WHERE s.session_id=@P1 AND CAST(s.login_time AS datetime2(7))=CONVERT(datetime2(7),@P2,126)
+    AND s.is_user_process=1 AND s.session_id<>@@SPID AND LOWER(COALESCE(s.program_name,N''))<>N'culprit'
+    AND s.login_time IS NOT NULL AND CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112) AND LOWER(s.status) NOT IN(N'dormant',N'preconnect'))
+BEGIN
+ KILL 42;
+ SET @signalled=1;
+END;
+SELECT @signalled AS signalled;"#
+    );
+    let target = target();
+    assert_eq!(
+        dispatch.parameters,
+        [
+            Parameter::Integer(42),
+            Parameter::Text(target.activity.session.generation),
+            Parameter::Text(target.context.target.database().unwrap().database.clone()),
+            Parameter::Integer(1),
+        ]
     );
 }
 
@@ -175,7 +209,7 @@ async fn native_dispatch_failure_or_unconfirmed_close_never_reports_signal_sent_
         Ok(vec![authority()]),
         Ok(vec![session()]),
         Ok(vec![authority()]),
-        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture"))),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
     assert_eq!(terminate(&mut denied).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.calls.len(), 5);
@@ -255,7 +289,10 @@ async fn an_equal_native_tuple_on_a_replaced_control_connection_cannot_authorize
 async fn boxed_native_owner_checks_and_dispatch_fit_the_same_eight_query_budget() {
     use crate::instance::test_support::{epoch, metadata};
     use culprit_mssql_knowledge::local_source::Context;
-    let database = replace(&crate::activity::database_context::tests::row(3), &[("replica_id", Val::Null)]);
+    let database = replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
+        &[("replica_id", Val::Null)],
+    );
     let mut original = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![database.clone()])]);
     let context = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
     let mut target = target();

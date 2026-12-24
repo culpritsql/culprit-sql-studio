@@ -51,6 +51,36 @@ test("an unqualified head retains native topology without SQL, client details, i
   expect(live.sessions[0]!.sql).toBe("SELECT original_request_30");
 });
 
+test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  const { tree } = chain;
+  chain.head_kind = "unknown";
+  tree.context = null;
+  tree.session = "0";
+  tree.transaction = "Prepared transaction";
+  const html = markup(live);
+  expect(html).toContain('<span class="block-session"></span>');
+  expect(html).not.toContain(t("ui.blocking_chains.not_visible"));
+  expect(html).toContain('<span class="fact">Prepared transaction</span>');
+  expect(html).toContain('title="Prepared transaction">Prepared transaction<');
+});
+
+test("the card of a transaction says which lock the others want, because its headline doesn't", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  const waiter = chain.tree.children[0]!;
+  waiter.lock = { session: "20", mode: "RowExclusiveLock", resource: "relation", object: "shop.orders", index: null, native: null };
+  waiter.waits_for = "a RowExclusiveLock on shop.orders";
+  chain.lock = waiter.lock;
+  const lock = `${t("ui.blocking_chains.lock")}</span> a RowExclusiveLock on shop.orders`;
+  expect(markup(live)).not.toContain(lock);
+  chain.head_kind = "unknown";
+  chain.tree.context = null;
+  chain.tree.transaction = "Prepared transaction";
+  expect(markup(live)).toContain(lock);
+});
+
 test("a qualified head cannot authorize the context of an unqualified intermediate owner", () => {
   const live = blockingEvidence();
   live.blocking!.chains[0]!.tree.children[0]!.context = null;
@@ -101,4 +131,13 @@ test("a blocker whose maintenance SQL is redacted still displays its typed maint
   const html = markup(live);
   expect(html).toContain(t("view.maintenance.kind.vacuum"));
   expect(html).toContain('<span class="block-sql mono">…</span>');
+});
+
+test("a chain is marked with the status it carries, whatever its numbers say", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  Object.assign(chain, { status: "info", waiters: 50, longest_wait_ms: 3_600_000 });
+  expect(markup(live)).toContain('class="sev low"');
+  Object.assign(chain, { status: "bad", waiters: 1, longest_wait_ms: 1 });
+  expect(markup(live)).toContain('class="sev high"');
 });

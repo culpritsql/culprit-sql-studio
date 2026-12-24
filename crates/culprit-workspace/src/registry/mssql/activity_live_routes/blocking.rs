@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_model::{
     blocking::{MetadataQueueIssue, MetadataQueueStatus, OutputBlockingStatus},
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     identity::DatabaseIdentity,
 };
 use culprit_protocol::{
@@ -158,7 +158,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         source: description.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
         original_observed_at: snapshot.at.clone(),
-        statement_identity: current.statement_identity.clone().unwrap(),
+        statement_identity: current.statement_identity.clone(),
         original: current,
     };
     assert!(focus.matches_parent(&description, &focus.original, &focus.parent));
@@ -620,7 +620,7 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut sql_denied = schema_replies(metadata_endpoint(&base), metadata_endpoint(&base));
-    sql_denied[5] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "controlled optional SQL denial")));
+    sql_denied[5] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, trace) = open_source(sql_denied, &request, Some(1));
     trace.change_generation_at(6);
     let error = source.describe().await.unwrap_err();
@@ -698,8 +698,8 @@ async fn bound_output_blocking_retains_single_request_proof_and_withholds_null_m
     let proof = output_blocking(&frame).unwrap();
     assert_eq!(proof.status, OutputBlockingStatus::Observed);
     let [case] = proof.cases.as_slice() else { panic!() };
-    assert_eq!(case.owner.current_requests.as_deref(), Some("1"));
-    assert_eq!(case.owner.wait_ms.as_deref(), Some("37"));
+    assert_eq!(case.owner.current_requests, Some(culprit_model::Counter::new(1)));
+    assert_eq!(case.owner.wait_ms, Some(culprit_model::Counter::new(37)));
     assert!(matches!(case.dependency, OutputBlockingDependency::NativeSession));
 
     for count in [None, Some(2)] {

@@ -337,7 +337,7 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
             jsonb_build_object('name',c.relname,'schema_name',n.nspname,'kind',c.relkind::text,
             'owner_oid',c.relowner::text,'persistence',c.relpersistence::text,'access_method_oid',c.relam::text,
             'replica_identity',c.relreplident::text,'options',c.reloptions::text,'partition_key',p.partattrs::text,
-            'partition_strategy',p.partstrat::text,'partition_bound_md5',md5(c.relpartbound::text),
+            'partition_strategy',p.partstrat::text,
             'parents',(SELECT array_agg(i.inhparent ORDER BY i.inhseqno)::text FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid)) AS native_values,
             NULL::text AS definition,{} AS has_definition
             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -367,7 +367,7 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
     )
 }
 
-fn statistics_visibility_sql() -> String {
+pub fn statistics_visibility_sql() -> String {
     format!(
         "SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA}
@@ -615,6 +615,10 @@ mod tests {
     }
 }
 
+/// Where key `k` puts its NULLs, unless that is the default of its direction: last for ASC, first for DESC. An index
+/// with another place for them serves another ORDER BY. YugabyteDB marks a hash key with a further bit.
+pub const NULL_PLACE: &str = "CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END";
+
 /// Parses a `chr(31)`-separated PostgreSQL/YSQL `key_opclasses` string, returning `None` when every key uses defaults.
 pub fn index_opclasses(list: Option<&str>) -> Option<Vec<String>> {
     let keys: Vec<String> = list?.split('\u{1f}').map(|k| k.trim().to_string()).collect();
@@ -714,6 +718,14 @@ mod family_catalog_tests {
     };
 
     use super::{CatalogRow, DefinitionKind};
+
+    #[test]
+    fn catalog_reads_take_neither_a_partition_boundary_nor_its_digest() {
+        for kind in [DefinitionKind::Objects, DefinitionKind::Partitions] {
+            let sql = super::definitions(kind, 170_000, true, 10);
+            assert!(!sql.replace("c.relpartbound IS NOT NULL", "").contains("relpartbound"), "{sql}");
+        }
+    }
 
     #[test]
     fn catalog_binding_records_withholding_without_fabricating_a_digest() {

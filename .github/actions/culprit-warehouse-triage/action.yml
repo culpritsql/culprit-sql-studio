@@ -13,7 +13,7 @@ inputs:
     required: false
     default: "24h"
   snapshot-report:
-    description: "Optional saved catalog report/snapshot JSON for schema-aware DDL linting"
+    description: "Saved catalog report/snapshot JSON to check the SQL against. Required with proposed-sql"
     required: false
     default: ""
   proposed-sql:
@@ -54,7 +54,12 @@ runs:
         if [ -n "$INPUT_SQL" ]; then
           ARGS+=(--proposed-sql "$INPUT_SQL")
         fi
-        culprit "${ARGS[@]}" > "$BRIEF_FILE"
+        STATUS=0
+        culprit "${ARGS[@]}" > "$BRIEF_FILE" || STATUS=$?
+        # 2 with a brief: nothing was checked. Without a proposed migration the brief is all that was asked for.
+        if [ "$STATUS" -ne 0 ] && { [ "$STATUS" -ne 2 ] || [ -n "$INPUT_SQL" ] || [ ! -s "$BRIEF_FILE" ]; }; then
+          exit "$STATUS"
+        fi
         if [ -n "$INPUT_SQL" ] && [ -n "$INPUT_REPORT" ]; then
           culprit lint-sql "$INPUT_REPORT" --file "$INPUT_SQL" --fail-on "$INPUT_FAIL_ON" --format sarif > "${RUNNER_TEMP:-/tmp}/culprit-lint.sarif"
         fi

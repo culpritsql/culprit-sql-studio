@@ -22,12 +22,12 @@ enum WriteCostObservation {
 }
 
 impl IndexWriteCost {
-    pub fn measure<'a, Storage>(
+    pub fn measure<'a>(
         schema: &str,
         table: &str,
         reading: CounterWindow,
         covers_week: bool,
-        observed: Option<&TableStat<Storage>>,
+        observed: Option<&TableStat>,
         indexes: impl Iterator<Item = &'a IndexStat>,
     ) -> Option<Self> {
         let days = reading.days?;

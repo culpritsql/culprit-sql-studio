@@ -2,7 +2,6 @@ import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { ReadWorkSummary } from "../gen/ReadWorkSummary";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-export const CURRENT_TEMPLATE_ID = "b".repeat(64);
 export function currentAcquisition(readers = 1): ProviderAcquisitionReport {
   const work: ReadWorkSummary<never> = {
     connection_work: null,
@@ -11,7 +10,7 @@ export function currentAcquisition(readers = 1): ProviderAcquisitionReport {
     untracked_tasks: 0,
     templates: [
       {
-        template_id: CURRENT_TEMPLATE_ID,
+        template_id: "b".repeat(64),
         statement: { state: "unavailable", reason: "restricted" },
         completed_tasks: 1,
         failures: 0,

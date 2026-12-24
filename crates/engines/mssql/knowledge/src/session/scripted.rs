@@ -1,0 +1,194 @@
+//! A session that answers with the rows a test wrote, so a declared read is tested beside its declaration, without a
+//! driver or a server.
+use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
+use crate::{row::NativeRow, sql_parameter::SqlParameter};
+use culprit_model::{
+    Error, ErrorCode,
+    error::{DatabaseCode, DatabaseFailure},
+};
+use culprit_protocol::{CollectionStop, SourceShutdown, text_query::ReadBinding};
+use std::collections::VecDeque;
+
+#[cfg(test)]
+mod tests;
+pub mod traced;
+
+#[derive(Clone)]
+pub struct Call {
+    pub sql: String,
+    pub parameters: Vec<SqlParameter>,
+    pub limit: usize,
+}
+
+/// SQL Server refuses a statement with this error number, as the driver reports it.
+pub fn refusal(code: ErrorCode, number: u32) -> ReadError {
+    let class = if code == ErrorCode::PermissionDenied { DatabaseFailure::Permission } else { DatabaseFailure::Other };
+    ReadError::Source(Error::database(code, class, Some(DatabaseCode::Number(number))))
+}
+
+/// The driver marks a complete answer by its type. In a script, the server's error number stands for one. The
+/// connection can then serve the next statement unless the error also stops the whole read.
+pub fn refused_only_this_statement(error: &ReadError) -> bool {
+    let ReadError::Source(error) = error else { return false };
+    let answered = error.diagnostic().and_then(|diagnostic| diagnostic.native_code()).is_some();
+    answered && !stops_remaining_reads(error)
+}
+
+/// The connection a scripted session holds. It is lost by the same rule as the driver's.
+#[derive(Default)]
+pub struct Held {
+    generation: Option<u64>,
+    lost: bool,
+}
+impl Held {
+    pub fn new(generation: u64) -> Self {
+        Self { generation: Some(generation), lost: false }
+    }
+    pub fn generation(&self) -> Option<u64> {
+        self.generation.filter(|_| !self.lost)
+    }
+    /// A read without a binding connects again. One with a binding stays with the connection it started on.
+    pub fn before_query(&mut self, binding: Option<&dyn ReadBinding>) -> ReadResult<()> {
+        if self.lost {
+            if let Some(binding) = binding {
+                binding.check_connection(None)?;
+            }
+            self.generation = self.generation.map(|lost| lost + 1);
+            self.lost = false;
+        }
+        Ok(())
+    }
+    pub fn after_query<T>(&mut self, reply: &ReadResult<T>) {
+        self.lost = reply.as_ref().is_err_and(|error| !refused_only_this_statement(error));
+    }
+}
+
+/// Gives its replies in the order they were written, and fails the test on one query too many.
+pub struct FakeRead {
+    replies: VecDeque<ReadResult<Vec<NativeRow>>>,
+    pub calls: Vec<Call>,
+    pub closed: u32,
+    pub shutdown: SourceShutdown,
+    pub pause_at: Option<usize>,
+    query_limit: Option<u32>,
+    held: Held,
+    generation_change_at: Option<u32>,
+    binding: Option<Box<dyn ReadBinding>>,
+}
+impl FakeRead {
+    pub fn admit_dispatch(&self) -> ReadResult<()> {
+        if self.query_limit.is_some_and(|limit| self.calls.len() >= limit as usize) {
+            return Err(ReadError::Stopped(CollectionStop::QueryLimit));
+        }
+        Ok(())
+    }
+    pub fn record_call(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) {
+        self.calls.push(Call { sql: sql.to_owned(), parameters, limit });
+    }
+
+    pub fn new(replies: Vec<ReadResult<Vec<NativeRow>>>) -> Self {
+        Self {
+            replies: replies.into(),
+            calls: Vec::new(),
+            closed: 0,
+            shutdown: SourceShutdown::Quiescent,
+            pause_at: None,
+            query_limit: None,
+            held: Held::new(1),
+            generation_change_at: None,
+            binding: None,
+        }
+    }
+    pub fn pause_on_query(mut self, position: usize) -> Self {
+        assert!(position > 0);
+        self.pause_at = Some(position);
+        self
+    }
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.held = Held::new(generation);
+        self
+    }
+    /// A session that never says which connection it holds.
+    pub fn without_generation(mut self) -> Self {
+        self.held = Held::default();
+        self
+    }
+    pub fn with_binding(mut self, binding: impl ReadBinding + 'static) -> Self {
+        self.binding = Some(Box::new(binding));
+        self
+    }
+    pub fn change_generation_at(mut self, query: u32) -> Self {
+        self.generation_change_at = Some(query);
+        self
+    }
+    pub fn with_query_limit(mut self, limit: u32) -> Self {
+        self.query_limit = Some(limit);
+        self
+    }
+}
+#[async_trait::async_trait]
+impl SqlServerSession for FakeRead {
+    fn read_binding(&self) -> Option<&dyn ReadBinding> {
+        self.binding.as_deref()
+    }
+
+    fn engine(&self) -> culprit_model::Engine {
+        let roster = culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap();
+        roster.require(&crate::ID).unwrap()
+    }
+    async fn query(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limit: usize,
+    ) -> ReadResult<Vec<NativeRow>> {
+        self.admit_dispatch()?;
+        self.held.before_query(self.binding.as_deref())?;
+        self.record_call(sql, parameters, row_limit);
+        if self.pause_at == Some(self.calls.len()) {
+            std::future::pending::<()>().await;
+        }
+        let reply = self.replies.pop_front().expect("unexpected native resource read");
+        self.held.after_query(&reply);
+        reply
+    }
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        let changed = self.generation_change_at.is_some_and(|at| self.queries() >= at);
+        self.held.generation().map(|value| value + u64::from(changed))
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.closed += 1;
+        self.shutdown
+    }
+}
+
+/// A test lends its session to the reader, then looks at what the reader asked and whether it closed it.
+#[async_trait::async_trait]
+impl SqlServerSession for &mut FakeRead {
+    fn read_binding(&self) -> Option<&dyn ReadBinding> {
+        <FakeRead as SqlServerSession>::read_binding(self)
+    }
+    fn engine(&self) -> culprit_model::Engine {
+        <FakeRead as SqlServerSession>::engine(self)
+    }
+    async fn query(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limit: usize,
+    ) -> ReadResult<Vec<NativeRow>> {
+        <FakeRead as SqlServerSession>::query(self, sql, parameters, row_limit).await
+    }
+    fn queries(&self) -> u32 {
+        <FakeRead as SqlServerSession>::queries(self)
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        <FakeRead as SqlServerSession>::connection_generation(self)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        <FakeRead as SqlServerSession>::close(self).await
+    }
+}

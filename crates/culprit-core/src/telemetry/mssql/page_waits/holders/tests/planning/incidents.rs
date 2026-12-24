@@ -15,7 +15,9 @@ use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceCont
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES, collector_fleet::ActivityPolicy,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
@@ -42,7 +44,7 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     assert!(episode.recovery.is_none());
     assert_eq!(episode.first, scenario.page_ref);
     assert_eq!(episode.latest, scenario.page_ref);
-    assert_eq!(episode.first_seen_at, scenario.page.task_wait.as_ref().unwrap().observed_at);
+    assert_eq!(episode.first_seen_at.as_str(), scenario.page.task_wait.as_ref().unwrap().observed_at);
     assert_eq!(episode.last_seen_at, episode.first_seen_at);
     assert_eq!(episode.scope.source, scenario.source.source);
     assert_eq!(update.revisions[0].inputs, [scenario.page_ref.clone(), scenario.refs[0].clone()]);
@@ -119,6 +121,21 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     assert_eq!(replay.focuses, update.focuses);
     rows.reverse();
     assert!(analyze(&rows, None).is_err());
+}
+
+/// These points stay uncertain, so a busy server fills the checkpoint with them.
+#[test]
+fn a_task_point_finds_room_when_the_checkpoint_is_full() {
+    let mut scenario = Scenario::new();
+    let mut full = observe(&scenario, None).unwrap().checkpoint;
+    for index in 1..MAX_DIAGNOSTIC_EPISODES {
+        scenario.rebind_page_as(&format!("page-{index}"));
+        full.episodes.extend(observe(&scenario, None).unwrap().checkpoint.episodes);
+    }
+    scenario.rebind_page_as("one more");
+    let next = observe(&scenario, Some(&full)).unwrap();
+    assert_eq!(next.revisions.len(), 1);
+    assert_eq!(next.checkpoint.episodes.len(), MAX_DIAGNOSTIC_EPISODES * 3 / 4 + 1);
 }
 
 #[test]
@@ -265,7 +282,9 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
             "request-generation" => {
                 other.participant.original.key.request.as_mut().unwrap().generation = "another-request".into()
             }
-            "statement" => other.participant.statement_identity = NativeIdentity::new("another-statement"),
+            "statement" => {
+                other.participant.statement_identity = Some(NativeIdentity::new("another-statement"));
+            }
             "task" => other.task.execution_context_id += 1,
             "resource" => other.task.resource.native.id = "5:1:43".into(),
             "member" => {
@@ -281,7 +300,7 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
         assert!(!episode.matches_page_task_holder_focus(&other), "{field}");
     }
     let mut tampered = Scenario::new();
-    tampered.page.task_wait.as_mut().unwrap().wait_duration_ms = Some("1001".into());
+    tampered.page.task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1001));
     assert!(observe(&tampered, Some(&update.checkpoint)).is_err());
 }
 

@@ -2,7 +2,7 @@
 use crate::{
     ActivityApproval,
     conn::Pool,
-    read::{NativeRead, ReadSession, invalid_data},
+    read::{NativeRead, ReadSession},
 };
 use async_trait::async_trait;
 use culprit_model::Result;
@@ -44,9 +44,7 @@ impl DeadlockSelection {
         } else {
             shared_budget(budget)
         };
-        if profiled && &bounded != budget {
-            return Err(invalid_data());
-        }
+        let bounded = crate::capture_budgets::approved(profiled, budget, bounded)?;
         EventRequest::new(subject, from, until, bounded).map(Self)
     }
 }
@@ -128,7 +126,7 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
 }
 #[cfg(test)]
 fn record_size(event: &DeadlockEvent) -> Result<usize> {
-    serde_json::to_vec(event).map(|bytes| bytes.len()).map_err(|_| invalid_data())
+    serde_json::to_vec(event).map(|bytes| bytes.len()).map_err(|_| crate::read::invalid_data())
 }
 
 #[cfg(test)]
@@ -160,12 +158,17 @@ fn fixture_with_approval<R: NativeRead>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::{
-        resources::test_support::{FakeRead, latest_row, replace},
-        value::{Rec, Val},
+    use crate::resources::test_support::{FakeRead, replace};
+    use crate::telemetry::{
+        held::tests::{Captured, budget as declared_budget},
+        history_tests::declared::captured,
+        scripted_profile,
     };
+    use crate::value::{Rec, Val};
+    use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+    use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
     const FROM: &str = "2020-01-01T06:00:00Z";
     const UNTIL: &str = "2020-01-01T06:01:00Z";
     fn budget() -> CollectionBudget {
@@ -187,7 +190,7 @@ mod tests {
         ])
     }
     fn event(offset: u64) -> String {
-        crate::deadlocks::database_test_support::event(offset)
+        culprit_mssql_knowledge::deadlock_history::reads::database::fixture::event(offset)
     }
     fn pressure() -> Rec {
         replace(
@@ -200,13 +203,16 @@ mod tests {
         )
     }
     fn replies(events: Vec<String>, verified: Vec<String>) -> FakeRead {
-        use crate::deadlocks::database_test_support::target;
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::target;
         ring_replies(target(&events), vec![target(&verified)])
     }
 
     fn ring_replies(first: Rec, verified: Vec<Rec>) -> FakeRead {
-        use crate::deadlocks::database_test_support::configuration;
-        FakeRead::new(vec![
+        FakeRead::new(ring_script(first, verified))
+    }
+    fn ring_script(first: Rec, verified: Vec<Rec>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::configuration;
+        vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),
             Ok(vec![server()]),
@@ -216,7 +222,28 @@ mod tests {
             Ok(vec![identity()]),
             Ok(vec![pressure()]),
             Ok(verified),
-        ])
+        ]
+    }
+    /// The ring of a database's own event session, read with the approval that looks at the load first.
+    pub(in crate::telemetry) async fn database(read: &CaptureRead) -> Captured {
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::target;
+        let mut owner = culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "db", "host", 1433, None);
+        owner.incarnation = Some("logical".into());
+        let approval = scripted_profile::builtin(owner.into(), SourcePartition::Target, Some(true), || true);
+        let events = target(&[event(1)]);
+        let mut replies = ring_script(events.clone(), vec![events]);
+        // An approved recheck asks for the time after it has proved who owns the ring.
+        replies.insert(7, Ok(vec![server()]));
+        let io = FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone());
+        let subject = CollectionSubject::Database;
+        let budget = declared_budget(read);
+        let mut source =
+            fixture_with_approval(io, &subject, FROM, UNTIL, &budget, "host".into(), 1433, Some(approval)).unwrap();
+        source.observe().await.unwrap();
+        source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
+        assert!(source.recheck().await.unwrap());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        captured(read, "a database", &source.read.session().calls)
     }
     #[tokio::test]
     async fn ambiguous_database_clock_cannot_authorize_an_event_read() {
@@ -250,8 +277,9 @@ mod tests {
         };
         assert_eq!(records.len(), 1);
         let encoded = serde_json::to_string(&records).unwrap();
-        for canary in ["private-deadlock-canary", "private-host", "private-user"] {
-            assert!(!encoded.contains(canary));
+        assert!(!encoded.contains("private-deadlock-canary"), "a value from a deadlock's statement left: {encoded}");
+        for name in ["private-host", "private-user"] {
+            assert!(encoded.contains(name), "{name} names a session in the deadlock: {encoded}");
         }
         assert!(next_cursor.is_some());
         let EventPage::Page { records, next_cursor } =
@@ -271,7 +299,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_target_disappearance_or_counter_reset_rejects_an_unchanged_selected_event() {
-        use crate::deadlocks::database_test_support::ring;
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::ring;
         let initial = ring(&[event(2)], 3, 1);
         for verified in [
             vec![],
@@ -304,7 +332,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_native_drops_retry_unchanged_positions_without_skipping_retained_graphs() {
-        use crate::deadlocks::database_test_support::ring;
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::ring;
         let initial = ring(&[event(2)], 3, 1);
         for changed in [
             ring(&[event(2)], 3, 2),
@@ -330,7 +358,7 @@ mod tests {
 
     #[tokio::test]
     async fn old_drop_totals_and_newer_out_of_window_events_preserve_usable_recent_graphs() {
-        use crate::deadlocks::database_test_support::ring;
+        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::ring;
         let initial = ring(&[event(2)], 3, 1);
         let later = event(3).replace("06:00:30.1533333Z", "06:01:00Z");
         let verified = ring(&[event(2), later], 4, 1);
@@ -536,4 +564,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod shared_tests;
+pub(super) mod shared_tests;

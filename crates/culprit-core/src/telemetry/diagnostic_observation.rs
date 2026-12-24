@@ -64,14 +64,16 @@ pub fn observe_diagnostic_activity(
     let native = frame.native();
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
-    let mut batch = Baseline::admit(previous, &[], &scope, input, analyzed_at)?;
+    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     for row in rows {
         // Without an actual native member/generation, these are private capture-local points only. Keeping one
         // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
-        if !scope.partition.is_qualified() || !frame.has_session_generation_authority(&row.observation.key.session) {
+        if scope.partition.continuity_gap().is_some()
+            || !frame.has_session_generation_authority(&row.observation.key.session)
+        {
             continue;
         }
         for signal in signals(
@@ -81,7 +83,7 @@ pub fn observe_diagnostic_activity(
             policy,
             source.target.engine(),
         ) {
-            batch.observe(&signal, &at, row.reference, |episode, before| {
+            batch.observe(&signal, row.reference, |episode, before| {
                 match episode.plan_focus(source, row.observation, row.reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
@@ -104,9 +106,15 @@ pub fn observe_diagnostic_activity(
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = episode.scope.same_scope(&scope)
             && episode.signal.activity_key().is_some_and(|key| frame.proves_absence(key));
-        let issue = (!gone
-            && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy))
-        .then_some(DiagnosticAnalysisIssue::PolicyChanged);
+        let issue = if gone {
+            // A request that ended can't be read any more. What an earlier read found or brought back still counts.
+            let read = episode.analysis == DiagnosticAnalysisStatus::Collecting
+                || episode.analysis == DiagnosticAnalysisStatus::Partial && episode.report.is_some();
+            (episode.owes_primary_analysis() && !read).then_some(DiagnosticAnalysisIssue::NativeContextGone)
+        } else {
+            matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
+                .then_some(DiagnosticAnalysisIssue::PolicyChanged)
+        };
         Some(culprit_protocol::diagnostic_revision::Absence {
             recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
             issue,

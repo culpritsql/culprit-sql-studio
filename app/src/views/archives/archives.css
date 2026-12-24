@@ -1,17 +1,5 @@
-.archive-heading {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px 20px;
-  margin-bottom: 22px;
-}
-.archive-heading > div { flex: 1 1 320px; }
-.archive-heading h1, .archive-setup h1 { margin: 0; font-size: var(--fs-display); }
-.archive-heading h1 { display: flex; align-items: center; gap: 9px; }
-.archive-heading p, .archive-section-hint, .archive-auth-hint { color: var(--text-2); line-height: 1.5; }
-.archive-heading p { margin: 6px 0 0; max-width: 64ch; }
-.archive-heading .btn { display: inline-flex; align-items: center; gap: 6px; }
+.archive-setup h1 { margin: 0; font-size: var(--fs-display); }
+.archive-section-hint, .archive-auth-hint { color: var(--text-2); line-height: 1.5; }
 .archives:has(.archive-setup) { padding-block-end: 0; }
 .archives .archive-setup { max-width: 700px; }
 .archive-form { display: grid; gap: 20px; }

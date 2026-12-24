@@ -3,7 +3,7 @@
 
 use super::*;
 use culprit_model::plan::{INDEX_KEEPS_AT_MOST, SCAN_ROWS};
-use culprit_model::{AdviceSql, SuggestedSql};
+use culprit_model::{AdviceSql, SuggestedSql, format};
 
 /// A scan in a query's forced plan of a table an existing index could seek, the way the scan filters it.
 pub(super) struct SeekableScan<'a> {
@@ -51,7 +51,7 @@ pub(super) fn seekable_scan<'a>(
         // The bar every index claim uses (`PlanNode::kept_share`): a scan that keeps much of what it reads is the right
         // plan, forced or not. Rows read as `scan_rows` counts them: a whole table, unless the index is filtered.
         let kept =
-            (node.act_rows.unwrap_or_else(|| node.est_rows_total()) / (rows * node.est_executions.max(1.0))).min(1.0);
+            (node.act_rows.or_else(|| node.stated_rows_total())? / (rows * node.est_executions.max(1.0))).min(1.0);
         if kept > INDEX_KEEPS_AT_MOST {
             return None;
         }
@@ -128,56 +128,46 @@ pub struct ForcedScan<'s> {
     query: &'s QueryStat,
     how: Forcing<'s>,
     scan: SeekableScan<'s>,
-    /// The query's time in the window, where it has some.
-    impact: Option<QueryImpact>,
-    pub(super) severity: Severity,
+    /// The query's time in the window: it is one of the window's statements, or its plan couldn't have been read.
+    pub(super) impact: QueryImpact,
     /// When the index first showed, where something dates it as new and not to before the forcing.
     newer: Option<&'s str>,
 }
 
 impl<'s> ForcedScan<'s> {
     pub(super) fn of(
-        input: &ScanInput<'s, '_>,
         plan: &'s ForcedPlan,
         query: &'s QueryStat,
         how: Forcing<'s>,
         forced_at: Option<&str>,
         scan: SeekableScan<'s>,
+        impact: QueryImpact,
     ) -> ForcedScan<'s> {
-        // "Forced before the index existed" only where something dates the index as new (a scan saw it appear, or
-        // the database dated a change to its table), and not to before the forcing. SQL Server doesn't say which time
-        // zone the tuning view's times are in, so within the widest UTC offset (14 hours) of each other their order is
-        // unknown.
-        const ZONE_UNKNOWN_SECONDS: f64 = 14.0 * 3600.0;
-        let before_forcing = |at: &str| match (format::epoch_seconds(at), forced_at.and_then(format::epoch_seconds)) {
-            (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
-            _ => false,
-        };
-        let impact = input.impact(query);
-        ForcedScan {
-            plan,
-            query,
-            how,
-            newer: scan.index.created_at_latest.as_deref().filter(|at| !before_forcing(at)),
-            scan,
-            severity: match &impact {
-                Some(impact) => impact.severity,
-                None => Severity::Medium,
-            },
-            impact,
-        }
+        ForcedScan { plan, query, how, newer: appeared_after(scan.index, forced_at), scan, impact }
     }
 }
 
+/// When something dates the index as new (a scan saw it appear, or the database dated a change to its table), and not
+/// to before the forcing.
+fn appeared_after<'s>(index: &'s IndexStat, forced_at: Option<&str>) -> Option<&'s str> {
+    // SQL Server doesn't say which time zone the tuning view's times are in, so within the widest UTC offset (14 hours)
+    // of each other their order is unknown.
+    const ZONE_UNKNOWN_SECONDS: f64 = 14.0 * 3600.0;
+    let before_forcing = |at: &str| match (format::epoch_seconds(at), forced_at.and_then(format::epoch_seconds)) {
+        (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
+        _ => false,
+    };
+    // A restart of the usage counters moves the date too, and says nothing about when the index came.
+    index.created_at_latest.as_deref().filter(|at| index.counters_since.as_deref() != Some(at) && !before_forcing(at))
+}
+
 pub(super) fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
-    let ForcedScan { plan, query, scan, .. } = forced;
+    let ForcedScan { plan, query, scan, impact, .. } = forced;
     let mut d = tuning_decision(format!("forced-scan:{}", plan.query_id), SubjectKind::Query, &plan.query_id);
     d.facts.cause = Some(FindingCause::ForcedPlanScan);
-    if let Some(impact) = &forced.impact {
-        d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
-        d.evidence.impact.db_time_share = Some(impact.share);
-        d.evidence.impact.time_ms_per_day = impact.per_day_ms;
-    }
+    d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
+    d.evidence.impact.db_time_share = Some(impact.share);
+    d.evidence.impact.time_ms_per_day = impact.per_day_ms;
     d.evidence.metrics = vec![
         text_metric(key!("check.tuning_advice.metric.forced_plan"), &plan.plan_id),
         text_metric(key!("check.tuning_advice.metric.index_that_could_seek"), &scan.index.name),
@@ -209,10 +199,10 @@ pub(super) fn forced_scan_words(
     let (how, forced_on) = how.said(taken_at);
     let mut summary = vec![t!(
         "check.tuning_advice.forced_scan.summary",
-        plan = &p.plan_id,
+        plan = number(&p.plan_id),
         how = how,
         date = forced_on,
-        query = &p.query_id,
+        query = number(&p.query_id),
         table = &table_name,
         rows = format::count(scan.rows),
         kept = format::percent(scan.kept),
@@ -241,19 +231,15 @@ pub(super) fn forced_scan_words(
         ));
     }
     f.summary = summary.join(" ");
-    if let Some(impact) = &forced.impact {
-        f.impact_label = culprit_model::format::database_time_share(impact.share);
-        f.impact_label_key = key!("support.impact.share").into();
-    } else {
-        f.impact_label = t!("check.tuning_advice.forced_scan.impact");
-    }
+    f.impact_label = culprit_model::format::database_time_share(forced.impact.share);
+    f.impact_label_key = key!("support.impact.share").into();
     f.query_notes = vec![Some(t!("check.tuning_advice.forced_scan.note", table = &scan.table))];
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.forced_scan.fix", index = index),
         sql: undo.map(SuggestedSql::advice),
         cost: None,
     });
-    f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = &p.query_id, index = index)];
+    f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = number(&p.query_id), index = index)];
     if let Some(sql) = redo.and_then(super::verification_command) {
         f.verify.push(t!("check.tuning_advice.forced_scan.verify_force_again", sql = sql));
     }
@@ -313,14 +299,18 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
     let n = kept.len();
     let automatic = plans.automatic();
     let mut f = Words::default();
-    let count = n.to_string();
+    let count = format::digits(n.to_string());
     f.title = match (n, automatic) {
         (1, 1) => t!("check.tuning_advice.forced_plans.title.one_automatic"),
         (1, _) => t!("check.tuning_advice.forced_plans.title.one"),
         (_, a) if a == n => t!("check.tuning_advice.forced_plans.title.all_automatic", count = &count),
         (_, 0) => t!("check.tuning_advice.forced_plans.title.none_automatic", count = &count),
         (_, a) => {
-            t!("check.tuning_advice.forced_plans.title.some_automatic", count = &count, automatic = a.to_string())
+            t!(
+                "check.tuning_advice.forced_plans.title.some_automatic",
+                count = &count,
+                automatic = format::digits(a.to_string())
+            )
         }
     };
     let mut summary = vec![t!("check.tuning_advice.forced_plans.summary", n = n)];
@@ -329,7 +319,9 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         (1, _) => summary.push(t!("check.tuning_advice.forced_plans.automatic.it")),
         (_, a) if a == n => summary.push(t!("check.tuning_advice.forced_plans.automatic.all")),
         (_, 1) => summary.push(t!("check.tuning_advice.forced_plans.automatic.one_of")),
-        (_, a) => summary.push(t!("check.tuning_advice.forced_plans.automatic.some", count = a.to_string())),
+        (_, a) => {
+            summary.push(t!("check.tuning_advice.forced_plans.automatic.some", count = format::digits(a.to_string())))
+        }
     }
     // Automatic plan correction keeps checking the plans it forced and unforces one that turns out slower, while it is
     // on; a plan forced by hand (or once it's off) stays forced until someone unforces it.
@@ -338,7 +330,7 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         (0, _) => t!("check.tuning_advice.forced_plans.checked"),
         (_, 0) => t!("check.tuning_advice.forced_plans.unchecked"),
         (1, _) => t!("check.tuning_advice.forced_plans.checked_but_one"),
-        (rest, _) => t!("check.tuning_advice.forced_plans.checked_but_some", count = rest.to_string()),
+        (rest, _) => t!("check.tuning_advice.forced_plans.checked_but_some", count = format::digits(rest.to_string())),
     });
     f.summary = summary.join(" ");
     f.impact_label = t!("check.tuning_advice.forced_plans.impact", n = n, count = &count);
@@ -349,10 +341,10 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
             let (how, forced_on) = p.how.said(taken_at);
             t!(
                 "check.tuning_advice.forced_plans.line",
-                query = &p.plan.query_id,
+                query = number(&p.plan.query_id),
                 named = if p.query.is_some() { "yes" } else { "no" },
                 statement = p.query.map(|query| handle(query).words()).unwrap_or_default(),
-                plan = &p.plan.plan_id,
+                plan = number(&p.plan.plan_id),
                 how = how,
                 date = forced_on,
                 quiet = if p.quiet.is_some() { "yes" } else { "no" },
@@ -361,14 +353,15 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         })
         .collect();
     if n > FORCED_LISTED {
-        lines.push(t!("check.tuning_advice.forced_plans.more", count = (n - FORCED_LISTED).to_string()));
+        lines
+            .push(t!("check.tuning_advice.forced_plans.more", count = format::digits((n - FORCED_LISTED).to_string())));
     }
     f.caveats.push(t!("check.tuning_advice.forced_plans.caveat", plans = lines.join("\n")));
     f.query_notes = kept
         .iter()
         .filter(|p| p.query.is_some())
         .take(FORCED_LISTED)
-        .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = &p.plan.plan_id)))
+        .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = number(&p.plan.plan_id))))
         .collect();
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.forced_plans.fix"),
@@ -421,14 +414,38 @@ impl FailureHint {
 mod tests {
     use super::*;
 
-    #[test]
-    fn captured_output_columns_keep_their_literal_names() {
-        let index: IndexStat = serde_json::from_value(serde_json::json!({
+    fn index() -> IndexStat {
+        serde_json::from_value(serde_json::json!({
             "schema": "dbo", "table": "orders", "name": "ix_orders", "kind": "nonclustered",
             "columns": ["id"], "include": ["odd.column", "a, b", "two words"], "filter": null,
             "is_unique": false, "is_primary_key": false, "is_clustered": false, "is_disabled": false
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn only_an_index_that_came_after_the_forcing_is_newer_than_it() {
+        const CAME: &str = "2026-10-11T12:00:00Z";
+        let newer = |counters_since: Option<&str>, forced_at: Option<&str>| {
+            let index = IndexStat {
+                created_at_latest: Some(CAME.into()),
+                counters_since: counters_since.map(Into::into),
+                ..index()
+            };
+            appeared_after(&index, forced_at).is_some()
+        };
+        for forced_at in [None, Some("2026-10-10T21:59:00Z")] {
+            assert!(newer(None, forced_at));
+            assert!(newer(Some("2026-10-01T00:00:00Z"), forced_at));
+            assert!(!newer(Some(CAME), forced_at), "only its counters started over then");
+        }
+        assert!(!newer(None, Some("2026-10-10T22:00:00Z")), "their time zones can differ by 14 hours");
+        assert!(!newer(None, Some("2026-10-12T00:00:00Z")));
+    }
+
+    #[test]
+    fn captured_output_columns_keep_their_literal_names() {
+        let index = index();
         assert!(
             uncovered(&[], &index, &["id".into(), "odd.column".into(), "a, b".into(), "two words".into()]).is_empty()
         );

@@ -1,6 +1,6 @@
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_model::{MeasurementScope, catalog::Setting, identity::DatabaseIdentity};
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::settings::cohort::{
     PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
@@ -173,37 +173,27 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
 }
 
 #[test]
-fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_as_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+fn a_shared_scan_keeps_the_settings_it_read_and_no_password() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());
-    crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(original(true)))).unwrap();
-    snapshot.settings.retain(|setting| setting.name != "autovacuum");
-    snapshot.settings.push(Setting {
-        name: "autovacuum".into(),
-        value: "off".into(),
-        default_value: None,
-        scope: "server".into(),
-    });
-    assert_eq!(
-        crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-        Some(culprit_model::EngineRefusal::InvalidSource)
-    );
-    snapshot.server.database.clone_from(&database().database);
-    assert!(snapshot.postgres_configuration().unwrap().setting("autovacuum").is_some());
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let read = crate::facts::postgres::settings_read(&shared).unwrap();
-    assert!(read.observations.is_empty());
-    assert!(matches!(
-        read.acquisition,
-        PostgresSettingsAcquisition::Unqualified { reason: PostgresSettingsAcquisitionGap::SharingWithheld, .. }
-    ));
-    assert!(shared.postgres_configuration().unwrap().setting("autovacuum").is_none());
-    assert_eq!(shared.setting("autovacuum").unwrap().value, "off");
-    let json = serde_json::to_string(&shared).unwrap();
-    for private in ["settings-system", "settings-member", "settings-db-process-generation", "fixture.invalid"] {
-        assert!(!json.contains(private), "private original acquisition must be withdrawn");
-    }
-    assert_eq!(crate::facts::postgres::settings_read(&snapshot).unwrap().observations.len(), 1);
+    snapshot.server.database = database().database;
+    let mut read = original(true);
+    let mut application = observed("application_name", Some("billing password=hunter2"));
+    application.scope = MeasurementScope::Session;
+    read.observations.push(application);
+    let mut set = |read: &PostgresSettingsRead| {
+        crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(read.clone()))).unwrap();
+        let shared = crate::test_support::shared(&snapshot);
+        crate::facts::postgres::settings_read(&shared).unwrap().clone()
+    };
+    let shared = set(&read);
+    assert_eq!(shared.observations[1].value_in_use.as_deref(), Some("billing password=…"));
+    read.observations[1].value_in_use = shared.observations[1].value_in_use.clone();
+    assert_eq!(shared, read);
+
+    // Our reader never asks for this one, but a saved file can hold it.
+    read.observations.push(observed("primary_conninfo", Some("host=db1 password=hunter2")));
+    let value = set(&read).observations[2].value_in_use.clone().unwrap();
+    assert!(value.contains("host=db1") && !value.contains("hunter2"));
 }

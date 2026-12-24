@@ -1,9 +1,11 @@
 use super::*;
 use crate::read::Parameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform};
 use culprit_mssql_knowledge::query_store::{
     definitions::StoredDefinition, history::HistoryMetadata, reads::history::read_bodies,
 };
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::query_definitions::hydration::{
     BodyKind, BodyRequest, BodyVersion, DefinitionBody, DefinitionLookup, HistoryDefinitions,
 };
@@ -27,7 +29,7 @@ impl DefinitionLookup for Index {
 }
 
 fn query() -> Rec {
-    let source = crate::query_store::tests::definition_row(SQL);
+    let source = culprit_mssql_knowledge::query_store::reads::fixture::definition_row(SQL);
     Rec::new(source.columns().map(|(key, value)| (key, value.clone())).chain([("query_text_id", Val::Int(2))]))
 }
 

@@ -111,9 +111,9 @@ impl Aggregate<'_> {
             schema = &self.point.view.schema,
             view = &self.point.view.name,
             observed = MessageValue::Timestamp(self.point.observed_at.clone()),
-            from = &range.from,
-            through = &range.through,
-            boundary = &state.boundary
+            from = MessageValue::Timestamp(range.from.clone()),
+            through = MessageValue::Timestamp(range.through.clone()),
+            boundary = MessageValue::Timestamp(state.boundary.clone())
         ));
         out.cite(
             receipt,

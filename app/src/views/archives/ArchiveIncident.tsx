@@ -5,6 +5,7 @@ import { ObservationList } from "../../components/ObservationList";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { key, t } from "../../lib/i18n";
 import { TimedText } from "../../components/ui/When";
+import { ArchiveGaps } from "./ArchiveGaps";
 type DerivedIncident = WarehouseIncidentView["report"]["incidents"][number];
 type DerivedIncidentQuery = DerivedIncident["affected_queries"][number];
 type DerivedCaller = NonNullable<DerivedIncident["caller"]>;
@@ -13,7 +14,7 @@ export function ArchiveIncident({ value, onArtifacts }: { value: WarehouseIncide
   const { report } = value;
   return <section aria-label={t("ui.archives.incident")}>
     <p className="muted"><TimedText message={key("ui.archives.incident_scope")} times={{ from: report.from, until: report.until }} /></p>
-    {!report.discovery_complete && <p role="status">{t("ui.archives.partial")}</p>}
+    {!report.discovery_complete && <ArchiveGaps gaps={report.gaps} partial={t("ui.archives.partial")} />}
     {value.analysis_limitations.length > 0 && <details>
       <summary>{t("ui.memory_failures.limitations")}</summary>
       {value.analysis_limitations.map((limits, index) => <div key={index}>

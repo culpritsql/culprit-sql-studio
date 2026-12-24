@@ -1,14 +1,12 @@
 //! One budgeted native reader for scripted row and batch replies, keeping the physical dispatch and close trace.
 use super::{StreamingRead, observed::ObservedStream};
 use crate::{
-    read::{
-        ReadError, ReadSession,
-        scripted_input::{FakeRead, traced::ReadTrace},
-    },
+    read::{ReadError, ReadSession},
     telemetry::streamed::{LogicalCapture, LogicalReader, SnapshotPurpose},
 };
 use culprit_mssql_knowledge::{
     row::NativeRow,
+    session::scripted::{FakeRead, traced::ReadTrace},
     source_read::logical::{LogicalFocus, LogicalRead},
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -30,9 +28,10 @@ impl StreamScript {
         if let Some(limit) = query_limit {
             native = native.with_query_limit(limit);
         }
-        if let Some(generation) = self.generation {
-            native = native.with_generation(generation);
-        }
+        native = match self.generation {
+            Some(generation) => native.with_generation(generation),
+            None => native.without_generation(),
+        };
         if let Some(at) = self.change_generation_at {
             native = native.change_generation_at(at);
         }
@@ -52,6 +51,7 @@ impl StreamScript {
         Ok(self.into_observed(Some(reader_budget.max_queries)))
     }
 
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub fn provider(self, host: &str, port: u16) -> culprit_model::Result<(crate::MssqlProvider, Arc<ReadTrace>)> {
         let (io, trace) = self.into_observed(None);
         Ok((crate::read::scripted::with_stream_reader(host, port, io)?, trace))

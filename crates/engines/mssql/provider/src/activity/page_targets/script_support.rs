@@ -1,11 +1,10 @@
 //! Scripted native page-target rows for Workspace binding conformance tests.
 use super::{fields, rows::PageAddress, task_waits};
-use crate::{
-    activity::{database_context, fixture_metadata::metadata as activity_metadata},
-    read::{ReadError, scripted_input::replace as replace_native},
-    value::Val,
-};
-use culprit_mssql_knowledge::row::NativeRow;
+use crate::read::ReadError;
+use crate::value::Val;
+pub use culprit_mssql_knowledge::activity::reads::held::fixture::awaiting_command;
+use culprit_mssql_knowledge::activity::reads::held::fixture::metadata as activity_metadata;
+use culprit_mssql_knowledge::row::{NativeRow, replace as replace_native};
 use std::collections::BTreeSet;
 
 pub type Reply = std::result::Result<Vec<NativeRow>, ReadError>;
@@ -30,11 +29,11 @@ fn merge_rec(row: &NativeRow, extra: &NativeRow, additional: &[(&str, Val)]) -> 
 }
 
 pub fn platform_azure() -> NativeRow {
-    replace_native(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
+    crate::instance::test_support::azure_metadata()
 }
 
 pub fn context() -> NativeRow {
-    let base = database_context::fixture::row(5);
+    let base = culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5);
     let mut values = base.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     values.extend([
         ("page_info_available", Val::Int(1)),
@@ -63,7 +62,7 @@ pub fn details(id: i64, sql: &str) -> NativeRow {
 
 fn healthy_resources_rec() -> NativeRow {
     replace_native(
-        &crate::resources::test_support::latest_row("2020-01-01T05:59:59Z"),
+        &culprit_mssql_knowledge::resources::reads::history::fixture::latest_row("2020-01-01T05:59:59Z"),
         &[
             ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
             ("avg_cpu_percent", Val::Float(0.0)),
@@ -212,25 +211,20 @@ fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
         .enumerate()
         .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
+    // Only a request with a statement has a text to read.
     let texts = rows
         .iter()
+        .filter(|row| !matches!(native(row, "sql_handle"), Val::Null))
         .map(|row| {
             let Val::Int(id) = native(row, "session_id") else { panic!() };
             details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
         })
-        .collect();
-    vec![
-        vec![context()],
-        rows,
-        participants.clone(),
-        vec![healthy_resources_rec()],
-        headers.clone(),
-        texts,
-        vec![healthy_resources_rec()],
-        headers,
-        participants,
-        vec![context()],
-    ]
+        .collect::<Vec<_>>();
+    let texts = (!texts.is_empty()).then_some(texts);
+    let mut replies = vec![vec![context()], rows, participants.clone(), vec![healthy_resources_rec()], headers.clone()];
+    replies.extend(texts);
+    replies.extend([vec![healthy_resources_rec()], headers, participants, vec![context()]]);
+    replies
 }
 
 fn wrap_azure_source(mut core: Vec<Vec<NativeRow>>) -> Vec<Reply> {

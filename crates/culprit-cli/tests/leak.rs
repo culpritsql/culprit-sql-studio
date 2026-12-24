@@ -1,7 +1,7 @@
 //! Drive the real entry point without a disclosure grant. Each command reads only the test workspace or explicitly
 //! supplied local files, so an unavailable database cannot turn this into a suite of accepted refusals.
 use super::workspace::{Home, cli, home};
-use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+use culprit_workspace::{AgentAccess, AuditEntry, AuditOutcome, NewConnection, Workspace, reports};
 use serde_json::Value;
 use std::fs;
 use std::sync::Arc;
@@ -67,19 +67,30 @@ fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
 }
 
 #[test]
-fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
+fn a_local_scan_needs_no_persistent_key_and_shows_no_value() {
     let h = home("disclosure-scan");
     let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let sql = disclosure_scan::install_scan(&ws, h.path());
-    // The launcher disables the OS keychain. The paired CLI output test runs a provisioned scan.
+    // The launcher disables the OS keychain, so no key exists to replace a name with a token.
     for args in [&["scan", "local"][..], &["scan", "local", "--full"]] {
-        let (receipt, refusal) = denied_json(&h, args);
-        assert_eq!(refusal["error"]["code"], "permission_denied");
-        let receipt = receipt.expect("failed acquisition receipt");
-        assert_eq!(receipt["error"], refusal["error"]);
-        assert!(receipt["provider_acquisition"].is_object());
-        assert!(receipt.get("snapshot").is_none());
+        assert!(json(&h, args)["provider_acquisition"].is_object(), "{args:?}");
     }
+    ws.audit(&AuditEntry {
+        ts: "2026-01-01T00:00:00Z".into(),
+        client: "test".into(),
+        tool: "run_query".into(),
+        connection: Some("local".into()),
+        outcome: AuditOutcome::Error,
+        duration_ms: 1.0,
+        sql: Some(sql.clone()),
+        sql_len: None,
+        sql_fingerprint: None,
+        with_indexes: Some(vec![format!("CREATE INDEX ix ON items (name) WHERE name = '{VALUE}'")]),
+        message: None,
+    })
+    .unwrap();
+    assert_eq!(violation(&fs::read_to_string(ws.paths().data.join("audit.jsonl")).unwrap()), None, "agent audit log");
+    assert!(published(&h, &["audit"]).contains("run_query"));
     let project = h.path().join("project");
     fs::create_dir(&project).unwrap();
     for args in [
@@ -167,8 +178,6 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
     assert!(replay["since"].is_null());
     assert_eq!(replay["top"], current["top"]);
     assert_eq!(replay["index_advice"], current["index_advice"]);
-    let index = current["findings"].as_array().unwrap().iter().find(|row| row["check"] == "duplicate-index").unwrap();
-    assert!(index["id"].as_str().unwrap().starts_with("duplicate-index:[redacted]"));
 
     // Previously emitted wire advice and public SQL are display payloads. Neither supplies evidence.
     let mut prior = current.clone();
@@ -206,7 +215,8 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
     let output = cli(&h).args(["--json", "digest", "saved"]).output().unwrap();
     assert!(!output.status.success());
     let refused: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(refused["error"]["code"], "permission_denied");
+    // The name is the saved connection's, which has no scan yet.
+    assert_eq!(refused["error"]["code"], "not_found");
 }
 
 #[test]
@@ -216,12 +226,13 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     let mut snapshot = marked_snapshot(&culprit_portable_roster::engine_ids::POSTGRES);
     let pressure = snapshot.pressure.get_or_insert_with(Default::default);
     pressure.replicas =
-        vec![culprit_model::resources::Replica::new(VALUE, culprit_model::resources::ReplicaRole::Slot)];
+        vec![culprit_model::resources::Replica::new("orders_slot", culprit_model::resources::ReplicaRole::Slot)];
     fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let file = path.to_str().unwrap();
     let dashboard = json(&h, &["dashboard", file]);
     let tile = |key| dashboard["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == key).unwrap();
-    assert_eq!(tile("replication")["items"].as_array().unwrap().len(), 1);
+    let slots = tile("replication")["items"].as_array().unwrap();
+    assert_eq!(slots.iter().map(|slot| &slot["id"]).collect::<Vec<_>>(), ["orders_slot"]);
     let findings = tile("findings");
     let high = findings["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
     assert_eq!(high["label"], culprit_model::t!("view.dashboard.findings.metric.high"));
@@ -233,9 +244,9 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     for format in ["text", "md"] {
         let rendered = published(&h, &["--format", format, "dashboard", file]);
         assert!(rendered.contains(headline));
-        for metric in [high, total] {
-            let pair = format!("{} {}", metric["label"].as_str().unwrap(), metric["text"].as_str().unwrap());
-            assert!(rendered.contains(&pair), "{format} omitted {pair}");
+        for tile in dashboard["tiles"].as_array().unwrap() {
+            let takeaway = tile["takeaway"].as_str().unwrap();
+            assert!(rendered.contains(takeaway), "{format} omitted {takeaway}");
         }
     }
 }
@@ -351,7 +362,7 @@ fn plan_and_deadlock_imports_and_exports_do_not_publish_source_values() {
 }
 
 #[test]
-fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
+fn named_report_commands_need_no_key_to_hide_values() {
     let h = home("disclosure-exports");
     let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
@@ -369,17 +380,9 @@ fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
     let owner = ws.roster().require(&engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], ws.roster(), owner).unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
-    for args in [
-        &["export", name][..],
-        &["export", name, "--html"],
-        &["export", name, "--no-redact"],
-        &["export", name, "--finding", "unavailable"],
-        &["findings", name],
-        &["waits", name],
-        &["top", name],
-    ] {
-        let (receipt, refusal) = denied_json(&h, args);
-        assert!(receipt.is_none(), "{args:?} published a report without the workspace key");
-        assert_eq!(refusal["error"]["code"], "permission_denied", "{args:?}");
+    for args in
+        [&["export", name][..], &["export", name, "--html"], &["findings", name], &["waits", name], &["top", name]]
+    {
+        assert!(published(&h, args).contains(DATABASE), "{args:?}");
     }
 }

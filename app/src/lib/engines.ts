@@ -1,4 +1,5 @@
 import type { Ability as EngineAbility } from "../gen/Ability";
+import type { Capability } from "../gen/Capability";
 import type { Engine } from "../gen/Engine";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { EngineFacts } from "../gen/EngineFacts";
@@ -77,6 +78,12 @@ export function connectFacts(engine: Engine): EngineFacts["connect"] {
 
 /** What a scan of the engine can't establish, in the app's language. */
 export function engineLimitations(engine: Engine): string[] { return engineFacts(engine).limitations.map((key) => t(key)); }
+
+/** What a scan of the engine reads, in the words the command line and MCP use for it. */
+export function capabilityLabel(engine: Engine, capability: Capability): string {
+  const label = admitEngine(engine)?.capability_labels[capability];
+  return label ? t(label) : capability;
+}
 
 /** Why a scan has no waits, in the engine's own terms. */
 export function waitHistoryExplanation(engine: Engine, product: string): string {

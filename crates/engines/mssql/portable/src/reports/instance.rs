@@ -98,7 +98,8 @@ pub struct SchedulerField {
     pub value: Option<String>,
     pub unqualified: Option<SchedulerUnqualifiedValue>,
     pub availability: SchedulerFieldAvailability,
-    pub explanation: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub explanation: Option<culprit_model::i18n::ReportText>,
     /// Properties have no invented numeric unit or counter semantics.
     pub unit: Option<CounterUnit>,
     pub nature: Option<CounterNature>,
@@ -143,7 +144,7 @@ pub struct SchedulerReport<ObservationContext> {
     pub context: Option<ObservationContext>,
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     /// Original source records; partial/unavailable coverage does not establish the visible scheduler total.
     pub native_rows: Option<u32>,

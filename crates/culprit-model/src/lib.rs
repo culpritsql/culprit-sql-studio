@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
+mod client_name;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cloud;
 pub mod cloud_provider;
@@ -65,7 +66,7 @@ mod provenance;
 pub mod proxy_endpoint;
 #[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
-pub mod redaction_token;
+pub use redact::REDACTED_PLACEHOLDER;
 #[cfg(not(culprit_browser_catalog))]
 pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
@@ -90,7 +91,6 @@ mod coverage_tests;
 pub mod events;
 pub mod session;
 #[cfg(not(culprit_browser_catalog))]
-pub mod signals;
 #[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
 #[cfg(not(culprit_browser_catalog))]
@@ -141,6 +141,7 @@ pub use auth_kind::AuthKind;
 pub use capability::*;
 #[cfg(not(culprit_browser_catalog))]
 pub use check_evidence::{CheckAssessment, CheckEvidence, CheckStatus, PLAN_VARIANT_MIN_RUNS};
+pub use client_name::{ClientName, hide_secrets, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
@@ -176,7 +177,7 @@ pub use plan::facts as plan_facts;
 pub use plan_leaves::*;
 pub use plan_names::*;
 pub use plan_policy::PlanPolicy;
-pub use platform::{PLATFORMS, Platform};
+pub use platform::Platform;
 pub use policy_values::*;
 #[cfg(not(culprit_browser_catalog))]
 pub use posture::{POSTURE_SOURCE, PostureSnapshot};
@@ -184,10 +185,6 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
-pub use redaction_token::{
-    REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, SensitiveValue, StampLookup,
-    shareable_stamped_name, shared_sensitive_label,
-};
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
@@ -203,7 +200,9 @@ pub use time::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
     ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
 };
-pub use wire_leaves::{Counter, Digest, UtcInstant, parse_utc_instant, valid_digest};
+pub use wire_leaves::{
+    Counter, Digest, MAX_INSTANT_BYTES, UtcInstant, parse_utc_instant, parse_zero_offset, valid_digest,
+};
 
 /// The exact string used by a wire-tagged enum in saved data and generated facts.
 pub fn wire_name<T: serde::Serialize>(value: &T) -> String {

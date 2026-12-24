@@ -90,6 +90,8 @@ fn stale_node() -> NodeProgress {
         elapsed_ms: None,
         cpu_ms: None,
         logical_reads: None,
+        fraction: None,
+        over_estimate: None,
     }
 }
 

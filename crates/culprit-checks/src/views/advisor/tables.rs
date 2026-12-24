@@ -52,7 +52,7 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
         self.positions.lookup(Some(schema), table)
     }
 
-    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableStat<T::Storage>> {
+    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableStat> {
         let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
         self.rows.get(position).map(RefineTable::table_stat)
     }
@@ -73,8 +73,8 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
     }
 }
 
-fn advice_for<Storage>(
-    table: &TableStat<Storage>,
+fn advice_for(
+    table: &TableStat,
     kind: TableAdviceKind,
     finding_id: &str,
     reason: String,
@@ -86,7 +86,7 @@ fn advice_for<Storage>(
         schema: table.schema.clone(),
         table: table.name.clone(),
         rows: table.rows,
-        reason,
+        reason: reason.into(),
         indexes: Some(indexes as f64),
         writes_per_day,
         full_scans_per_day: None,
@@ -189,7 +189,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
         {
             let reason = t!(
                 "view.advisor.table.over_indexed",
-                count = indexes.secondary.len().to_string(),
+                count = format::digits(indexes.secondary.len().to_string()),
                 how_many = reading.period.how_many(writes.total, writes.days, writes.unit(), reading.say_per_day)
             );
             advice.push(advice_for(
@@ -204,3 +204,6 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
     }
     advice
 }
+
+#[cfg(test)]
+mod tests;

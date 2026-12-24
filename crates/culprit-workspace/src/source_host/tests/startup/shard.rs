@@ -1,0 +1,616 @@
+//! A collector with several databases on a clock that the test moves, so that hours take seconds.
+
+use super::collection::LocalProfiles;
+use super::*;
+use culprit_collector::clock;
+use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
+use culprit_evidence::analytical::write_store::DeliveryAttempt;
+use culprit_evidence::delivery::object_store::transport::{
+    ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
+};
+use culprit_evidence::delivery::{
+    contract::Contract,
+    receipts::ReceiptPage,
+    recovery::{CommittedRange, RecoveryOrder},
+    sign_in::SignIn,
+};
+use culprit_model::{Error, ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
+use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
+use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
+use culprit_native_collector::collector::delivery::sink::{Publication, Submission, TelemetrySink, VerifiedRange};
+use culprit_native_collector::collector::service::ArchiveOutage;
+use culprit_native_collector::collector_service::OpenSink;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
+use culprit_protocol::{
+    CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
+    TelemetryStream, source_observation::SourceObservation,
+};
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    ops::Range,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64},
+    },
+};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::TcpStream,
+    time::Instant,
+};
+
+/// A store in the same region.
+const ROUND_TRIP: Duration = Duration::from_millis(30);
+/// How long a request waits for a store that doesn't answer.
+const GIVEN_UP: Duration = Duration::from_secs(10);
+const WAREHOUSE_GIVEN_UP: Duration = Duration::from_secs(20);
+
+/// As many requests at once as the transports of both clouds have.
+struct Requests(tokio::sync::Semaphore);
+impl Default for Requests {
+    fn default() -> Self {
+        Self(tokio::sync::Semaphore::new(8))
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Archive {
+    requests: Arc<Requests>,
+    commits: Arc<AtomicU64>,
+    blobs: Arc<MemoryBlobs>,
+    silent: Arc<AtomicBool>,
+    signed_out: Arc<AtomicBool>,
+    without_container: Arc<AtomicBool>,
+    without_uploads: Arc<AtomicBool>,
+    /// What it answers for an object that it lost, or that is damaged.
+    lost: Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>,
+    upload_ms: Arc<AtomicU64>,
+}
+
+impl Archive {
+    pub(super) fn answers(&self, answers: bool) {
+        self.silent.store(!answers, Ordering::SeqCst);
+    }
+    /// Without a credential nobody asks it anything.
+    pub(super) fn signs_in(&self, works: bool) {
+        self.signed_out.store(!works, Ordering::SeqCst);
+    }
+    /// It answers that it knows no object, and it takes none.
+    pub(super) fn has_container(&self, exists: bool) {
+        self.without_container.store(!exists, Ordering::SeqCst);
+    }
+    pub(super) fn lose(&self, object: &str, damaged: bool) {
+        self.lost.lock().unwrap().insert(object.into(), damaged.then(|| b"{}\n".to_vec()));
+    }
+    pub(super) fn find_everything_again(&self) {
+        self.lost.lock().unwrap().clear();
+    }
+    /// Its small records stay writable, so only the captures have to wait.
+    pub(super) fn takes_uploads(&self, takes: bool) {
+        self.without_uploads.store(!takes, Ordering::SeqCst);
+    }
+    pub(super) fn uploads_take(&self, longer: Duration) {
+        self.upload_ms.store(longer.as_millis().try_into().unwrap(), Ordering::SeqCst);
+    }
+    pub(super) fn commits(&self) -> u64 {
+        self.commits.load(Ordering::SeqCst)
+    }
+    async fn answer(&self) -> Result<()> {
+        let _request = self.requests.0.acquire().await.unwrap();
+        if self.signed_out.load(Ordering::SeqCst) {
+            tokio::time::sleep(ROUND_TRIP).await;
+            return Err(SignIn::Archive.failed(Error::new(ErrorCode::AuthFailed, "no token")));
+        }
+        if self.silent.load(Ordering::SeqCst) {
+            tokio::time::sleep(GIVEN_UP).await;
+            return Err(DeliveryProblem::Transport.error());
+        }
+        tokio::time::sleep(ROUND_TRIP).await;
+        Ok(())
+    }
+    async fn take(&self) -> Result<()> {
+        self.answer().await?;
+        if self.without_container.load(Ordering::SeqCst) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectReadTransport for Archive {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        self.answer().await?;
+        if self.without_container.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let Some(lost) = self.lost.lock().unwrap().get(key).cloned() else { return self.blobs.get(key).await };
+        let bytes = lost.map(|bytes| (bytes.len() as u64, std::io::Cursor::new(bytes)));
+        Ok(bytes.map(|(bytes, body)| ObjectRead { etag: "\"damaged\"".into(), bytes, body: Box::pin(body) }))
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectTransport for Archive {
+    async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        self.take().await?;
+        self.commits.fetch_add(u64::from(key.starts_with("ranges/")), Ordering::SeqCst);
+        self.blobs.put(key, bytes, condition).await
+    }
+    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+        self.take().await?;
+        if self.without_uploads.load(Ordering::SeqCst) {
+            return Err(DeliveryProblem::Transport.error());
+        }
+        tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
+        self.blobs.put_file(key, path, bytes).await
+    }
+}
+
+/// A warehouse that keeps what it gets, except while it is away.
+#[derive(Clone)]
+pub(super) struct Warehouse {
+    root: PathBuf,
+    away: Arc<AtomicBool>,
+}
+
+impl Warehouse {
+    pub(super) fn at(root: &Path) -> Self {
+        Self { root: root.join("warehouse"), away: Arc::default() }
+    }
+    pub(super) fn answers(&self, answers: bool) {
+        self.away.store(!answers, Ordering::SeqCst);
+    }
+    pub(super) fn sink(&self) -> OpenSink {
+        let warehouse = self.clone();
+        Arc::new(move |contract, recovery| {
+            let known = warehouse.root.exists();
+            let open = if known { FileTelemetrySink::open } else { FileTelemetrySink::create };
+            let kept = open(&warehouse.root, contract, recovery)?;
+            Ok(Box::new(OpenWarehouse { kept, away: warehouse.away.clone() }))
+        })
+    }
+}
+
+struct OpenWarehouse {
+    kept: FileTelemetrySink<NativeRange>,
+    away: Arc<AtomicBool>,
+}
+
+impl OpenWarehouse {
+    async fn answer(&self) -> Result<()> {
+        if self.away.load(Ordering::SeqCst) {
+            tokio::time::sleep(WAREHOUSE_GIVEN_UP).await;
+            return Err(DeliveryProblem::Transport.error());
+        }
+        tokio::time::sleep(ROUND_TRIP).await;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl TelemetrySink<NativeRange> for OpenWarehouse {
+    async fn validate_contract(&self, contract: &Contract) -> Result<()> {
+        self.kept.validate_contract(contract).await
+    }
+    async fn dispatch(
+        &self,
+        range: &CommittedRange<NativeRange>,
+        attempt: &DeliveryAttempt,
+        batch_id: &str,
+    ) -> Result<Submission> {
+        self.answer().await?;
+        self.kept.dispatch(range, attempt, batch_id).await
+    }
+    async fn receipts(
+        &self,
+        range: &CommittedRange<NativeRange>,
+        cursor: Option<&str>,
+        page_rows: u32,
+    ) -> Result<ReceiptPage> {
+        self.answer().await?;
+        self.kept.receipts(range, cursor, page_rows).await
+    }
+    async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
+        self.answer().await?;
+        self.kept.publish(range, attempt).await
+    }
+    async fn publication_visible(
+        &self,
+        publication: &Publication,
+        range: &CommittedRange<NativeRange>,
+    ) -> Result<bool> {
+        self.answer().await?;
+        self.kept.publication_visible(publication, range).await
+    }
+}
+
+/// Takes its time, as a real server does.
+struct Read {
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    queries: u32,
+}
+
+#[async_trait::async_trait]
+impl CaptureSource<BuiltinCaptureFiles> for Read {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        self.queries += 1;
+        Ok(self.source.clone())
+    }
+    fn query_count(&self) -> u32 {
+        self.queries
+    }
+    async fn read_page(&mut self, stream: TelemetryStream, _: Option<&str>) -> Result<CollectionRead> {
+        self.queries += 1;
+        let records = self.rows.extract_if(.., |row| row.stream() == stream).collect();
+        Ok(CollectionRead::Page { records, next_cursor: None })
+    }
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        Ok(SourceCompletion::Verified)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+}
+
+type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
+
+/// What the databases answer.
+pub(super) struct Reads {
+    activity: Recorded,
+    /// One recorded read of every SQL Server dataset that needs no other read first.
+    snapshots: Vec<(SnapshotDataset, Recorded)>,
+}
+
+impl Reads {
+    pub(super) fn recorded() -> Self {
+        let mut snapshots: Vec<(SnapshotDataset, Recorded)> = vec![];
+        for original in read_originals().values() {
+            let one = serde_json::from_str::<Recorded>(original.get()).map(|recorded| vec![recorded]);
+            let recorded = one.or_else(|_| serde_json::from_str::<Vec<Recorded>>(original.get())).unwrap_or_default();
+            for recorded in recorded {
+                let Some(dataset) = recorded.0.observation.snapshot().map(|snapshot| snapshot.dataset) else {
+                    continue;
+                };
+                let plain = CollectionRequest {
+                    selection: CollectionSelection::plain_snapshot(dataset),
+                    subject: CollectionSubject::Database,
+                    budget: CollectionBudget::default(),
+                };
+                let fits = plain.validate().is_ok() && recorded.0.matches_request(&plain).is_ok();
+                let database = matches!(&recorded.0.target, CollectionTarget::Database(_));
+                let native = recorded.0.target.engine() == engine_ids::MSSQL;
+                if fits && database && native && snapshots.iter().all(|(known, _)| *known != dataset) {
+                    snapshots.push((dataset, recorded));
+                }
+            }
+        }
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        Self { activity: (fixture.source, replica_activity_original().1), snapshots }
+    }
+
+    /// The same databases while nobody uses them.
+    pub(super) fn idle(mut self) -> Self {
+        let (source, rows) = &mut self.activity;
+        rows.clear();
+        let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("no activity") };
+        (snapshot.native_rows, snapshot.observations) = (0, 0);
+        snapshot.coverage = StateSourceCoverage::collected(snapshot.coverage.source.clone(), 0);
+        self
+    }
+
+    pub(super) fn datasets(&self) -> impl Iterator<Item = SnapshotDataset> {
+        self.snapshots.iter().map(|(dataset, _)| *dataset)
+    }
+
+    pub(super) fn answer(&self, database: &str, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        self.answer_at(clock::now(), database, request)
+    }
+
+    /// The server has its own clock.
+    pub(super) fn answer_at(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        database: &str,
+        request: &CollectionRequest,
+    ) -> Result<Box<TelemetrySource>> {
+        let at = |ago: i64| (now - chrono::TimeDelta::milliseconds(ago)).to_rfc3339();
+        let (mut source, mut rows) = self.activity.clone();
+        let CollectionTarget::Database(target) = &mut source.target else { panic!("not a database") };
+        (target.database, target.incarnation) = (database.into(), Some(format!("created-as-{database}")));
+        if request.selection.collection() != TelemetryCollection::Activity {
+            rows.clear();
+        }
+        match &request.selection {
+            CollectionSelection::Activity { focus: None } => {
+                let SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
+                    panic!("no activity")
+                };
+                (snapshot.observed_from, snapshot.at, snapshot.observed_until) = (at(2), at(1), at(0));
+                for row in &mut rows {
+                    let TelemetryRecord::Activity(row) = row else { panic!("not activity") };
+                    row.database = Some(database.into());
+                }
+            }
+            CollectionSelection::DeadlockHistory { from, until } => {
+                source.observation = SourceObservation::event_history(EventHistoryDescription {
+                    from: from.clone(),
+                    until: until.clone(),
+                    observed_at: at(0),
+                    retained_from: None,
+                    history_complete: false,
+                    unavailable_error: None,
+                });
+            }
+            CollectionSelection::ResourceHistory { from, until } => {
+                source.observation = SourceObservation::retained_samples(SampleHistoryDescription {
+                    from: from.clone(),
+                    until: until.clone(),
+                    observed_at: at(0),
+                    available_from: Some(from.clone()),
+                    available_until: Some(until.clone()),
+                    expected_samples: 0,
+                    nominal_period_ms: Some(15_000),
+                });
+            }
+            CollectionSelection::Snapshot { dataset, input: None } => {
+                match self.snapshots.iter().find(|(known, _)| known == dataset) {
+                    Some((_, recorded)) => (source, rows) = recorded.clone(),
+                    None => {
+                        source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+                            dataset: *dataset,
+                            observed_from: at(1),
+                            observed_until: at(0),
+                            records: 0,
+                            sources: vec![StateSourceCoverage::collected("fixture".into(), 0)],
+                        });
+                    }
+                }
+            }
+            _ => return Err(Error::new(ErrorCode::PermissionDenied, "refused by the fixture")),
+        }
+        Ok(Box::new(Read { source, rows, queries: 0 }))
+    }
+}
+
+pub(super) fn schedule(id: impl Into<String>, every_seconds: u32, collection: ScheduledCollection) -> FleetSchedule {
+    let budget = CollectionBudget {
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 15_000,
+        max_queries: 12,
+        ..CollectionBudget::default()
+    };
+    FleetSchedule { id: id.into(), every_seconds, jitter_seconds: 0, collection, budget }
+}
+
+/// Every database has the same schedules. The second name is the pool it shares with others.
+pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[FleetSchedule]) -> CollectorConfig {
+    let mut config = external_config(root);
+    config.health_listen.set_port(0);
+    let connections = Workspace::open_in(&config.workspace, Arc::new(culprit_portable_roster::builtin_roster()));
+    let fixture = config.inventory.targets.pop().unwrap();
+    config.source_credentials.clear();
+    for (name, group) in databases {
+        let mut connection = connections.store.get("fixture").unwrap();
+        (connection.id, connection.database) = (String::new(), Some((*name).into()));
+        connections.store.put(name, connection).unwrap();
+        config.source_credentials.insert((*name).into(), "source".into());
+        let mut target = fixture.clone();
+        (target.id, target.connection, target.admission_group) = ((*name).into(), (*name).into(), (*group).into());
+        target.schedules = schedules.to_vec();
+        config.inventory.targets.push(target);
+    }
+    config.validate().unwrap();
+    config
+}
+
+/// The warehouse is slow and then fails, for the whole test.
+pub(super) fn runtime(
+    archive: &Archive,
+    answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+) -> CollectorRuntime {
+    culprit_admission::durable_fs::skip_the_disk();
+    let registration = super::super::monitoring::scripted_registration(answer);
+    CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
+        .unwrap()
+        .with_provider(engine_ids::MSSQL, registration)
+        .unwrap()
+        .with_credentials(Arc::new(LocalProfiles::slow_warehouse(WAREHOUSE_GIVEN_UP)))
+        .unwrap()
+}
+
+/// What a test has listened to.
+pub(super) trait Accepted: ServiceReporter {
+    /// How many complete samples of a database there have been.
+    fn accepted(&self, database: &str) -> usize;
+}
+
+/// The collector runs while the test does this. A run that takes no sample of a database shows nothing about it.
+pub(super) async fn during<T>(
+    runtime: &CollectorRuntime,
+    config: &CollectorConfig,
+    log: &impl Accepted,
+    script: impl Future<Output = T>,
+) -> T {
+    let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
+    let (cancellation, before) = (CancellationToken::new(), accepted());
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, log);
+    tokio::pin!(run);
+    let result = tokio::select! {
+        biased;
+        result = &mut run => panic!("the collector stopped: {result:?}"),
+        result = script => result,
+    };
+    cancellation.cancel();
+    run.await.unwrap();
+    let after = accepted();
+    let every = before.iter().zip(&after).all(|(before, after)| after > before);
+    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}");
+    result
+}
+
+/// For the health output, which a test can ask only when it knows the port.
+pub(super) fn free_address() -> SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+}
+
+/// None while the service starts.
+pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
+    let mut socket = TcpStream::connect(address).await.ok()?;
+    socket.write_all(b"GET /metrics HTTP/1.1\r\n\r\n").await.ok()?;
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).await.ok()?;
+    reply.contains("culprit_collector_uptime_seconds").then_some(reply)
+}
+
+/// Without new samples nothing is on its way any more after a while.
+pub(super) async fn everything_is_delivered(
+    runtime: &CollectorRuntime,
+    config: &CollectorConfig,
+    log: &impl ServiceReporter,
+) {
+    let stop = CancellationToken::new();
+    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, log);
+    let wait = async {
+        tokio::time::sleep(Duration::from_secs(900)).await;
+        stop.cancel();
+    };
+    tokio::join!(deliver, wait).0.unwrap();
+    let adapters = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime).unwrap();
+    let recovery = adapters.open(RecoveryStart::Open).await.unwrap().recovery;
+    let undelivered = recovery.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap().range_ids;
+    assert_eq!(undelivered.len(), 0, "the archive still lists them");
+}
+
+/// A whole collector with an archive that can go away. The test chooses what it listens to.
+pub(super) struct Shard<Log> {
+    pub(super) archive: Archive,
+    pub(super) config: CollectorConfig,
+    pub(super) log: Log,
+    pub(super) local: OpenAdapters<Workspace>,
+    runtime: CollectorRuntime,
+    _root: tempfile::TempDir,
+}
+
+impl<Log: Accepted + Default> Shard<Log> {
+    pub(super) async fn new(
+        databases: &[(&str, &str)],
+        schedules: &[FleetSchedule],
+        limits: OutboxLimits,
+        answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+    ) -> Self {
+        let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
+        let mut config = config(root.path(), databases, schedules);
+        config.limits = limits;
+        let runtime = runtime(&archive, answer);
+        let local = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime)
+            .unwrap()
+            .open(RecoveryStart::Initialize)
+            .await
+            .unwrap();
+        Self { archive, config, log: Log::default(), local, runtime, _root: root }
+    }
+
+    pub(super) async fn during<T>(&self, script: impl Future<Output = T>) -> T {
+        during(&self.runtime, &self.config, &self.log, script).await
+    }
+
+    pub(super) async fn archived(&self) -> Vec<RangeManifest> {
+        self.local.recovery.committed_ranges().await.unwrap()
+    }
+}
+
+/// Every sample has to be complete.
+#[derive(Default)]
+pub(super) struct Samples {
+    pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
+    pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
+    pub(super) quarantined: Mutex<Vec<(String, String)>>,
+    /// Every message about the archive.
+    pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
+    /// The limit that new work waits for.
+    pub(super) full: Mutex<Vec<OutboxProblem>>,
+}
+
+impl ServiceReporter for Samples {
+    fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        assert_eq!(event.status, CollectionStatus::Complete, "{:?}", event.diagnostic);
+        let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
+        self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
+        Ok(())
+    }
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        panic!("collection has to wait: {notice:?}")
+    }
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
+        Ok(())
+    }
+    fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
+        self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().as_str().into()));
+        Ok(())
+    }
+    fn outbox_full(&self, error: &Error, _: HeldCaptures) -> Result<()> {
+        let Some(culprit_model::ErrorDetail::Outbox(problem)) = error.detail else { panic!("not full: {error:?}") };
+        self.full.lock().unwrap().push(problem);
+        Ok(())
+    }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        self.outages.lock().unwrap().push(outage);
+        Ok(())
+    }
+    fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Accepted for Samples {
+    fn accepted(&self, database: &str) -> usize {
+        self.taken.lock().unwrap().get(database).map_or(0, Vec::len)
+    }
+}
+
+impl Samples {
+    /// A poll is due every minute and may start this much later.
+    pub(super) const LONGEST_GAP: Duration = Duration::from_secs(75);
+
+    pub(super) fn assert_on_time(&self, database: &str, during: Range<Instant>) {
+        let taken = self.taken.lock().unwrap();
+        let times = taken[database].iter().map(|(at, _)| *at).filter(|at| during.contains(at));
+        let times = [during.start].into_iter().chain(times).chain([during.end]).collect::<Vec<_>>();
+        let longest = times.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
+        assert!(longest <= Self::LONGEST_GAP, "{database} had no sample for {longest:?}");
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Diagnosis {
+    pub(super) sampled: Instant,
+    pub(super) records: u64,
+    pub(super) refusal: Option<DiagnosisRefusal>,
+}
+
+impl Shard<Samples> {
+    /// The diagnosis of every sample that a database gave until then, from the archive.
+    pub(super) async fn diagnoses(&self, database: &str, until: Instant) -> Vec<Diagnosis> {
+        let mut diagnoses = BTreeMap::new();
+        for range in self.archived().await {
+            if let SourceObservation::Diagnostics(description) = range.source.observation {
+                let parent = description.parent.capture.observation_id.clone();
+                assert!(diagnoses.insert(parent, description).is_none(), "one diagnosis for each sample");
+            }
+        }
+        let taken = self.log.taken.lock().unwrap();
+        let taken = taken[database].iter().filter(|(at, _)| *at < until);
+        let diagnosed = taken.map(|(at, id)| {
+            let found = diagnoses.remove(id).unwrap_or_else(|| panic!("{database} has no diagnosis after {at:?}"));
+            Diagnosis { sampled: *at, records: found.records.into(), refusal: found.refusal }
+        });
+        diagnosed.collect()
+    }
+}

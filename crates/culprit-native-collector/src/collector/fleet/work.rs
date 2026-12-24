@@ -1,0 +1,472 @@
+use super::{
+    admission::AdmittedBackend,
+    admission_state::{FocusedJob, state_failed},
+    history,
+    journal::FleetJournal,
+    schedule::{Job, recorded_cost},
+    scheduler::{HistoryLane, Outcome},
+    storage::CaptureStorage,
+    windows,
+};
+use crate::collector::capture::CaptureResult;
+use chrono::{DateTime, Utc};
+use culprit_core::telemetry::*;
+use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result};
+use culprit_protocol::{
+    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
+    TelemetryRange,
+};
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+
+mod catalog;
+mod progress;
+mod retained;
+use catalog::CatalogPosition;
+use progress::Refusal;
+pub(super) use progress::record_gap;
+use retained::Retained;
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    pub(super) target: Option<CollectionTarget>,
+    pub(super) last_until: Option<String>,
+    pub(super) pending: Option<CollectionRequest>,
+    pub(super) pending_gap: Option<TelemetryRange>,
+    /// What the source last said about how far back its resource history reaches.
+    pub(super) retained: Option<Retained>,
+    /// Where the next capture of a large catalog goes on. Absent when it starts at the beginning.
+    pub(super) catalog: Option<CatalogPosition>,
+    pub(super) history: Option<history::Scan>,
+    pub(super) recent: history::Reconciliations,
+    pub(super) reach: history::Reach,
+    pub(super) failing: history::Failing,
+}
+pub(super) struct WorkResult {
+    pub event: FleetCollectionEvent,
+    pub source: Option<CollectionDescription>,
+    pub outcome: Outcome,
+    pub cost: culprit_protocol::read_metrics::ReadCost,
+    /// The full queue that refused this read.
+    pub refused: Option<Error>,
+    pub changed: Option<Box<ChangedDatabase>>,
+}
+/// The connection leads to another database than the one that its checkpoint belongs to.
+#[derive(Debug)]
+pub(super) struct OtherDatabase {
+    expected: DatabaseIdentity,
+    found: DatabaseIdentity,
+}
+pub(super) struct WorkIdentity<'a> {
+    target: &'a str,
+    connection: &'a str,
+    schedule: &'a str,
+}
+impl<'a> From<&'a Job> for WorkIdentity<'a> {
+    fn from(job: &'a Job) -> Self {
+        Self { target: &job.target, connection: &job.connection, schedule: &job.schedule.id }
+    }
+}
+impl<'a> From<&'a FocusedJob> for WorkIdentity<'a> {
+    fn from(job: &'a FocusedJob) -> Self {
+        Self { target: &job.target, connection: &job.connection, schedule: &job.recipe_id }
+    }
+}
+pub(super) async fn execute(
+    backend: &AdmittedBackend<'_>,
+    journal: &FleetJournal,
+    storage: &mut CaptureStorage<'_, NativeRange>,
+    job: &Job,
+    cancellation: &CancellationToken,
+    now: DateTime<Utc>,
+) -> Result<WorkResult> {
+    let mut checkpoint = journal.load(&job.key).await?;
+    if (matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. }) && checkpoint.pending.is_some())
+        || (!matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. })
+            && checkpoint.history.is_some())
+    {
+        return Err(locate_error!(state_failed()));
+    }
+    if let ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds } = job.schedule.collection {
+        return history::step(
+            backend,
+            journal,
+            storage,
+            job,
+            cancellation,
+            &mut checkpoint,
+            history::Policy {
+                now,
+                lookback_seconds: if job.lane == HistoryLane::Current { reconcile_seconds } else { lookback_seconds },
+                until_age_seconds: if job.lane == HistoryLane::Backfill { reconcile_seconds } else { 0 },
+                reconcile_seconds,
+            },
+        )
+        .await;
+    }
+    let (request, gap) = match windows::request(&job.schedule, &job.subject, &checkpoint, now) {
+        Ok(window) => window,
+        // This machine's clock was set back. Nothing was read, so only this schedule waits.
+        Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {
+            let mut result = failure(job, FleetWork::Capture, error, None)?;
+            result.outcome = Outcome::Skipped { more: false };
+            return Ok(result);
+        }
+        Err(error) => return Err(error),
+    };
+    // A restart before progress commits must dispatch exactly this request, including the original gap.
+    checkpoint.pending = Some(request.clone());
+    checkpoint.pending_gap = gap.clone();
+    journal.save(&job.key, &checkpoint).await?;
+    let capture = match backend.capture(&job.connection, request, storage.outbox, cancellation).await {
+        Ok(capture) => capture,
+        Err(error) => return capture_failure(job, error, gap, backend.source_work()),
+    };
+    let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
+        Ok(progress) => progress,
+        Err(Refusal::Capture(error)) => return failure(job, FleetWork::Capture, error, gap),
+        Err(Refusal::OtherDatabase(other)) => {
+            return changed(
+                job,
+                FleetWork::Capture,
+                *other,
+                Some(capture.manifest.capture),
+                Some(backend.source_work()),
+            );
+        }
+        Err(Refusal::Checkpoint(error)) => return Err(error),
+    };
+    let on_complete = progress.on_complete();
+    journal.save_progress(&job.key, &progress.next, progress.durable_gaps).await?;
+    let mut result = completed_for(job.into(), capture, backend.source_work(), progress.event_gap, on_complete)?;
+    if let Some(expired) = progress.expired {
+        result.outcome = expired;
+    }
+    Ok(result)
+}
+
+impl Checkpoint {
+    /// A checkpoint belongs to one database for good. It stays as it is when the read came from another one.
+    pub(super) fn pin_target(&mut self, target: &CollectionTarget) -> Result<Option<OtherDatabase>> {
+        let current = target.telemetry_id()?;
+        if let Some(before) = &self.target
+            && before.telemetry_id()? != current
+        {
+            return match (before.database(), target.database()) {
+                (Some(expected), Some(found)) => {
+                    Ok(Some(OtherDatabase { expected: expected.clone(), found: found.clone() }))
+                }
+                _ => Err(locate_error!(CollectionStop::SourceChanged.error())),
+            };
+        }
+        self.target = Some(target.clone());
+        Ok(None)
+    }
+}
+
+/// The read has ended, and what it brought is kept under the name of its own database. It moves no checkpoint.
+pub(super) fn changed(
+    job: &Job,
+    work: FleetWork,
+    OtherDatabase { expected, found }: OtherDatabase,
+    capture: Option<CaptureIdentity>,
+    source_work: Option<SourceWorkState>,
+) -> Result<WorkResult> {
+    let error = locate_error!(CollectionStop::SourceChanged.error(), "fleet.target.same_database");
+    let mut result = failure_for(job.into(), work, error, None, source_work)?;
+    result.event.capture = capture;
+    let (target, connection) = (job.target.clone(), job.connection.clone());
+    result.changed = Some(Box::new(ChangedDatabase { target, connection, expected, found }));
+    Ok(result)
+}
+
+pub(super) fn completed_for(
+    identity: WorkIdentity<'_>,
+    capture: CaptureResult,
+    source_work: SourceWorkState,
+    gap: Option<TelemetryRange>,
+    on_complete: Outcome,
+) -> Result<WorkResult> {
+    let CaptureResult { manifest, diagnostic } = capture;
+    if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
+        return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
+    }
+    let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
+    let outcome = match manifest.status {
+        CollectionStatus::Complete => on_complete,
+        CollectionStatus::Incomplete(stopped) => Outcome::after_stop(stopped, error_code, Some(source_work)),
+    };
+    let cost = recorded_cost(&manifest);
+    let native_coverage = manifest
+        .description
+        .as_ref()
+        .map(|description| description.observation.native_coverage_state())
+        .transpose()?
+        .flatten()
+        .map(|coverage| {
+            if manifest.status != CollectionStatus::Complete
+                && matches!(coverage, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
+            {
+                culprit_model::SourceState::Partial
+            } else {
+                coverage
+            }
+        });
+    let untracked_sessions = manifest
+        .description
+        .as_ref()
+        .filter(|description| description.observation.activity().is_some())
+        .and_then(|description| description.partition.continuity_gap());
+    let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
+    Ok(WorkResult {
+        source: manifest.description,
+        event: FleetCollectionEvent {
+            target: identity.target.into(),
+            connection: identity.connection.into(),
+            schedule: identity.schedule.into(),
+            work: FleetWork::Capture,
+            status: manifest.status,
+            native_coverage,
+            untracked_sessions,
+            capture: Some(manifest.capture),
+            error_code,
+            diagnostic,
+            next_allowed_seconds: None,
+            gap,
+            refused_followup: None,
+            followup_delay_ms: None,
+        },
+        outcome,
+        cost,
+        refused: None,
+        changed: None,
+    })
+}
+pub(super) fn failure(job: &Job, work: FleetWork, error: Error, gap: Option<TelemetryRange>) -> Result<WorkResult> {
+    failure_for(job.into(), work, error, gap, None)
+}
+pub(super) fn capture_failure(
+    job: &Job,
+    error: Error,
+    gap: Option<TelemetryRange>,
+    source_work: SourceWorkState,
+) -> Result<WorkResult> {
+    failure_for(job.into(), FleetWork::Capture, error, gap, Some(source_work))
+}
+pub(super) fn failure_for(
+    identity: WorkIdentity<'_>,
+    work: FleetWork,
+    error: Error,
+    gap: Option<TelemetryRange>,
+    source_work: Option<SourceWorkState>,
+) -> Result<WorkResult> {
+    // The queue refuses a connection whose earlier read may still run. That concerns its server, and no other one.
+    let owed = matches!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
+    let unconfirmed = owed
+        || matches!(source_work, Some(SourceWorkState::Active | SourceWorkState::Unconfirmed))
+        || matches!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)))
+        || error.code == ErrorCode::Timeout
+            && error.detail != Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
+            && !matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent));
+    // The runner holds this server from here on. What went wrong first stays with the event.
+    let error = match (unconfirmed, error.diagnostic()) {
+        (false, _) => error,
+        (true, Some(_)) => CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error),
+        (true, None) => locate_error!(CollectionStop::CancellationUnconfirmed.error()),
+    };
+    if let Some(ErrorDetail::Outbox(problem)) = error.detail
+        && problem != OutboxProblem::Capacity
+        && !problem.is_full()
+    {
+        return Err(error);
+    }
+    let stopped = CollectionStop::from_error(&error);
+    let refused = OutboxProblem::refused_for_room(&error);
+    let outcome = if refused && source_work == Some(SourceWorkState::NotStarted) {
+        Outcome::NoRoom
+    } else {
+        Outcome::after_stop(stopped, Some(error.code), source_work)
+    };
+    Ok(WorkResult {
+        source: None,
+        event: FleetCollectionEvent {
+            target: identity.target.into(),
+            connection: identity.connection.into(),
+            schedule: identity.schedule.into(),
+            work,
+            status: CollectionStatus::Incomplete(stopped),
+            native_coverage: None,
+            untracked_sessions: None,
+            capture: None,
+            error_code: Some(error.code),
+            diagnostic: error.diagnostic().cloned(),
+            next_allowed_seconds: None,
+            gap,
+            refused_followup: None,
+            followup_delay_ms: None,
+        },
+        outcome,
+        cost: Default::default(),
+        refused: refused.then_some(error),
+        changed: None,
+    })
+}
+pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
+    culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(state_failed()))
+}
+
+#[cfg(test)]
+mod tests {
+    mod catalogs;
+    mod checkpoints;
+    mod expiry;
+
+    use culprit_model::{
+        error::DatabaseFailure,
+        error_detail::CollectionStop,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        locate_error,
+    };
+    use culprit_protocol::{CollectionStatus, CollectionTarget, FleetWork, SourceWorkState};
+
+    use super::*;
+
+    #[test]
+    fn only_settled_access_and_capability_failures_can_release_the_pool_early() {
+        let fail = |code, state| {
+            failure_for(
+                WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
+                FleetWork::Capture,
+                Error::new(code, String::new()),
+                None,
+                state,
+            )
+        };
+        for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied, ErrorCode::AuthFailed, ErrorCode::NotFound] {
+            for state in [SourceWorkState::NotStarted, SourceWorkState::Quiescent] {
+                let retry = fail(code, Some(state)).unwrap();
+                assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+                assert_eq!(retry.event.error_code, Some(code));
+            }
+            assert!(matches!(fail(code, None).unwrap().outcome, Outcome::Failed));
+            for state in [SourceWorkState::Active, SourceWorkState::Unconfirmed] {
+                let held = fail(code, Some(state)).unwrap();
+                assert_eq!(held.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+                assert!(matches!(held.outcome, Outcome::Failed));
+            }
+            for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
+                let outcome = Outcome::after_stop(stop, Some(code), Some(SourceWorkState::Quiescent));
+                assert!(matches!(outcome, Outcome::Pressure));
+            }
+        }
+        let code = Some(culprit_model::error::DatabaseCode::Number(10928));
+        let full = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, code)
+            .with_detail(ErrorDetail::CollectionStopped(CollectionStop::Pressure));
+        let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+        let full = failure_for(identity, FleetWork::Capture, full, None, Some(SourceWorkState::Quiescent)).unwrap();
+        assert!(matches!(full.outcome, Outcome::Pressure));
+        assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
+        assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
+        let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();
+        assert!(matches!(unknown.outcome, Outcome::Failed));
+    }
+
+    #[test]
+    fn a_timeout_can_retry_only_after_an_explicit_capture_owner_proves_its_settlement() {
+        for source_work in [
+            None,
+            Some(SourceWorkState::Active),
+            Some(SourceWorkState::Unconfirmed),
+            Some(SourceWorkState::NotStarted),
+            Some(SourceWorkState::Quiescent),
+        ] {
+            let result = failure_for(
+                WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
+                FleetWork::Capture,
+                culprit_model::limits::timeout_error(),
+                None,
+                source_work,
+            );
+            let retry = result.unwrap();
+            if matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) {
+                assert!(matches!(
+                    (source_work, retry.outcome),
+                    (Some(SourceWorkState::NotStarted), Outcome::NotStarted)
+                        | (Some(SourceWorkState::Quiescent), Outcome::Failed)
+                ));
+                assert_ne!(retry.event.status, CollectionStatus::Complete);
+                assert_eq!(retry.event.error_code, Some(ErrorCode::Timeout));
+            } else {
+                assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_stop_is_an_event_that_keeps_what_went_wrong_first() {
+        let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.test.shutdown_unconfirmed");
+        let failure = failure_for(
+            WorkIdentity {
+                target: "private-connection-canary",
+                connection: "private-connection-canary",
+                schedule: "private-schedule-canary",
+            },
+            FleetWork::Capture,
+            error,
+            None,
+            Some(SourceWorkState::Unconfirmed),
+        )
+        .unwrap();
+        assert_eq!(failure.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+        let diagnostic = failure.event.diagnostic.as_ref().unwrap();
+        assert_eq!(diagnostic.locator(), Some("capture.test.shutdown_unconfirmed"));
+        let health = crate::collector::health::tests::health();
+        health.collection(&failure.event).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.contains("culprit_collector_failure_diagnostics_total{operation=\"collection\",locator=\"capture.test.shutdown_unconfirmed\",class=\"\"} 1\n"));
+    }
+
+    fn pool(namespace: &str) -> CollectionTarget {
+        CollectionTarget::Shared(SharedResourceIdentity {
+            engine: culprit_model::EngineId::from_static("mssql"),
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new(namespace),
+            native: NativeIdentity::new("pool"),
+        })
+    }
+
+    #[test]
+    fn a_resource_change_or_invalid_identity_cannot_replace_the_pinned_subject() {
+        let mut checkpoint = Checkpoint::default();
+        let original = pool("instance-a");
+        assert!(checkpoint.pin_target(&original).unwrap().is_none());
+        assert!(checkpoint.pin_target(&pool("instance-b")).is_err());
+        assert!(checkpoint.pin_target(&pool("")).is_err());
+        assert_eq!(checkpoint.target.as_ref(), Some(&original));
+    }
+
+    #[test]
+    fn native_database_identity_survives_a_rename_without_permitting_a_recreated_database() {
+        let mut checkpoint = Checkpoint::default();
+        let mut database = culprit_model::DatabaseIdentity::server(
+            culprit_model::EngineId::from_static("fixture"),
+            "app",
+            "first.invalid",
+            5432,
+            None,
+        );
+        database.incarnation = Some("native-resource".into());
+        assert!(checkpoint.pin_target(&database.clone().into()).unwrap().is_none());
+        database.database = "renamed".into();
+        assert!(checkpoint.pin_target(&database.clone().into()).unwrap().is_none());
+        let renamed = database.clone();
+        database.incarnation = Some("recreated".into());
+        let other = checkpoint.pin_target(&database.clone().into()).unwrap().unwrap();
+        assert_eq!((other.expected, other.found), (renamed.clone(), database));
+        assert_eq!(checkpoint.target, Some(renamed.into()));
+    }
+}

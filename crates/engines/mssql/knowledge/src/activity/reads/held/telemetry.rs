@@ -5,6 +5,7 @@ pub mod recovery;
 pub mod resources;
 pub mod statements;
 use super::ActivityReader;
+use crate::activity::profile::ActivityBinding;
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_protocol::SourceShutdown;
@@ -13,6 +14,15 @@ use culprit_protocol::SourceShutdown;
 pub trait HeldRequest: Send + Sync {
     type Frame: Send;
     type Proof: HeldProof;
+
+    /// A read that proves its source before it reads anything else there takes the approval, and binds it at that
+    /// point. The approval of the others is bound once they are described.
+    fn approved(self, _approval: &ActivityBinding) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
 
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)>;
 }

@@ -1,6 +1,7 @@
 //! One bounded cleanup reader for scans and capture. Native horizons and session generations never collapse.
 use super::*;
 use crate::family::iso_micros as iso;
+use culprit_model::ClientName;
 use culprit_protocol::NativeRow;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,7 +14,7 @@ pub enum Kind {
 }
 impl Kind {
     pub const ALL: [Self; 3] = [Self::Session, Self::Slot, Self::Prepared];
-    fn holder(self) -> CleanupHolder {
+    const fn holder(self) -> CleanupHolder {
         match self {
             Self::Session => CleanupHolder::Session,
             Self::Slot => CleanupHolder::ReplicationSlot,
@@ -25,12 +26,12 @@ impl Kind {
         Self::ALL.into_iter().find(|reader| reader.source() == source)
     }
 
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         native_source(self.holder())
     }
 }
 
-pub(super) fn native_source(holder: CleanupHolder) -> &'static str {
+pub(super) const fn native_source(holder: CleanupHolder) -> &'static str {
     match holder {
         CleanupHolder::Session => "pg_stat_activity",
         CleanupHolder::ReplicationSlot => "pg_replication_slots",
@@ -209,10 +210,8 @@ fn horizons(values: &BTreeMap<String, Value>, holder: CleanupHolder) -> Result<V
     ] {
         if let Some(native_value) = optional(values, value)? {
             native_value.parse::<u32>().map_err(|_| invalid())?;
-            let transactions_behind = optional(values, age)?;
-            if let Some(age) = &transactions_behind {
-                age.parse::<u64>().map_err(|_| invalid())?;
-            }
+            let transactions_behind =
+                optional(values, age)?.map(|age| Counter::parse(&age)).transpose().map_err(|_| invalid())?;
             horizons.push(RetentionHorizon {
                 protects: match kind {
                     CleanupHorizon::Data => {
@@ -334,9 +333,9 @@ pub fn decode(row: &impl NativeRow) -> Result<RetentionObservation> {
         }
     }
     let client = ActivityClient {
-        application: optional(&values, "program")?.filter(|value| !value.is_empty()),
-        user: optional(&values, "username")?,
-        host: optional(&values, "host")?,
+        application: optional(&values, "program")?.filter(|value| !value.is_empty()).map(ClientName::from),
+        user: optional(&values, "username")?.map(ClientName::from),
+        host: optional(&values, "host")?.map(ClientName::from),
     };
     let age_seconds = optional(&values, "seconds")?.map(|age| age.parse::<f64>().map_err(|_| invalid())).transpose()?;
     let observation = RetentionObservation {

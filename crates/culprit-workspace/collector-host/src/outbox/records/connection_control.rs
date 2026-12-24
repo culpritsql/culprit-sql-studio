@@ -1,0 +1,185 @@
+//! What a capture still owes about its connection attempt, and the output that tells it.
+//! This store owns the `connection_*` columns. The capture's state and charge stay with the repository.
+use super::*;
+use crate::outbox::repository::{bytes_from_sql, encode, pins};
+use culprit_protocol::{OutboxCaptureState, SourceWorkState};
+
+fn pin_owner(id: &str) -> String {
+    format!("connection-control:{id}")
+}
+fn result_owner(id: &str) -> String {
+    format!("{RESULT_OWNER}{id}")
+}
+const RESULT_OWNER: &str = "attempt:";
+
+/// The original stays until its output is complete.
+pub fn enroll(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+    tx.db()
+        .execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2", params![encoded, id])
+        .map_err(failed_here!())?;
+    pins::pin_new(tx, &pin_owner(id), id)
+}
+
+pub fn pending(conn: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
+    conn.db()
+        .query_row("SELECT connection_pending_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
+        .map_err(failed_here!())
+}
+
+pub fn save_pending(tx: &CaptureTx<'_>, id: &str, encoded: &str) -> Result<()> {
+    let updated = tx
+        .db()
+        .execute(
+            "UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_pending_json IS NOT NULL",
+            params![encoded, id],
+        )
+        .map_err(failed_here!())?;
+    changed_one(updated)
+}
+
+/// Names the output while it is still being written, so that nothing removes the files it is about to describe.
+pub fn allocate(tx: &CaptureTx<'_>, id: &str, output: &str, encoded: &str) -> Result<()> {
+    save_pending(tx, id, encoded)?;
+    let updated = tx
+        .db()
+        .execute(
+            "UPDATE captures SET connection_output=?1 WHERE observation_id=?2 AND connection_output IS NULL",
+            params![output, id],
+        )
+        .map_err(failed_here!())?;
+    changed_one(updated)
+}
+
+fn changed_one(updated: usize) -> Result<()> {
+    if updated != 1 {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
+    Ok(())
+}
+
+pub fn pending_count(conn: &JournalRead<'_>) -> Result<u32> {
+    conn.db()
+        .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
+        .map_err(failed_here!())
+}
+
+pub fn next(conn: &JournalRead<'_>) -> Result<Option<String>> {
+    conn.db()
+        .query_row(
+            "SELECT observation_id FROM captures WHERE connection_pending_json IS NOT NULL AND state<>?1 ORDER BY epoch,sequence LIMIT 1",
+            [encode(&OutboxCaptureState::Capturing)?],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(failed_here!())
+}
+
+pub fn complete(tx: &CaptureTx<'_>, id: &str, output: &str) -> Result<()> {
+    let updated = tx
+        .db()
+        .execute(
+            "UPDATE captures SET connection_pending_json=NULL WHERE observation_id=?1 AND connection_pending_json IS NOT NULL AND connection_output=?2",
+            params![id, output],
+        )
+        .map_err(failed_here!())?;
+    changed_one(updated)?;
+    pins::unpin_pair(tx, &pin_owner(id), id)
+}
+
+/// The capture tells its own story, so its attempt needs no record.
+pub fn withdraw(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    let updated = tx
+        .db()
+        .execute(
+            "UPDATE captures SET connection_pending_json=NULL WHERE observation_id=?1 AND connection_pending_json IS NOT NULL AND connection_output IS NULL",
+            [id],
+        )
+        .map_err(failed_here!())?;
+    changed_one(updated)?;
+    pins::unpin_pair(tx, &pin_owner(id), id)?;
+    release_result(tx, id)
+}
+
+/// The capture stays until the investigation that asked for it has written down the result.
+pub fn hold_result(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    pins::pin_new(tx, &result_owner(id), id)
+}
+pub fn release_result(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    pins::unpin_owner(tx, &result_owner(id))
+}
+/// An investigation writes its result down in the process that ran it, or never.
+pub fn release_results(tx: &CaptureTx<'_>) -> Result<()> {
+    pins::unpin_owners(tx, RESULT_OWNER)
+}
+
+/// The oldest failed read whose record is archived, whose work is settled and that nothing refers to. The output
+/// leaves this journal only once its archive is verified, and that archive holds what the read left behind.
+pub fn next_archived(conn: &JournalRead<'_>) -> Result<Option<String>> {
+    let pinned = pins::pinned_ids(conn)?;
+    let mut query = conn
+        .db()
+        .prepare(
+            "SELECT observation_id FROM captures AS c
+             WHERE state IN (?1,?2) AND source_work IN (?3,?4)
+               AND connection_pending_json IS NULL AND connection_output IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
+             ORDER BY epoch,sequence",
+        )
+        .map_err(failed_here!())?;
+    let mut rows = query
+        .query(params![
+            encode(&OutboxCaptureState::Incomplete)?,
+            encode(&OutboxCaptureState::Interrupted)?,
+            encode(&SourceWorkState::NotStarted)?,
+            encode(&SourceWorkState::Quiescent)?
+        ])
+        .map_err(failed_here!())?;
+    while let Some(row) = rows.next().map_err(failed_here!())? {
+        let id: String = row.get(0).map_err(failed_here!())?;
+        if !pinned.contains(&id) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the record of this read has left the journal with everything the read left behind.
+pub fn is_archived(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
+    conn.db()
+        .query_row(
+            "SELECT connection_pending_json IS NULL AND connection_output IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
+             FROM captures AS c WHERE observation_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
+}
+
+/// An operator may drop a read whose record was never started or is already archived. In between, the archive
+/// still needs its files.
+pub fn is_discardable(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
+    conn.db()
+        .query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM captures AS o WHERE o.observation_id=c.connection_output)
+             FROM captures AS c WHERE observation_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
+}
+pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    pins::unpin_pair(tx, &pin_owner(id), id)
+}
+
+pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
+    let bytes = conn
+        .db()
+        .query_row(
+            "SELECT coalesce(sum(octet_length(connection_pending_json)),0) FROM captures WHERE connection_pending_json IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())?;
+    bytes_from_sql(bytes)
+}

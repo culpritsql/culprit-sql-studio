@@ -6,8 +6,6 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use culprit_checks::deadlocks::DeadlocksDiagnosis;
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
-
 check!(DeadlocksCheck: culprit_checks::deadlocks::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
@@ -88,7 +86,7 @@ mod tests {
         assert_eq!(f.id, "deadlocks:key-lookup:shop.customers");
         assert_eq!(f.title, "Two queries deadlocked 6 times in the last day (key-lookup deadlock on shop.customers)");
         assert_eq!(f.severity, Severity::Medium);
-        assert_eq!(f.last_seen.as_deref(), Some("2026-10-11T15:00:00Z"));
+        assert_eq!(f.last_seen.as_ref().map(culprit_model::UtcInstant::as_str), Some("2026-10-11T15:00:00Z"));
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.summary.starts_with("Make the read skip the lookup"));
         assert!(fix.summary.contains("Or let reads stop taking shared locks"));
@@ -384,7 +382,7 @@ mod tests {
                     scope: Some(MeasurementScope::Database),
                     deadlocks: vec![graph.clone()],
                     since_hours: 24.0,
-                    note: Some(note.into()),
+                    note: Some(culprit_model::LocalizedText::engine(note)),
                     recent_only,
                     ..Default::default()
                 });

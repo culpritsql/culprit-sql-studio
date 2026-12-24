@@ -37,7 +37,7 @@ impl<'a> CatalogLinks<'a> {
             .then_some(id)
     }
 
-    pub fn table_keys<Storage>(&self, id: FindingId, row: &TableStat<Storage>, keys: &[String]) -> Option<String> {
+    pub fn table_keys(&self, id: FindingId, row: &TableStat, keys: &[String]) -> Option<String> {
         let facts = self.unique(&id)?;
         let [CatalogObjectRef::Table { schema, table }] = facts.catalog_refs.as_slice() else {
             return None;

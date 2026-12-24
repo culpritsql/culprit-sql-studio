@@ -1,4 +1,5 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
@@ -13,6 +14,7 @@ use culprit_plans::{PlanReadError, PlanReadStep, PlanScope, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_workspace::plan_io::{self, AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_workspace::presentation::disclosed::Disclosed;
 use serde_json::value::RawValue;
 use std::sync::Arc;
 
@@ -27,16 +29,17 @@ fn rebuild_pair(roster: &culprit_model::Roster, a: &RawValue, b: &RawValue) -> R
 pub(crate) async fn explain(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     sql: String,
     mode: ExplainMode,
-    confirmed: bool,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let plan = ws.execution().explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let plan = ws.execution().explain(&connection, &sql, mode).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
             granted(ws.roster(), &plan).map_err(reject)
         })
@@ -105,13 +108,14 @@ fn present_query_plan(
 pub(crate) async fn query_progress(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     session: String,
     with_plan: bool,
 ) -> Result<PresentedJson> {
     lang.current()
         .run_async(async {
-            let progress = ws.execution().query_progress(&name, &session, with_plan).await?;
+            let connections = ws.connections();
+            let progress = ws.execution().query_progress(&target.select(&connections)?, &session, with_plan).await?;
             granted(ws.roster(), &progress)
         })
         .await
@@ -178,7 +182,7 @@ pub(crate) async fn export_plan(
     title: String,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     let ws = ws.inner().clone();
     let lang = lang.inner().clone();
     blocking_workspace_with_language(
@@ -205,7 +209,11 @@ pub(crate) struct ExportDiffRequest {
     sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 }
 #[tauri::command]
-pub(crate) async fn export_diff(ws: Ws<'_>, lang: AppLang<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
+pub(crate) async fn export_diff(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    request: ExportDiffRequest,
+) -> Result<Disclosed<ExportFile>> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         let [a, b] = rebuild_pair(ws.roster(), &a, &b)?;
@@ -223,7 +231,7 @@ pub(crate) async fn export_query_plan(
     plan_id: Option<String>,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     let LocalizedWorkspace { ws, language } = context;
     language
         .run_async(ws.export_query_plan(
@@ -440,7 +448,7 @@ mod admission_tests {
             tampered,
             "Orders".into(),
             ExportFormat::Markdown,
-            ExportOptions { redact: false, ..Default::default() },
+            ExportOptions::for_local_reader(),
         )
         .await
         .unwrap();

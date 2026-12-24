@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::WarehouseDelegation;
-use culprit_model::error::{Error, Result};
+use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use tokio_util::sync::CancellationToken;
 
@@ -14,9 +14,14 @@ impl CulpritMcp {
     }
 }
 pub(super) fn arguments<T: serde::de::DeserializeOwned + JsonSchema + 'static>(value: Value) -> ToolResult<T> {
-    super::arguments::decode(&value, || {
-        ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.warehouse.invalid_arguments")))
-    })
+    super::arguments::decode(&value)
+}
+/// The next page reads the same cutoff as the page before it.
+pub(super) fn check_paging(after: bool, as_of: Option<&str>) -> ToolResult<()> {
+    if after && as_of.is_none() {
+        return Err(super::arguments::wrong("as_of", culprit_model::t!("mcp.error.argument.as_of")));
+    }
+    Ok(())
 }
 pub(super) fn check(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }

@@ -40,6 +40,7 @@ mod catalog;
 mod change;
 mod operations;
 mod queries;
+mod sections;
 
 pub fn present_captures(
     service: &EvidenceService,
@@ -106,19 +107,15 @@ fn present_selected(
         Some(Analysis::TableMemory) => view.table_memory(),
         Some(Analysis::ColumnstoreRowgroups) => view.columnstore_rowgroups(),
         Some(Analysis::FullTextPopulations) => view.full_text_populations(),
-        Some(Analysis::PoolSettings) => view.pool_settings(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
         Some(Analysis::InstanceResources) => view.instance_resources(),
-        Some(Analysis::MemoryClerks) => view.memory_clerks(),
-        Some(Analysis::TempdbMetadataMemory) => view.tempdb_metadata_memory(),
         Some(Analysis::PerformanceCounters) => view.performance_counters(),
         Some(Analysis::CounterRatios) => view.counter_ratios(),
-        Some(Analysis::HyperscaleLogComponents) => view.hyperscale_log_components(),
-        Some(Analysis::ConfiguredLogRates) => view.configured_log_rates(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
         Some(Analysis::ChangeFeed) => view.change_feed(),
         Some(Analysis::Cdc) => view.cdc(),
+        Some(Analysis::Section(asked)) => view.section(asked),
     }
 }
 

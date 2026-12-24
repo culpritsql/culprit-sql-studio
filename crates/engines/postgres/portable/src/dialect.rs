@@ -1,6 +1,6 @@
 //! Pure PostgreSQL SQL dialect and own reserved identifier vocabulary.
 
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, NewIndex};
 use culprit_postgres_family_portable as family;
 
 // PostgreSQL 15–18, Appendix C, PostgreSQL column (union across supported majors).
@@ -120,34 +120,10 @@ impl Dialect for Postgres {
         family::quote(ident, RESERVED_IDENTIFIERS)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
-        let mut sql = format!("CREATE {}INDEX CONCURRENTLY {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push(';');
-        Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match self.qualified(&[schema, index]) {
-            Ok(name) => format!("DROP INDEX CONCURRENTLY {name};"),
-            Err(_) => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("SELECT pg_terminate_backend({session});"))
+        let keys = index.keys.join(", ");
+        Some(format!("CREATE INDEX CONCURRENTLY {name}\n    ON {} ({keys});", index.target))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -159,15 +135,9 @@ impl Dialect for Postgres {
             b.fragment(fam::UNIQUE_KW);
         }
         b.fragment(frag::INDEX_CONCURRENTLY)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(fam::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::CLOSE_PAREN)
@@ -184,13 +154,7 @@ impl Dialect for Postgres {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_CONCURRENTLY)
-            .qualified_relation(
-                &[schema, index],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, index], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }
@@ -199,25 +163,15 @@ impl Dialect for Postgres {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(fam::ANALYZE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(fam::SEMICOLON);
+        b.fragment(fam::ANALYZE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(fam::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::TERMINATE_BACKEND_OPEN)
-            .sensitive(SensitiveKind::SessionId, session, UnquotedDigits)
-            .fragment(frag::CLOSE_PAREN_SEMI);
+        b.fragment(frag::TERMINATE_BACKEND_OPEN).identifier(session, UnquotedDigits).fragment(frag::CLOSE_PAREN_SEMI);
         Some(b.build())
     }
 

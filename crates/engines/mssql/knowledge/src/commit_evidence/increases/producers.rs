@@ -61,7 +61,6 @@ impl<'a> LogIncreases<'a> {
             || context.target != self.primary.target
             || context.partition != self.primary.partition
             || context.database_writable != self.primary.database_writable
-            || snapshot.database_writable != context.database_writable
         {
             return Ok(());
         }

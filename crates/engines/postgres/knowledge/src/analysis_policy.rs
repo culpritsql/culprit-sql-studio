@@ -1,5 +1,6 @@
 //! PostgreSQL plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 use culprit_postgres_portable as portable;
@@ -13,6 +14,40 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &portable::ID,
+    opt_in_checks: &[
+        SharedCheck::AuditDisabled,
+        SharedCheck::BackupRetentionShort,
+        SharedCheck::BigResult,
+        SharedCheck::ChattyQuery,
+        SharedCheck::Config,
+        SharedCheck::ConnectionChurn,
+        SharedCheck::Deadlocks,
+        SharedCheck::DuplicateIndex,
+        SharedCheck::FilteredScan,
+        SharedCheck::HeldCleanup,
+        SharedCheck::IntegrityCheckOverdue,
+        SharedCheck::LargeRows,
+        SharedCheck::LogVolume,
+        SharedCheck::OperationalErrors,
+        SharedCheck::OverIndexed,
+        SharedCheck::OverlappingIndex,
+        SharedCheck::PasswordAuthEnabled,
+        SharedCheck::PlanInsights,
+        SharedCheck::PlanWarnings,
+        SharedCheck::PlanningTime,
+        SharedCheck::PublicEndpoint,
+        SharedCheck::Regression,
+        SharedCheck::RepeatedRequest,
+        SharedCheck::ReplicaLag,
+        SharedCheck::ScanHeavy,
+        SharedCheck::SequenceCapacity,
+        SharedCheck::StaleStatistics,
+        SharedCheck::UnencryptedConnections,
+        SharedCheck::UnindexedForeignKey,
+        SharedCheck::UnusedIndex,
+        SharedCheck::WorkerPressure,
+    ],
+    connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::settings::STATEMENT_POLICY,
     large_value_advice: Some(&crate::json_columns::ADVICE),
     assess_statistics: crate::stale_statistics::assess,
@@ -35,4 +70,6 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     settings_sources: &[crate::scan_sources::ADVICE_SETTINGS.name],
     operational_sources: crate::scan_sources::OPERATIONAL_COUNTER_SOURCES,
     per_node_index_usage_source: None,
+    counts_cancelled_runs: false,
+    plan_cache_source: None,
 };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -13,7 +14,10 @@ impl ProbeRead for FakeRead {
 }
 
 fn row(index: usize) -> Rec {
-    let identity = replace(&crate::query_store::tests::summary_row(), &[("query_id", Val::Int(index as i64 + 1))]);
+    let identity = replace(
+        &culprit_mssql_knowledge::query_store::reads::fixture::summary_row(),
+        &[("query_id", Val::Int(index as i64 + 1))],
+    );
     let mut fields = identity.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.push(("engine_internal", Val::Int(0)));
     fields.push(("cloud_internal", Val::Int(0)));
@@ -197,10 +201,7 @@ async fn empty_lookup_records_one_parameterized_exact_inventory_but_cannot_suppl
 #[tokio::test]
 async fn denied_missing_or_invalid_inventory_preserves_original_failure_and_unknown_counts_without_retry() {
     for reply in [
-        Err(ReadError::Source(culprit_model::Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            "private-native-error",
-        ))),
+        Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300)),
         Ok(vec![]),
         Ok(vec![replace(&inventory(64, 0, 64), &[("marker_query_rows", Val::Null)])]),
         Ok(vec![inventory(1, 0, 2)]),

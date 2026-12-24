@@ -109,7 +109,7 @@ fn entry(index: &MssqlIndexSnapshot, reference: Option<&str>) -> Result<IndexedV
         native_type: index.native_type.clone(),
         unique: index.unique,
         disabled: index.disabled,
-        reserved_bytes: index.reserved_bytes.clone(),
+        reserved_bytes: index.reserved_bytes,
         native_columns: index.columns.len() as u32,
         columns_limited: index.columns.len() > MAX_COLUMNS,
         columns: index.columns.iter().take(MAX_COLUMNS).cloned().collect(),

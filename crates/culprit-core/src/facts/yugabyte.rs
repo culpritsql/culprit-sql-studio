@@ -1,7 +1,16 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
+use crate::redact::SourceLabels;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, redact::HiddenValues};
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
+use std::mem::discriminant;
 
 use culprit_model::identity::NativeIdentity;
 
@@ -13,6 +22,12 @@ use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
+impl From<YugabyteFact<MaintenanceProgressSnapshot>> for EngineFact {
+    fn from(fact: YugabyteFact<MaintenanceProgressSnapshot>) -> Self {
+        Self::Yugabyte(fact)
+    }
+}
+
 impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
@@ -20,11 +35,56 @@ impl ObservationBody {
     }
 }
 
+impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Yugabyte(discriminant(self)), self.singleton_envelope(|read| &read.source)?))
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        match self {
+            // Names, IDs, states, clocks and counts.
+            Self::Termination(_) | Self::MaintenanceProgress(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::ActivityHistory(_)
+            | Self::TerminationHistory(_)
+            | Self::NodeResources(_)
+            | Self::MaintenanceProgressRead(_) => {}
+        }
+    }
+
+    fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
+        self.snapshot_disposition()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        grammar: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        _: &mut SourceLabels,
+    ) -> FactShareDisposition {
+        self.redact_presentation(grammar);
+        FactShareDisposition::Keep
+    }
+
+    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
+        if let Self::MaintenanceProgress(point) = self
+            && let Some(statement) = &mut point.statement
+        {
+            redact(statement);
+        }
+    }
+}
+
 // The shared host owns the authenticated description and retained row population.
 pub(super) trait YugabyteEnvelope {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -34,21 +94,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
                 point.fits_capture(&source.target, &source.partition, &source.source, snapshot)
             }),
             _ => false,
-        }
-    }
-
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
-        if let Self::MaintenanceProgress(point) = self
-            && let Some(statement) = &mut point.statement
-        {
-            redact_fn(statement);
-        }
-    }
-
-    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
-        match self {
-            Self::MaintenanceProgress(point) => point.statement.as_ref(),
-            _ => None,
         }
     }
 }
@@ -109,9 +154,9 @@ pub fn bind_sessions(
     read: culprit_yugabyte_knowledge::interactive::YsqlSessions,
 ) -> crate::LiveState {
     let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();
-    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &[]);
+    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &read.unresolved_owners);
     crate::LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: read.taken_at,
         sessions: read.sessions,
         blocking,

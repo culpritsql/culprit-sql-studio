@@ -321,7 +321,7 @@ fn state() -> TimescaleJobState {
 }
 
 #[test]
-fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact_native_measurements() {
+fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let roster = culprit_portable_roster::builtin_roster();
     let point = state();
     let row = crate::Observation::sample(
@@ -347,15 +347,14 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true))).unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
-    for private in
+    for name in
         ["owned.invalid", "private-job-owner-canary", "/private/job-procedure-canary", "/private/job-check-canary"]
     {
-        assert!(!json.contains(private), "{private}");
+        assert!(json.contains(name), "{name}");
     }
     assert!(json.contains("9007199254740993"));
     assert!(json.contains("1 mon"));
@@ -532,4 +531,11 @@ fn failed_job_incident_is_stable_across_retained_row_positions_and_requires_a_co
     run.succeeded = Some(false);
     run.finished_at = Some("2020-01-03T11:01:00Z".into());
     assert!(signal(run).is_none());
+}
+
+#[test]
+fn the_recorded_scope_makes_the_capture_a_jobs_read() {
+    let row = row(run());
+    let source = source(std::slice::from_ref(&row));
+    crate::telemetry::jobs::tests::assert_jobs_capture(&source);
 }

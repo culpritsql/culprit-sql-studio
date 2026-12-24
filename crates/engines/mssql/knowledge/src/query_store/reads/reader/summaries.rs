@@ -48,7 +48,9 @@ impl<R: SqlServerSession> Reader<R> {
             )
             .await
             .and_then(|rows| {
-                let summaries = rows.iter().map(PlanSummary::decode).collect::<Result<Vec<_>>>()?;
+                let mut unread_counts = Vec::new();
+                let summaries = crate::row::decode_rows(&rows, &mut unread_counts, PlanSummary::decode)?;
+                self.unread_counts = unread_counts;
                 self.validate_summaries(&summaries, population)?;
                 if self.membership.relies_on_summaries() {
                     let (Some(from), Some(until)) = (&window.start, &window.end) else {

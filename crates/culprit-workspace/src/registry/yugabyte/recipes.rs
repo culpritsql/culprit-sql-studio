@@ -6,7 +6,7 @@ use culprit_protocol::recipes::RecipeSubject;
 use culprit_read::{FrozenSource, SnapshotSource};
 
 use culprit_yugabyte_provider::{
-    YugabyteProvider, native_budget,
+    YugabyteProvider,
     recipes::{REGISTRATIONS, Registration, Route},
 };
 
@@ -57,7 +57,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
         purpose: registration.purpose,
         selector: selector(registration.route),
         subjects: vec![RecipeSubject::Database],
-        budget: native_budget(registration),
+        budget: registration.limit.clone(),
         admission: RecipeAdmission::Unqualified,
     }
 }
@@ -66,7 +66,7 @@ fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
 }
 fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
     let mut request = request.clone();
-    request.budget = request.budget.intersection(&native_budget(registration));
+    request.budget = request.budget.intersection(&registration.limit);
     request
 }
 

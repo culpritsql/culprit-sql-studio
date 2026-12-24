@@ -60,9 +60,9 @@ fn point() -> MssqlColumnstoreRowgroup {
         index_type: 5,
         delta_store_hobt_id: Some("9007199254740993".into()),
         state: 3,
-        total_rows: Some("2".into()),
-        deleted_rows: Some("0".into()),
-        size_bytes: Some("9007199254740993".into()),
+        total_rows: Some(culprit_model::Counter::new(2)),
+        deleted_rows: Some(culprit_model::Counter::new(0)),
+        size_bytes: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
     }
 }
 fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
@@ -116,8 +116,8 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
     assert_ne!(first.record_id, later.record_id);
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&first).unwrap()).unwrap(), first);
     assert!(columnstore_point_fits_source(&point, &source));
-    assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.deleted_rows.as_deref(), Some("0"));
+    assert_eq!(point.size_bytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
+    assert_eq!(point.deleted_rows, Some(culprit_model::Counter::new(0)));
 }
 #[test]
 fn native_scope_target_role_source_family_and_clock_contradictions_are_refused() {
@@ -164,16 +164,14 @@ fn native_scope_target_role_source_family_and_clock_contradictions_are_refused()
 }
 #[test]
 fn invalid_native_states_populations_partitions_and_unrepresentable_quantities_are_not_healthy_zero() {
-    for change in ["state", "kind", "partition", "deleted", "negative", "fractional", "wide", "clock", "null-role"] {
+    for change in ["state", "kind", "partition", "deleted", "wide", "clock", "null-role"] {
         let mut point = point();
         match change {
             "state" => point.state = 5,
             "kind" => point.index_type = 1,
             "partition" => point.target.partition_number = Some(2),
-            "deleted" => point.deleted_rows = Some("3".into()),
-            "negative" => point.total_rows = Some("-1".into()),
-            "fractional" => point.total_rows = Some("1.5".into()),
-            "wide" => point.size_bytes = Some("9223372036854775808".into()),
+            "deleted" => point.deleted_rows = Some(culprit_model::Counter::new(3)),
+            "wide" => point.size_bytes = Some(culprit_model::Counter::new(i64::MAX as u64 + 1)),
             "clock" => point.observed_at = "2020-01-01T00:00:02Z".into(),
             _ => point.context.database_writable = None,
         }

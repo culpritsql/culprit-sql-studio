@@ -1,0 +1,559 @@
+//! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
+
+use culprit_protocol::lost_read::ReadEnd;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, SourceWorkState,
+    collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
+mod admission;
+use culprit_collector_host::fleet::{admission_state, scheduler};
+mod history;
+mod holds;
+mod investigations;
+mod journal;
+pub mod onboarding;
+mod room;
+mod schedule;
+mod storage;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "tests/fixture.rs"]
+pub mod test_support;
+mod windows;
+mod work;
+pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
+pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
+pub use journal::{FleetJournal, accept_database, recorded_gaps};
+
+use crate::collector::capture::CollectionAdmissionWindow;
+use crate::collector::outbox::{Outbox, UnsettledCapture};
+use async_trait::async_trait;
+use culprit_collector::service::SourceNotice;
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{
+    Error, Result,
+    error_detail::{CollectionStop, OutboxProblem},
+};
+use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
+use schedule::{Scheduler, Work};
+use std::time::Duration;
+use storage::CaptureStorage;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+/// The fleet decided to wait, so nobody has to take its silence for a fault.
+pub enum PlannedWait<'a> {
+    /// A schedule that failed before the restart keeps the time of its next attempt.
+    Retry(FleetScheduleRetry<'a>),
+    /// Nothing can start any sooner. Room in the queue can end it early.
+    Turn(Duration),
+}
+
+/// The selected operation retains its persisted window and, when available, a frozen saved-route revision.
+#[derive(Clone, Debug)]
+pub struct FleetSourceAdmission {
+    pub window: CollectionAdmissionWindow,
+    pub route_revision: Option<String>,
+    pub investigation: Option<DiagnosticInvestigationIntent>,
+    /// Authenticated standard source work, independent of any diagnostic episode.
+    pub profile: Option<culprit_read::SourceProfileAdmission<RecipeSelector>>,
+    /// Available only to a scheduled Query Store reader with a verified source profile.
+    pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
+}
+
+/// The capture owner returns native closure independently of success, storage failures or translated errors.
+pub struct FleetCaptureOutcome<D: CaptureFileDomain> {
+    pub result: Result<CaptureFileManifest<D>>,
+    pub diagnostic: Option<Box<culprit_model::error::ErrorDiagnostic>>,
+    pub source_work: SourceWorkState,
+    /// Allocation belongs to the owner, independently of authentication, native description or capture success.
+    pub attempt: Option<DiagnosticAttemptReceipt>,
+}
+
+/// Metadata has no capture manifest. A backend can only attest to a settled
+/// refusal once the source has closed or before handing work to it.
+#[derive(Debug)]
+pub struct FleetMetadataFailure {
+    pub error: Error,
+    pub source_work: Option<SourceWorkState>,
+}
+
+impl FleetMetadataFailure {
+    pub fn not_started(error: Error) -> Self {
+        Self { error, source_work: Some(SourceWorkState::NotStarted) }
+    }
+
+    pub fn quiescent(error: Error) -> Self {
+        Self { error, source_work: Some(SourceWorkState::Quiescent) }
+    }
+}
+
+impl From<Error> for FleetMetadataFailure {
+    fn from(error: Error) -> Self {
+        Self { error, source_work: None }
+    }
+}
+
+pub type FleetMetadataResult<T> = Result<T, FleetMetadataFailure>;
+
+#[async_trait]
+pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
+    /// Validate saved metadata without opening a native connection. No interactive authentication fallback is allowed.
+    fn validate_target(&self, connection: &str) -> Result<()>;
+    /// Read the selected provider's declarations without credentials, provider construction or native work.
+    /// An empty catalog is explicitly undeclared; it never inherits another provider's native recipes.
+    fn telemetry_recipes(&self, _connection: &str) -> Result<Vec<RecipeDescriptor>> {
+        Ok(Vec::new())
+    }
+    /// Fingerprint saved source-routing metadata only; never resolve credentials or open a provider.
+    fn route_revision(&self, _connection: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// A host may retain the caller-selected ceiling for a separately admitted follow-up. The completed
+    /// baseline's own source envelope stays unchanged. None preserves the existing explicit schedule limit.
+    fn investigation_budget(
+        &self,
+        _connection: &str,
+        _subject: &CollectionSubject,
+        _baseline: TelemetryCollection,
+    ) -> Result<Option<CollectionBudget>> {
+        Ok(None)
+    }
+    /// Identify the selected source's qualification authority without resolving credentials or opening it.
+    fn qualification_component(&self, _connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
+        Ok(None)
+    }
+    /// Interpret an independently authenticated cost artifact. A structural receipt alone grants no permission.
+    fn verify_builtin_safety(&self, _connection: &str, _policy: &BuiltinRecipeSafety) -> Result<bool> {
+        Ok(false)
+    }
+    fn verify_cost(
+        &self,
+        _connection: &str,
+        _receipt: &RecipeCostReceipt,
+        _source: &D::Description,
+        _record: &culprit_protocol::ExportedRecord<D::Row>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    /// Own the entire native lifecycle and report cancellation uncertainty through CollectionStop.
+    async fn discover(
+        &self,
+        connection: &str,
+        request: &IntervalDiscoveryRequest,
+        admission: FleetSourceAdmission,
+    ) -> FleetMetadataResult<IntervalDiscoveryPage>;
+    async fn definitions(
+        &self,
+        _connection: &str,
+        _request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        _admission: FleetSourceAdmission,
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        Err(FleetMetadataFailure::not_started(culprit_protocol::CollectionStop::SourceUnavailable.error()))
+    }
+    /// Every read that may still run on its server, from the records written before each one started. The queue
+    /// keeps `captures` for the same answer. What this leaves out has ended, and its server may be read again.
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads>;
+    /// Ask the server whether one of these reads has ended, over connections of its own. `Ended` also clears its record.
+    /// There is no error: whatever goes wrong is a reason not to know, and no reason to stop the other servers.
+    async fn check_lost_read(&self, observation_id: &str) -> ReadEnd;
+    /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
+    async fn capture(
+        &self,
+        connection: &str,
+        request: D::Request,
+        outbox: &mut Outbox,
+        cancellation: &CancellationToken,
+        admission: FleetSourceAdmission,
+    ) -> FleetCaptureOutcome<D>;
+}
+
+pub struct FleetRunner<'a> {
+    backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+    journal: &'a FleetJournal,
+    storage: CaptureStorage<'a, NativeRange>,
+    scheduler: Scheduler,
+    started: tokio::time::Instant,
+    initialized: bool,
+    stopped: bool,
+    diagnostics: crate::collector::diagnostics::DiagnosticPolicies,
+    investigations: investigations::Investigations,
+    holds: holds::Holds,
+}
+impl<'a> FleetRunner<'a> {
+    pub fn new(
+        backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+        inventory: &FleetInventory,
+        shard: &str,
+        journal: &'a FleetJournal,
+        outbox: &'a mut Outbox,
+    ) -> Result<Self> {
+        let scheduler = Scheduler::new(inventory, shard)?;
+        journal.validate_assignment(inventory, shard)?;
+        for target in inventory.targets.iter().filter(|target| target.shard == shard) {
+            backend.validate_target(&target.connection)?;
+        }
+        let mut diagnostics = crate::collector::diagnostics::DiagnosticPolicies::from_inventory(inventory, shard)?;
+        let connections = diagnostics.connections().into_iter().map(str::to_owned).collect::<Vec<_>>();
+        for connection in connections {
+            diagnostics = diagnostics.with_recipes(&connection, backend.telemetry_recipes(&connection)?)?;
+        }
+        Ok(Self {
+            backend,
+            journal,
+            storage: CaptureStorage::local(outbox),
+            scheduler,
+            started: tokio::time::Instant::now(),
+            initialized: false,
+            stopped: false,
+            diagnostics,
+            investigations: investigations::Investigations::new(inventory, shard),
+            holds: holds::Holds::default(),
+        })
+    }
+    pub fn with_recovery(
+        mut self,
+        recovery: &'a dyn crate::collector::delivery::recovery::RecoveryStore<NativeRange>,
+    ) -> Result<Self> {
+        self.storage.recovery = Some(recovery);
+        self.storage.validate()?;
+        Ok(self)
+    }
+    pub async fn run(
+        &mut self,
+        cancellation: &CancellationToken,
+        max_work: Option<u32>,
+        report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
+    ) -> Result<FleetSummary> {
+        self.run_reporting(cancellation, max_work, |_| Ok(()), |_| Ok(()), report).await
+    }
+
+    pub async fn run_reporting(
+        &mut self,
+        cancellation: &CancellationToken,
+        max_work: Option<u32>,
+        planned: impl FnMut(PlannedWait<'_>) -> Result<()>,
+        notice: impl FnMut(&SourceNotice) -> Result<()>,
+        report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
+    ) -> Result<FleetSummary> {
+        self.storage.validate()?;
+        if max_work == Some(0) {
+            return Err(locate_error!(admission_state::state_failed()));
+        }
+        if self.stopped {
+            return Err(locate_error!(admission_state::state_failed()));
+        }
+        let result = self.run_ready(cancellation, max_work, planned, notice, report).await;
+        if result.is_err() {
+            self.stopped = true;
+        }
+        result
+    }
+    async fn initialize(
+        &mut self,
+        cancellation: &CancellationToken,
+        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+    ) -> Result<()> {
+        if self.initialized {
+            return Ok(());
+        }
+        let now = self.started.elapsed();
+        let wall = culprit_collector::clock::now();
+        match self.journal.scheduler().await? {
+            Some(state) => {
+                self.scheduler.restore(state, now, wall)?;
+                if let Some(checkpoint) = self.scheduler.resumed_admission_checkpoint(now, wall)? {
+                    let clock = self.journal.update_scheduler(checkpoint).await?;
+                    self.scheduler.persisted(clock)?;
+                }
+                self.scheduler.visit_restored_retries(self.started.elapsed(), restored_retry)?;
+            }
+            None => {
+                let state = self.scheduler.initial_state(now, wall)?;
+                let clock = self.journal.initialize_scheduler(state).await?;
+                self.scheduler.persisted(clock)?;
+            }
+        }
+        self.holds.look_again(self.journal, &self.scheduler).await?;
+        self.plan_room().await?;
+        self.reconcile(cancellation).await?;
+        self.initialized = true;
+        Ok(())
+    }
+    async fn save_admission(&mut self, admitted_at: Duration) -> Result<()> {
+        let checkpoint = self.scheduler.admission_checkpoint(admitted_at, culprit_collector::clock::now())?;
+        let clock = self.journal.update_scheduler(checkpoint).await?;
+        self.scheduler.persisted(clock)
+    }
+    async fn save_completion(&mut self) -> Result<()> {
+        let checkpoint =
+            self.scheduler.completion_checkpoint(self.started.elapsed(), culprit_collector::clock::now())?;
+        let clock = self.journal.update_scheduler(checkpoint).await?;
+        self.scheduler.persisted(clock)
+    }
+    async fn run_ready(
+        &mut self,
+        cancellation: &CancellationToken,
+        max_work: Option<u32>,
+        mut planned: impl FnMut(PlannedWait<'_>) -> Result<()>,
+        mut notice: impl FnMut(&SourceNotice) -> Result<()>,
+        mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
+    ) -> Result<FleetSummary> {
+        let mut summary = FleetSummary::default();
+        if cancellation.is_cancelled() {
+            return Ok(summary);
+        }
+        self.initialize(cancellation, |retry| planned(PlannedWait::Retry(retry))).await?;
+        self.check_holds(max_work, None, &mut notice).await?;
+        let mut freed = self.storage.outbox.room_freed();
+        while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
+            // Room freed from here on wakes whatever this turn has to leave waiting.
+            freed.mark_unchanged();
+            if self.holds.is_due(self.started.elapsed()) {
+                self.check_holds(max_work, None, &mut notice).await?;
+            }
+            let diagnosis_waits = self.analyze_pending(cancellation).await?;
+            if cancellation.is_cancelled() {
+                break;
+            }
+            let turn = self.look_for_room().await?;
+            let next = self.next_work(&turn, cancellation).await?;
+            // Asking for the delay may refuse a read that has only just come due.
+            let delay = next.is_none().then(|| self.next_delay(&turn));
+            let read_waits = turn.refusal().is_some_and(|error| self.storage.outbox.refused_for_room(error));
+            let Some((job, admitted_at)) = next else {
+                let waits = diagnosis_waits || read_waits;
+                let delay = delay.unwrap_or_default();
+                // Work that is due and still isn't taken is no decision to wait.
+                if !delay.is_zero() {
+                    planned(PlannedWait::Turn(delay))?;
+                }
+                wait(cancellation, delay, waits.then_some(&mut freed)).await;
+                continue;
+            };
+            self.save_admission(admitted_at).await?;
+            if cancellation.is_cancelled() {
+                let outcome = match &job {
+                    Work::Scheduled(_) => scheduler::Outcome::NotStarted,
+                    Work::Focused(_) => scheduler::Outcome::FocusedRetry {
+                        reason: scheduler::FocusRetry::NotStarted,
+                        attempt: None,
+                        source_work: SourceWorkState::NotStarted,
+                    },
+                };
+                self.scheduler.finish(self.started.elapsed(), outcome)?;
+                self.save_completion().await?;
+                break;
+            }
+            let maintain_investigations = matches!(&job, Work::Focused(_))
+                || matches!(&job, Work::Scheduled(job)
+                    if investigations::is_baseline(job));
+            let waiting = match &job {
+                Work::Focused(job) => self.scheduler.first_question_since(&job.key).map(|seen| (&job.key, seen)),
+                Work::Scheduled(_) => None,
+            };
+            let started = culprit_collector::clock::now();
+            let mut result = match self.execute_work(&job, admitted_at, cancellation).await {
+                // The receipt of this read never found room. Its saved admission stands, as after a crash.
+                Err(error) if cancellation.is_cancelled() && OutboxProblem::refused_for_room(&error) => break,
+                result => result?,
+            };
+            let finished = self.started.elapsed();
+            self.scheduler.finish_with_cost(finished, result.outcome, result.cost)?;
+            // A question that the source never got is still the first one.
+            result.event.followup_delay_ms = waiting
+                .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())
+                .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs());
+            let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
+            // A refused follow-up says itself how long it rests.
+            let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
+            if waits && result.event.status != CollectionStatus::Complete {
+                // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
+                result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
+            }
+            self.save_completion().await?;
+            self.analyze_pending(cancellation).await?;
+            if maintain_investigations {
+                self.reconcile(cancellation).await?;
+            }
+            if result.event.status == CollectionStatus::Complete
+                && let Work::Scheduled(job) = &job
+                && matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
+            {
+                self.follow_poll(&job.target, cancellation).await?;
+            }
+            summary.attempts =
+                summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
+            if result.event.status == CollectionStatus::Complete {
+                summary.complete += 1;
+            } else {
+                summary.incomplete += 1;
+            }
+            report(&result.event)?;
+            if result.event.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
+                self.check_holds(max_work, Some(&result.event.connection), &mut notice).await?;
+            }
+            if let Some(database) = result.changed {
+                self.investigations.forget_route(&database.target);
+                let now = self.started.elapsed();
+                notice(&self.holds.hold_database(self.journal, &mut self.scheduler, *database, now).await?)?;
+            }
+            if let Some(error) = result.refused {
+                self.storage.outbox.refused_for_room(&error);
+                // Another writer took the room between the look and the read, so the next look will tell. Without
+                // an archive nothing makes room, and trying again at once would not help.
+                let pause = if self.storage.recovery.is_some() { room::RETRY } else { room::WITHOUT_ARCHIVE };
+                wait(cancellation, pause, Some(&mut freed)).await;
+            }
+        }
+        if max_work.is_some() && !cancellation.is_cancelled() && !self.holds.is_empty() {
+            return Err(locate_error!(self.holds.unsettled()));
+        }
+        Ok(summary)
+    }
+    fn next_delay(&self, turn: &room::Turn) -> Duration {
+        let now = self.started.elapsed();
+        let delay =
+            self.scheduler.wait_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due));
+        self.holds.wait(now).map_or(delay, |check| check.min(delay))
+    }
+    fn take_work(&mut self, turn: &room::Turn, now: Duration) -> Result<Option<Work>> {
+        self.scheduler.take_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due))
+    }
+    /// A run with a fixed amount of work goes on while any group can be read, and doesn't wait for long after that.
+    async fn check_holds(
+        &mut self,
+        max_work: Option<u32>,
+        lost: Option<&str>,
+        notice: &mut impl FnMut(&SourceNotice) -> Result<()>,
+    ) -> Result<()> {
+        let now = self.started.elapsed();
+        self.holds.ask(self.backend, now).await;
+        for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
+            notice(&change)?;
+        }
+        for change in self.holds.start_accepted(self.journal, &mut self.scheduler).await? {
+            notice(&change)?;
+        }
+        if max_work.is_some() && self.scheduler.is_all_held() && self.holds.has_waited_enough() {
+            return Err(locate_error!(self.holds.unsettled()));
+        }
+        Ok(())
+    }
+
+    async fn next_work(
+        &mut self,
+        turn: &room::Turn,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<(Work, Duration)>> {
+        let mut admitted_at = self.started.elapsed();
+        let mut next = self.take_work(turn, admitted_at)?;
+        if next.is_none() && self.next_delay(turn) >= self.investigations.planning_time() {
+            let prepared = self
+                .investigations
+                .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
+                .await;
+            self.unless_full(prepared.map(drop))?;
+            admitted_at = self.started.elapsed();
+            next = self.take_work(turn, admitted_at)?;
+        }
+        Ok(next.map(|job| (job, admitted_at)))
+    }
+
+    async fn execute_work(
+        &mut self,
+        job: &Work,
+        admitted_at: Duration,
+        cancellation: &CancellationToken,
+    ) -> Result<work::WorkResult> {
+        let backend = admission::AdmittedBackend::new(self.backend, self.started + admitted_at);
+        // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
+        match job {
+            Work::Scheduled(job) => {
+                let result = work::execute(
+                    &backend,
+                    self.journal,
+                    &mut self.storage,
+                    job,
+                    cancellation,
+                    culprit_collector::clock::now(),
+                )
+                .await?;
+                self.investigations
+                    .completed_baseline(job, &result, backend.used_route_revision(), self.storage.outbox)
+                    .await?;
+                Ok(result)
+            }
+            Work::Focused(job) => {
+                let mut result = self
+                    .investigations
+                    .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
+                    .await;
+                if let Ok(result) = &mut result {
+                    let now = self.started.elapsed();
+                    self.investigations.completed_focus(self.journal, job, result, now).await?;
+                }
+                match result {
+                    Err(error)
+                        if backend.source_work() == SourceWorkState::NotStarted
+                            && OutboxProblem::refused_for_room(&error) =>
+                    {
+                        investigations::failed(job, error, None, SourceWorkState::NotStarted)
+                    }
+                    result => result,
+                }
+            }
+        }
+    }
+    /// True when the queue has no room for a diagnosis. It stays pending and comes before the next read.
+    async fn analyze_pending(&mut self, cancellation: &CancellationToken) -> Result<bool> {
+        self.diagnostics.set_crowded(&self.investigations.crowded(self.backend, &self.scheduler)?);
+        let analyzed = crate::collector::diagnostics::analyze_pending(
+            self.storage.outbox,
+            &self.diagnostics,
+            cancellation,
+            MAX_DIAGNOSTIC_INPUTS as u32,
+            self.storage.recovery,
+        )
+        .await;
+        self.unless_full(analyzed.map(drop))
+    }
+    async fn follow_poll(&mut self, target: &str, cancellation: &CancellationToken) -> Result<()> {
+        let owners = investigations::QueueOwners {
+            backend: self.backend,
+            journal: self.journal,
+            storage: &mut self.storage,
+            scheduler: &mut self.scheduler,
+        };
+        let planned = self.investigations.follow_poll(owners, self.started, target, cancellation).await;
+        self.unless_full(planned).map(drop)
+    }
+    /// A full queue skips the rest of this round. Parents it already pinned are released by a later one.
+    async fn reconcile(&mut self, cancellation: &CancellationToken) -> Result<()> {
+        let reconciled = self
+            .investigations
+            .reconcile(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
+            .await;
+        self.unless_full(reconciled).map(drop)
+    }
+    /// Only a recovery store has an archive beside this fleet that can make room, so without one the caller is told.
+    fn unless_full(&self, result: Result<()>) -> Result<bool> {
+        match result {
+            Err(error) if self.storage.recovery.is_some() && self.storage.outbox.refused_for_room(&error) => Ok(true),
+            result => result.map(|()| false),
+        }
+    }
+}
+/// Work that a full queue refused resumes as soon as there is room again.
+async fn wait(cancellation: &CancellationToken, delay: Duration, freed: Option<&mut watch::Receiver<()>>) {
+    let room = async {
+        match freed {
+            Some(freed) => _ = freed.changed().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {biased; _=cancellation.cancelled()=>{}, _=room=>{}, _=tokio::time::sleep(delay)=>{}}
+}
+
+#[cfg(test)]
+mod tests;

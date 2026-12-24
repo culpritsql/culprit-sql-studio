@@ -2,16 +2,12 @@
 use super::coverage::index_usage_unreadable;
 use crate::catalog::reads::indexes::IndexRead;
 use crate::{
-    catalog::{
-        indexes::MssqlIndexedViewCatalog,
-        projection::{CatalogRows, ProjectedIndex},
-        reads::{self, indexes::lifetime::usage_counted_since},
-    },
+    catalog::{indexes::MssqlIndexedViewCatalog, projection::CatalogRows, reads},
     probe::{self, Probe},
     session::SqlServerSession,
     sources,
 };
-use culprit_model::{Capability, Coverage};
+use culprit_model::{Capability, Coverage, catalog::MissingIndex};
 
 #[derive(Default)]
 pub struct SchemaPart {
@@ -20,20 +16,15 @@ pub struct SchemaPart {
     pub outcome: Coverage,
 }
 
-pub async fn collect_index_usage_lifetime(
-    client: &mut impl SqlServerSession,
-    probe: &Probe,
-    indexes: &mut [ProjectedIndex],
-    outcome: &mut Coverage,
-) {
-    let since = match usage_counted_since(client, probe.started_at.as_deref(), chrono::Utc::now).await {
-        Ok(since) => since,
-        Err(_) => {
-            outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
-            None
-        }
-    };
-    indexes.iter_mut().for_each(|index| index.row.counters_since = since.clone());
+fn date_index_usage(read: &mut IndexRead, outcome: &mut Coverage) {
+    let since = read.counted_since.take().unwrap_or_else(|| {
+        outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
+        // Without a start, the counters prove nothing about the time before this scan.
+        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    });
+    for index in &mut read.table_indexes {
+        index.row.counters_since = index.row.reads.map(|_| since.clone());
+    }
 }
 
 async fn collect_indexes(
@@ -44,16 +35,33 @@ async fn collect_indexes(
     let result = reads::indexes::application(client, probe.can_read_dmvs()).await;
     let mut read = sources::read(outcome, &sources::INDEXES, result, || probe.grant_hint())?;
     outcome.completed(&sources::INDEXES, read.retained_index_rows);
+    outcome.unread_counts(&sources::INDEXES, &read.unread_counts);
     if !read.parent_prefix_complete {
         outcome.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
     }
     if read.with_usage {
-        collect_index_usage_lifetime(client, probe, &mut read.table_indexes, outcome).await;
+        date_index_usage(&mut read, outcome);
         outcome.delivered(Capability::IndexUsage);
     } else {
         index_usage_unreadable(outcome, probe);
     }
     Some(read)
+}
+
+async fn collect_missing_indexes(
+    client: &mut impl SqlServerSession,
+    outcome: &mut Coverage,
+    grant: impl FnOnce() -> String,
+) -> Vec<MissingIndex> {
+    let missing = reads::missing_indexes::application(client).await;
+    let Some(read) = sources::read(outcome, &sources::MISSING_INDEXES, missing, grant) else { return Vec::new() };
+    outcome.completed(&sources::MISSING_INDEXES, read.indexes.len());
+    outcome.unread_counts(&sources::MISSING_INDEXES, &read.unread_counts);
+    if let Some(error) = read.query_link_failure {
+        outcome.source_failed(&sources::MISSING_INDEXES, &error);
+    }
+    outcome.delivered(Capability::MissingIndexes);
+    read.indexes
 }
 
 pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -> SchemaPart {
@@ -64,6 +72,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
     let mut catalog_complete = probe.can_view_definition == Some(true);
     if let Some(read) = sources::read(out, &sources::TABLES, reads::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
+        out.unread_counts(&sources::TABLES, &read.unread_counts);
         catalog_complete &= read.complete_scope;
         part.rows.tables = read.tables;
         out.delivered(Capability::TableStats);
@@ -86,15 +95,7 @@ pub async fn collect_schema(client: &mut impl SqlServerSession, probe: &Probe) -
         out.delivered(Capability::Statistics);
     }
     if dmv {
-        let missing = reads::missing_indexes::application(client).await;
-        if let Some(read) = sources::read(out, &sources::MISSING_INDEXES, missing, grant) {
-            out.completed(&sources::MISSING_INDEXES, read.indexes.len());
-            if let Some(error) = read.query_link_failure {
-                out.source_failed(&sources::MISSING_INDEXES, &error);
-            }
-            part.rows.missing_indexes = read.indexes;
-            out.delivered(Capability::MissingIndexes);
-        }
+        part.rows.missing_indexes = collect_missing_indexes(client, out, grant).await;
     }
     match reads::visibility::complete(client).await {
         Ok(complete) => catalog_complete &= complete,
@@ -142,5 +143,39 @@ pub fn restrict_catalog_scope(outcome: &mut Coverage, reason: culprit_model::i18
     }
     if restricted {
         outcome.note(culprit_model::coverage::CATALOG_SOURCE, reason);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::reads::missing_indexes::fixture::row,
+        row::{Val, replace},
+        session::scripted::FakeRead,
+    };
+    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_model::{SourceState, coverage::source_outcome};
+
+    /// Two requests are all we know of, not all there are, so "no missing index" isn't something we can say.
+    #[tokio::test]
+    async fn a_request_without_its_seek_count_is_left_out_and_nothing_is_concluded_from_its_absence() {
+        for (seeks, kept, state) in [(3, 3, SourceState::Collected), (-3, 2, SourceState::Partial)] {
+            let request =
+                |group, seeks| replace(&row(), &[("group_handle", Val::Int(group)), ("user_seeks", Val::Int(seeks))]);
+            let mut reader = FakeRead::new(vec![Ok(vec![request(1, 1), request(2, seeks), request(3, 2)]), Ok(vec![])]);
+            let mut coverage = Coverage::default();
+            let requests = collect_missing_indexes(&mut reader, &mut coverage, String::new).await;
+            assert_eq!(requests.len(), kept);
+            assert!(requests.iter().all(|request| request.seeks > 0.0), "a refused count never becomes 0");
+            let outcomes = coverage.outcomes();
+            let outcome = source_outcome(&outcomes, sources::MISSING_INDEXES.name).unwrap();
+            assert_eq!(outcome.state, state);
+            assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("user_seeks")), kept == 2);
+            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE)
+                .source(sources::MISSING_INDEXES.name, outcome.state)
+                .admit();
+            assert_eq!(crate::optimizer_index_check::DECLARATION.can_assess_absence(&scan.scan()), kept == 3);
+        }
     }
 }

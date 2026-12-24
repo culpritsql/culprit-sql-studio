@@ -13,6 +13,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, So
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, TelemetryStream};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
@@ -314,7 +315,7 @@ fn a_start_does_not_invent_a_peak_and_deferred_work_requires_a_machine_reason() 
     pending.analysis = DiagnosticAnalysisStatus::Unresolved;
     pending.issue = None;
     assert!(!pending.is_valid());
-    pending.issue = Some(DiagnosticAnalysisIssue::MissingNativeIdentity);
+    pending.issue = Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement });
     assert!(pending.is_valid());
 }
 
@@ -340,7 +341,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
         class: None,
         identified_resources: vec![resource.clone()],
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1000)),
         owners: vec![],
         resources: None,
     });
@@ -354,7 +355,7 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
             epoch: episode.scope.native_epoch.clone().unwrap(),
             original_observed_at: episode.first_seen_at.to_string(),
             original,
-            statement_identity: token,
+            statement_identity: Some(token),
         },
         resource,
     };
@@ -407,9 +408,8 @@ fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_sc
     other_actor.participant.parent.native_key =
         NativeRecordIdentity::Activity(other_actor.participant.original.key.clone());
     let mut other_statement = focus.clone();
-    other_statement.participant.statement_identity = NativeIdentity::new("another-native-token");
-    other_statement.participant.original.statement_identity =
-        Some(other_statement.participant.statement_identity.clone());
+    other_statement.participant.statement_identity = Some(NativeIdentity::new("another-native-token"));
+    other_statement.participant.original.statement_identity = other_statement.participant.statement_identity.clone();
     let mut other_resource = focus.clone();
     other_resource.resource.native = NativeIdentity::new("5:1:43");
     other_resource.participant.original.wait.as_mut().unwrap().identified_resources =

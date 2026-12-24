@@ -37,6 +37,8 @@ pub mod family_activity;
 pub use activity_census::ActivityCensusRead;
 pub(crate) mod activity_frame;
 mod blocking;
+#[cfg(test)]
+pub(crate) use blocking::tests::fixture as blocking_fixture;
 mod capture_files;
 pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
@@ -68,8 +70,6 @@ mod focus;
 mod focused_request;
 mod identity;
 mod investigations;
-#[cfg(test)]
-mod io;
 mod jobs;
 mod maintenance_progress;
 mod monitoring;
@@ -93,11 +93,10 @@ pub use mssql::{
     suspect_page_sample, table_memory_context, table_memory_from_capture, table_memory_from_original,
     validate_change_capture, worker_point_fits_source,
 };
-pub(crate) use mssql::{
-    component_read, mssql_wait_counter_fits_source, retained_suspect_pages_from_captured,
-    selected_suspect_pages_description,
-};
 pub use mssql::{full_text_point_fits_source, instance_resource_read, table_memory_point_fits_source};
+pub(crate) use mssql::{
+    mssql_wait_counter_fits_source, retained_suspect_pages_from_captured, selected_suspect_pages_description,
+};
 pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
     MetadataLockContextDescription, bind_mariadb_thread_group, galera_context, galera_point_fits_source,
@@ -108,6 +107,8 @@ mod native_failures;
 mod native_range;
 pub use native_range::NativeRange;
 mod native_read_context;
+#[cfg(test)]
+pub(crate) use native_read_context::tests::read_context;
 mod observation;
 mod parallel_workers;
 mod payloads;
@@ -124,7 +125,7 @@ mod query_history_completion {
     mod tests;
 }
 mod query_history_read;
-pub use query_history_read::{CapturedQueryHistoryRead, RecordedQueryHistoryRead};
+pub use query_history_read::CapturedQueryHistoryRead;
 #[cfg(test)]
 mod query_populations {
     mod tests;
@@ -229,8 +230,8 @@ pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };
 pub use jobs::{
-    MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
-    TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
+    MssqlAgentJobsSnapshot, MysqlEventsSnapshot, TimescaleJobsSnapshot, bind_event_acquisition,
+    check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
     agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
@@ -244,6 +245,7 @@ pub use observation::{
 };
 pub type OutboxEntry = culprit_protocol::OutboxEntry<CollectionRequest>;
 pub type OutboxStatus = culprit_protocol::OutboxStatus<CollectionRequest>;
+pub use read_metrics::only_probed_profile;
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, NativeSessionSummary, ReadPhaseAccounting,
     ReadWorkMetrics, ReadWorkSummary,

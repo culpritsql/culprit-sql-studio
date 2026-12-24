@@ -4,13 +4,13 @@ use crate::{
 };
 use clap::Args;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
     CollectionStatus,
     collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
     monitor::{ActivityMonitorEvent, ActivityMonitorOptions},
 };
 use culprit_workspace::Workspace;
-use culprit_workspace::collector::outbox::Outbox;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 

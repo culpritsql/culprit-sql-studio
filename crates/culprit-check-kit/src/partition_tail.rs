@@ -1,6 +1,8 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
 use crate::Words;
-use culprit_model::catalog::{PartitionExpiryFacts, TableStat, TableStorage};
+use crate::{ListedCheck, SharedCheck};
+use culprit_model::catalog::{PartitionExpiryFacts, TableStat};
+use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -9,8 +11,7 @@ const EXPIRY_WINDOW_DAYS: f64 = 7.0;
 const URGENT_WITHIN_DAYS: f64 = 2.0;
 
 /// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
-pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> =
-    LazyLock::new(|| CheckId::parse("table-bloat").expect("declared table capacity finding family"));
+pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> = LazyLock::new(|| SharedCheck::TableBloat.id());
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.
@@ -57,12 +58,10 @@ struct Boundary<'a> {
 
 impl<'a> Boundary<'a> {
     fn new(row: usize, name: &'a str, literal: &'a str) -> Option<Self> {
-        let epoch = if literal.len() == 10 {
-            format::epoch_seconds(&format!("{literal}T00:00:00Z"))?
-        } else {
-            format::epoch_seconds(literal)?
-        };
-        Some(Self { row, name, literal, epoch })
+        let clock =
+            if literal.len() == 10 { parse_clock(&format!("{literal} 00:00:00"))? } else { parse_clock(literal)? };
+        // The column may have no time zone. The limit is reported in days, so its own clock is close enough.
+        Some(Self { row, name, literal, epoch: seconds(clock.read_as_utc()) })
     }
 }
 
@@ -97,19 +96,17 @@ impl<'a> Inventory<'a> {
 }
 
 impl PartitionBounds {
-    fn observe<'a, S: 'a>(
+    fn observe<'a>(
         self,
         taken_at: &str,
-        rows: impl IntoIterator<Item = &'a TableStat<S>>,
-        storage: impl Fn(&'a S) -> &'a TableStorage,
+        rows: impl IntoIterator<Item = &'a TableStat>,
     ) -> Vec<(usize, ExpiringPartition)> {
         let Some(now) = format::epoch_seconds(taken_at) else {
             return Vec::new();
         };
         let mut parents: BTreeMap<String, Inventory<'_>> = BTreeMap::new();
         for (row, table) in rows.into_iter().enumerate() {
-            let mut bounds =
-                table.storage.as_ref().map(&storage).into_iter().flat_map(|s| s.parsed_options().partition_bounds());
+            let mut bounds = table.storage.iter().flat_map(|s| s.parsed_options().partition_bounds());
             match self {
                 Self::ChildRows(parse) => {
                     let Some(name) = table.partition_of.as_deref().filter(|name| !name.is_empty()) else {
@@ -143,13 +140,12 @@ impl PartitionBounds {
     }
 
     /// Keep the exact catalog row which supplied the maximum bound, before the original literals are masked.
-    pub fn before_sharing<'a, S: 'a>(
+    pub fn before_sharing<'a>(
         self,
         taken_at: &str,
-        rows: impl IntoIterator<Item = &'a TableStat<S>>,
-        storage: impl Fn(&'a S) -> &'a TableStorage,
+        rows: impl IntoIterator<Item = &'a TableStat>,
     ) -> Vec<(usize, PartitionExpiryFacts)> {
-        self.observe(taken_at, rows, storage)
+        self.observe(taken_at, rows)
             .into_iter()
             .filter_map(|(row, expiry)| {
                 let facts = PartitionExpiryFacts {
@@ -166,7 +162,7 @@ impl PartitionBounds {
 
     pub fn expiring(self, snapshot: &culprit_model::SnapshotBase) -> Vec<ExpiringPartition> {
         let fields = snapshot.fields();
-        let observed = self.observe(fields.taken_at.as_str(), &fields.tables, |s| s);
+        let observed = self.observe(fields.taken_at.as_str(), &fields.tables);
         if !observed.is_empty() {
             return observed.into_iter().map(|(_, expiry)| expiry).collect();
         }

@@ -1,6 +1,6 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
-    Error, Result,
+    ClientName, Error, Result,
     deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
     message,
     plan::deadlock::redact_for_policy,
@@ -67,8 +67,7 @@ fn deadlock_graphs(
             .map(|at| {
                 canonical_time(at).or_else(|error| {
                     let Some(offset) = clock else { return Err(error) };
-                    let at = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f")
-                        .ok()
+                    let at = culprit_model::time::parse_local_time(at)
                         .and_then(|local| local.and_local_timezone(offset).single())
                         .ok_or(error)?;
                     canonical_time(&at.to_rfc3339())
@@ -118,14 +117,7 @@ fn text_of(node: Node) -> Option<String> {
 
 /// SQL Server reports up to four components here. A dot inside brackets belongs to the name.
 fn object_of(name: &str) -> Option<String> {
-    let owner = &crate::PLAN_POLICY;
-    culprit_model::plan::sanitize_scanner_identifier_keep(
-        name,
-        owner.grammar(),
-        4,
-        usize::from(owner.plan.plan_ident_keep_parts),
-        false,
-    )
+    culprit_model::plan::sanitize_deadlock_identifier(name, crate::PLAN_POLICY.grammar())
 }
 
 fn attr(node: Node, name: &str) -> Option<String> {
@@ -158,9 +150,9 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 session: attr(p, "spid"),
                 statement: frame.map(|(_, t)| t).or_else(|| child(p, "inputbuf").and_then(text_of)),
                 procedure,
-                login: attr(p, "loginname"),
-                host: attr(p, "hostname"),
-                application: attr(p, "clientapp"),
+                login: attr(p, "loginname").map(ClientName::from),
+                host: attr(p, "hostname").map(ClientName::from),
+                application: attr(p, "clientapp").map(ClientName::from),
                 database: attr(p, "currentdbname"),
                 isolation: attr(p, "isolationlevel").map(|i| i.split(" (").next().unwrap_or(&i).to_string()),
                 wait_mode: attr(p, "lockMode"),

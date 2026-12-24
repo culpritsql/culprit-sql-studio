@@ -1,5 +1,6 @@
 //! Match measured optimizer guesses to known histogram and index catalogs.
 
+use crate::MysqlCheck;
 use crate::index_advice::table_statement;
 use culprit_model::{AdviceIdentifierQuote, SuggestedSql};
 use culprit_mysql_portable::advice_fragments as sql;
@@ -10,11 +11,11 @@ use culprit_check_kit::{
     Scan, ScoreBasis, Verdict, Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
     predicate_columns::predicate_columns,
-    statement_handle::{capitalize, mentions_word},
+    statement_handle::mentions_word,
     workload_finding::{query_impact, severity_for_statement_share},
 };
 use culprit_model::{
-    CheckId, EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, SnapshotBase, Unit,
+    EngineRefusal, Fix, HistogramStrategy, MetricKey, Result, Severity, SnapshotBase, Unit,
     catalog::{ColumnHistogram, IndexStat},
     finding::{Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind},
     format, key,
@@ -102,7 +103,7 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("missing-histogram").expect("declared check ID"),
+        MysqlCheck::MissingHistogram,
         Category::Maintenance,
         &[Requirement::Query(QueryMeasure::Histograms)],
         || culprit_check_kit::CheckText {
@@ -210,7 +211,7 @@ impl Diagnosis for HistogramDiagnosis {
                                 MetricKey::parse(key!("check.missing_histogram.metric.columns"))
                                     .expect("declared metric key"),
                             ),
-                            value: MetricValue::Text(case.columns.join(", ")),
+                            value: MetricValue::Name(case.columns.join(", ")),
                         },
                         MetricEvidence {
                             key: Some(
@@ -346,7 +347,7 @@ pub fn decide_missing_histograms<'s>(
     let mut queries = queries_with_admitted_plans.iter().collect::<Vec<_>>();
     queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     let mut by_table = BTreeMap::<(String, String), (Vec<String>, f64, Vec<&HistogramQuery>)>::new();
-    for query in queries.into_iter().take(20) {
+    for query in queries {
         for step in &query.steps {
             if step.rows.unwrap_or(0.0) < 1_000.0 {
                 continue;
@@ -430,35 +431,35 @@ fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words
     words.summary = match (histogram_strategy, statements) {
         (HistogramStrategy::AnalyzePersistent, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mariadb_one",
-            handle = capitalize(&wording.query_handle_of(one).words()),
+            handle = wording.query_handle_of(one).leading_words(),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.0}")
+            guess = format::digits(format!("{guess:.0}"))
         ),
         (HistogramStrategy::AnalyzePersistent, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mariadb_many",
-            count = count.to_string(),
+            count = format::digits(count.to_string()),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.0}")
+            guess = format::digits(format!("{guess:.0}"))
         ),
         (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mysql_one",
-            handle = capitalize(&wording.query_handle_of(one).words()),
+            handle = wording.query_handle_of(one).leading_words(),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.2}")
+            guess = format::digits(format!("{guess:.2}"))
         ),
         (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mysql_many",
-            count = count.to_string(),
+            count = format::digits(count.to_string()),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.2}")
+            guess = format::digits(format!("{guess:.2}"))
         ),
     };
     words.metric_labels =
@@ -496,7 +497,7 @@ pub(crate) fn histogram_sql(
         if index > 0 {
             statement.fragment(sql::COMMA_SPACE);
         }
-        statement.schema_object(column, AdviceIdentifierQuote::Engine);
+        statement.identifier(column, AdviceIdentifierQuote::Engine);
     }
     statement.fragment(end);
     SuggestedSql::advice(statement.build())

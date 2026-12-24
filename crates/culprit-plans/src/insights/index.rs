@@ -2,6 +2,7 @@
 //! the indexes an engine builds for itself.
 
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -74,13 +75,15 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         let kept = read * filter_keeps(cx, n).unwrap_or(1.0);
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::ScanFilter.id(), InsightArea::Index, impact, vec![n.id]);
-        d.title = t!(
-            "insight.scan_filter.title",
-            n = plural_n(read),
-            count = rows_text(read),
-            table = &table,
-            kept = rows_text(kept)
-        );
+        d.title = recipe(|| {
+            t!(
+                "insight.scan_filter.title",
+                n = plural_n(read),
+                count = rows_text(read),
+                table = &table,
+                kept = rows_text(kept)
+            )
+        });
         let estimated = n.act_rows.is_none();
         // What the statement's runs measured of the filter, where the analysis put it on the scan.
         let measured = estimated && n.facts().measured_kept_share.is_some();
@@ -219,9 +222,16 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
         }
         let mut d = Draft::new(PortablePlanRule::BigSort.id(), InsightArea::Index, share, vec![n.id]);
         d.title = if cx.states_share(&[n.id]) {
-            t!("insight.big_sort.title_share", n = rows, count = format::count(rows), share = format::percent(share))
+            recipe(|| {
+                t!(
+                    "insight.big_sort.title_share",
+                    n = rows,
+                    count = format::count(rows),
+                    share = format::percent(share)
+                )
+            })
         } else {
-            t!("insight.big_sort.title", n = rows, count = format::count(rows))
+            recipe(|| t!("insight.big_sort.title", n = rows, count = format::count(rows)))
         };
         let key =
             n.detail.as_deref().and_then(|d| d.split(" · ").find(|p| p.starts_with("sort key")).map(str::to_string));

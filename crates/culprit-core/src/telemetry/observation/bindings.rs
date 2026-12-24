@@ -20,7 +20,7 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         })
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
-        <dyn crate::NativeReplication>::for_engine(engine).owns_database_source()
+        <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()
     }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,
@@ -59,5 +59,19 @@ impl culprit_protocol::source_observation::CollectionSource for super::Collectio
 
     fn partition_is_consistent(&self) -> bool {
         self.partition_is_consistent()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AcquisitionPolicy, NativeDataset};
+    use culprit_portable_roster::engine_ids;
+
+    /// The others read their replication by other means, so such a receipt can't be theirs.
+    #[test]
+    fn only_some_engines_read_replication_through_a_database_connection() {
+        let owns = NativeDataset::owns_database_replication;
+        assert_eq!([engine_ids::POSTGRES, engine_ids::MYSQL].map(|engine| owns(&engine)), [true; 2]);
+        assert_eq!([engine_ids::MSSQL, engine_ids::SQLITE].map(|engine| owns(&engine)), [false; 2]);
     }
 }

@@ -6,6 +6,7 @@ use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
     SharedResourceKind, SourceContinuity,
@@ -23,7 +24,10 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
-use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
+use culprit_yugabyte_knowledge::{
+    evidence::YugabyteFact,
+    maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation},
+};
 
 mod waits;
 
@@ -69,8 +73,8 @@ fn base_pg_point() -> PostgresMaintenanceProgressObservation {
         phase: "building index: scanning table".into(),
         work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
-                blocks_total: Some("9007199254740993".into()),
-                blocks_done: Some("0".into()),
+                blocks_total: Some(Counter::new(9_007_199_254_740_993)),
+                blocks_done: Some(Counter::new(0)),
                 current_locker_pid: Some("0".into()),
                 ..Default::default()
             }),
@@ -113,10 +117,10 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             None,
             PostgresMaintenanceWork::Vacuum {
                 progress: Box::new(PostgresVacuumProgress {
-                    heap_blks_scanned: Some("9007199254740993".into()),
+                    heap_blks_scanned: Some(Counter::new(9_007_199_254_740_993)),
                     max_dead_tuples: None,
-                    max_dead_tuple_bytes: Some("18446744073709551615".into()),
-                    dead_tuple_bytes: Some("0".into()),
+                    max_dead_tuple_bytes: Some(Counter::new(u64::MAX)),
+                    dead_tuple_bytes: Some(Counter::new(0)),
                     cost_delay_ms: Some("0".into()),
                     ..Default::default()
                 }),
@@ -128,7 +132,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             None,
             PostgresMaintenanceWork::Analyze {
                 progress: Box::new(PostgresAnalyzeProgress {
-                    sample_blks_scanned: Some("0".into()),
+                    sample_blks_scanned: Some(Counter::new(0)),
                     current_child_table_relid: Some("0".into()),
                     cost_delay_ms: Some("0.25".into()),
                     ..Default::default()
@@ -141,7 +145,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             Some("0".into()),
             PostgresMaintenanceWork::Cluster {
                 progress: Box::new(PostgresClusterProgress {
-                    heap_tuples_written: Some("9007199254740993".into()),
+                    heap_tuples_written: Some(Counter::new(9_007_199_254_740_993)),
                     ..Default::default()
                 }),
             },
@@ -252,7 +256,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
         source: source.source,
         epoch: snapshot.context.partition.native_epoch().unwrap().into(),
         original_observed_at: "2020-01-01T11:59:59.5Z".into(),
-        statement_identity: point.statement.clone().unwrap(),
+        statement_identity: point.statement.clone(),
         original,
     }
 }
@@ -353,8 +357,7 @@ fn disappearance_and_unavailable_progress_never_become_a_completion_verdict() {
     assert!(!serde_json::to_string(&snapshot).unwrap().contains("completed"));
 }
 
-#[test]
-fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
+fn ysql_snapshot() -> MaintenanceProgressSnapshot {
     let mut snapshot = snapshot();
     let base = base_pg_point();
     let ysql = YsqlMaintenanceProgressObservation {
@@ -367,12 +370,12 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
         command: base.command,
         phase: base.phase,
         progress: Box::new(YsqlIndexBuildProgress {
-            tuples_done: Some("9007199254740993".into()),
-            tuples_total_estimate: Some("42".into()),
+            tuples_done: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
     snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];
-    assert!(!snapshot.is_valid());
+    assert!(!snapshot.is_valid(), "a YSQL point can't belong to a PostgreSQL server");
     snapshot.context.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,
         "sample",
@@ -388,6 +391,12 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     member.kind = SharedResourceKind::Node;
     snapshot.context.database_writable = None;
     snapshot.result.database_writable = None;
+    snapshot
+}
+
+#[test]
+fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
+    let mut snapshot = ysql_snapshot();
     assert!(snapshot.is_valid(), "estimates may be lower than completed work; no fraction is inferred");
     snapshot.observations.clear();
     assert!(snapshot.is_valid_read(false));
@@ -621,7 +630,7 @@ fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
 }
 
 #[test]
-fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
+fn a_shared_progress_read_names_its_server_and_hides_the_values_of_its_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let point = private_progress();
     let snapshot = with_progress(point.clone());
@@ -633,7 +642,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     assert_eq!(retained.result.database_writable, point.result.database_writable);
     let body = serde_json::to_string(retained).unwrap();
     assert!(!body.contains("private-canary"));
-    assert!(!body.contains("owned.invalid"));
+    assert!(body.contains("owned.invalid"));
     assert_eq!(
         serde_json::to_string(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
@@ -641,6 +650,23 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
         .unwrap(),
         serde_json::to_string(&shared).unwrap()
     );
+}
+
+#[test]
+fn a_shared_maintenance_command_keeps_the_id_of_its_statement() {
+    let mut yugabyte: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let progress = ysql_snapshot();
+    let source = progress.source.clone();
+    let fact = YugabyteFact::MaintenanceProgressRead(Box::new(progress));
+    yugabyte.observations.push(crate::Observation::database(source, crate::ObservationBody::Engine(fact.into())));
+    let roster = culprit_portable_roster::builtin_roster();
+    for original in [with_progress(snapshot()), yugabyte] {
+        let engine = original.server.engine.clone();
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        let row = &shared.maintenance_progress().unwrap().observations[0];
+        assert!(serde_json::to_string(row).unwrap().contains("\"native-statement\""), "{engine}");
+    }
 }
 
 #[test]
@@ -656,7 +682,6 @@ fn sharing_refuses_a_second_progress_singleton_before_either_can_be_published() 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(!wire.contains("private-canary"));
-    assert!(!wire.contains("owned.invalid"));
     original.observations.push(duplicate);
     assert!(matches!(
         crate::ResolvedSnapshot::resolve(&original, &roster),
@@ -694,7 +719,7 @@ fn a_second_private_identity_on_a_progress_point_is_not_silently_discarded_to_ga
 }
 
 #[test]
-fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
+fn a_shared_progress_row_keeps_its_source_and_its_membership() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = private_progress();
     point.source = "private-progress-origin".into();
@@ -707,6 +732,5 @@ fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
     assert!(retained.is_valid());
     assert!(retained.observations[0].identity.is_none());
     assert_eq!(retained.result.membership, FocusedRequestMembership::Observed);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-progress-"));
-    assert!(serde_json::to_string(&original).unwrap().contains("private-progress-origin"));
+    assert_eq!(retained.source, "private-progress-origin");
 }

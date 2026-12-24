@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn configured_limits_read_only_operational_rows_with_no_payload_or_companion_reads() {
     let args = analyze_args("configured-log-rates", &["--json"]);
-    assert!(args.analysis == Analysis::ConfiguredLogRates);
+    assert!(matches!(args.analysis, Analysis::Section(section) if section.name == "configured-log-rates"));
     args.validate_selection().unwrap();
     let request = args.common.request(args.analysis.families(), Format::Json).unwrap();
     assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

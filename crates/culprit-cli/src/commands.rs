@@ -9,7 +9,7 @@ use culprit_model::{
     interactive::ExplainMode,
     t,
 };
-use culprit_workspace::{Workspace, presentation::mask::IdentityMasker};
+use culprit_workspace::Workspace;
 
 use crate::output::Out;
 use crate::report_target::ReportTarget;
@@ -46,10 +46,12 @@ fn doctor_checks(
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
     out.progress(&t!("cli.scanning", connection = &args.connection));
-    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, &args, operation)).await?;
+    let mut source = ws.require_local_saved_report(&args.connection)?;
+    let selected = &mut source;
+    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, selected, &args, operation)).await?;
     let (report, _) = finish_scan(attempt, out)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.scan(&admitted, args.full, &ws.reports().directory(&args.connection)?)?;
+    out.scan(&admitted, args.full, &source.reports_directory())?;
     Ok(fail_code(&report, args.fail_on))
 }
 
@@ -105,7 +107,7 @@ pub(super) fn show(
             .ok_or_else(|| crate::no_saved_report(&connection))?,
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.show_in(&admitted, &report.findings[index])?;
+    out.show_in(&admitted, index)?;
     Ok(0)
 }
 
@@ -148,7 +150,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
 }
 
 pub(super) async fn catalog(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    out.catalog(&ws.execution().catalog(connection).await?);
+    out.catalog(&ws.execution().catalog(&ws.connections().select(connection)?).await?);
     Ok(0)
 }
 
@@ -165,14 +167,14 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
     let left = side(&a)?;
     let right = side(&b)?;
     let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster())?;
-    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right), ws.roster())?;
+    out.drift(&drift, ws.roster())?;
     Ok(0)
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
     let source = ws.require_local_saved_report(&args.connection)?;
     let changes = source.changes(&args.request()).await?;
-    out.changes(&changes, &source.identity_masker()?, ws.roster())?;
+    out.changes(&changes, ws.roster())?;
     Ok(0)
 }
 
@@ -206,35 +208,42 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         out.prepared_plan(&plan)?;
         return Ok(0);
     }
-    let sql = explain_sql(ws, &args)?;
+    let given = given_sql(&args)?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let sql = match given {
+        GivenSql::Text(sql) => sql,
+        GivenSql::Query(id) => query_text(&source, &args.connection, id)?,
+    };
     let plan = if !args.with_index.is_empty() {
-        ws.execution().explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+        source.explain_hypothetical(&sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        ws.execution().explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
+        source.explain(&sql, mode).await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)
 }
 
-fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
+enum GivenSql<'a> {
+    Text(String),
+    Query(&'a str),
+}
+
+fn given_sql(args: &ExplainArgs) -> Result<GivenSql<'_>> {
     if let Some(sql) = &args.sql {
-        return Ok(sql.clone());
+        return Ok(GivenSql::Text(sql.clone()));
     }
     if let Some(file) = &args.file {
-        return crate::input::sql(file);
+        return crate::input::sql(file).map(GivenSql::Text);
     }
-    if let Some(id) = &args.query_id {
-        let report = load(ws, &args.connection, None)?;
-        let q = report
-            .snapshot
-            .workload
-            .as_ref()
-            .and_then(|w| w.query(id))
-            .ok_or_else(|| Error::not_found(t!("cli.explain.no_query", id = id)))?;
-        return Ok(q.text.clone());
-    }
-    Err(Error::invalid(t!("cli.explain.pass_sql")))
+    args.query_id.as_deref().map(GivenSql::Query).ok_or_else(|| Error::invalid(t!("cli.explain.pass_sql")))
+}
+
+/// The text of a query in the connection's latest report.
+fn query_text(source: &culprit_workspace::LocalSavedReport<'_>, connection: &str, id: &str) -> Result<String> {
+    let report = source.report()?.ok_or_else(|| crate::no_saved_report(connection))?;
+    let query = report.snapshot.workload.as_ref().and_then(|workload| workload.query(id));
+    query.map(|query| query.text.clone()).ok_or_else(|| Error::not_found(t!("cli.explain.no_query", id = id)))
 }
 
 #[cfg(test)]

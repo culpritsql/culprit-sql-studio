@@ -11,6 +11,11 @@ pub async fn message(socket: &mut tokio::io::DuplexStream, tag: u8, body: &[u8])
     socket.write_all(body).await.unwrap();
 }
 
+/// A fixture's server is reached over plain TCP or an in-memory pipe, so this is never used to encrypt anything.
+pub fn tls() -> tokio_postgres_rustls::MakeRustlsConnect {
+    crate::tls::connector(crate::tls::Verification::None, None).unwrap_or_else(|_| panic!("a fixture's TLS client"))
+}
+
 // A protocol peer exercises the real streaming driver without needing a live database or executing SQL.
 pub async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
     let (client_io, mut socket) = tokio::io::duplex(64 * 1024);

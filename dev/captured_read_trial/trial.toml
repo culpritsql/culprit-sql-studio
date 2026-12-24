@@ -1,0 +1,249 @@
+# A SQL Server read that is only captured, from an empty file to a recipe that Workspace opens. Each step is one hand edit.
+# When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
+# Its evidence holds SQL, so the steps that hide values and keep the text's place are part of it.
+owner = "crates/engines/mssql/"
+# What exists when the work stops halfway: the engine has the read and its fact, but no recipe asks for it.
+halfway = ["dataset", "read", "module", "dataset-row", "fact", "fact-definition", "fact-key", "fact-disposition",
+           "fact-mask", "fact-sharing", "fact-validity", "fact-dataset", "type-export", "type-list"]
+
+[[step]]
+name = "dataset"
+file = "crates/engines/mssql/portable/src/capture.rs"
+after = "    MissingIndexes,"
+insert = "    SecurityPredicates,"
+
+[[step]]
+name = "read"
+file = "crates/engines/mssql/knowledge/src/catalog/reads/security_predicates.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/mssql/knowledge/src/catalog/reads.rs"
+after = "pub mod partitions;"
+insert = "pub mod security_predicates;"
+
+[[step]]
+name = "dataset-row"
+file = "crates/engines/mssql/knowledge/src/dataset/row.rs"
+after = "    match dataset {"
+insert = """
+        MssqlDataset::SecurityPredicates => Row {
+            streams: SAMPLES,
+            plain_subject: PlainSubject::Database,
+            plain_capture: true,
+            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
+            commit_point: false,
+            local: Some(LocalResourceRead::Catalog),
+            incident: None,
+            analysis: None,
+        },"""
+
+[[step]]
+name = "reader"
+file = "crates/engines/mssql/knowledge/src/capture_recipes/declared.rs"
+after = "    ResourceHistory,"
+within = "pub enum Reader {"
+insert = "    SecurityPredicates,"
+
+[[step]]
+name = "recipe"
+file = "crates/engines/mssql/knowledge/src/capture_recipes/declared.rs"
+after = "pub const DECLARED: &[CaptureRead] = &["
+insert = """
+    CaptureRead {
+        id: "mssql.security-predicates",
+        version: 1,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(Native(MssqlDataset::SecurityPredicates)),
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        sources: &[crate::catalog::reads::security_predicates::SOURCE],
+        limit: CaptureLimit::Source(limits::catalog),
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(vec![crate::catalog::reads::security_predicates::select_sql(budget)]),
+        },
+        reader: Reader::SecurityPredicates,
+    },"""
+
+[[step]]
+name = "outside-archive"
+file = "crates/engines/mssql/knowledge/src/sources.rs"
+after = "    others: &["
+insert = "        crate::catalog::reads::security_predicates::SOURCE,"
+
+[[step]]
+name = "fact"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+after = "    MssqlMissingIndex(Box<MssqlMissingIndexSnapshot>),"
+insert = "    MssqlSecurityPredicate(Box<crate::catalog::reads::security_predicates::MssqlSecurityPredicate>),"
+
+[[step]]
+name = "fact-definition"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+within = "    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {"
+after = "        match self {"
+insert = """
+            Self::MssqlSecurityPredicate(predicate) => {
+                fields.add(Expression, "definition/payload", &predicate.definition.payload)
+            }"""
+
+[[step]]
+name = "fact-key"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+within = "    pub fn sample_key(&self) -> culprit_model::Result<String> {"
+after = "            Self::MssqlMissingIndex(index) => index.key(),"
+insert = "            Self::MssqlSecurityPredicate(predicate) => predicate.key(),"
+
+[[step]]
+name = "fact-disposition"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+within = "    pub fn snapshot_disposition(&self) -> FactShareDisposition {"
+after = "            | Self::MssqlMissingIndex(_)"
+insert = "            | Self::MssqlSecurityPredicate(_)"
+
+[[step]]
+name = "fact-mask"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+within = "    pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {"
+after = "            Self::MssqlIndex(index) => index.redact(grammar),"
+insert = "            Self::MssqlSecurityPredicate(predicate) => predicate.definition.redact(grammar),"
+
+[[step]]
+name = "fact-sharing"
+file = "crates/engines/mssql/knowledge/src/redact/snapshot/requests.rs"
+within = "    pub fn redact_native_for_sharing("
+after = "            | Self::MssqlMissingIndex(_)"
+insert = "            | Self::MssqlSecurityPredicate(_)"
+
+[[step]]
+name = "fact-validity"
+file = "crates/engines/mssql/knowledge/src/facts.rs"
+within = "    fn valid_sample_from(&self, source: &str) -> bool {"
+after = "            Self::MssqlMissingIndex(index) => index.is_valid(),"
+insert = """
+            Self::MssqlSecurityPredicate(predicate) => {
+                source == crate::catalog::reads::security_predicates::SOURCE && predicate.is_valid()
+            }"""
+
+[[step]]
+name = "fact-dataset"
+file = "crates/engines/mssql/knowledge/src/facts/selection/operational.rs"
+within = "    pub fn matches_native_measurement("
+after = "        match (dataset, self) {"
+insert = """
+            (MssqlDataset::SecurityPredicates, Self::MssqlSecurityPredicate(_)) => {
+                source == crate::catalog::reads::security_predicates::SOURCE && target.database().is_some()
+            }
+            (MssqlDataset::SecurityPredicates, _) => false,"""
+
+[[step]]
+name = "type-export"
+file = "crates/engines/mssql/knowledge/src/bindings.rs"
+after = "    crate::catalog::partitions::MssqlPartitionBoundary::export(&config).unwrap();"
+insert = "    crate::catalog::reads::security_predicates::MssqlSecurityPredicate::export(&config).unwrap();"
+
+[[step]]
+name = "type-list"
+file = "dev/generated_bindings.py"
+after = "            MssqlBackupHistoryObservation"
+insert = "            MssqlSecurityPredicate"
+
+[[step]]
+name = "request"
+file = "crates/engines/mssql/provider/src/lib.rs"
+after = "pub use activity::ActivityApproval;"
+insert = "pub use culprit_mssql_knowledge::catalog::reads::security_predicates::SecurityPredicatesRequest;"
+
+[[step]]
+name = "script-arm"
+file = "crates/engines/mssql/provider/src/telemetry/held/tests.rs"
+after = "        Reader::MissingIndexes => frozen::missing_indexes(read).await,"
+insert = "        Reader::SecurityPredicates => frozen::security_predicates(read).await,"
+
+[[step]]
+name = "script"
+file = "crates/engines/mssql/provider/src/telemetry/frozen/tests.rs"
+after = "type Replies = Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>;"
+insert = '''
+
+pub(in crate::telemetry) async fn security_predicates(read: &CaptureRead) -> Vec<Captured> {
+    use crate::telemetry::state::tests::{missing_index_replies, native_catalog};
+    let row = || {
+        crate::value::Rec::of(&[
+            ("database_id", Val::Int(5)),
+            ("policy_id", Val::Int(100)),
+            ("policy_name", Val::Text("tenants".into())),
+            ("created_without_offset", Val::Text("2026-11-10T07:00:00.123".into())),
+            ("predicate_id", Val::Int(1)),
+            ("schema_name", Val::Text("dbo".into())),
+            ("table_name", Val::Text("orders".into())),
+            ("predicate_type", Val::Text("FILTER".into())),
+            ("is_enabled", Val::Int(1)),
+            ("definition_bytes", Val::Int(6)),
+            ("definition_value", Val::Text("(1)".into())),
+        ])
+    };
+    // The server of the missing indexes, which answers one statement here and two there.
+    let answers = |mut replies: Replies| {
+        let missing = |reply: &crate::read::ReadResult<Vec<crate::value::Rec>>| {
+            reply.as_ref().is_ok_and(|rows| rows.iter().any(|row| row.str("equality_columns").is_some()))
+        };
+        let at = replies.iter().position(missing).unwrap();
+        replies.splice(at..at + 2, [Ok(vec![row()])]);
+        (CollectionSubject::Database, vec![replies])
+    };
+    let script = |owner| match owner {
+        Owner::LocalDatabase => answers(native_catalog::replies()),
+        _ => answers(missing_index_replies(true, true, true)),
+    };
+    let request = culprit_mssql_knowledge::catalog::reads::security_predicates::SecurityPredicatesRequest;
+    captured(read, request, script, |frame| vec![frame.coverage.source.clone()]).await
+}'''
+
+[[step]]
+name = "binding"
+file = "crates/culprit-core/src/facts/mssql/security_predicate_capture.rs"
+new = "binding.rs"
+
+[[step]]
+name = "binding-module"
+file = "crates/culprit-core/src/facts/mssql.rs"
+after = "mod selected_snapshot;"
+insert = "mod security_predicate_capture;"
+
+[[step]]
+name = "workspace-arm"
+file = "crates/culprit-workspace/src/registry/mssql/declared.rs"
+after = "            Reader::MissingIndexes => self.frozen_source::<MissingIndexesRequest>(read, request, approval),"
+insert = """
+            Reader::SecurityPredicates => {
+                self.frozen_source::<culprit_mssql_provider::SecurityPredicatesRequest>(read, request, approval)
+            }"""
+
+# Steps that only Workspace's tests ask for. Leaving one out isn't tried, because that takes all of them.
+[[step]]
+name = "builtin-list"
+file = "crates/culprit-workspace/src/registry/mssql/builtin_safety.rs"
+within = "pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &["
+after = '    "mssql.retained-plans",'
+insert = '    "mssql.security-predicates",'
+pinned = "Workspace's selected_registration_admits_only_declared_builtin_readers_and_rejects_forged_policies"
+
+[[step]]
+name = "enrolled-list"
+file = "crates/culprit-workspace/src/source_host/tests/monitoring.rs"
+within = "fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constructs_a_provider() {"
+after = '            "mssql.resource-history",'
+insert = '            "mssql.security-predicates",'
+pinned = "Workspace's standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constructs_a_provider"
+
+[[step]]
+name = "catalog-count"
+file = "crates/culprit-workspace/src/registry/mssql/recipes/tests.rs"
+within = "fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {"
+after = "        .collect::<Vec<_>>();"
+pinned = "Workspace's durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits"

@@ -1,4 +1,5 @@
 use crate::analysis::views::compilation::tests::{explain_native as explain, native, observation};
+use culprit_model::Counter;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     plan::PayloadUnavailable,
@@ -7,7 +8,7 @@ use culprit_model::{plan::DefinitionPayload, workload::StatementOrigin};
 use culprit_mssql::query_store::compilation::view::repeated_recompile;
 
 pub(crate) fn measured_recompile() -> crate::Observation {
-    let mut row = observation("12");
+    let mut row = observation(12);
     let fact = native(&mut row);
     fact.average_duration_us = 1_000_000.0;
     fact.origin = StatementOrigin::Application;
@@ -62,17 +63,12 @@ fn expensive_explicit_statement_policy_uses_its_own_lifetime_and_keeps_cause_lim
 
 #[test]
 fn single_cheap_or_unbounded_measurements_do_not_become_expensive_repeated_policy() {
-    for (count, mean) in [
-        ("1", 10_000_000.0),
-        ("100000", 100.0),
-        ("2", 500_000.0),
-        ("12", f64::NAN),
-        ("12", f64::INFINITY),
-        ("18446744073709551615", f64::MAX),
-    ] {
+    for (count, mean) in
+        [(1, 10_000_000.0), (100_000, 100.0), (2, 500_000.0), (12, f64::NAN), (12, f64::INFINITY), (u64::MAX, f64::MAX)]
+    {
         let mut row = measured_recompile();
         let fact = native(&mut row);
-        fact.compilations = count.into();
+        fact.compilations = Counter::new(count);
         fact.average_duration_us = mean;
         assert!(repeated_recompile(fact).is_none(), "{count}/{mean}");
     }

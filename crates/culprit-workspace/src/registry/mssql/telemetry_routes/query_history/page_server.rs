@@ -1,7 +1,6 @@
 use super::*;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::matches_declaration;
+use culprit_mssql::query_store::page_server_reads::{PageServerProperty, matches_declaration};
 use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
@@ -81,76 +80,4 @@ async fn profile_change_during_page_read_is_source_changed_and_cannot_retry_unde
     assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
     assert_eq!(source.query_count(), acquired);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn original_capability_is_rechecked_even_for_empty_native_rows_without_claiming_healthy_zero() {
-    let mut replies = description(1);
-    replies.extend([
-        Ok(vec![pressure()]),
-        Ok(vec![]),
-        Ok(vec![pressure()]),
-        Ok(vec![]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-    ]);
-    replies.extend(closing_rows(3));
-    let (mut source, _) = source(replies, &request(), None);
-    source.describe().await.unwrap();
-    for stream in [
-        TelemetryStream::QueryRuntime,
-        TelemetryStream::QueryWaits,
-        TelemetryStream::QueryDefinitions,
-        TelemetryStream::PlanDefinitions,
-    ] {
-        assert!(matches!(
-            source.read_page(stream, None).await.unwrap(),
-            CollectionRead::Page { records, next_cursor: None } if records.is_empty()
-        ));
-    }
-    assert!(!source.finish().await.unwrap().is_verified());
-    assert_eq!(source.query_count(), 19, "the existing final description owns this check");
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn stopped_runtime_projection_never_falls_back_or_loses_unconfirmed_shutdown() {
-    for stop in [
-        CollectionStop::QueryLimit,
-        CollectionStop::ByteLimit,
-        CollectionStop::TimedOut,
-        CollectionStop::Cancelled,
-        CollectionStop::CancellationUnconfirmed,
-    ] {
-        let mut replies = description(1);
-        replies.extend([Ok(vec![pressure()]), Err(ScriptError::Stopped(stop))]);
-        let (mut source, _) = stream_source(
-            StreamScript {
-                replies,
-                batches: vec![],
-                pause_batches: false,
-                unconfirmed_shutdown: stop == CollectionStop::CancellationUnconfirmed,
-                generation: None,
-                change_generation_at: None,
-            },
-            &request(),
-        );
-        source.describe().await.unwrap();
-        assert!(matches!(
-            source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
-            CollectionRead::Stopped(actual) if actual == stop
-        ));
-        let acquired = source.query_count();
-        assert!(source.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
-        assert_eq!(source.query_count(), acquired);
-        assert_eq!(
-            source.close().await,
-            if stop == CollectionStop::CancellationUnconfirmed {
-                SourceShutdown::Unconfirmed
-            } else {
-                SourceShutdown::Quiescent
-            }
-        );
-    }
 }

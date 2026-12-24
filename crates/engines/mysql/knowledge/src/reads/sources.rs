@@ -95,6 +95,24 @@ pub const GLOBAL_STATUS: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.global_status"),
     delivers: &[],
 };
+/// information_schema.PROCESSLIST: the statements other sessions run at the moment.
+pub const RUNNING_STATEMENTS: Source = Source {
+    name: "running-statements",
+    reads: culprit_model::catalog_key!("provider.mysql.source.running_statements"),
+    delivers: &[],
+};
+/// @@max_connections, which the connections in use are compared with.
+pub const CONNECTION_LIMIT: Source = Source {
+    name: "connection-limit",
+    reads: culprit_model::catalog_key!("provider.mysql.source.connection_limit"),
+    delivers: &[],
+};
+/// information_schema.INNODB_METRICS: the undo logs that wait for purge. Needs PROCESS, which many logins don't have.
+pub const UNDO_HISTORY: Source = Source {
+    name: "undo-history",
+    reads: culprit_model::catalog_key!("provider.mysql.source.undo_history"),
+    delivers: &[],
+};
 /// information_schema.INNODB_TRX: the oldest open transaction.
 pub const OPEN_TRANSACTIONS: Source = Source {
     name: culprit_model::coverage::sources::OPEN_TRANSACTIONS,
@@ -115,6 +133,18 @@ pub const QUERY_ERRORS: Source = Source {
 pub const HISTOGRAMS: Source = Source {
     name: culprit_model::coverage::sources::HISTOGRAMS,
     reads: culprit_model::catalog_key!("provider.mysql.source.histograms"),
+    delivers: &[],
+};
+/// information_schema.TRIGGERS: the triggers of each table.
+pub const TRIGGERS: Source = Source {
+    name: culprit_model::coverage::sources::TRIGGERS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.triggers"),
+    delivers: &[],
+};
+/// information_schema.PARTITIONS: the partitions of each table.
+pub const PARTITIONS: Source = Source {
+    name: culprit_model::coverage::sources::PARTITIONS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.partitions"),
     delivers: &[],
 };
 /// performance_schema's file I/O summaries: read and write latency.
@@ -142,18 +172,8 @@ pub const REPLICATION: Source = Source {
     delivers: &[],
 };
 
-pub const MISC: &[Source] = &[SETTINGS, WAITS, GLOBAL_STATUS, OPEN_TRANSACTIONS];
-pub const SIGNAL_READS: &[Source] = &[
-    QUERY_ERRORS,
-    HISTOGRAMS,
-    FILE_LATENCY,
-    CONNECTIONS,
-    SERVER_VARIABLES,
-    REPLICATION,
-    REDO_PRESSURE,
-    CLUSTER_HEALTH,
-    SEQUENCE_CAPACITY,
-];
+pub const MISC: &[Source] =
+    &[SETTINGS, WAITS, GLOBAL_STATUS, RUNNING_STATEMENTS, CONNECTION_LIMIT, UNDO_HISTORY, OPEN_TRANSACTIONS];
 
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[
@@ -176,10 +196,15 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     WAITS,
     GLOBAL_STATUS,
+    RUNNING_STATEMENTS,
+    CONNECTION_LIMIT,
+    UNDO_HISTORY,
     OPEN_TRANSACTIONS,
     SIGNALS,
     QUERY_ERRORS,
     HISTOGRAMS,
+    TRIGGERS,
+    PARTITIONS,
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,
@@ -199,8 +224,12 @@ pub const GALERA: Source = Source {
 };
 
 /// The cluster report carries its own coverage.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] },
+const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[crate::replication_trends::CHANNEL_SOURCE],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

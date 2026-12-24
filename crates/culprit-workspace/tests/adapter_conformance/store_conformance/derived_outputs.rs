@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::NativeCaptureRows;
+use crate::capture_fixtures::derived_diagnoses::DerivedRows;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 const GOLD: [EvidenceFamily; 3] =
     [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];

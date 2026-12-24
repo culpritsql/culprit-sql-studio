@@ -1,0 +1,201 @@
+//! A server that answers by what a statement asks, so a script holds facts instead of the order of the calls.
+use super::*;
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{NativeRead, NativeStreamRead, ReadBatch, ReadError, ReadResult};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform;
+use culprit_mssql_knowledge::{
+    activity::reads::page_server_reads::Availability,
+    instance::AUTHORITY_CHECKS,
+    local_source::{self, Detail},
+    safety::Admission,
+    session::SqlServerSession,
+    sql_parameter::SqlParameter,
+};
+use culprit_protocol::CollectionStop;
+
+pub(in crate::telemetry) const HOST: &str = "fixture.invalid";
+pub(in crate::telemetry) const PORT: u16 = 1433;
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::telemetry) enum Server {
+    /// With its major version.
+    Boxed(i64),
+    /// A replica of an availability group that only reads, with its major version.
+    ReadableSecondary(i64),
+    /// With its major version.
+    ManagedInstance(i64),
+    /// With what it says about reads from page servers.
+    AzureDatabase(Availability),
+}
+
+impl Server {
+    pub(in crate::telemetry) fn admitted_by(admission: Admission) -> &'static [Self] {
+        match admission {
+            Admission::Endpoint(_) => &[Self::Boxed(16)],
+            // A read of current state has a script for each of its owners.
+            Admission::State(_) => &[],
+            Admission::Azure(_) => &[Self::AzureDatabase(Availability::NotApplicable)],
+            Admission::EndpointOrAzure(_) => &[
+                Self::Boxed(16),
+                Self::AzureDatabase(Availability::NotApplicable),
+                Self::AzureDatabase(Availability::Available),
+                Self::AzureDatabase(Availability::Unavailable),
+                Self::AzureDatabase(Availability::Unknown),
+            ],
+        }
+    }
+
+    /// A row as this server reports it.
+    pub(in crate::telemetry) fn reports(self, row: &Rec) -> Rec {
+        let page_servers = match self {
+            Self::Boxed(_)
+            | Self::ReadableSecondary(_)
+            | Self::ManagedInstance(_)
+            | Self::AzureDatabase(Availability::NotApplicable) => 0,
+            Self::AzureDatabase(Availability::Available) => 1,
+            Self::AzureDatabase(Availability::Unknown) => 2,
+            Self::AzureDatabase(Availability::Unavailable) => 3,
+        };
+        const PAGE_SERVERS: &str = "request_page_server_read_capability";
+        let mut row = replace(row, &[("edition", Val::Int(self.edition()))]);
+        match self {
+            Self::Boxed(major) | Self::ManagedInstance(major) => {
+                row = replace(&row, &[("major", Val::Int(major)), ("replica_id", Val::Null)])
+            }
+            Self::ReadableSecondary(major) => {
+                let role = Val::Text("READ_ONLY".into());
+                row = replace(&row, &[("major", Val::Int(major)), ("updateability", role)]);
+            }
+            Self::AzureDatabase(_) => row = replace(&row, &[("major", Val::Int(12))]),
+        }
+        let columns = row.columns().filter(|(name, _)| *name != PAGE_SERVERS);
+        let columns = columns.map(|(name, value)| (name, value.clone()));
+        Rec::new(columns.chain([(PAGE_SERVERS, Val::Int(page_servers))]))
+    }
+
+    pub(in crate::telemetry) fn edition(self) -> i64 {
+        match self {
+            Self::Boxed(_) | Self::ReadableSecondary(_) => 3,
+            Self::ManagedInstance(_) => 8,
+            Self::AzureDatabase(_) => 5,
+        }
+    }
+
+    /// What proves who owns the read, which every recipe asks in the same way.
+    fn proves(self, sql: &str) -> Option<Rec> {
+        let [identity, start] = AUTHORITY_CHECKS;
+        if sql == identity {
+            return Some(match self {
+                Self::Boxed(major) | Self::ReadableSecondary(major) => {
+                    replace(&metadata(), &[("major", Val::Text(major.to_string()))])
+                }
+                Self::AzureDatabase(_) => platform(),
+                Self::ManagedInstance(major) => {
+                    let edition = ("edition", Val::Int(self.edition()));
+                    replace(&metadata(), &[edition, ("major", Val::Text(major.to_string()))])
+                }
+            });
+        }
+        if sql == start {
+            return Some(epoch(100));
+        }
+        let details = [Detail::Authority, Detail::Activity, Detail::PageLookup, Detail::TaskSpace];
+        [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase]
+            .into_iter()
+            .any(|identity| details.into_iter().any(|detail| sql == local_source::query(identity, detail)))
+            .then(|| {
+                let row = self.reports(
+                    &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(self.edition()),
+                );
+                let columns = row.columns().map(|(name, value)| (name, value.clone()));
+                let allowed = ["page_info_available", "page_permission", "task_space_permission"];
+                Rec::new(columns.chain(allowed.map(|name| (name, Val::Int(1)))))
+            })
+    }
+
+    /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
+    /// answer without parts is for what is left.
+    pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
+        ScriptedSession {
+            server: self,
+            answers,
+            query_limit: u32::MAX,
+            sent: Vec::new(),
+            stream: Vec::new(),
+            approval: None,
+        }
+    }
+}
+
+pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
+
+pub(in crate::telemetry) struct ScriptedSession {
+    pub(super) server: Server,
+    answers: Vec<Answer>,
+    pub(in crate::telemetry) query_limit: u32,
+    pub(in crate::telemetry) sent: Vec<String>,
+    stream: Vec<Rec>,
+    /// Some reads look at the load of the server only when they are approved.
+    pub(in crate::telemetry) approval: Option<culprit_read::NativeProfileGuard>,
+}
+
+impl NativeRead for ScriptedSession {}
+#[async_trait::async_trait]
+impl NativeStreamRead for ScriptedSession {
+    async fn begin_stream(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<()> {
+        self.stream = self.query(sql, parameters, limit).await?;
+        Ok(())
+    }
+
+    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        Ok(ReadBatch { rows: std::mem::take(&mut self.stream), complete: true })
+    }
+}
+
+#[async_trait::async_trait]
+impl SqlServerSession for ScriptedSession {
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.approval.as_ref().map(|approval| approval as _)
+    }
+
+    fn engine(&self) -> culprit_model::Engine {
+        FakeRead::new(Vec::new()).engine()
+    }
+
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, _: usize) -> ReadResult<Vec<Rec>> {
+        if self.queries() == self.query_limit {
+            return Err(ReadError::Stopped(CollectionStop::QueryLimit));
+        }
+        self.sent.push(sql.to_owned());
+        if let Some(row) = self.server.proves(sql) {
+            return Ok(vec![row]);
+        }
+        let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
+            SqlParameter::Text(text) => asked + "\n" + text,
+            _ => asked,
+        });
+        let answer = self.answers.iter().find(|(parts, _)| parts.iter().all(|part| asked.contains(part)));
+        let mut rows = answer.unwrap_or_else(|| panic!("the script has no answer for:\n{asked}")).1.clone();
+        // A statement that lists its IDs gets the rows of those alone.
+        if sql.contains(") ids(id)") {
+            let listed =
+                |id| parameters.iter().any(|one| matches!(one, SqlParameter::Integer(listed) if *listed == id));
+            rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
+        }
+        Ok(rows)
+    }
+
+    fn queries(&self) -> u32 {
+        self.sent.len() as u32
+    }
+
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+}

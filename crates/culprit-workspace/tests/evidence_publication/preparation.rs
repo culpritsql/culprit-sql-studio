@@ -1,5 +1,6 @@
 use culprit_core::telemetry::{publication::project_record, *};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, schema};
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{
     identity::NativeQueryIdentity,
@@ -275,6 +276,22 @@ fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sq
 }
 
 #[test]
+fn a_client_column_of_the_archive_holds_no_password_from_an_old_record() {
+    let (_, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let TelemetryRecord::Activity(mut activity) = records[0].clone() else { panic!() };
+    activity.client = Some(culprit_model::plan::ActivityClient {
+        application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+        user: Some("reader".into()),
+        host: None,
+    });
+    let projected = fixture_projection(&TelemetryRecord::Activity(activity));
+    let columns = wire(schema::activity::observations(&[]).unwrap(), &projected);
+    assert_eq!(columns["ClientApplication"], "App=orders;Pwd=…");
+    assert_eq!(columns["ClientUser"], "reader");
+    assert!(columns["ClientHost"].is_null());
+}
+
+#[test]
 fn activity_facts_keep_unknowns_and_native_statement_identity_without_copying_full_sql_into_projection() {
     let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(native) = &records[0] else { panic!() };
@@ -340,7 +357,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
             &hint_sql,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
-        failures: "9007199254740993".into(),
+        failures: Counter::new(9_007_199_254_740_993),
         last_failure_reason: None,
         native_source: None,
         native_source_name: None,

@@ -193,9 +193,9 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     .unwrap();
     let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration).unwrap();
     saved(&workspace, engine_ids::POSTGRES);
-    let error = workspace
-        .connections()
-        .observed_provider_in("metadata", workspace.roster())
+    let connections = workspace.connections();
+    let error = connections
+        .observed_provider_at_route_in(&connections.saved_route("metadata").unwrap(), workspace.roster())
         .await
         .err()
         .expect("owner mismatch");

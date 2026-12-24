@@ -2,8 +2,9 @@
 use super::*;
 use crate::activity::reads::held::participants::Check;
 use crate::row::NativeRow;
-use crate::row::{boolean, optional_counter, optional_text, signed_integer, text};
-use culprit_model::time::canonical_time;
+use crate::row::{boolean, optional_count, optional_counter, optional_text, signed_integer, text};
+use crate::row::{is_address, is_bigint};
+use culprit_model::{Counter, time::canonical_time};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ pub struct NativeTask {
 pub struct Actor {
     pub check: Check,
     pub session: Option<NativeActivityIdentity>,
-    pub requests: Option<String>,
+    pub requests: Option<Counter>,
     pub transaction: Option<String>,
 }
 impl Actor {
@@ -56,15 +57,15 @@ impl Actor {
         Ok(Self {
             check: Check::decode(row)?,
             session,
-            requests: optional_counter(row, "current_requests")?,
+            requests: optional_count(row, "current_requests")?,
             transaction: optional_counter(row, "request_transaction_id")?,
         })
     }
     pub fn matches(&self, row: &ActivityRecord) -> bool {
         self.session.as_ref() == Some(&row.facts.key.session)
-            && match (row.facts.key.request.as_ref(), self.requests.as_deref()) {
-                (None, Some("0")) => true,
-                (Some(_), Some("1")) => {
+            && match (row.facts.key.request.as_ref(), self.requests.map(Counter::get)) {
+                (None, Some(0)) => true,
+                (Some(_), Some(1)) => {
                     self.check.verified_state(
                         &row.facts.key,
                         row.facts.statement_identity.as_ref(),
@@ -104,7 +105,7 @@ impl Actor {
                 .flatten()
                 .filter(|_| row.facts.key.request.is_some()),
             wait_ms: None,
-            current_requests: self.requests.clone(),
+            current_requests: self.requests,
             complete_request_population: self.session.as_ref() == Some(&row.facts.key.session)
                 && self.requests.is_some(),
         }
@@ -193,9 +194,9 @@ impl NativeEntry {
                     && [&lock.mode, &lock.status, &lock.owner_type]
                         .iter()
                         .all(|value| value.as_deref().is_none_or(|value| bounded_text(value, 60)))
-                    && lock.owner_id.as_deref().is_none_or(native_signed_id)
+                    && lock.owner_id.as_deref().is_none_or(is_bigint)
                     && lock.owner_guid.as_deref().is_none_or(|guid| bounded_text(guid, 36))
-                    && lock.owner_address.as_deref().is_none_or(native_address)
+                    && lock.owner_address.as_deref().is_none_or(is_address)
                     && lock.request_id.is_none_or(|id| id >= 0)
                     && lock.execution_context_id.is_none_or(|id| id >= 0)
                     && lock.transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
@@ -204,8 +205,8 @@ impl NativeEntry {
                 task.session_id > 0
                     && task.session_id <= i16::MAX as i32
                     && task.execution_context_id >= 0
-                    && native_address(&task.task_address)
-                    && task.owner_address.as_deref().is_none_or(native_address)
+                    && is_address(&task.task_address)
+                    && task.owner_address.as_deref().is_none_or(is_address)
                     && task.blocker_execution_context_id.is_none_or(|id| id >= 0)
             }
         }
@@ -213,12 +214,6 @@ impl NativeEntry {
 }
 fn bounded_text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-fn native_signed_id(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|id| id.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|ch| ch.is_ascii_hexdigit())
 }
 
 impl NativeLock {

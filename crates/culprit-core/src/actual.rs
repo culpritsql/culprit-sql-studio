@@ -8,17 +8,13 @@ pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
 
 pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
-/// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster (`W5`).
-pub fn present_query_progress_in(
-    progress: QueryProgress,
-    session: &str,
-    engine: culprit_model::Engine,
-    roster: &culprit_model::Roster,
-) -> culprit_model::error::Result<QueryProgress> {
-    present_query_progress_with(progress, session, engine, roster, || {})
+/// What the count of pages that a running statement read says. Nothing else goes into these sentences.
+pub fn explain_page_reads(pages: &str, engine: culprit_model::Engine) -> culprit_model::Result<RequestPageReport> {
+    crate::native_spec(engine).requests().explain_pages(pages)
 }
 
-/// Variant of [`present_query_progress_in`] allowing callers or unit tests to observe plan-view projection passes.
+/// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster. `on_projection` lets a
+/// caller count how often the plan is projected.
 pub fn present_query_progress_with(
     mut progress: QueryProgress,
     session: &str,
@@ -113,9 +109,11 @@ pub fn present_query_progress_with(
     if progress.running != Some(true) || progress.session_context.is_some() {
         progress.page_server_reads = None;
     } else if let Some(pages) = progress.page_server_reads.as_deref() {
-        progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).requests().explain_pages(pages)?));
+        progress.page_server_reads_report = Some(Box::new(explain_page_reads(pages, engine)?));
     }
 
+    let waits = crate::native_spec(engine).wait_rules();
+    progress.wait_class = progress.wait.as_deref().and_then(|wait| waits.class(wait));
     progress.summarize_nodes();
     if progress.running != Some(true) {
         progress.request_key = None;
@@ -153,6 +151,34 @@ mod tests {
     use culprit_model::actual::{NodeProgress, NodeState};
     use culprit_model::plan::{NodeKind, PlanKind, PlanNode};
     use culprit_portable_roster::BuiltinPlan as Plan;
+
+    #[test]
+    fn a_running_statement_says_what_kind_of_waiting_its_engine_calls_it() {
+        use culprit_model::waits::WaitClass::*;
+        use culprit_portable_roster::engine_ids::*;
+        let roster = culprit_portable_roster::builtin_roster();
+        for (engine, wait, class) in [
+            (POSTGRES, "LWLock: WALWrite", Some(Log)),
+            (POSTGRES, "LWLock: BufferMapping", Some(Latch)),
+            (POSTGRES, "Lock: transactionid", Some(Lock)),
+            (POSTGRES, "IPC: ExecuteGather", Some(Parallelism)),
+            (POSTGRES, "IPC: SyncRep", None),
+            (MSSQL, "RESOURCE_SEMAPHORE", Some(Memory)),
+            (MSSQL, "RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(Compilation)),
+            (MSSQL, "RESOURCE_SEMAPHORE_MUTEX", None),
+            (MYSQL, "wait/synch/mutex/innodb/lock_mutex", Some(Latch)),
+            (MYSQL, "wait/lock/table/sql/handler", Some(Lock)),
+            (YUGABYTE, "RPCWait: CatalogRead", Some(Rpc)),
+            (YUGABYTE, "WaitOnCondition: LockedBatchEntry_Lock", Some(Lock)),
+            (YUGABYTE, "Timeout: PgSleep", None),
+        ] {
+            let owner = roster.require(&engine).unwrap();
+            let mut read = QueryProgress::unobserved("7", engine, "2026-10-11T12:00:00Z".into());
+            read.wait = Some(wait.into());
+            let shown = super::present_query_progress_with(read, "7", owner, &roster, || {}).unwrap();
+            assert_eq!(shown.wait_class, class, "{wait}");
+        }
+    }
 
     fn node(id: u32, time: f64, est: f64, act: f64, cost: f64, children: Vec<PlanNode>) -> PlanNode {
         PlanNode {
@@ -215,6 +241,8 @@ mod tests {
                 elapsed_ms: Some(400.0),
                 cpu_ms: None,
                 logical_reads: None,
+                fraction: None,
+                over_estimate: None,
             },
             NodeProgress {
                 node_id: 1,
@@ -224,12 +252,20 @@ mod tests {
                 elapsed_ms: Some(390.0),
                 cpu_ms: None,
                 logical_reads: None,
+                fraction: None,
+                over_estimate: None,
             },
         ];
         progress.summarize_nodes();
         let pct = progress.estimate.as_ref().unwrap().fraction();
         assert!((pct - 0.45).abs() < 0.01, "{pct}");
         assert_eq!(progress.hot_node, Some(1), "the scan does the work; the root only waits on it");
+        assert_eq!(
+            progress.nodes[1].fraction,
+            Some(0.5),
+            "every surface shows the step's own progress from the record"
+        );
+        assert_eq!(progress.nodes[1].over_estimate, None);
 
         let command =
             culprit_protocol::query_progress::StatementEstimate::Command { fraction: 0.3, basis: "native".into() };

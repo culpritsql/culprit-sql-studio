@@ -1,6 +1,7 @@
 //! One exact transport projection of the already decoded native point; no native read or admission decision.
 use super::super::*;
 use super::InstancePressurePoint;
+use culprit_model::Counter;
 
 impl InstancePressurePoint {
     pub fn observation(&self) -> Result<MssqlInstanceResourceObservation> {
@@ -48,8 +49,8 @@ impl InstancePressurePoint {
     }
 }
 
-fn exact(value: Option<u64>) -> Option<String> {
-    value.map(|value| value.to_string())
+fn exact(value: Option<u64>) -> Option<Counter> {
+    value.map(Counter::new)
 }
 fn bounded_count(value: u64) -> Result<u32> {
     u32::try_from(value).map_err(|_| CollectionStop::InvalidPage.error())

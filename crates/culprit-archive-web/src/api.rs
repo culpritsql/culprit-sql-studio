@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ConnectionEnvelope, DiffPlansBody, HttpResponse, IncidentEnvelope, ParsePlanBody, decode_plan_pair, disclosure,
-    json_error, parse_plan_json, plan_scope, run_blocking,
+    json_error, parse_request, plan_scope, run_blocking,
 };
 
 pub(super) type ApiResult<T> = std::result::Result<T, ApiFailure>;
@@ -53,7 +53,7 @@ impl<'a> ApiRequest<'a> {
     }
 
     fn decode<T: DeserializeOwned>(&self) -> ApiResult<T> {
-        serde_json::from_slice(self.body).map_err(|error| ApiFailure::BadRequest(Error::invalid(error.to_string())))
+        parse_request(self.body, self.language).map_err(ApiFailure::BadRequest)
     }
 
     fn verify_ref(&self, supplied: &WarehouseConnectionRef) -> ApiResult<()> {
@@ -65,7 +65,7 @@ impl<'a> ApiRequest<'a> {
         I: DeserializeOwned + Send + 'static,
         O: Send + 'static,
     {
-        let input = parse_plan_json(self.body, self.language).map_err(ApiFailure::BadRequest)?;
+        let input = self.decode()?;
         let roster = roster.clone();
         Ok(run_blocking(self.cancellation, move || action(input, &roster)).await?)
     }
@@ -80,13 +80,12 @@ pub(super) fn parse(request: ParsePlanBody, roster: &Roster) -> Result<Plan> {
 pub(super) fn compare(request: DiffPlansBody, roster: &Roster) -> Result<PlanDiff> {
     let plans = plan_scope(roster);
     let [a, b] = decode_plan_pair(&plans, &request.a, &request.b)?;
-    let diff = culprit_plans::compare_in(
+    culprit_plans::compare_in(
         (&a, &request.name_a),
         (&b, &request.name_b),
         culprit_plans::CompareCatalogs::default(),
         plans,
-    )?;
-    disclosure::diff(diff, &a, roster)
+    )
 }
 
 pub(super) enum ApiFailure {

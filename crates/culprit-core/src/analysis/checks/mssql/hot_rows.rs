@@ -12,7 +12,7 @@ check!(HotRowsCheck: culprit_mssql::hot_rows::DECLARATION, kit = run);
 fn contention(snapshot: &Snapshot, counters: &IndexPopulation<'_>, workload: &IndexWorkload<'_>) -> ContentionRead {
     ContentionRead::observe(
         counters,
-        snapshot.contention_before.as_ref(),
+        snapshot.mssql().and_then(|facts| facts.contention_before.as_ref()),
         snapshot.options.as_ref().map(|o| o.window_in_minutes()),
         workload,
     )
@@ -36,13 +36,16 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 #[cfg(test)]
 fn contended_snapshot() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    snapshot.indexes.iter_mut().for_each(|i| i.contention = None);
+    snapshot.indexes.iter_mut().for_each(|i| i.native = None);
     let index = &mut snapshot.indexes[0];
-    index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-        row_lock_waits: 3.0,
-        row_lock_wait_ms: 20_000.0,
-        ..Default::default()
-    });
+    index.native = Some(
+        culprit_mssql::catalog::index_operations::contention::IndexContention {
+            row_lock_waits: 3.0,
+            row_lock_wait_ms: 20_000.0,
+            ..Default::default()
+        }
+        .into(),
+    );
     let qualified = format!("{}.{}", index.schema, index.table);
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();

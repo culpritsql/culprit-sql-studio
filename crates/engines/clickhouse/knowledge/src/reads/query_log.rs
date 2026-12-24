@@ -1,12 +1,12 @@
 //! One native family read serves the scan, retained snapshots and workload period comparison.
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::DateTime;
 use culprit_model::{
     Result,
+    i18n::ReportText,
     period::{Period, PeriodStats},
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::{QueryTrend, TerminalHistoryWording, Timeline, TimelineSource, Workload},
+    workload::{HistoryWording, QueryTrend, Timeline, TimelineSource, Workload},
 };
 
 use super::{
@@ -17,9 +17,10 @@ use crate::evidence::{CapturedWorkload, ClickHouseObservation};
 
 const SAMPLE_BYTES: usize = 4096;
 
-pub const TERMINAL_HISTORY_WORDING: TerminalHistoryWording = TerminalHistoryWording {
+pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     coverage: |share| culprit_model::t!("provider.clickhouse.compare", share = share),
     incomplete: || culprit_model::t!("provider.clickhouse.timeline"),
+    plan_switch: None,
 };
 
 async fn families<D: DeclaredRead<DriverRow = FamilyRow>>(
@@ -101,7 +102,7 @@ impl WorkloadLog {
         recent: &Period,
         endpoint_labels: &str,
     ) -> Result<ComparedPeriods> {
-        let limitation = (TERMINAL_HISTORY_WORDING.incomplete)();
+        let limitation = ReportText::worded(HISTORY_WORDING.incomplete);
         let mut queries = BTreeMap::<String, FamilyPeriods>::new();
         let mut totals = [PeriodStats::default(), PeriodStats::default()];
         for (index, period) in [baseline, recent].into_iter().enumerate() {
@@ -128,19 +129,22 @@ impl WorkloadLog {
             }
         }
         let [baseline_total, recent_total] = totals;
+        let compared_ms = queries.values().filter_map(|query| query.baseline.as_ref()?.total_ms).sum::<f64>();
+        let recorded_ms = baseline_total.total_ms.filter(|ms| *ms > 0.0);
         // The returned rows do not establish the fraction of the database workload that was logged.
         Ok(ComparedPeriods {
             source: TimelineSource::TerminalQueryLog,
             limitation,
             baseline_total,
             recent_total,
+            baseline_share: recorded_ms.map_or(1.0, |recorded| (compared_ms / recorded).min(1.0)),
             queries: queries.into_values().collect(),
         })
     }
 }
 
 fn period_window(period: &Period) -> Result<Window> {
-    let timestamp = |value| DateTime::parse_from_rfc3339(value).map(|at| at.to_utc()).map_err(|_| invalid_response());
+    let timestamp = |value| culprit_model::parse_utc_instant(value).map_err(|_| invalid_response());
     let window = Window { start: timestamp(&period.start)?, end: timestamp(&period.end)? };
     if window.end <= window.start {
         return Err(invalid_response());
@@ -150,9 +154,11 @@ fn period_window(period: &Period) -> Result<Window> {
 
 pub struct ComparedPeriods {
     pub source: TimelineSource,
-    pub limitation: String,
+    pub limitation: ReportText,
     pub baseline_total: PeriodStats,
     pub recent_total: PeriodStats,
+    /// How much of the time recorded in the baseline belongs to `queries`. A read returns the heaviest families only.
+    pub baseline_share: f64,
     pub queries: Vec<FamilyPeriods>,
 }
 
@@ -215,7 +221,8 @@ impl<'a> TimelineRead<'a> {
         let width = ((duration + MAX_BUCKETS - 1) / MAX_BUCKETS).max(MIN_BUCKET_SECONDS);
         let count = ((duration + width - 1) / width) as usize;
         let mut trends = BTreeMap::new();
-        let empty = QueryTrend { time_ms: vec![Some(0.0); count], executions: vec![Some(0.0); count] };
+        let empty =
+            QueryTrend { time_ms: vec![Some(0.0); count], executions: vec![Some(0.0); count], ..Default::default() };
         for query in workload.queries.iter().take(MAX_FAMILIES) {
             let family = query.id.parse::<u64>().map_err(|_| invalid_response())?;
             trends.insert(family.to_string(), empty.clone());

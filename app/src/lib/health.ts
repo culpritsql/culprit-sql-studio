@@ -27,6 +27,13 @@ export function tableSignalWarning(report: Report, table: TableStat, matches: (f
   return status === "watch" || status === "bad";
 }
 
+/** Whether a finding that calls for attention names this plan as the query's slower one. */
+export function slowerPlan(report: Report, query: string, plan: string): boolean {
+  const names = ({ facts }: Finding) => facts?.plan_change?.to === plan ||
+    (facts?.runtime_variation?.kind === "plan-averages" && facts.runtime_variation.slower_plan === plan);
+  return findingStatus(worstFinding(report, (f) => f.queries.some(({ id }) => id === query) && names(f))) !== "info";
+}
+
 export function storageStatus(report: Report, file: FileIo): SignalStatus {
   return findingStatus(worstFinding(report, (f) => (f.facts?.storage_files ?? []).some((source) =>
     source.name === file.name && source.kind === file.kind && source.database === file.database &&

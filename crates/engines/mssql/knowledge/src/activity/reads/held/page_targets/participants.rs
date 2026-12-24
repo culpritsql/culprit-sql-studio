@@ -85,19 +85,21 @@ impl CheckedParticipant {
         task: Option<&MssqlPageTaskWait>,
     ) -> PageWaitRecheck {
         let original = &record.facts;
-        let state = self.request.verified_state(
-            &original.key,
-            original.statement_identity.as_ref(),
-            original.query_hash.as_deref(),
-        );
+        let state = match (&original.statement_identity, task) {
+            // The tasks of one request can disagree about its statement. Then none is named, which isn't the same as
+            // having none.
+            (None, Some(_)) => RequestState::Unverified,
+            (identity, _) => {
+                self.request.verified_state(&original.key, identity.as_ref(), original.query_hash.as_deref())
+            }
+        };
         let wait_type = original.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
         self.task_recheck(self.request.recheck_request(state, wait_type, resource), task)
     }
 
     pub fn recheck_holder(&self, lookup: &crate::request_work::page_waits::holders::HolderLookup) -> PageWaitRecheck {
         let origin = lookup.origin.as_origin();
-        let state =
-            self.request.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
+        let state = self.request.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref());
         let checked =
             self.request.recheck_request(state, lookup.participant_wait_type.as_deref(), &lookup.task.resource);
         self.task_recheck(checked, Some(&lookup.task))
@@ -177,7 +179,7 @@ impl Check {
         lookup: &crate::request_work::page_waits::capture::PageWaitLookup,
     ) -> PageWaitRecheck {
         let origin = lookup.origin.as_origin();
-        let state = self.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
+        let state = self.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref());
         self.recheck_request(state, Some(&lookup.wait_type), &lookup.resource)
     }
 

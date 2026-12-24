@@ -4,12 +4,12 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words,
+    Scan, SharedCheck, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{FileScope, OperationalCounter, OperationalCounterKind as Kind};
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, Unit, format, key, t};
 
 const TOTAL: &str = key!("check.operational_errors.metric.total");
 const NEW: &str = key!("check.operational_errors.metric.new");
@@ -21,7 +21,7 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("operational-errors").expect("declared check ID"),
+        SharedCheck::OperationalErrors,
         Category::Maintenance,
         &[Requirement::Observed(Observation::OperationalCounters, &[])],
         || culprit_check_kit::CheckText {
@@ -29,7 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.operational_errors.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration
 });
@@ -224,11 +224,15 @@ fn words(e: &ErrorCounter) -> Words {
     };
     let mut summary = vec![why];
     summary.push(match c.since.as_deref() {
-        Some(since) => t!("check.operational_errors.summary.since", since = since),
+        Some(since) => t!("check.operational_errors.summary.since", since = format::moment(since)),
         None => t!("check.operational_errors.summary.period_unknown"),
     });
     if let Some((from, _)) = &e.recent {
-        summary.push(t!("check.operational_errors.summary.compared", from = from, to = &e.taken_at));
+        summary.push(t!(
+            "check.operational_errors.summary.compared",
+            from = format::moment(from),
+            to = format::moment(&e.taken_at)
+        ));
     }
     summary.push(if e.shared {
         t!("check.operational_errors.summary.shared")
@@ -256,3 +260,6 @@ fn words(e: &ErrorCounter) -> Words {
     words.verify = vec![t!("check.operational_errors.verify")];
     words
 }
+
+#[cfg(test)]
+mod tests;

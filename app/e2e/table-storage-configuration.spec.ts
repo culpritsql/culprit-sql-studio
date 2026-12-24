@@ -10,13 +10,7 @@ async function setConfiguration(page: Page, configuration: MssqlTableStorageConf
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
     const table = report.snapshot.tables[0]!;
-    table.mssql = {
-      full_text: null,
-      tracked_by_cdc: null,
-      temporal_configuration: null,
-      heap_configuration: null,
-      storage_configuration: configuration,
-    };
+    table.native = { engine: "mssql", facts: { storage_configuration: configuration ?? undefined } };
     setState({ report: { ...current, report } });
     openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
   }, { path: "/e2e/report-store.ts", configuration });

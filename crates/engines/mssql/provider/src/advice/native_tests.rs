@@ -189,7 +189,7 @@ async fn native_family_bytes_count_exclusive_adhoc_objects_once_and_preserve_sha
     for expected in [left, exclusive] {
         let mut parameters = Vec::new();
         bind_hashes(&mut parameters, [expected.key.as_str()].into_iter()).unwrap();
-        let rows = reader.query(&cache_families_sql(1), parameters, 16).await.unwrap();
+        let rows = reader.query(&cache_families_sql(1), parameters, MOST_ROWS).await.unwrap();
         let [row] = rows.as_slice() else { panic!("only the selected family") };
         let selected = decode_family(row, FamilySource::PlanCache).unwrap();
         assert_eq!(selected.key, expected.key);

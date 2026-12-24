@@ -187,19 +187,19 @@ fn append_slru_words(report: &mut TransactionMetadataReport) {
                 native_name, observed_from, observed_until, stats_reset, counters, ..
             } => {
                 for counter in counters {
-                    if let Some(change) = counter.change.as_ref().filter(|change| change.as_str() != "0") {
+                    if let Some(change) = counter.change.filter(|change| change.get() != 0) {
                         slru_lines.push(culprit_model::message!(
                             "view.transaction_metadata.slru.change",
                             name = native_name.as_str(),
                             counter = counter.native_name.as_str(),
-                            change = culprit_model::i18n::MessageValue::Digits(change.as_str().to_string()),
+                            change = culprit_model::i18n::MessageValue::Digits(change.into()),
                             from = culprit_model::i18n::MessageValue::Timestamp(observed_from.as_str().to_string()),
                             until = culprit_model::i18n::MessageValue::Timestamp(observed_until.as_str().to_string()),
                             reset = culprit_model::i18n::MessageValue::Timestamp(stats_reset.as_str().to_string())
                         ));
                     }
                 }
-                if counters.iter().all(|counter| counter.change.as_deref() == Some("0")) {
+                if counters.iter().all(|counter| counter.change.is_some_and(|change| change.get() == 0)) {
                     slru_lines.push(culprit_model::message!(
                         "view.transaction_metadata.slru.zero",
                         name = native_name.as_str(),

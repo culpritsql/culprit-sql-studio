@@ -5,6 +5,7 @@ use super::{
 use crate::family::{iso_seconds, statements as family};
 use crate::row_helpers::{number, opt_text, string};
 use crate::scan::PostgresStatement;
+use culprit_check_kit::workload_family::FAMILIES_READ;
 use culprit_model::{
     Result,
     i18n::{Message, MessageValue},
@@ -85,7 +86,7 @@ pub fn families_sql(base: &StatementsBase) -> String {
                 (array_agg(query ORDER BY total_ms DESC))[1] AS sample,
                 array_to_string((array_agg(id::text ORDER BY total_ms DESC))[1:5], ',') AS ids
          FROM n GROUP BY family HAVING count(DISTINCT shape) >= 5
-         ORDER BY count(DISTINCT shape) DESC LIMIT 15"#
+         ORDER BY count(DISTINCT shape) DESC LIMIT {FAMILIES_READ}"#
     )
 }
 
@@ -305,6 +306,7 @@ mod tests {
         let sql = families_sql(&statements_base(&relation, 160_000, false));
         assert!(sql.contains("count(DISTINCT shape) AS variants"), "{sql}");
         assert!(sql.contains("HAVING count(DISTINCT shape) >= 5"));
+        assert!(sql.ends_with("LIMIT 16"), "one more than a report lists: {sql}");
     }
 
     #[test]

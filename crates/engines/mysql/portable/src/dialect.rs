@@ -1,4 +1,4 @@
-use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
 
 /// The pure MySQL and MariaDB SQL dialect.
 pub struct Mysql;
@@ -15,38 +15,20 @@ impl Dialect for Mysql {
         Ok(format!("`{}`", ident.replace('`', "``")))
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
-        // keys. No partial indexes either.
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
-        Some(format!(
-            "CREATE {}INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;",
-            unique(index),
-            index.target
-        ))
-    }
-
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.qualified(&[schema, table]), self.quote(index)) {
-            (Ok(table), Ok(index)) => online_drop_index(&table, &index),
-            _ => String::new(),
-        }
+        let keys = index.keys.join(", ");
+        Some(format!("CREATE INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;", index.target))
     }
 
     fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {
-        Some(online_drop_index(table, index))
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE TABLE {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("KILL {session};"))
+        // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
+        Some(format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
+        // keys. No partial indexes either.
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
@@ -55,15 +37,9 @@ impl Dialect for Mysql {
             b.fragment(frag::UNIQUE_KW);
         }
         b.fragment(frag::INDEX_KW)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(frag::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::INPLACE_CREATE_SUFFIX);
@@ -75,15 +51,9 @@ impl Dialect for Mysql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ALTER_TABLE)
-            .qualified_relation(
-                &[schema, table],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::DROP_INDEX_MID)
-            .schema_object(index, EngineQuote)
+            .identifier(index, EngineQuote)
             .fragment(frag::INPLACE_DROP_SUFFIX);
         Some(b.build())
     }
@@ -92,23 +62,15 @@ impl Dialect for Mysql {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::ANALYZE_TABLE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(frag::SEMICOLON);
+        b.fragment(frag::ANALYZE_TABLE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        b.fragment(frag::KILL).identifier(session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -141,11 +103,6 @@ pub fn quote_string_literal(value: &str) -> culprit_model::Result<String> {
     }
     quoted.push('\'');
     Ok(quoted)
-}
-
-fn online_drop_index(table: &str, index: &str) -> String {
-    // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
-    format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;")
 }
 
 #[cfg(test)]

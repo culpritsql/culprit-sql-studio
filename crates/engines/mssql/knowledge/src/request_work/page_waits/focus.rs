@@ -69,7 +69,7 @@ impl<'a> MappedWait<'a> {
 
     fn matches_original<Request: PageWaitRequest>(&self, row: &PageWaitObservation<Request>) -> bool {
         row.request.key() == self.origin.actor
-            && row.statement_identity.as_ref() == Some(self.origin.statement_identity)
+            && row.matches_statement(self.origin.statement_identity)
             && &row.resource == self.resource
             && row.observed_address == Some(self.address)
             && row.target.as_deref() == Some(self.target)
@@ -100,7 +100,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn matches_waiter(&self, waiter: &culprit_protocol::activity::ActivityRequestFocus<Request>) -> bool {
         ObservationBounds::new(&waiter.original_observed_at, &self.observed_from).is_some()
             && self.request.key() == waiter.original.key()
-            && self.request.statement_identity() == Some(&waiter.statement_identity)
+            && self.request.statement_identity() == waiter.statement_identity.as_ref()
             && (self.task_wait.is_some()
                 || waiter.original.observed_wait_resources().contains(&self.resource)
                     && waiter.original.native_wait_type() == self.request.native_wait_type())

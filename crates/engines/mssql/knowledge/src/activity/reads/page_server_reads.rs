@@ -1,7 +1,7 @@
 //! Optional request-lifetime native counters use the same held metadata/profile authority as their request.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-requests-transact-sql
-use crate::row::{NativeRow, Val, invalid_data, optional_counter};
-use culprit_model::Result;
+use crate::row::{NativeRow, RowError, Val, invalid_data, optional_count};
+use culprit_model::{Counter, Result};
 pub use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability as Availability;
 
 pub const HYPERSCALE: &str = "CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))=N'Hyperscale'";
@@ -43,13 +43,13 @@ pub fn column(availability: Availability, alias: &str) -> String {
     }
 }
 
-pub fn count(row: &NativeRow) -> Result<Option<String>> {
+pub fn count(row: &NativeRow) -> Result<Option<Counter>, RowError> {
     let availability = availability(row)?;
     let capability = capability(row)?;
     let present = row.columns().any(|(name, _)| name == "request_page_server_reads");
-    let value = if present { optional_counter(row, "request_page_server_reads")? } else { None };
+    let value = if present { optional_count(row, "request_page_server_reads")? } else { None };
     if value.is_some() && (availability != Availability::Available || capability != Availability::Available) {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }

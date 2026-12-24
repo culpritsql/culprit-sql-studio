@@ -1,5 +1,5 @@
 //! Extended Events fields describe the supplied native event, never current request or database authority.
-use chrono::DateTime;
+use culprit_model::redact::public;
 use culprit_model::{
     Result,
     deadlock::Deadlock,
@@ -9,7 +9,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::native_clock::{canonical_time, digest, unsigned_decimal};
+use super::native_clock::{canonical_time, digest, unsigned_decimal, valid_local_time};
 
 const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 
@@ -81,18 +81,11 @@ impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventOb
     fn redact_event(&mut self) {
         self.redact();
     }
-    fn redact_event_for_sharing(&mut self) {
-        self.redact();
-        self.client = None;
-        self.database = None;
-    }
 }
 
 impl MssqlExtendedEventObservation {
     pub fn qualified_timestamp(value: &str) -> Option<String> {
-        canonical_time(value)
-            .ok()
-            .filter(|at| DateTime::parse_from_rfc3339(at).is_ok_and(|at| at.timestamp_subsec_nanos() < 1_000_000_000))
+        canonical_time(value).ok()
     }
     pub fn key(&self) -> Result<String> {
         position_key("mssql-extended-event-position-v1", self.position)
@@ -127,7 +120,26 @@ impl MssqlExtendedEventObservation {
             }
     }
     pub fn redact(&mut self) {
-        self.statement.redact_for_grammar(&crate::GRAMMAR);
+        let Self {
+            position,
+            kind,
+            timestamp,
+            timestamp_utc,
+            event_sequence,
+            session_id,
+            request_id,
+            transaction_id,
+            database_id,
+            database,
+            client,
+            statement,
+        } = self;
+        public((position, kind, timestamp, timestamp_utc, event_sequence, session_id, request_id, transaction_id));
+        public((database_id, database));
+        statement.redact_for_grammar(&crate::GRAMMAR);
+        if let Some(client) = client {
+            client.hide_secrets();
+        }
     }
 }
 
@@ -136,8 +148,7 @@ fn valid_timestamp(value: &str) -> bool {
         && (MssqlExtendedEventObservation::qualified_timestamp(value).is_some()
             || (value.split_once('.').is_none_or(|(_, fraction)| {
                 !fraction.is_empty() && fraction.len() <= 9 && fraction.bytes().all(|byte| byte.is_ascii_digit())
-            }) && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
-                .is_ok_and(|at| at.and_utc().timestamp_subsec_nanos() < 1_000_000_000)))
+            }) && valid_local_time(value)))
 }
 fn native_int(value: &str) -> bool {
     value.len() <= 10 && value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)

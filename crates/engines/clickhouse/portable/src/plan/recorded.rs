@@ -161,6 +161,8 @@ mod tests {
         );
         assert_eq!(plan.plan.root.children[0].act_rows, Some(0.));
         assert_eq!(plan.plan.root.children[0].act_time_ms, None);
+        let steps = plan.plan.nodes();
+        assert!(steps.iter().all(|step| step.facts().estimated_rows_unavailable), "ClickHouse estimates no rows");
         assert_eq!(plan.plan.raw.as_deref(), Some(source.as_str()));
         let saved = PlanWire::from_parts(plan.plan, plan.native).unwrap();
         let shape = recorded_operator_shape(&saved).unwrap();

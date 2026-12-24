@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use culprit_model::GrammarProfile;
-use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier_keep, sanitize_sql_type_name,
-};
+use culprit_model::plan::{MAX_PLAN_BYTES, is_scanner_identifier, sanitize_sql_type_name};
+use culprit_model::redact::is_valid_timestamp;
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 mod vocabulary;
@@ -563,8 +562,6 @@ fn split_xml_qname(name: &str) -> Option<(&str, &str)> {
 
 fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &GrammarProfile) -> Option<String> {
     match classify_showplan_attr(element, attr) {
-        AttrClass::Database => Some(culprit_model::SensitiveKind::DatabaseName.sql_placeholder().to_string()),
-        AttrClass::Server => Some(culprit_model::SensitiveKind::HostEndpoint.sql_placeholder().to_string()),
         AttrClass::Boundary => Some("?".to_string()),
         AttrClass::ParameterType => Some(xml_escape(parameter_types::redact(decoded).as_deref().unwrap_or("…"))),
         AttrClass::TextSql => Some(xml_escape(&redact_sql_for_grammar(decoded, grammar))),
@@ -576,22 +573,8 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
                 Some("…".to_string())
             }
         }
-        AttrClass::SqlIdentStripDb => match sanitize_scanner_identifier_keep(
-            decoded,
-            grammar,
-            4,
-            usize::from(crate::PLAN_POLICY.plan.plan_ident_keep_parts),
-            false,
-        ) {
-            Some(clean) if clean == decoded => None,
-            Some(clean) => Some(xml_escape(&clean)),
-            None => Some("…".to_string()),
-        },
-        AttrClass::SqlType => match sanitize_sql_type_name(decoded, grammar, true) {
-            Some(clean) if clean == decoded => None,
-            Some(clean) => Some(xml_escape(&clean)),
-            None => Some("…".to_string()),
-        },
+        AttrClass::SqlIdentChain => (!is_scanner_identifier(decoded, grammar, 4, false)).then(|| "…".to_string()),
+        AttrClass::SqlType => sanitize_sql_type_name(decoded, grammar).is_none().then(|| "…".to_string()),
         AttrClass::Number => (!is_nonnegative_number(decoded)).then(|| "…".to_string()),
         AttrClass::SignedInt => {
             decoded.parse::<i64>().ok().is_none_or(|n| n.to_string() != decoded).then(|| "…".to_string())
@@ -601,7 +584,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         }
         AttrClass::HexHash => (!is_showplan_hex(decoded)).then(|| "…".to_string()),
         AttrClass::Version => (!is_dotted_version(decoded)).then(|| "…".to_string()),
-        AttrClass::Timestamp => (!is_iso_timestamp(decoded)).then(|| "…".to_string()),
+        AttrClass::Timestamp => (!is_valid_timestamp(decoded)).then(|| "…".to_string()),
         AttrClass::MemoryFeedback => match redaction::memory_feedback_state(decoded) {
             None => Some(String::new()),
             Some(culprit_model::plan_facts::PlanMemoryGrantFeedbackState::Unrecognized) => Some("…".to_string()),

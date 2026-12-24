@@ -15,7 +15,7 @@ pub(crate) fn search_index<'a>(index: &'a IndexStat, engine: &culprit_model::Eng
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
     Usage {
-        all_read_members: super::index_usage_covers_all_read_members(snapshot),
+        scope: snapshot.index_usage_scope(),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
     }
 }
@@ -44,6 +44,13 @@ pub(crate) fn counter_reading(
         &snapshot.taken_at,
         access.profile(),
     )
+}
+
+pub(crate) fn index_usage_reading(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+) -> culprit_check_kit::counter_period::CounterWindow {
+    counter_reading(snapshot, access).of_index_usage(usage(snapshot, access.profile()).watched_days)
 }
 
 pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
@@ -281,8 +288,16 @@ mod tests {
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let other_pair = other.checked_pair().unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(inputs.base(), resolved.engine(), &contributions).unwrap();
-        let another = Scan::open(other_pair.base(), resolved.engine(), &contributions).unwrap();
+        let scan =
+            Scan::open(inputs.base(), resolved.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
+        let another = Scan::open(
+            other_pair.base(),
+            resolved.engine(),
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         let access = EngineAccess::admitted(resolved.engine());
         let plans = CheckEngines::Admitted(&roster).plans();
 
@@ -313,18 +328,18 @@ mod tests {
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
-            if check.declaration().applies(resolved.engine()) {
+            if scan.runs(check.declaration()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);
             } else {
-                assert!(check.run(&another).unwrap().is_empty(), "{} skips this engine", check.declaration().id);
+                assert!(check.run(&another).unwrap().listed.is_empty(), "{} skips this engine", check.declaration().id);
             }
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
             assert_eq!(
-                serde_json::to_value(check.run(&scan).unwrap()).unwrap(),
+                serde_json::to_value(check.run(&scan).unwrap().listed).unwrap(),
                 serde_json::to_value(expected).unwrap()
             );
         }
-        let findings = catalog[0].run(&scan).unwrap();
+        let findings = catalog[0].run(&scan).unwrap().listed;
         assert!(!findings.is_empty(), "the fixture has duplicate index evidence");
         assert_eq!(findings[0].facts.fix_kind, Some(culprit_model::finding::FixActionKind::DropIndex));
         assert_eq!(findings[0].facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Cleanup));

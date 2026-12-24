@@ -3,7 +3,7 @@ use culprit_check_kit::evidence::requirements::Requirement;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("overlapping-index").expect("declared check ID"),
+        SharedCheck::OverlappingIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
@@ -11,13 +11,14 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.overlapping_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage);
+    declaration.applicability = Applicability::OptIn;
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
     declaration
 });
 
 pub struct OverlappingIndex<'s> {
+    usage: Usage,
     period: CounterPeriod,
     cleanup: IndexCleanup,
     /// The index barely read.
@@ -41,12 +42,14 @@ impl<'s> OverlappingIndex<'s> {
         index: &'s IndexStat,
         wider: &'s IndexStat,
         foreign_key: Option<&'s ForeignKey>,
+        usage: Usage,
         period: CounterPeriod,
         cleanup: IndexCleanup,
     ) -> Self {
         let size = index.size_bytes.unwrap_or(0.0);
         let severity = Severity::Low;
         Self {
+            usage,
             period,
             cleanup,
             index,
@@ -103,7 +106,13 @@ pub(super) fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
     let mut words = Words {
-        title: t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead),
+        title: t!(
+            "check.overlapping_index.title",
+            index = &a.name,
+            scope = o.usage.place(),
+            wider = &b.name,
+            lead = o.lead
+        ),
         ..Words::default()
     };
     words.summary = [
@@ -121,13 +130,16 @@ pub(super) fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
             index = &a.name,
             n = o.reads,
             reads = format::count(o.reads),
-            since = o.period.say(),
+            since = o.usage.say(&o.period.say()),
             wider = &b.name,
             wider_n = o.wider_reads,
             wider_reads = format::count(o.wider_reads)
         ),
         t!("check.overlapping_index.summary.seek", lead = o.lead, table = &table_name),
     ]
+    .into_iter()
+    .chain(o.usage.elsewhere(1))
+    .collect::<Vec<_>>()
     .join(" ");
     set_label(&mut words, t!("check.overlapping_index.impact", size = format::bytes(o.size)));
     words.fix = Some(Fix {

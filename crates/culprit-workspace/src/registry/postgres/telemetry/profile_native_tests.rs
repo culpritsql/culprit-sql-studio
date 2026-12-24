@@ -1,9 +1,9 @@
 //! Test-only adapter over the exact selected production profile, with no custom policy or native reader.
 
 use super::*;
-use crate::collector::capture::SourceFactory;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{error::Result, plan::digest};
+use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_protocol::CollectionBudget;
 use std::sync::{
     Arc,
@@ -19,9 +19,10 @@ pub(super) struct Factory {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

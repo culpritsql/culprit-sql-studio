@@ -12,8 +12,6 @@ pub(crate) mod kit;
 #[cfg(test)]
 mod tests;
 
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&ConfigCheck];
-
 check!(ConfigCheck: culprit_check_kit::settings::CONFIGURATION, kit = run);
 
 pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

@@ -12,4 +12,12 @@ rows: number | null,
 /**
  * Rows the optimizer expected in total; `rows / est_rows` is how far along the operator is, when the estimate holds.
  */
-est_rows: number | null, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, };
+est_rows: number | null, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, 
+/**
+ * How far along the operator is, 0..1. `None` when nothing measured says.
+ */
+fraction: number | null, 
+/**
+ * How many times its estimate the operator has produced, once it's clearly past it.
+ */
+over_estimate: number | null, };

@@ -6,6 +6,9 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit},
 };
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 #[derive(Clone, Copy)]
 enum Availability {
     Always,
@@ -161,3 +164,6 @@ pub fn columns(layout: &NativeLayout) -> String {
 pub(super) fn decode(row: &NativeRow) -> Result<Vec<RuntimeMetric>> {
     fields().into_iter().map(|metric| metric.decode(row)).collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,12 +1,20 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::snapshot_field;
+use crate::redact::SourceLabels;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     session_memory::SessionMemorySnapshot,
     source_question::MysqlQuestion,
 };
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
+use std::mem::discriminant;
 
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
@@ -22,6 +30,64 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
+
+impl From<MysqlFact> for EngineFact {
+    fn from(fact: MysqlFact) -> Self {
+        Self::Mysql(fact)
+    }
+}
+
+impl EngineFact {
+    pub(super) fn statement_event_work(
+        &self,
+    ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
+        let Self::Mysql(fact) = self else { return None };
+        fact.current_request_work()
+    }
+}
+
+impl RequiredAnswers for MysqlFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Mysql(discriminant(self)), self.singleton_envelope()?))
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        self.redact_sample();
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
+        self.snapshot_disposition()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        grammar: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        _: &mut SourceLabels,
+    ) -> FactShareDisposition {
+        match self {
+            Self::GroupReplication(read) => {
+                read.prepare_for_sharing(culprit_model::message!("view.group_replication.invalid"), grammar);
+            }
+            Self::Galera(read) => {
+                read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), grammar);
+            }
+            _ => return self.redact_for_sharing(),
+        }
+        FactShareDisposition::Keep
+    }
+
+    fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}
+}
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {

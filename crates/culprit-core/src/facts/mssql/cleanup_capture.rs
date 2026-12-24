@@ -44,25 +44,29 @@ pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Obs
     }
 }
 
+use super::capture_binding::{CaptureBinding, require_snapshot};
 use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
+    read_adapter::FrozenObservation,
+    telemetry::{CollectionRequest, SnapshotDataset},
 };
 use culprit_model::error::Result;
-use culprit_mssql::cleanup::capture::CleanupRead;
+use culprit_mssql::{cleanup::capture::CleanupRead, operations::reads::cleanup::CleanupRequest};
 
-pub fn require_cleanup_selection(request: &CollectionRequest) -> Result<()> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for CleanupRequest {
+    type Frame = CleanupRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        require_snapshot(request, SnapshotDataset::Cleanup)?;
+        Ok(Self)
     }
-    Ok(())
+
+    fn bind(read: CleanupRead, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_cleanup(read)
+    }
 }
-pub fn prepare_cleanup_capture(request: &CollectionRequest) -> Result<FrozenBinding<CleanupRead>> {
-    require_cleanup_selection(request)?;
-    Ok(FrozenBinding::new(request.clone(), |read, _| bind_cleanup(read)))
-}
+
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;
     use culprit_model::time::SourceContinuity;

@@ -4,6 +4,7 @@ use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 use super::{capture_activity, capture_page_waits, holder_focus};
 use crate::capture_fixtures::{
@@ -272,9 +273,10 @@ async fn sampled_native_coverage_is_allowed_but_a_failed_or_stopped_source_read_
             cancellations: 0,
             unconfirmed_cancellations: 0,
             stop_causes: vec![],
-            rows_decoded: "1".into(),
-            charged_value_bytes: "1".into(),
+            rows_decoded: culprit_model::Counter::new(1),
+            charged_value_bytes: culprit_model::Counter::new(1),
             client_elapsed_ms: 1.0,
+            slowest: None,
         }],
     };
     assert!(metrics.is_valid());
@@ -335,14 +337,16 @@ async fn a_withheld_token_keeps_the_actual_rechecks_null_native_fields_and_origi
     ));
     assert!(matches!(
         scenario.plan(true),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Statement
+        })
     ));
     let frame = scenario.frame(true);
     let receipt = PlannerRefusalReceipt::from_retained(
         &frame,
         &scenario.page_source,
         &scenario.page,
-        DiagnosticAnalysisIssue::MissingNativeIdentity,
+        DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement },
     );
     assert_eq!(receipt.raw_current_request_token, TokenComparison::Equal);
     assert_eq!(receipt.qualified_page_statement_token, TokenComparison::CurrentAbsent);
@@ -364,7 +368,7 @@ async fn a_withheld_token_keeps_the_actual_rechecks_null_native_fields_and_origi
                 &frame,
                 &scenario.page_source,
                 &scenario.page,
-                DiagnosticAnalysisIssue::MissingNativeIdentity,
+                DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement },
             )
         })
         .count();
@@ -398,7 +402,7 @@ async fn the_existing_frame_verdict_distinguishes_a_negative_mars_peer_from_unkn
             &frame,
             &scenario.page_source,
             &scenario.page,
-            DiagnosticAnalysisIssue::MissingNativeIdentity,
+            DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Session },
         );
         assert_eq!(receipt.original_request.as_ref().unwrap().generation_policy, expected);
         assert_eq!(receipt.qualified_page_statement_token, TokenComparison::Equal);
@@ -406,7 +410,9 @@ async fn the_existing_frame_verdict_distinguishes_a_negative_mars_peer_from_unkn
         assert_eq!(
             matches!(
                 scenario.plan(true),
-                DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+                DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                    part: MissingIdentity::Session
+                })
             ),
             refused
         );
@@ -418,7 +424,7 @@ async fn the_existing_frame_verdict_distinguishes_a_negative_mars_peer_from_unkn
             &unreceipted,
             &scenario.page_source,
             &scenario.page,
-            DiagnosticAnalysisIssue::MissingNativeIdentity,
+            DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Session },
         );
         assert!(!absent_receipt.original_request.unwrap().receipt_present);
     }
@@ -442,7 +448,7 @@ async fn native_zero_sentinels_and_missing_originals_are_not_relabelled_as_holde
             &frame,
             &scenario.page_source,
             &scenario.page,
-            DiagnosticAnalysisIssue::MissingNativeIdentity,
+            DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original },
         ))
         .unwrap();
         assert_eq!(value["native_task"]["blocking_task_address"], serde_json::json!(address));
@@ -455,13 +461,15 @@ async fn native_zero_sentinels_and_missing_originals_are_not_relabelled_as_holde
             &frame,
             &scenario.page_source,
             &scenario.page,
-            DiagnosticAnalysisIssue::MissingNativeIdentity,
+            DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original },
         );
         assert!(absent.original_request.is_none());
         assert_eq!(absent.raw_current_request_token, TokenComparison::OriginalAbsent);
         assert!(matches!(
             scenario.plan(true),
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                part: MissingIdentity::Original
+            })
         ));
     }
 }
@@ -484,7 +492,7 @@ async fn every_unavailable_focus_keeps_its_actual_typed_issue_with_one_shared_di
     *database_writable = database_writable.map(|writable| !writable);
     let scenarios = [
         (&unsupported, true, DiagnosticAnalysisIssue::Unsupported),
-        (&missing_identity, false, DiagnosticAnalysisIssue::MissingNativeIdentity),
+        (&missing_identity, false, DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original }),
         (&changed_source, true, DiagnosticAnalysisIssue::SourceChanged),
     ];
     let mut outcomes = BTreeMap::new();
@@ -508,7 +516,7 @@ async fn every_unavailable_focus_keeps_its_actual_typed_issue_with_one_shared_di
     }
     assert_eq!(emitted.len(), MAX_PLANNER_DIAGNOSTIC_SAMPLES as usize);
     assert!(emitted.contains(&DiagnosticAnalysisIssue::Unsupported));
-    assert!(emitted.contains(&DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert!(emitted.contains(&DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original }));
     assert!(emitted.contains(&DiagnosticAnalysisIssue::SourceChanged));
     assert_eq!(outcomes["planner-refusal-diagnostic-samples"], MAX_PLANNER_DIAGNOSTIC_SAMPLES);
 }

@@ -6,7 +6,7 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, time::SourceContinuity};
 use culprit_mssql_provider::{
-    capture_budgets::shared_deadlocks as shared_budget,
+    capture_budgets::bounded,
     native_test_support::{SystemHealthFixture, receipt_directory, run_system_health_fixture, save_cost_receipt},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
@@ -39,14 +39,14 @@ struct Capture {
 
 async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
     let (provider, instance, until) = fixture.shared_history_origin().await?;
-    let end = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_source())?;
+    let end = culprit_model::parse_utc_instant(&until).map_err(|_| invalid_source())?;
     let requested = CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance },
         selection: CollectionSelection::DeadlockHistory {
             from: (end - chrono::Duration::minutes(1)).to_rfc3339(),
             until,
         },
-        budget: shared_budget(&CollectionBudget::default()),
+        budget: bounded("mssql.system-health-deadlocks", &CollectionBudget::default()),
     };
     let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&requested))?;
     let constructor_queries = source.query_count();
@@ -121,7 +121,10 @@ async fn run(case: Case) {
         Case::Absolute => {
             // Reader dispatches and the separately reserved connection SET slot have different owners.
             assert_eq!(captured.queries, 8);
-            assert_eq!(shared_budget(&CollectionBudget::default()).max_queries, captured.queries + 1);
+            assert_eq!(
+                bounded("mssql.system-health-deadlocks", &CollectionBudget::default()).max_queries,
+                captured.queries + 1
+            );
             assert_eq!(captured.emitter_control, Some("stop-start-stop-acknowledged"));
             let (description, records, completion) = captured.observed.expect("native absolute configured file");
             assert_eq!(completion, SourceCompletion::Verified);
@@ -140,7 +143,7 @@ async fn run(case: Case) {
                 .unwrap();
                 let TelemetryRecord::Deadlock(row) = exported.record else { panic!("native deadlock event") };
                 assert!(row.is_valid());
-                assert!(row.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
+                assert!(row.processes.iter().all(|process| process.login.is_some() && process.host.is_some()));
             }
         }
         Case::Relative => {

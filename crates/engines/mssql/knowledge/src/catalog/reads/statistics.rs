@@ -8,6 +8,9 @@ use culprit_model::{Result, catalog::StatisticsInfo};
 pub const APPLICATION_STATISTICS: usize = 10_000;
 pub use crate::catalog::sql::CATALOG_CHANGED;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn select_sql() -> String {
     window_sql(CatalogWindow::FromStart)
 }
@@ -31,3 +34,6 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<Statisti
     }
     Ok(StatisticsRead { statistics, properties_complete })
 }
+
+#[cfg(test)]
+mod tests;

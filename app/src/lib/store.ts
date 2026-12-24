@@ -12,7 +12,7 @@ import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, errorMessage, hostApi, isArchiveWeb, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 import { removeEditorTabs } from "./editor-tabs";
-import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
+import { displayedConnection, ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { type LiveTab, rememberedLiveTab } from "./live-tabs";
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
@@ -23,7 +23,7 @@ import {
   DEFAULT_WINDOW, forgetReportPreferences, rememberedPopulation, rememberedWindow, rememberLast, rememberReportView, type WindowMinutes,
 } from "./report-preferences";
 import { sameSsh } from "./ssh";
-import { sameSavedTarget } from "./saved-target";
+import { sameSavedTarget, type SavedConnectionTarget } from "./saved-target";
 export type { ReportState } from "./report-requests";
 
 /** `dashboard` is where a connection opens; `overview` is the ranked findings list (titled "Findings"). `archives` is
@@ -554,6 +554,13 @@ export function reselectConnection(): void {
 
 export function closeConnectionsPanel(panel: ConnectionsPanel): void {
   if (state.view === "connections" && state.connectionsPanel === panel) setState({ connectionsPanel: null });
+}
+
+/** The connection on screen, for a call that acts on it. Fails once `name` is no longer the open connection. */
+export function shownConnection(name: string): SavedConnectionTarget {
+  const target = displayedConnection(getState(), name);
+  if (!target) throw new Error(t("ui.scan_recovery.route_changed"));
+  return target;
 }
 
 export function currentReport(s: State): Report | null {

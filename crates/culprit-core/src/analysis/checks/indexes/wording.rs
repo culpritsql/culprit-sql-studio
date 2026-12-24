@@ -27,7 +27,13 @@ mod tests {
                 snapshot.pressure.get_or_insert_default().uptime_hours = Some(day_span * 24.0);
                 let pair = snapshot.checked_pair().unwrap();
                 let contributions = culprit_check_kit::Contributions::default();
-                let scan = culprit_check_kit::Scan::open(pair.base(), access.resolved(), &contributions).unwrap();
+                let scan = culprit_check_kit::Scan::open(
+                    pair.base(),
+                    access.resolved(),
+                    &contributions,
+                    crate::engines::builtin_analysis_policies(),
+                )
+                .unwrap();
                 let window = culprit_check_kit::counter_period::CounterWindow::on_scan(&scan);
                 let days = window.days.unwrap();
                 assert_eq!(days, day_span);

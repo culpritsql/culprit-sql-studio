@@ -226,7 +226,7 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
         (SourceState::Collected, SectionStatus::Unknown, None),
     ] {
         let mut snapshot = (*snapshot).clone();
-        let reason = (state == SourceState::Unavailable).then(|| LocalizedText::raw("Fixture denial"));
+        let reason = (state == SourceState::Unavailable).then(|| LocalizedText::engine("Fixture denial"));
         snapshot.sources.extend([
             outcome(TIMESCALE_JOBS_SOURCE, state, reason),
             outcome(TIMESCALE_JOB_RUNS_SOURCE, state, None),

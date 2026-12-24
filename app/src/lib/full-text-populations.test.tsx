@@ -19,7 +19,7 @@ test("saved full-text runtime context remains folded, original and informational
 });
 test("unavailable original preserves its reason without a target or manufactured zero population", () => {
   const report = fullTextPopulationReport(); report.original = null; report.native_rows = null;
-  report.entries = []; report.source.state = "unavailable"; report.summary = t("view.full_text_populations.sharing_withheld");
+  report.entries = []; report.source.state = "unavailable"; report.summary = t("view.full_text_populations.invalid");
   report.source.reason = { text: report.summary };
   const html = renderToStaticMarkup(<FullTextPopulations reports={[report]} />);
   expect(html).toContain(report.summary); expect(html).not.toContain("2019-12-31T18:00:00.007");

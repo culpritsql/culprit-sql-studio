@@ -1,10 +1,10 @@
-use culprit_model::{ActivityKey, EngineId, NativeIdentity};
+use culprit_model::{ActivityKey, Counter, EngineId, NativeIdentity};
 
 pub struct RetainedTaskAllocation<'a> {
-    pub user_allocated: Option<&'a str>,
-    pub user_released: Option<&'a str>,
-    pub internal_allocated: Option<&'a str>,
-    pub internal_released: Option<&'a str>,
+    pub user_allocated: Option<Counter>,
+    pub user_released: Option<Counter>,
+    pub internal_allocated: Option<Counter>,
+    pub internal_released: Option<Counter>,
     pub checked_at_both_bounds: bool,
     pub statement: Option<&'a NativeIdentity>,
 }
@@ -33,8 +33,8 @@ impl RetainedTaskAllocation<'_> {
     }
 
     fn remaining_pages(&self) -> Option<u64> {
-        fn remaining(allocated: Option<&str>, released: Option<&str>) -> Option<u64> {
-            allocated?.parse::<u64>().ok()?.checked_sub(released?.parse::<u64>().ok()?)
+        fn remaining(allocated: Option<Counter>, released: Option<Counter>) -> Option<u64> {
+            allocated?.get().checked_sub(released?.get())
         }
 
         remaining(self.user_allocated, self.user_released)?

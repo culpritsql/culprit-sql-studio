@@ -122,6 +122,9 @@ impl RowProjection for Schema {
     fn columns(&self) -> &[OutputColumn] {
         self.columns()
     }
+    fn column_type(&self, column: &OutputColumn) -> String {
+        Self::column_type(column)
+    }
     fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         let values = self.logical.project(source)?;
         for (column, value) in self.columns.iter().zip(&values) {

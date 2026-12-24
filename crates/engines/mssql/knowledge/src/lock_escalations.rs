@@ -1,14 +1,17 @@
 //! SQL Server lock escalations over admitted index and statement evidence.
 
+use crate::MssqlCheck;
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
-    evidence::{counter_rate_per_day_since, requirements::Requirement},
+    evidence::requirements::Requirement,
     query_health::{per_execution, since_start_severity},
+    settings::counter_rate_per_day_since,
     statement_handle::TableTarget,
 };
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
-    CheckId, EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
+    EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
     finding::{Actionability, Category, Confidence, FindingRole, QueryRef, SubjectKind, VerificationBasis},
     format,
     i18n::{Message, MessageValue},
@@ -25,9 +28,9 @@ use crate::catalog::index_operations::contention::history::events::ESCALATIONS_M
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
-        CheckId::parse("lock-escalations").expect("declared check ID"),
+        MssqlCheck::LockEscalations,
         Category::Indexes,
-        &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.lock_escalations.info.title"),
             description: culprit_model::t!("check.lock_escalations.info.description"),
@@ -302,7 +305,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                 counts
                     .reset
                     .as_ref()
-                    .and_then(|reset| counter_rate_per_day_since(Some(counts.escalations), reset, scan.taken_at()))
+                    .and_then(|reset| counter_rate_per_day_since(counts.escalations, reset, scan.taken_at().as_str()))
             } else {
                 None
             };
@@ -315,7 +318,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                 .map(|(position, verb)| Ok((queries(*position)?, *verb)))
                 .collect::<Result<Vec<_>>>()?;
             candidates.sort_by(|(a, _), (b, _)| largest_first(a, b));
-            candidates.truncate(3);
+            let candidates = first_few(3, candidates);
             // Without a write or a measured escalation in this window, qualify reads separately.
             let mut reads = Vec::new();
             if candidates.is_empty() && !historical {
@@ -328,7 +331,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                         .cmp(&keeps_a.is_some())
                         .then(rows_per_run(b).unwrap_or(0.0).total_cmp(&rows_per_run(a).unwrap_or(0.0)))
                 });
-                reads.truncate(3);
+                reads = first_few(3, reads);
             }
             let unindexed_fk = if candidates.is_empty() && reads.is_empty() && !historical {
                 let mut candidates = Vec::new();
@@ -336,11 +339,10 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                     let mut parent_writes =
                         fk.parent_writes.iter().map(|position| queries(*position)).collect::<Result<Vec<_>>>()?;
                     parent_writes.sort_by(|a, b| largest_first(a, b));
-                    parent_writes.truncate(3);
                     candidates.push(UnindexedParentFk {
                         fk_columns: fk.columns.join(", "),
                         parent: fk.parent.clone(),
-                        parent_writes,
+                        parent_writes: first_few(3, parent_writes),
                     });
                 }
                 candidates.sort_by_key(|fk| std::cmp::Reverse(fk.parent_writes.len()));
@@ -656,11 +658,8 @@ fn words(e: &EscalatedTable<'_>) -> Words {
     let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
     let (title, mut summary) = counter_history(e);
     summary.push(suspect_message(e));
-    let summary = Message::paragraph(summary);
     f.title = title.render();
-    f.messages.title = Some(title);
-    f.summary = summary.render();
-    f.messages.summary = Some(summary);
+    f.summary = Message::paragraph(summary).render();
     let azure = e.server.on(Platform::AzureSqlDatabase);
     let (total, total_n) = (format::count(t.escalations), t.escalations);
     let writes = &e.writes;
@@ -698,7 +697,7 @@ fn words(e: &EscalatedTable<'_>) -> Words {
             // A read keeps its locks for a reason of its own; the loop is for a write the query history doesn't show.
             Some((_, keeps)) => t!(
                 "check.lock_escalations.fix.read",
-                session = ESCALATION_SESSION,
+                name = ESCALATION_SESSION,
                 rcsi = match e.rcsi {
                     Some(true) => "on",
                     Some(false) => "off",
@@ -707,12 +706,12 @@ fn words(e: &EscalatedTable<'_>) -> Words {
                 hint = if *keeps == Some(ReadLockEvidence::Hint) { "yes" } else { "no" }
             ),
             None if historical => {
-                t!("check.lock_escalations.fix.loop_history", table = table.as_str(), session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_history", table = table.as_str(), name = ESCALATION_SESSION)
             }
             None if e.bulk.is_some() => {
-                t!("check.lock_escalations.fix.loop_bulk", table = table.as_str(), session = ESCALATION_SESSION)
+                t!("check.lock_escalations.fix.loop_bulk", table = table.as_str(), name = ESCALATION_SESSION)
             }
-            None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), session = ESCALATION_SESSION),
+            None => t!("check.lock_escalations.fix.loop_unknown", table = table.as_str(), name = ESCALATION_SESSION),
         },
         sql: AdviceSql::join(example.into_iter().chain(session), sql::BLANK_LINE).map(SuggestedSql::advice),
         cost: None,
@@ -721,3 +720,6 @@ fn words(e: &EscalatedTable<'_>) -> Words {
     f.caveats.push(t!("check.lock_escalations.caveat.counted_since_loaded"));
     f
 }
+
+#[cfg(test)]
+mod tests;

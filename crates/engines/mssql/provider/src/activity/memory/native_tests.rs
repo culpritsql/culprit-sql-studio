@@ -39,8 +39,6 @@ enum Case {
     DrainOutput,
     OriginalScalarGrant,
     #[cfg(test)]
-    OriginalScalarCacheControl,
-    #[cfg(test)]
     OriginalScalarSourcePhases,
 }
 impl Case {
@@ -55,7 +53,7 @@ impl Case {
     fn diagnostic_only(self) -> bool {
         match self {
             #[cfg(test)]
-            Self::OriginalScalarCacheControl | Self::OriginalScalarSourcePhases => true,
+            Self::OriginalScalarSourcePhases => true,
             _ => false,
         }
     }
@@ -67,8 +65,6 @@ impl Case {
             #[cfg(test)]
             Self::DrainOutput => "grant-output-drain",
             Self::OriginalScalarGrant => "grant-original-scalar",
-            #[cfg(test)]
-            Self::OriginalScalarCacheControl => "grant-cache-no-collection",
             #[cfg(test)]
             Self::OriginalScalarSourcePhases => "grant-cache-source-phases",
         }
@@ -110,16 +106,6 @@ pub async fn run_scalar_grant_archive(
             crate::relational_inputs::native_tests::scalar::grant_archive::prove(fixture, archive.as_mut()).await
         })
     })
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "explicit nonce-owned diagnostic only; exact cache selection before/after250ms with the same held stream and no memory collection; either observed outcome establishes no source cause or G3 acceptance"]
-async fn exact_original_scalar_metadata_is_observed_without_memory_collection() {
-    use crate::relational_inputs::native_tests::scalar::retained::grant_pressure;
-    Box::pin(fixture::run(Case::OriginalScalarCacheControl, |fixture| {
-        Box::pin(grant_pressure::cache_without_collection(fixture))
-    }))
     .await;
 }
 

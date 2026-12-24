@@ -142,6 +142,11 @@ impl DiagnosticOriginalEvidence {
         Ok(episode.scope == *self.scope && episode.is_valid() && self.groups.opens(&episode.signal, &episode.first)?)
     }
 
+    /// Without its earlier evidence, a known incident would look like a new one.
+    pub fn leave_out_unknown(&mut self, known: impl Fn(&str) -> bool) -> Result<bool> {
+        self.groups.leave_out_unknown(&self.scope, known)
+    }
+
     pub fn group_keys(&self) -> Result<Vec<String>> {
         self.groups.historical_keys(&self.scope)
     }
@@ -195,7 +200,8 @@ impl DiagnosticOriginalEvidence {
         if previous.is_some_and(|checkpoint| checkpoint.target != self.scope.target) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let batch = Baseline::admit(previous, historical, &self.scope, self.groups.input(), analyzed_at)?;
+        let (input, at) = (self.groups.input(), self.groups.observed_at()?);
+        let batch = Baseline::admit(previous, historical, &self.scope, input, at, analyzed_at)?;
         Ok(batch.originals(&self.groups, |trigger| self.pressure.as_ref()?.recovery(trigger))?.with_focuses(Vec::new()))
     }
 }

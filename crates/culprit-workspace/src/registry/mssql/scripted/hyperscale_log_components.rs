@@ -2,10 +2,10 @@
 
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
-use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{facts::mssql::LogicalBinding, telemetry::BuiltinCaptureFiles};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
@@ -73,7 +73,7 @@ fn standalone_source(final_layout: NativeRow) -> (Source, Arc<ReadTrace>) {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::HyperscaleLogComponents,
         ))),
-        budget: bounded_budget(&CollectionBudget::upper_limits()),
+        budget: capture_budgets::bounded("mssql.hyperscale-log-components", &CollectionBudget::upper_limits()),
     };
     bind(&request, script)
 }
@@ -97,9 +97,9 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
     else {
         panic!()
     };
-    assert_eq!(point.current_max_log_rate_bps, "9007199254740993");
-    assert_eq!(point.catchup_rate_bps, "0");
-    assert_eq!(point.catchup_distance_bytes, i64::MAX.to_string());
+    assert_eq!(point.current_max_log_rate_bps, Counter::new(9_007_199_254_740_993));
+    assert_eq!(point.catchup_rate_bps, Counter::new(0));
+    assert_eq!(point.catchup_distance_bytes, Counter::new(i64::MAX as u64));
     assert!(point.replica_id.is_none());
     assert!(point.role_desc.is_none());
     assert!(point.last_reported_time_without_offset.is_none());
@@ -146,7 +146,7 @@ fn log_rate_request() -> CollectionRequest {
         class: Some(ActivityWaitClass::LogRateGovernance),
         native_type: Some("LOG_RATE_GOVERNOR".into()),
         identified_resources: vec![],
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(Counter::new(1)),
         owners: vec![],
         resources: None,
     });
@@ -201,7 +201,10 @@ fn log_rate_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution.into()) },
-        budget: CollectionBudget { max_queries: 9, ..bounded_budget(&CollectionBudget::upper_limits()) },
+        budget: CollectionBudget {
+            max_queries: 9,
+            ..capture_budgets::bounded("mssql.hyperscale-log-components", &CollectionBudget::upper_limits())
+        },
     }
 }
 

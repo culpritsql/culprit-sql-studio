@@ -1,4 +1,4 @@
-use culprit_model::{Result, t};
+use culprit_model::{Result, i18n::ReportText, message};
 
 use super::{DeclaredRead, Identity, LiveProcesses, Session, instant, invalid_response, query_rows};
 
@@ -18,7 +18,7 @@ pub struct LiveProcess {
 pub struct LiveProcessesRead {
     pub taken_at: String,
     pub processes: Vec<LiveProcess>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
 }
 
 impl LiveProcesses {
@@ -34,9 +34,9 @@ impl LiveProcesses {
         if rows.iter().any(|row| !row.matches_owner(owner)) {
             return Err(invalid_response());
         }
-        let mut notes = vec![t!("provider.clickhouse.live")];
+        let mut notes: Vec<ReportText> = vec![message!("provider.clickhouse.live").into()];
         if rows.len() > read.row_limit as usize {
-            notes.push(t!("provider.clickhouse.truncated"));
+            notes.push(message!("provider.clickhouse.truncated").into());
         }
         let processes = rows
             .into_iter()

@@ -18,13 +18,7 @@ pub mod collected_resources;
 #[cfg(feature = "collector")]
 mod collection;
 #[cfg(feature = "collector")]
-pub mod collector;
-#[cfg(feature = "collector")]
-mod native_capture;
-#[cfg(feature = "collector")]
-pub use collection::inspect_source_overhead;
-#[cfg(feature = "analytical-delivery")]
-pub mod collector_service;
+pub use collection::{CollectFrom, inspect_source_overhead};
 mod connection;
 mod connection_preview;
 pub mod connstr;
@@ -55,10 +49,10 @@ pub use local_capture_actions::LocalCaptureScan;
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalActivityRead, LocalBlockingAnalysis,
     LocalCaptureAnalysisKind, LocalCaptureIdsTask, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute,
-    LocalCaptureTask, LocalCapturedAnalysis, LocalCatalogAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks,
-    LocalOperationalCapture, LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication,
-    LocalRuntimeFragments, LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead,
-    LocalWaitCounters, MssqlCapturedAnalysis, capture_scope_denied,
+    LocalCaptureTask, LocalCapturedAnalysis, LocalCatalogAnalysis, LocalOperationalCapture, LocalPageServerReads,
+    LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments, LocalSessionCensus,
+    LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters, MssqlCapturedAnalysis,
+    capture_scope_denied,
 };
 #[cfg(feature = "collector")]
 pub use local_captures::{
@@ -66,7 +60,7 @@ pub use local_captures::{
     OutboxLocalCaptureReader,
 };
 #[cfg(feature = "collector")]
-pub use scan::captured::ScanAttachment;
+pub use scan::captured::{ScanAttachment, mssql::SectionOption};
 pub mod marks;
 pub mod native_logs;
 pub use native_logs::{ImportedNativeEvents, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
@@ -84,7 +78,6 @@ mod query_log;
 #[cfg(test)]
 mod read_adapter_tests;
 pub mod reading;
-#[allow(dead_code, reason = "Stage 4 integration connects the qualified snapshot and collector inputs")]
 mod redaction_ingress;
 pub mod registry;
 mod reply_admission;
@@ -94,7 +87,13 @@ pub mod saved;
 mod scan;
 pub mod secrets;
 mod share;
+#[cfg(feature = "analytical-delivery")]
+mod source_host;
+#[cfg(feature = "analytical-delivery")]
+pub use source_host::CollectorRuntime;
 mod source_operation;
+#[cfg(feature = "collector")]
+mod unsettled;
 pub use culprit_protocol::{
     CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
     ScanRecoveryStatus,
@@ -123,9 +122,8 @@ pub use provider::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
 pub use provider_observation::{
-    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderFactoryObservation,
-    ProviderOperationObservation, ProviderReadContext, ProviderReadObservation, ProviderReaderObservation,
-    ProviderReaderObserver, ProviderReaderSummary,
+    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderOperationObservation, ProviderReadContext,
+    ProviderReadObservation, ProviderReaderSummary,
 };
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
@@ -149,11 +147,11 @@ pub use event_context::Timeline;
 pub use execution::validate_dashboard_live;
 pub use execution::{Execution, PreparedDashboard, PreparedLive, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::report_for_ui;
 pub use reporting::{
     DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
     resolve_snapshot,
 };
+pub use reporting::{present_report_for_app, report_for_ui};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
@@ -203,13 +201,11 @@ impl RegisteredTokenProvider {
     }
 }
 
-/// Only an embedding placeholder can be replaced. Disabling the keychain is an
-/// explicit startup choice, never the result of a failed key lookup.
+/// Only an embedding placeholder can be replaced.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SecretBinding {
     Placeholder,
     Bound,
-    KeychainDisabled,
 }
 
 pub struct Workspace {
@@ -252,15 +248,11 @@ impl Workspace {
         {
             redaction_ingress::RedactionIngress::initialize_new(&paths, secrets.as_ref())?;
         }
-        let mut workspace = Self::open_existing(paths, secrets, roster)?;
-        if !keychain {
-            workspace.secret_binding = SecretBinding::KeychainDisabled;
-        }
-        Ok(workspace)
+        Self::open_existing(paths, secrets, roster)
     }
 
     fn open_existing(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_model::Roster>) -> Result<Self> {
-        // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
+        // A restored backup can leave these folders open to others. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
         // at a folder of their own).
         let reports_dir = paths.data.join("reports");
@@ -372,7 +364,6 @@ impl Workspace {
             store: &self.store,
             roster: &self.roster,
             checks: &self.extra_checks,
-            secrets: (self.secret_binding != SecretBinding::KeychainDisabled).then_some(&self.secrets),
         }
     }
 
@@ -524,30 +515,14 @@ impl Workspace {
     }
 
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
-    /// Keep the admitted snapshot owner with lint results, including standalone reports with no saved connection.
+    /// Lint SQL against the connection's latest report, with the engine that owns it. `None` before the first scan.
     pub fn lint_sql(
         &self,
-        name: &str,
+        connection: &connection::SelectedConnection<'_>,
         sql: &str,
     ) -> Result<Option<(culprit_model::Engine, Vec<culprit_core::Finding>)>> {
         let connections = self.connections();
-        let Some(route) = connections.optional_saved_route(name)? else {
-            let reports = self.reports();
-            let directory = reports.standalone_reports_dir(name)?;
-            let Some(summary) = self::reports::latest_summary(&directory, None) else {
-                return Ok(None);
-            };
-            let mut snapshot = self::reports::decode_snapshot_in(
-                &self::reports::report_path(&directory, &summary.id)?,
-                Some(self.roster()),
-            )?;
-            reporting::resolve_snapshot(&snapshot, self.roster())?;
-            snapshot.render_recorded_messages();
-            let admitted = reporting::resolve_snapshot(&snapshot, self.roster())?;
-            let findings = lint_sql_in(&admitted, sql)?;
-            reports.standalone_reports_dir(name)?;
-            return Ok(Some((admitted.engine(), findings)));
-        };
+        let route = connection.route()?;
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
         let Some(summary) = self::reports::latest_summary(&directory, None) else {
@@ -705,11 +680,8 @@ impl Workspace {
             }
             operation.native_started();
             let result = async {
-                let acquisition = connections.forget_rejected_on(
-                    name,
-                    Some(route),
-                    provider.acquire_populations(name, options).await,
-                )?;
+                let acquisition =
+                    connections.forget_rejected(route, provider.acquire_populations(name, options).await)?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
                 let authorize = || connections.require_current_route(route);
@@ -751,9 +723,7 @@ impl Workspace {
                 }
             }
             connections.require_current_route(route)?;
-            let completed = collected
-                .finish(connections.durable_routes(), route.clone(), self.paths.config.clone(), self.secrets.clone())
-                .await;
+            let completed = collected.finish(connections.durable_routes(), route.clone()).await;
             connections.require_current_route(route)?;
             Ok(ProviderCall::completed(completed, finalization, acquisition))
         }
@@ -792,8 +762,13 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
 }
 
 #[cfg(test)]
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
+
+#[cfg(test)]
+#[path = "../../../tests/support/disclosure.rs"]
+#[allow(dead_code)]
+mod disclosure_probe;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

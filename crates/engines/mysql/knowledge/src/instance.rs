@@ -45,6 +45,9 @@ pub fn connection_context_sql() -> String {
     )
 }
 
+/// Whether the login sees every session of the server. Bind its `grantee`.
+pub const PROCESS_WIDE: &str = "EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='PROCESS') AS process_wide";
+
 /// Bind `(grantee, grantee, database_name, grantee)`.
 pub fn visibility_sql(member_expr: &str, include_clock: bool) -> String {
     let clock_projection = if include_clock { ", UNIX_TIMESTAMP() AS observed_second" } else { "" };
@@ -52,7 +55,7 @@ pub fn visibility_sql(member_expr: &str, include_clock: bool) -> String {
         "SELECT
         (EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='SELECT')
           OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE=? AND TABLE_SCHEMA=? AND PRIVILEGE_TYPE='SELECT')) AS database_wide,
-        EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE GRANTEE=? AND PRIVILEGE_TYPE='PROCESS') AS process_wide,
+        {PROCESS_WIDE},
         {member_expr} AS native_member{clock_projection}"
     )
 }

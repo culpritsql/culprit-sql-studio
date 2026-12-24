@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    EngineOwners, Metric, Result, SourceState, UtcInstant, catalog_key,
+    EngineOwners, Metric, Result, SharedResourceKind, SourceId, SourceState, UtcInstant, catalog_key,
     i18n::{MessageValue, ReportText},
     ids::valid_evidence_key,
     message, parse_utc_instant,
@@ -12,18 +12,12 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionStop, EngineTypes, ObservationFrame, SourcePartition,
+    CapturedReadFields, CollectionBudget, CollectionStop, CollectionTarget, ObservationFrame, SourcePartition,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{
-    invalid,
-    reads::{
-        AvailabilityRule, DeclaredRead, MysqlDataset, NativeEvidenceRow, Population, Read, ReadScope, ReadWitness,
-        Scope, Sharing,
-    },
-};
+use crate::{invalid, label, reads::NativeEvidenceRow};
 
 mod evidence;
 pub mod recorded;
@@ -150,7 +144,6 @@ pub enum MysqlEventCatalogLayout {
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct JobsScope {
-    pub native: ReadScope,
     /// The global configuration, even when scheduler liveness could not be established.
     pub scheduler_setting: Option<MysqlEventSchedulerSetting>,
     pub scheduler_observed_at: UtcInstant,
@@ -160,11 +153,8 @@ pub struct JobsScope {
     pub database_writable: bool,
 }
 
-impl ReadWitness for JobsScope {
-    fn native_scope(&self) -> &ReadScope {
-        &self.native
-    }
-}
+/// One read of a database's event catalog. The description names the database and the instance that answered.
+pub type EventsRead = CapturedReadFields<MysqlScheduledEvent, JobsScope>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -196,14 +186,13 @@ fn native_local_time(value: &str) -> bool {
         return false;
     };
     let (seconds, fraction) = time.split_once('.').map_or((time, None), |(secs, fraction)| (secs, Some(fraction)));
-    if value.len() > 64
-        || date.len() != 10
+    if date.len() != 10
         || seconds.len() != 8
         || fraction.is_some_and(|digits| digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()))
     {
         return false;
     }
-    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+    culprit_model::time::valid_local_time(value)
 }
 
 impl MysqlScheduledEvent {
@@ -243,35 +232,6 @@ impl MysqlScheduledEvent {
         self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
             && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.schema = mask_name(&self.schema);
-        self.name = mask_name(&self.name);
-        self
-    }
-}
-
-pub struct ScheduledEvents;
-impl EngineTypes for ScheduledEvents {
-    type Row = MysqlScheduledEvent;
-    type Scope = JobsScope;
-    type Target = ReadScope;
-    type Dataset = MysqlDataset;
-}
-impl DeclaredRead for ScheduledEvents {
-    const READ: Read = Read {
-        source: SOURCE,
-        dataset: MysqlDataset::Jobs,
-        availability: AvailabilityRule::Jobs,
-        scope: Scope::DatabaseOnMember,
-        population: Population::Point,
-        sharing: Sharing::Catalog,
-        row_limit: MAX_EVENTS,
-        budget,
-    };
-    fn valid_row(scope: &JobsScope, row: &MysqlScheduledEvent) -> bool {
-        scope.native.database_name().is_some_and(|database| row.valid_for(database))
-    }
 }
 
 pub fn decode_event(row: &impl NativeEvidenceRow, database: &str) -> Result<MysqlScheduledEvent> {
@@ -283,7 +243,7 @@ pub fn decode_event(row: &impl NativeEvidenceRow, database: &str) -> Result<Mysq
     let event = MysqlScheduledEvent {
         observed_at: UtcInstant::try_from(canonical_time(&text("observed_at")?)?)?,
         schema,
-        name: text("event_name")?,
+        name: culprit_model::without_secrets(&text("event_name")?).into_owned(),
         status: row.native_text("status")?.map(|value| MysqlEventStatus::from_native(&value)),
         event_type: row.native_text("event_type")?.map(|value| MysqlEventType::from_native(&value)),
         time_zone: row.native_text("time_zone")?,
@@ -315,20 +275,37 @@ pub fn supported_layout<'a>(columns: impl IntoIterator<Item = (&'a str, &'a str)
     matching.len() == COLUMNS.len()
 }
 
-pub fn validate_frame(read: &CapturedRead<ScheduledEvents>, caller: &CollectionBudget) -> Result<()> {
-    ScheduledEvents::validate(read, caller)?;
+pub fn validate_frame(read: &EventsRead, caller: &CollectionBudget) -> Result<()> {
+    read.validate()?;
     let description = &read.description;
     let scope = &description.scope;
-    let ObservationFrame::Snapshot { observed_from, observed_until, sources, records } = &description.observation
+    let (
+        CollectionTarget::Database(database),
+        SourcePartition::InstanceLocal { member: Some(member), .. },
+        ObservationFrame::Snapshot { observed_from, observed_until, sources, records },
+    ) = (&description.target, &description.partition, &description.observation)
     else {
         return Err(invalid());
     };
+    if database.engine != crate::ID
+        || !label(&database.database)
+        || !description.partition.is_valid_for(&description.target)
+        || member.engine != crate::ID
+        || member.kind != SharedResourceKind::Instance
+        || description.source.as_str() != SOURCE
+        || read.rows.iter().any(|sample| sample.source != SOURCE || !sample.row.valid_for(&database.database))
+    {
+        return Err(invalid());
+    }
+    caller.validate()?;
+    if read.rows.len() > event_budget(caller).max_snapshot_rows as usize {
+        return Err(CollectionStop::RowLimit.error());
+    }
     let clock = parse_utc_instant(scope.scheduler_observed_at.as_str())?;
     if description.continuity != culprit_model::SourceContinuity::Unverified {
         return Err(invalid());
     }
     if *records > MAX_EVENTS
-        || !matches!(description.partition, SourcePartition::InstanceLocal { member: Some(_), .. })
         || clock < parse_utc_instant(observed_from.as_str())?
         || clock > parse_utc_instant(observed_until.as_str())?
         || scope.session_time_zone.as_ref().is_some_and(|zone| zone.len() > 128 || !valid_evidence_key(zone))
@@ -389,7 +366,7 @@ pub struct EventsPresentation {
 }
 
 pub fn present(
-    read: &CapturedRead<ScheduledEvents>,
+    read: &EventsRead,
     roster: &culprit_model::Roster,
     caller: &CollectionBudget,
     limit: usize,
@@ -433,7 +410,7 @@ pub fn present(
         summary: message!(
             "view.mysql_events.summary",
             setting = setting_label(scope.scheduler_setting),
-            at = scope.scheduler_observed_at.as_str(),
+            at = MessageValue::Timestamp(scope.scheduler_observed_at.as_str().into()),
             zone = scope.session_time_zone.as_ref().map(MessageValue::from).unwrap_or_else(unknown)
         )
         .into(),
@@ -456,7 +433,7 @@ fn setting_label(setting: Option<MysqlEventSchedulerSetting>) -> MessageValue {
 }
 
 pub fn project(
-    read: &CapturedRead<ScheduledEvents>,
+    read: &EventsRead,
     roster: &culprit_model::Roster,
     caller: &CollectionBudget,
     max_entries: usize,
@@ -465,7 +442,7 @@ pub fn project(
     read.admit_in(roster)?;
     let mut samples = read.rows.iter().collect::<Vec<_>>();
     samples.sort_by(|a, b| a.key.cmp(&b.key));
-    let source = ScheduledEvents::READ.source_id()?;
+    let source = SourceId::parse(SOURCE)?;
     Ok(samples
         .into_iter()
         .take(max_entries.min(MAX_ENTRIES))

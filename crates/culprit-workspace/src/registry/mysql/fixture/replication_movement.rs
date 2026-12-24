@@ -4,13 +4,13 @@ use super::{
     channel_replication::{self, counter, required, valid_owner},
     retained,
 };
-use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::time::SourceContinuity;
 use culprit_mysql_knowledge::reads::Flavor;
 use culprit_mysql_provider::native_test_support as support;
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionStatus, SourceShutdown};
 use fixture::Topology;
@@ -130,7 +130,7 @@ async fn observe(
         version,
     );
     assert_eq!(show.failures, 0);
-    assert_eq!(show.rows_decoded, "1");
+    assert_eq!(show.rows_decoded, culprit_model::Counter::new(1));
     Coordinates {
         received_file: properties.get("source_log_file").cloned().expect("original received source filename"),
         executed_file: properties.get("relay_source_log_file").cloned().expect("original applied source filename"),

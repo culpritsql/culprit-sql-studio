@@ -9,7 +9,7 @@ use ts_rs::TS;
 use crate::plan_compare::{PlanName, Scenario, scenarios};
 use crate::{PlanScope, insights::PlanInput};
 use culprit_model::format::{self, digits};
-use culprit_model::plan::{NativePlanFacts, NoNativePlanFacts, PlanWire};
+use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::plan::{NodeKind, PlanNode, PlanWarning, PortablePlan as Plan};
 use culprit_model::{EngineId, EngineOwners, PlanPolicy, t};
 
@@ -18,7 +18,7 @@ const SHARE_SHIFT: f64 = 0.10;
 /// Row counts must differ by this factor, and the larger must reach `ROWS_MIN`, to be worth a line.
 const ROWS_FACTOR: f64 = 10.0;
 const ROWS_MIN: f64 = 100.0;
-/// Total cost or time must differ by this factor before a headline mentions it.
+/// Total cost or time must differ by this factor before plan B counts as better or worse.
 const COST_RATIO: f64 = 1.25;
 /// Actual times must differ by this factor and the slower must reach this many milliseconds.
 const TIME_FACTOR: f64 = 2.0;
@@ -93,6 +93,8 @@ pub struct PlanDiff {
     // Both root operators' actual time, when both plans were executed.
     pub time_a_ms: Option<f64>,
     pub time_b_ms: Option<f64>,
+    // `None` when neither times nor costs can be compared.
+    pub verdict: Option<PlanDiffVerdict>,
     // Costs are only comparable within one engine.
     pub comparable: bool,
     // Every operator matched with the same operator, object and index.
@@ -111,102 +113,39 @@ pub struct PlanDiff {
     pub scenarios: Vec<Scenario>,
 }
 
-/// Result of comparing a statement's current estimated plan against a hypothetical plan with one or more virtual
-/// indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
-#[derive(Serialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+/// Whether plan B is better or worse than plan A, decided once for the headline, every view and every export. What both
+/// plans measured decides. Their estimated costs decide only when one of them wasn't run.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-#[ts(concrete(F = NoNativePlanFacts))]
-#[serde(bound(serialize = "F: NativePlanFacts"))]
-pub struct HypotheticalIndexVerification<F: NativePlanFacts> {
-    #[ts(as = "PlanWire<NoNativePlanFacts>")]
-    baseline: PlanWire<F>,
-    #[ts(as = "PlanWire<NoNativePlanFacts>")]
-    hypothetical: PlanWire<F>,
-    #[engine_owners(ignore = "comparison projects the two plans already visited above")]
-    diff: PlanDiff,
-    /// Virtual index names created for the hypothetical plan.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub virtual_indexes: Vec<String>,
-    /// Virtual index names actually chosen by at least one operator in the hypothetical plan.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub used_virtual_indexes: Vec<String>,
-    /// True when the planner chose at least one of the virtual indexes in the hypothetical plan.
-    pub uses_virtual_index: bool,
+pub struct PlanDiffVerdict {
+    pub outcome: PlanDiffOutcome,
+    /// Actual times decided, not estimated costs.
+    pub by_time: bool,
+    /// How many times better or worse, 1 or more.
+    pub factor: f64,
 }
 
-impl<F: NativePlanFacts> HypotheticalIndexVerification<F> {
-    pub fn baseline(&self) -> &PlanWire<F> {
-        &self.baseline
-    }
-
-    pub fn hypothetical(&self) -> &PlanWire<F> {
-        &self.hypothetical
-    }
-
-    pub fn diff(&self) -> &PlanDiff {
-        &self.diff
-    }
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum PlanDiffOutcome {
+    Worse,
+    Better,
+    Same,
 }
 
-/// Compare a baseline estimated plan against a hypothetical estimated plan with virtual indexes, identifying which
-/// virtual indexes were chosen and computing the structural [`PlanDiff`].
-/// Compare both plans under the roster used to obtain them.
-pub fn verify_hypothetical_index_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
-    baseline: PlanWire<F>,
-    hypothetical: PlanWire<F>,
-    scope: PlanScope<'_, F, E>,
-) -> culprit_model::Result<HypotheticalIndexVerification<F>> {
-    let [a, b] = scope.open_pair(&baseline, &hypothetical)?;
-    let diff = diff_for_admitted_pair(
-        a,
-        &t!("core.plan_diff.name.current"),
-        b,
-        &t!("core.plan_diff.name.virtual_index"),
-        Default::default(),
-    );
-    Ok(hypothetical_index_verification(baseline, hypothetical, diff))
-}
-
-fn hypothetical_index_verification<F: NativePlanFacts>(
-    baseline: PlanWire<F>,
-    hypothetical: PlanWire<F>,
-    diff: PlanDiff,
-) -> HypotheticalIndexVerification<F> {
-    let virtual_indexes = hypothetical.facts().virtual_indexes.clone();
-    fn chosen_indexes(plan: &Plan) -> Vec<&str> {
-        plan.nodes().into_iter().filter_map(|n| n.names.index.as_ref().map(culprit_model::SqlIdent::as_str)).collect()
-    }
-    let hyp_indexes = chosen_indexes(&hypothetical);
-    let base_indexes = chosen_indexes(&baseline);
-    let same_index_name = |a: &str, b: &str| !a.is_empty() && a.eq_ignore_ascii_case(b);
-    let mut used_virtual_indexes = Vec::new();
-    if !virtual_indexes.is_empty() {
-        for vi in &virtual_indexes {
-            let qualified = culprit_model::sql::identifier_parts(vi);
-            let name = qualified.as_ref().and_then(|parts| parts.last()).map_or(vi.as_str(), String::as_str);
-            let chosen = hyp_indexes.iter().any(|idx| same_index_name(idx, name));
-            if chosen && !used_virtual_indexes.iter().any(|u: &String| same_index_name(u, vi)) {
-                used_virtual_indexes.push(vi.clone());
-            }
-        }
-    } else {
-        for idx in hyp_indexes {
-            let in_base = base_indexes.iter().any(|b| same_index_name(b, idx));
-            if !in_base && !used_virtual_indexes.iter().any(|u: &String| same_index_name(u, idx)) {
-                used_virtual_indexes.push(idx.to_string());
-            }
-        }
-    }
-    let uses_virtual_index = !used_virtual_indexes.is_empty();
-    HypotheticalIndexVerification {
-        baseline,
-        hypothetical,
-        diff,
-        virtual_indexes,
-        used_virtual_indexes,
-        uses_virtual_index,
+impl PlanDiffVerdict {
+    fn new(times: Option<(f64, f64)>, cost_ratio: Option<f64>) -> Option<Self> {
+        let measured = times.filter(|(a, b)| *a > 0.0 && *b > 0.0).map(|(a, b)| b / a);
+        let change = measured.or(cost_ratio)?;
+        let factor = ratio(1.0, change);
+        let outcome = match change {
+            _ if factor < COST_RATIO => PlanDiffOutcome::Same,
+            change if change > 1.0 => PlanDiffOutcome::Worse,
+            _ => PlanDiffOutcome::Better,
+        };
+        Some(Self { outcome, by_time: measured.is_some(), factor })
     }
 }
 
@@ -344,6 +283,7 @@ fn compare(
         cost_ratio,
         time_a_ms,
         time_b_ms,
+        verdict: PlanDiffVerdict::new(time_a_ms.zip(time_b_ms), cost_ratio),
         comparable,
         same_shape,
         changes,
@@ -741,7 +681,7 @@ fn branch_words(flat: &Flat, branch: &[usize], grammar: &culprit_model::GrammarP
         format::list(&names)
     } else {
         let below = names.len() - 1;
-        t!("core.plan_diff.branch", first = &names[0], n = below, count = below.to_string())
+        t!("core.plan_diff.branch", first = &names[0], n = below, count = digits(below.to_string()))
     }
 }
 
@@ -786,20 +726,21 @@ fn headlines(
         (Some(m), Some((change, x, y))) => {
             let because = if change.kind == ChangeKind::Access {
                 explained.push(normalize(&table_key(x)));
+                let [verb, other_verb] = verbs_for([(y, fb, gb), (x, fa, ga)]);
                 if m.b_worse {
                     t!(
                         "core.plan_diff.because.access_worse",
-                        verb = verb_for(y, &fb.nodes, gb),
+                        verb = verb,
                         share = format::percent(fb.share(y)),
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, ga)
+                        other_verb = other_verb
                     )
                 } else {
                     t!(
                         "core.plan_diff.because.access_better",
-                        verb = verb_for(y, &fb.nodes, gb),
+                        verb = verb,
                         other = name_a,
-                        other_verb = verb_for(x, &fa.nodes, ga),
+                        other_verb = other_verb,
                         share = format::percent(fa.share(x))
                     )
                 }
@@ -849,13 +790,8 @@ fn headlines(
         let sentence = match (change.kind, node_a(change.a), node_b(change.b)) {
             (ChangeKind::Access, Some(x), Some(y)) => {
                 explained.push(normalize(&table_key(x)));
-                t!(
-                    "core.plan_diff.headline.access",
-                    plan = plan,
-                    verb = verb_for(y, &fb.nodes, gb),
-                    other = name_a,
-                    other_verb = verb_for(x, &fa.nodes, ga)
-                )
+                let [verb, other_verb] = verbs_for([(y, fb, gb), (x, fa, ga)]);
+                t!("core.plan_diff.headline.access", plan = plan, verb = verb, other = name_a, other_verb = other_verb)
             }
             (ChangeKind::Added | ChangeKind::Removed, x, y)
                 if {
@@ -931,29 +867,29 @@ struct Magnitude {
 }
 
 fn magnitude_of(diff: &PlanDiff) -> Option<Magnitude> {
-    if let (Some(ta), Some(tb)) = (diff.time_a_ms, diff.time_b_ms)
-        && ta > 0.0
-        && tb > 0.0
-        && ratio(ta, tb) >= COST_RATIO
-    {
-        return Some(Magnitude {
-            b_worse: tb > ta,
-            by_time: true,
-            factor: times(if tb > ta { tb / ta } else { ta / tb }),
-            before: format::duration(ta),
-            after: format::duration(tb),
-        });
+    let PlanDiffVerdict { outcome, by_time, factor } = diff.verdict?;
+    let b_worse = match outcome {
+        PlanDiffOutcome::Worse => true,
+        PlanDiffOutcome::Better => false,
+        PlanDiffOutcome::Same => return None,
+    };
+    let (before, after) = if by_time {
+        (format::duration(diff.time_a_ms?), format::duration(diff.time_b_ms?))
+    } else {
+        (cost(diff.cost_a?), cost(diff.cost_b?))
+    };
+    Some(Magnitude { b_worse, by_time, factor: times(factor), before, after })
+}
+
+/// How each of two operators reads its table. Where the phrases would be the same, as for PostgreSQL's Index Scan and
+/// Index Only Scan of one index, each names its step instead.
+fn verbs_for(reads: [(&PlanNode, &Flat, &culprit_model::GrammarProfile); 2]) -> [String; 2] {
+    let verbs = reads.map(|(node, flat, grammar)| verb_for(node, &flat.nodes, grammar));
+    if verbs[0] != verbs[1] {
+        return verbs;
     }
-    let r = diff.cost_ratio?;
-    if ratio(1.0, r) < COST_RATIO {
-        return None;
-    }
-    Some(Magnitude {
-        b_worse: r > 1.0,
-        by_time: false,
-        factor: times(if r > 1.0 { r } else { 1.0 / r }),
-        before: cost(diff.cost_a?),
-        after: cost(diff.cost_b?),
+    reads.map(|(node, _, grammar)| {
+        t!("core.plan_diff.verb.uses_on", op = how_for(node, grammar), table = table_for(node, grammar))
     })
 }
 
@@ -1132,7 +1068,8 @@ fn export_types() {
     <NodeMatch as ts_rs::TS>::export(&config).unwrap();
     <PlanRegion as ts_rs::TS>::export(&config).unwrap();
     <PlanDiff as ts_rs::TS>::export(&config).unwrap();
-    <HypotheticalIndexVerification<NoNativePlanFacts> as ts_rs::TS>::export(&config).unwrap();
+    <PlanDiffOutcome as ts_rs::TS>::export(&config).unwrap();
+    <PlanDiffVerdict as ts_rs::TS>::export(&config).unwrap();
 }
 
 #[cfg(test)]
@@ -1155,4 +1092,18 @@ fn access_verbs_without_an_index_name_are_literal() {
             "uses Bitmap Heap Scan on orders"
         );
     });
+}
+
+/// The headline, the pill beside it and every export read this one answer.
+#[cfg(test)]
+#[test]
+fn measured_times_decide_which_plan_is_better_and_costs_only_when_one_was_not_run() {
+    let verdict = |outcome, by_time, factor| Some(PlanDiffVerdict { outcome, by_time, factor });
+    let new = PlanDiffVerdict::new;
+    assert_eq!(new(Some((10.0, 11.0)), Some(5.0)), verdict(PlanDiffOutcome::Same, true, 1.1), "costs can't overrule");
+    assert_eq!(new(Some((10.0, 20.0)), Some(0.1)), verdict(PlanDiffOutcome::Worse, true, 2.0));
+    assert_eq!(new(None, Some(1.25)), verdict(PlanDiffOutcome::Worse, false, 1.25));
+    assert_eq!(new(None, Some(0.5)), verdict(PlanDiffOutcome::Better, false, 2.0));
+    assert_eq!(new(Some((0.0, 20.0)), Some(4.0)), verdict(PlanDiffOutcome::Worse, false, 4.0), "0 ms measures nothing");
+    assert_eq!(new(None, None), None);
 }

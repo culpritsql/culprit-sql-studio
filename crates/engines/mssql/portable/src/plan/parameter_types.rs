@@ -19,16 +19,7 @@ pub fn redact(data_type: &str) -> Option<String> {
     if !modifiers.is_empty() && (parts.len() != 1 || !valid_modifiers(&parts[0], modifiers)) {
         return None;
     }
-    let retained_name = if parts.len() > 2 {
-        parts[parts.len() - 2..]
-            .iter()
-            .map(|part| crate::PLAN_POLICY.dialect().quote(part).unwrap_or_else(|_| "…".to_owned()))
-            .collect::<Vec<_>>()
-            .join(".")
-    } else {
-        name.to_owned()
-    };
-    let retained = format!("{retained_name}{modifiers}");
+    let retained = format!("{name}{modifiers}");
     parameter_type_is_valid(&retained).then_some(retained)
 }
 

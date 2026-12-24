@@ -7,6 +7,7 @@ use crate::{
         SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_in,
     },
 };
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, Engine, PlanPolicy,
     coverage::StateSourceCoverage,
@@ -84,7 +85,7 @@ fn context(sql: &str) -> CachedStatementContext {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some(((PREFIX.encode_utf16().count() + sql.encode_utf16().count()) * 2).to_string()),
+        source_text_bytes: Some(Counter::new((PREFIX.encode_utf16().count() + sql.encode_utf16().count()) as u64 * 2)),
         source_text_complete: true,
     }
 }
@@ -107,7 +108,7 @@ fn parameters(context: &CachedStatementContext, sql: &str) -> MssqlModuleParamet
 
 fn stored_payload(text: &str, redact: fn(&str, PlanPolicy) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
-        source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(text.as_bytes())),
         payload: redact(text, mssql_owner().plan_policy()),
     }

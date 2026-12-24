@@ -72,13 +72,12 @@ fn capacity_counts_stored_rows_and_never_excuses_a_conflict() {
 }
 
 #[test]
-fn append_requires_a_valid_original_and_withdrawal_clears_its_receipt() {
+fn append_requires_a_valid_original_and_a_gap_does_not_stand_for_one() {
     let mut records = vec![captured("1", 1)];
     let error = RecordedRead::append(&mut records, original("2", 0)).unwrap_err();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
     assert_eq!(records, [captured("1", 1)]);
-    records[0].withhold_for_sharing(CollectionStop::SourceUnavailable.message());
-    assert_eq!(records, [unavailable()]);
+    let mut records = vec![unavailable()];
     RecordedRead::append(&mut records, original("1", 1)).unwrap();
     RecordedRead::append(&mut records, original("1", 1)).unwrap();
     assert_eq!(records, [unavailable(), captured("1", 1)]);
@@ -92,7 +91,7 @@ fn recorded_reads_require_exactly_one_original_or_withdrawal() {
     assert_eq!(serde_json::from_value::<RecordedRead<u32>>(original).unwrap(), read);
 
     let reason = CollectionStop::SourceUnavailable.message();
-    read.withhold_for_sharing(reason.clone());
+    read = RecordedRead::Unavailable { reason: reason.clone() };
     let withdrawn = serde_json::json!({"kind":"unavailable", "reason":reason});
     assert_eq!(serde_json::to_value(&read).unwrap(), withdrawn);
     assert_eq!(serde_json::from_value::<RecordedRead<u32>>(withdrawn).unwrap(), read);
@@ -137,7 +136,7 @@ fn run_explain(originals: &[RecordedRead<Sample>]) -> Vec<usize> {
 #[test]
 fn imported_exact_repeats_are_idempotent_and_explicit_unavailable_markers_remain_independent() {
     let entry = captured("1", 7);
-    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
+    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
     let raw = vec![entry.clone(), marker.clone(), entry, marker];
     let raw: Vec<RecordedRead<Sample>> = serde_json::from_slice(&serde_json::to_vec(&raw).unwrap()).unwrap();
     assert_eq!(run_explain(&raw), vec![1, 0, 0]);
@@ -147,7 +146,7 @@ fn imported_exact_repeats_are_idempotent_and_explicit_unavailable_markers_remain
 fn conflicts_after_the_presentation_cap_withdraw_every_measured_copy_and_preserve_raw_overflow() {
     let first = captured("1", 7);
     let contradictory = captured("1", 8);
-    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
+    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
     let mut raw = vec![first];
     raw.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
     raw.push(contradictory);

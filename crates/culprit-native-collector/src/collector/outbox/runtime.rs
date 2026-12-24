@@ -1,0 +1,713 @@
+//! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
+
+use super::{
+    Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
+    records::connection_control as record, repository::JournalRead, room::Room,
+};
+use crate::collector::{
+    blocking_state::{BlockingAccess, BlockingState},
+    capture::CaptureAdmission,
+};
+use culprit_collector_host::outbox::room::{QueueRoom, Space};
+use culprit_core::telemetry::*;
+use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
+use culprit_model::{Error, Result};
+use culprit_protocol::connection_control::AttemptPurpose;
+use culprit_protocol::connection_control::CollectorCaptureOutcome;
+use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
+use culprit_protocol::{
+    CapturedRange, DiscardedQuarantine, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
+use std::{path::Path, sync::Arc};
+
+/// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
+type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
+
+/// How many samples ended without findings, by connection and reason. The rules in our code bound the reasons.
+type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
+pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, culprit_protocol::DiagnosisRefusal), u64>;
+
+pub struct Outbox {
+    pub(crate) files: BlockingState<Files>,
+    recovery_store_id: Option<String>,
+    root: Arc<Path>,
+    room: Room,
+    stale_input: StaleSlot,
+    refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    /// What the analysis can't settle for now, oldest first. A slow turn makes way for the reads that are due, and the
+    /// next one goes on behind these.
+    pub(crate) set_aside: Vec<(SelectedInput, Error)>,
+}
+/// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
+/// Every handle retains the same filesystem owner and serialized journal access.
+#[derive(Clone)]
+pub struct OutboxDelivery {
+    pub(crate) files: BlockingState<Files>,
+    recovery_store_id: Option<String>,
+    pub(super) root: Arc<Path>,
+    room: Room,
+    stale_input: StaleSlot,
+    refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+}
+/// A host may fence publication with the authority captured before the source was read.
+pub trait CapturePublication: Send + 'static {
+    fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T>;
+}
+
+pub struct CaptureLease<'a> {
+    pub(super) outbox: &'a mut Outbox,
+    reservation: Reservation,
+}
+impl Outbox {
+    pub(crate) fn create_with_extensions(
+        capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
+        path: &Path,
+        limits: OutboxLimits,
+        extensions: Box<dyn extensions::OutboxExtensions>,
+    ) -> Result<Self> {
+        Ok(Self::from_files(Files::create_with_extensions(capture_admission, path, limits, extensions)?))
+    }
+    pub(crate) fn create_remote_with_extensions(
+        capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
+        path: &Path,
+        limits: OutboxLimits,
+        store_id: &str,
+        extensions: Box<dyn extensions::OutboxExtensions>,
+    ) -> Result<Self> {
+        Ok(Self::from_files(Files::create_remote_with_extensions(
+            capture_admission,
+            path,
+            limits,
+            store_id,
+            extensions,
+        )?))
+    }
+    /// Initialize allocation from a freshly acquired remote epoch and the recovered sequence high-water mark.
+    /// The caller must establish source quiescence separately before resuming after volume loss. This method
+    /// never clears an existing source-work debt and refuses local-only namespaces.
+    pub async fn begin_remote_epoch(
+        &mut self,
+        fence: &culprit_evidence::delivery::mutations::Fence,
+        high_sequence: u64,
+    ) -> Result<()> {
+        self.files
+            .run(|| {
+                let fence = fence.clone();
+                move |files| files.begin_remote_epoch(&fence, high_sequence)
+            })
+            .await
+    }
+    /// Bind allocation for local-only diagnostics while native source activation remains independently fenced.
+    pub async fn begin_diagnostic_epoch(
+        &mut self,
+        fence: &culprit_evidence::delivery::mutations::Fence,
+        high_sequence: u64,
+    ) -> Result<()> {
+        self.files
+            .run(|| {
+                let fence = fence.clone();
+                move |files| files.begin_diagnostic_epoch(&fence, high_sequence)
+            })
+            .await
+    }
+    pub(crate) fn open_with_extensions(
+        capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
+        path: &Path,
+        extensions: Box<dyn extensions::OutboxExtensions>,
+    ) -> Result<Self> {
+        Ok(Self::from_files(Files::open_with_extensions(capture_admission, path, extensions)?))
+    }
+    fn from_files(files: Files) -> Self {
+        let recovery_store_id = match &files.authority {
+            super::RevisionAuthority::Local => None,
+            super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
+        };
+        let root = Arc::from(files.root.as_path());
+        Self {
+            files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))),
+            recovery_store_id,
+            root,
+            room: Room::default(),
+            stale_input: StaleSlot::new(None),
+            refused_diagnoses: Default::default(),
+            quarantined: Default::default(),
+            set_aside: vec![],
+        }
+    }
+    /// Room freed after this call wakes the receiver, so take it before trying.
+    pub(crate) fn room_freed(&self) -> tokio::sync::watch::Receiver<()> {
+        self.room.freed()
+    }
+    /// True when the queue is only full for now, so the caller can keep its work and try again.
+    pub(crate) fn refused_for_room(&self, error: &Error) -> bool {
+        self.room.refused(error)
+    }
+    pub(crate) fn left_stale(&self, input: Option<(String, Error)>) {
+        self.stale_input.send_replace(input.map(|(observation, moved)| {
+            (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
+        }));
+    }
+    /// An input that came back from the archive has a digest in place of the connection, which tells nobody anything.
+    pub(crate) fn refused_diagnosis(
+        &self,
+        connection: &str,
+        target: &culprit_protocol::CollectionTarget,
+        refusal: culprit_protocol::DiagnosisRefusal,
+    ) {
+        let name = if culprit_model::valid_digest(connection) { target.name() } else { connection };
+        self.refused_diagnoses.send_modify(|refused| *refused.entry((name.to_owned(), refusal)).or_default() += 1);
+    }
+    pub fn recovery_store_id(&self) -> Option<&str> {
+        self.recovery_store_id.as_deref()
+    }
+    /// Read the exact allocated manifest without granting native rights or acknowledging diagnostic work.
+    /// A missing initial file is the only successful result without a manifest digest.
+    pub async fn attempt_receipt(
+        &self,
+        identity: &CaptureIdentity,
+        investigation: Option<&DiagnosticInvestigationLineage>,
+    ) -> Result<DiagnosticAttemptReceipt> {
+        self.files
+            .run(|| {
+                let identity = identity.clone();
+                let investigation = investigation.cloned();
+                move |files| files.attempt_receipt(&identity, investigation.as_ref())
+            })
+            .await
+    }
+    pub fn delivery(&self) -> OutboxDelivery {
+        OutboxDelivery {
+            files: self.files.clone(),
+            recovery_store_id: self.recovery_store_id.clone(),
+            root: self.root.clone(),
+            room: self.room.clone(),
+            stale_input: self.stale_input.clone(),
+            refused_diagnoses: self.refused_diagnoses.clone(),
+            quarantined: self.quarantined.clone(),
+        }
+    }
+    pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+        let path = path.to_owned();
+        let cursor = cursor.map(str::to_owned);
+        let language = culprit_model::i18n::LanguageContext::current();
+        tokio::task::spawn_blocking(move || {
+            language.run(|| Files::inspect_with_metadata(&path, limit, cursor.as_deref()))
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+    /// Inspect one locally recorded manifest without acquiring the active owner or reading native payloads.
+    /// None means this allocated capture has not published its initial file; it is never a completed empty read.
+    pub async fn inspect_manifest(path: &Path, observation_id: &str) -> Result<Option<CollectionManifest>> {
+        let path = path.to_owned();
+        let observation_id = observation_id.to_owned();
+        let language = culprit_model::i18n::LanguageContext::current();
+        tokio::task::spawn_blocking(move || language.run(|| super::attempts::inspect_manifest(&path, &observation_id)))
+            .await
+            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+    pub async fn replay(
+        capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
+        path: &Path,
+        observation_id: &str,
+        destination: &Path,
+    ) -> Result<OutboxReplay> {
+        let path = path.to_owned();
+        let observation_id = observation_id.to_owned();
+        let destination = destination.to_owned();
+        let language = culprit_model::i18n::LanguageContext::current();
+        tokio::task::spawn_blocking(move || {
+            language.run(|| Files::replay(capture_admission.as_ref(), &path, &observation_id, &destination))
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+    pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+        self.delivery().status(limit, cursor).await
+    }
+    /// Check the saved archive before recovery is allowed to change unfinished captures.
+    #[cfg(feature = "analytical-delivery")]
+    pub(crate) fn require_store(&self, store_id: &str) -> Result<()> {
+        if self.recovery_store_id() != Some(store_id) {
+            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::DestinationChanged.error()));
+        }
+        Ok(())
+    }
+    /// Ask after recovery. Until then an interrupted read still counts with everything that it could have written.
+    #[cfg(feature = "analytical-delivery")]
+    pub(crate) async fn set_limits(&mut self, limits: &OutboxLimits) -> Result<()> {
+        let limits = limits.clone();
+        self.files
+            .run(|| {
+                move |files| {
+                    let now = files.journal.limits();
+                    if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
+                        let finishable = |conn: &JournalRead<'_>| {
+                            QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
+                        };
+                        files.journal.with_conn(finishable)?;
+                    }
+                    files.journal.set_limits(&limits)
+                }
+            })
+            .await
+    }
+
+    pub async fn recover(&mut self) -> Result<OutboxRecovery> {
+        self.files.run(|| |files| files.recover()).await
+    }
+    /// Explicitly reclaim an unpublished failed capture. An unsettled source or a referenced
+    /// capture cannot be discarded. Recovery completes a deletion after its intent is durable.
+    pub async fn discard_incomplete(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.discard(&id, false)).await?;
+        self.room.free();
+        Ok(())
+    }
+    /// Gives up a capture whose files failed an integrity check, with the analysis it still owed.
+    pub async fn discard_quarantined(&mut self, observation_id: &str) -> Result<()> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.discard(&id, true)).await?;
+        self.room.free();
+        Ok(())
+    }
+    pub async fn entry(&self, observation_id: &str) -> Result<OutboxEntry> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.journal.capture(&id).map(super::domain::entry)).await
+    }
+    pub(crate) async fn discarded_quarantines(&self) -> Result<Vec<DiscardedQuarantine>> {
+        self.files.run(|| |files| files.journal.discarded_quarantines()).await
+    }
+    pub(crate) async fn forget_discarded_quarantines(&mut self) -> Result<()> {
+        self.files.run(|| |files| files.journal.forget_discarded_quarantines()).await
+    }
+    pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
+        self.files.run(|| |files| files.journal.saved_quarantines()).await
+    }
+    pub async fn unsettled(&self) -> Result<Vec<UnsettledCapture>> {
+        self.files.run(|| |files| files.unsettled()).await
+    }
+    /// The connection's admission record shows that the read behind this capture has ended.
+    pub async fn settle_source(&mut self, observation_id: &str) -> Result<()> {
+        self.files
+            .run(|| {
+                let id = observation_id.to_owned();
+                move |files| files.settle_source(&id)
+            })
+            .await
+    }
+    pub async fn verify(&mut self, observation_id: &str) -> Result<CollectionManifest> {
+        self.files
+            .run(|| {
+                let id = observation_id.to_owned();
+                move |files| files.verify(&id)
+            })
+            .await
+    }
+    pub async fn captured_range(&self, key: &CapturedRange) -> Result<Option<CaptureIdentity>> {
+        self.files
+            .run(|| {
+                let key = key.clone();
+                move |files| files.captured_range(&key)
+            })
+            .await
+    }
+    /// Room for the largest poll stays free from now on.
+    pub(crate) async fn keep_room_for_poll(&self, poll: Option<Space>) -> Result<()> {
+        self.files
+            .run(|| {
+                move |files| {
+                    files.store.poll = poll;
+                    Ok(())
+                }
+            })
+            .await
+    }
+    pub(crate) async fn queue_room(&self) -> Result<QueueRoom> {
+        self.files
+            .run(|| {
+                |files| {
+                    let limits = files.journal.limits();
+                    files.journal.with_conn(|conn| super::queue_room(conn, limits, files.store.poll))
+                }
+            })
+            .await
+    }
+    /// The investigation has written down what became of this capture, so a failed one may leave with its record.
+    pub(crate) async fn release_attempt(&self, capture: &CaptureIdentity) -> Result<()> {
+        let id = capture.observation_id.clone();
+        self.files.run(|| move |files| files.journal.with_tx(|tx| record::release_result(tx, &id))).await
+    }
+    /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
+    /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn reserve_connection(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route_revision: &str,
+        engine: culprit_model::EngineId,
+    ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, None, Some((route_revision, engine, AttemptPurpose::Baseline))).await
+    }
+
+    pub async fn reserve_saved_connection(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: super::CaptureRoute<'_>,
+        native_revision: &str,
+        engine: culprit_model::EngineId,
+        purpose: AttemptPurpose,
+    ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, Some(route), Some((native_revision, engine, purpose))).await
+    }
+
+    /// A read that its caller settles by hand. A failed one stays until it is discarded.
+    pub async fn reserve_saved(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: super::CaptureRoute<'_>,
+    ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, Some(route), None).await
+    }
+
+    async fn reserve_bound(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: Option<super::CaptureRoute<'_>>,
+        control: Option<(&str, culprit_model::EngineId, AttemptPurpose)>,
+    ) -> Result<CaptureLease<'_>> {
+        let label = label.to_owned();
+        let request = request.clone();
+        let route = route.map(|route| (route.id.to_owned(), route.generation.to_owned()));
+        let control = control.map(|(revision, engine, purpose)| (revision.to_owned(), engine, purpose));
+        let reservation = self
+            .files
+            .run(move || {
+                move |files| {
+                    let route = route
+                        .as_ref()
+                        .map(|(id, generation)| {
+                            let route = super::CaptureRoute { id, generation };
+                            route.validate()?;
+                            Ok::<_, culprit_model::Error>(super::completed_capture::CaptureBinding::from(route))
+                        })
+                        .transpose()?;
+                    let control = control
+                        .map(|(revision, engine, purpose)| {
+                            if request.collection().is_local_output() {
+                                return Err(locate_error!(super::problem(OutboxProblem::Integrity)));
+                            }
+                            let namespace = files.journal.id();
+                            super::connection_control::registration(namespace, &revision, &label, engine, purpose)
+                        })
+                        .transpose()?;
+                    files.reserve_with_connection(&label, &request, control.as_ref(), route.as_ref())
+                }
+            })
+            .await?;
+        Ok(CaptureLease { outbox: self, reservation })
+    }
+
+    /// Without a saved connection nobody could settle a lost read, so only tests may leave it out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<CaptureLease<'_>> {
+        let reservation = self
+            .files
+            .run(|| {
+                let connection = connection.to_owned();
+                let request = request.clone();
+                move |files| files.reserve(&connection, &request)
+            })
+            .await?;
+        Ok(CaptureLease { outbox: self, reservation })
+    }
+}
+impl OutboxDelivery {
+    pub(crate) async fn acquire_files(&self) -> BlockingAccess<Files> {
+        self.files.acquire().await
+    }
+
+    pub(crate) async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        let (next, refused) = self.files.run(|| move |files| files.next_archive(limit)).await?;
+        if let Some(error) = refused {
+            self.room.refused(&error);
+        }
+        Ok(next)
+    }
+    /// The limit that refused the last write, until something frees room.
+    #[cfg(any(test, feature = "analytical-delivery"))]
+    pub(crate) fn refusal(&self) -> Option<Error> {
+        self.room.refusal()
+    }
+    /// The captures that the archive couldn't take or has lost since the last call.
+    pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
+        self.quarantined.send_replace(Vec::new())
+    }
+    pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
+        self.refused_diagnoses.borrow().clone()
+    }
+    /// The input that analysis can't get past, until a turn does.
+    pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
+        let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };
+        let collected_until_ms = self.files.run(|| move |files| files.journal.collected_until_ms(&observation)).await?;
+        Ok(Some(culprit_protocol::StaleInput { moved, collected_until_ms }))
+    }
+    #[cfg(feature = "analytical-delivery")]
+    pub(crate) fn free_room(&self) {
+        self.room.free();
+    }
+    #[cfg(test)]
+    pub(crate) async fn archive_range(&self, id: &str) -> Result<Option<String>> {
+        self.files
+            .run(|| {
+                let id = id.to_owned();
+                move |files| files.archive_range(&id)
+            })
+            .await
+    }
+    pub(crate) async fn mark_archived(&self, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
+        self.files
+            .run(|| {
+                let range = range.clone();
+                move |files| files.mark_archived(&range)
+            })
+            .await?;
+        self.room.free();
+        Ok(())
+    }
+    pub(crate) async fn quarantine_archive(
+        &self,
+        id: &str,
+        rule: Option<culprit_model::error::NamedRule>,
+    ) -> Result<()> {
+        let quarantined = self
+            .files
+            .run(|| {
+                let (id, rule) = (id.to_owned(), rule.clone());
+                move |files| files.quarantine_archive(&id, rule.as_ref())
+            })
+            .await?;
+        if quarantined {
+            self.quarantined.send_modify(|captures| captures.push((id.to_owned(), rule)));
+        }
+        Ok(())
+    }
+    pub fn recovery_store_id(&self) -> Option<&str> {
+        self.recovery_store_id.as_deref()
+    }
+    #[cfg(test)]
+    pub(crate) async fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
+        self.files
+            .run(|| {
+                let id = id.to_owned();
+                move |files| files.eviction_candidate(&id)
+            })
+            .await
+    }
+    /// Returns false while the capture is the latest activity checkpoint required by the next source poll.
+    pub async fn evict(&self, committed: &culprit_core::evidence::CommittedRange) -> Result<bool> {
+        let evicted = self
+            .files
+            .run(|| {
+                let committed = committed.clone();
+                move |files| files.evict(&committed)
+            })
+            .await?;
+        if evicted {
+            self.room.free();
+        }
+        Ok(evicted)
+    }
+    pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
+        self.files
+            .run(|| {
+                let cursor = cursor.map(str::to_owned);
+                move |files| files.status(limit, cursor.as_deref())
+            })
+            .await
+    }
+    pub async fn prepare(
+        &self,
+        observation_id: &str,
+        contract: culprit_evidence::delivery::contract::Contract,
+        advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
+    ) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
+        self.files
+            .run(|| {
+                let id = observation_id.to_owned();
+                move |files| files.prepare_delivery(&id, contract, advances)
+            })
+            .await
+    }
+}
+#[async_trait::async_trait]
+impl
+    ArchiveOutbox<
+        culprit_evidence::delivery::contract::Contract,
+        culprit_collector::delivery::evidence::PreparedRange<NativeRange>,
+        culprit_core::evidence::CommittedRange,
+    > for OutboxDelivery
+{
+    fn recovery_store_id(&self) -> Option<&str> {
+        OutboxDelivery::recovery_store_id(self)
+    }
+
+    async fn next_archive(&self, limit: u32) -> Result<Vec<String>> {
+        OutboxDelivery::next_archive(self, limit).await
+    }
+
+    async fn prepare_archive(
+        &self,
+        observation: &str,
+        contract: culprit_evidence::delivery::contract::Contract,
+    ) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
+        self.prepare(observation, contract, vec![]).await
+    }
+
+    async fn mark_archived(&self, range: &culprit_core::evidence::CommittedRange) -> Result<()> {
+        OutboxDelivery::mark_archived(self, range).await
+    }
+
+    async fn quarantine_archive(&self, observation: &str, rule: Option<culprit_model::error::NamedRule>) -> Result<()> {
+        OutboxDelivery::quarantine_archive(self, observation, rule).await
+    }
+
+    async fn is_quarantined(&self, observation: &str) -> Result<bool> {
+        self.files
+            .run(|| {
+                let id = observation.to_owned();
+                move |files| files.is_quarantined(&id)
+            })
+            .await
+    }
+
+    async fn next_eviction(&self, limit: u32) -> Result<Vec<ArchivedCapture>> {
+        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction(limit)?));
+        let (retired, next) = self.files.run(|| work).await?;
+        if retired {
+            self.room.free();
+        }
+        Ok(next)
+    }
+
+    async fn evict(&self, range: &culprit_core::evidence::CommittedRange) -> Result<bool> {
+        OutboxDelivery::evict(self, range).await
+    }
+}
+
+impl CaptureLease<'_> {
+    pub(crate) fn binding_seal(&self) -> Option<super::saved_binding::SavedBindingSeal> {
+        super::saved_binding::for_capture(&self.reservation.entry)
+    }
+
+    pub fn identity(&self) -> &CaptureIdentity {
+        &self.reservation.entry.identity
+    }
+    pub fn directory(&self) -> &Path {
+        &self.reservation.directory
+    }
+    /// The last transition acknowledged by the journal for this reservation.
+    pub fn source_work(&self) -> SourceWorkState {
+        self.reservation.entry.source_work
+    }
+    pub async fn source_started(&mut self) -> Result<()> {
+        self.record_source_work(SourceWorkState::Active).await
+    }
+    pub(crate) async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()> {
+        self.record_source_work(match shutdown {
+            SourceShutdown::Quiescent => SourceWorkState::Quiescent,
+            SourceShutdown::Unconfirmed => SourceWorkState::Unconfirmed,
+        })
+        .await
+    }
+    async fn record_source_work(&mut self, work: SourceWorkState) -> Result<()> {
+        self.outbox
+            .files
+            .run(|| {
+                let entry = self.reservation.entry.clone();
+                move |files| files.journal.source_work(&entry, work)
+            })
+            .await?;
+        self.reservation.entry.source_work = work;
+        Ok(())
+    }
+    /// Retain the real collector API result separately from actual SourceWorkState/finalization.
+    pub async fn finish_observed(self, outcome: CollectorCaptureOutcome, elapsed_ms: f64) -> Result<()> {
+        let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;
+        self.outbox.files.run(|| move |files| files.finish_with_connection(self.reservation, Some(completion))).await
+    }
+    pub async fn finish_observed_in(
+        self,
+        outcome: CollectorCaptureOutcome,
+        elapsed_ms: f64,
+        authority: impl CapturePublication,
+    ) -> Result<()> {
+        let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;
+        self.publish_in(authority, move |files, reservation| {
+            files.finish_with_connection(reservation, Some(completion))
+        })
+        .await
+    }
+
+    async fn publish_in<T: Send + 'static>(
+        self,
+        authority: impl CapturePublication,
+        publish: impl FnOnce(&mut Files, Reservation) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.outbox
+            .files
+            .run(|| {
+                move |files| {
+                    let entry = self.reservation.entry.clone();
+                    let mut attempted = false;
+                    let result = authority.publish(|| {
+                        attempted = true;
+                        publish(files, self.reservation)
+                    });
+                    if !attempted {
+                        // Refused evidence is terminal even if a complete manifest was written during settlement.
+                        files.refuse_publication(&entry)?;
+                    }
+                    result
+                }
+            })
+            .await
+    }
+
+    /// Commit an already closed, bounded file read through the ordinary original-evidence transaction.
+    pub async fn finish_file_page(
+        self,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        authority: impl CapturePublication,
+    ) -> Result<crate::collector::capture::CaptureResult> {
+        self.publish_in(authority, move |files, reservation| files.write_file_page(reservation, source, records)).await
+    }
+
+    pub async fn finish(self) -> Result<()> {
+        self.outbox.files.run(|| move |files| files.finish(self.reservation)).await
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::collector::capture::CaptureReservation for CaptureLease<'_> {
+    fn binding_seal(&self) -> Option<culprit_collector::capture_binding::SavedBindingSeal> {
+        CaptureLease::binding_seal(self)
+    }
+    async fn source_started(&mut self) -> Result<()> {
+        CaptureLease::source_started(self).await
+    }
+    async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()> {
+        CaptureLease::source_closed(self, shutdown).await
+    }
+}

@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use crate::refine::PortableFacts;
 use culprit_check_kit::{evidence::query_is_history, statement_handle::app_queries_with_profile};
 use culprit_model::{
-    Severity, SuggestedSql,
-    finding::{DashboardSignalSlot, Finding, FindingCause},
+    GrammarProfile, Severity, SuggestedSql,
+    finding::{DashboardSignalSlot, Finding, FindingCause, RecordedFindingMessages},
+    i18n::LocalizedText,
     resources::FileReference,
     workload::{QueryStat, Workload},
 };
@@ -38,13 +39,20 @@ impl DashboardReadings<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct TileFindingRef<'a> {
     pub(super) id: &'a str,
-    pub title: &'a str,
+    pub(super) title: LocalizedText,
     pub severity: Severity,
     pub(super) actionable: bool,
     pub(super) fix_sql: Option<&'a SuggestedSql>,
+}
+
+impl TileFindingRef<'_> {
+    /// The title as a sentence of its own.
+    pub(super) fn sentence(&self) -> String {
+        format!("{}.", self.title.to_string().trim_end_matches('.'))
+    }
 }
 
 #[derive(Default)]
@@ -57,19 +65,21 @@ pub struct DashboardFindings<'a> {
 }
 
 impl<'a> DashboardFindings<'a> {
-    pub fn from_findings<F: PortableFacts + 'a>(findings: impl IntoIterator<Item = &'a Finding<F>>) -> Self {
+    pub fn from_findings<F: PortableFacts + RecordedFindingMessages + 'a>(
+        findings: impl IntoIterator<Item = &'a Finding<F>>,
+    ) -> Self {
         let mut index = Self::default();
         for finding in findings {
             let facts = finding.facts.portable();
             let item = TileFindingRef {
                 id: finding.id.as_str(),
-                title: &finding.title,
+                title: finding.recorded_title(),
                 severity: finding.severity,
                 actionable: finding.is_actionable(),
                 fix_sql: finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()),
             };
             if facts.cause == Some(FindingCause::StatisticsCapture) {
-                index.statistics.push(item);
+                index.statistics.push(item.clone());
             }
             if item.actionable {
                 for file in &facts.storage_files {
@@ -78,7 +88,7 @@ impl<'a> DashboardFindings<'a> {
                 }
             }
             let Some(slot) = facts.signal_slot else { continue };
-            index.slots.entry(slot).or_default().push(item);
+            index.slots.entry(slot).or_default().push(item.clone());
             match slot {
                 DashboardSignalSlot::ReplicaLag if item.actionable => {
                     let severity = index.replicas.entry(finding.subject.name.as_str()).or_insert(item.severity);
@@ -86,7 +96,7 @@ impl<'a> DashboardFindings<'a> {
                 }
                 DashboardSignalSlot::FailingQuery => {
                     for query in &finding.queries {
-                        index.queries.entry(query.id.as_str()).or_insert(item);
+                        index.queries.entry(query.id.as_str()).or_insert_with(|| item.clone());
                     }
                 }
                 _ => {}
@@ -99,12 +109,12 @@ impl<'a> DashboardFindings<'a> {
         self.slots.get(&slot).map_or(&[], Vec::as_slice)
     }
 
-    pub fn headline(&self, slot: DashboardSignalSlot) -> Option<(Severity, &'a str)> {
+    pub fn headline(&self, slot: DashboardSignalSlot) -> Option<(Severity, LocalizedText)> {
         self.worst(slot).map(|finding| (finding.severity, finding.title))
     }
 
     pub(super) fn worst(&self, slot: DashboardSignalSlot) -> Option<TileFindingRef<'a>> {
-        self.slot(slot).iter().rev().filter(|item| item.actionable).max_by_key(|item| item.severity).copied()
+        self.slot(slot).iter().rev().filter(|item| item.actionable).max_by_key(|item| item.severity).cloned()
     }
 
     pub(super) fn file_severity(&self, file: &FileReference) -> Option<Severity> {
@@ -116,7 +126,7 @@ impl<'a> DashboardFindings<'a> {
     }
 
     pub(super) fn failure(&self, query: &str) -> Option<TileFindingRef<'a>> {
-        self.queries.get(query).copied()
+        self.queries.get(query).cloned()
     }
 }
 
@@ -125,6 +135,7 @@ impl<'a> DashboardFindings<'a> {
 pub struct DashboardQueries<'a, P, C, V, W> {
     pub(super) workload: Option<&'a Workload<P, C, V, W>>,
     pub(super) rows: Vec<Statement<'a, P, C, V, W>>,
+    pub(super) grammar: &'static GrammarProfile,
 }
 
 pub(super) struct Statement<'a, P, C, V, W> {
@@ -139,7 +150,8 @@ impl DashboardReadings<'_> {
         workload: Option<&'a Workload<P, C, V, W>>,
         complete: bool,
     ) -> DashboardQueries<'a, P, C, V, W> {
-        let Some(w) = workload else { return DashboardQueries { workload, rows: Vec::new() } };
+        let grammar = self.access.grammar();
+        let Some(w) = workload else { return DashboardQueries { workload, rows: Vec::new(), grammar } };
         let rows = app_queries_with_profile(&w.queries, self.access.profile())
             .map(|query| Statement {
                 query,
@@ -147,6 +159,6 @@ impl DashboardReadings<'_> {
                 share: w.statement_share(query),
             })
             .collect();
-        DashboardQueries { workload, rows }
+        DashboardQueries { workload, rows, grammar }
     }
 }

@@ -1,6 +1,7 @@
 //! Finding, report and verification wording projects the original decisions.
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
 use culprit_core::Finding;
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::reports::digest::{DigestDetail, DigestMetric, DigestQuery};
 use culprit_model::reports::verification::{Verification, VerifyStatus};
@@ -19,7 +20,7 @@ pub fn finding_detail_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
 ) -> culprit_model::error::Result<DigestDetail> {
-    let options = ExportOptions { redact: true, ..Default::default() };
+    let options = ExportOptions::default();
     let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
     detail(export.finding(finding)?.into_owned(), report.snapshot())
 }
@@ -119,7 +120,7 @@ pub fn finding_markdown_in(
 pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {
     let mut out = String::new();
     finding_section(&mut out, &export, finding, "##")?;
-    footer(&mut out, Some(&export.finding_id(finding)), &exported_at());
+    footer(&mut out, Some(finding.id.as_str()), &exported_at());
     Ok(out)
 }
 
@@ -132,7 +133,7 @@ fn finding_section(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
-    let public_id = export.finding_id(finding);
+    let public_id = &finding.id;
     let verify_after_rescan = culprit_core::analysis::gone_after_rescan(report, finding);
     let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
@@ -261,6 +262,9 @@ fn report_document(export: ReportExport<'_>) -> culprit_model::error::Result<Str
                 writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&finding.title), cell(&finding.impact.label));
         }
         let _ = writeln!(out);
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            let _ = writeln!(out, "_{more}_\n");
+        }
         for f in report.findings.iter().take(5) {
             finding_section(&mut out, &export, f, "###")?;
         }
@@ -293,10 +297,9 @@ fn severity_dot(f: &Finding) -> &'static str {
 /// The verification as Markdown, for a PR comment after the fix shipped.
 pub fn verification_markdown(v: &Verification, options: &ExportOptions) -> String {
     let redacted;
-    let v = if options.redact {
+    let v = if options.redacts() {
         let mut copy = v.clone();
-        let masker = crate::presentation::mask::IdentityMasker::unstamped();
-        crate::presentation::disclosure::redact_verification(&mut copy, None, &masker);
+        crate::presentation::disclosure::redact_verification(&mut copy, None);
         redacted = copy;
         &redacted
     } else {

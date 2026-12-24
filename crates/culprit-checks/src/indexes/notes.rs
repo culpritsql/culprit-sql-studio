@@ -2,14 +2,17 @@
 //! the app states the checks' evidence instead of judging the counters itself (`Summary::index_notes`,
 //! `Summary::foreign_key_indexes`).
 
-use super::catalog::{CatalogReview, IndexFinding};
+use super::catalog::{CatalogReview, IndexFinding, too_new};
+use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 use culprit_model::i18n::{self, Arg, CatalogKey};
 use culprit_model::{FindingId, IndexState, Severity, format, t};
+use std::collections::HashMap;
 
 /// Keep catalog order, including disabled rows and secondary coverage notes. Both the
-/// schema and advisor use the same catalog decisions as the diagnoses.
+/// schema and advisor use the same catalog decisions as the diagnoses. A note is as severe as the finding it opens, and
+/// low without one.
 pub fn index_notes(
     catalog: &CatalogReview<'_>,
     since: &str,
@@ -17,6 +20,8 @@ pub fn index_notes(
     findings: &[impl crate::refine::RefinableFinding],
 ) -> Vec<IndexNote> {
     let links = super::catalog::finding_links(findings);
+    let severities: HashMap<_, _> =
+        findings.iter().map(|finding| (&finding.finding().id, finding.finding().severity)).collect();
     let mut unused = vec![false; catalog.rows.len()];
     for position in catalog.unused() {
         unused[position] = true;
@@ -27,22 +32,22 @@ pub fn index_notes(
     }
     let mut out = Vec::new();
     for (position, row) in catalog.rows.iter().enumerate() {
-        let mut note = |tone: Severity, text: String, finding: Option<FindingId>| {
+        let mut note = |text: String, finding: Option<FindingId>| {
             out.push(IndexNote {
                 schema: row.index.schema.clone(),
                 table: row.index.table.clone(),
                 index: row.index.name.clone(),
-                tone,
+                tone: finding.as_ref().and_then(|id| severities.get(id)).copied().unwrap_or(Severity::Low),
                 text,
                 finding,
             });
         };
         if row.index.is_disabled {
-            note(Severity::Medium, disabled(row.index.state, row.index.maintained), None);
+            note(disabled(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
         } else if row.index.reads == Some(0.0)
             && !row.index.is_primary_key
             && row.index.partition_of.is_none()
-            && let Some((tone, text)) = unread(
+            && let Some(text) = unread(
                 catalog,
                 position,
                 since,
@@ -52,7 +57,7 @@ pub fn index_notes(
             )
         {
             let finding = if unused[position] { IndexFinding::Unused.link(&links, row.index) } else { None };
-            note(tone, text, finding);
+            note(text, finding);
         }
         if let Some(other) = covered[position] {
             let text = if row.same_keys(other) {
@@ -60,7 +65,7 @@ pub fn index_notes(
             } else {
                 t!("view.index_notes.covered", other = other.index.name.as_str())
             };
-            note(Severity::Medium, text, IndexFinding::Duplicate.link(&links, row.index));
+            note(text, IndexFinding::Duplicate.link(&links, row.index));
         }
     }
     out
@@ -83,7 +88,7 @@ fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
 /// What no reads says about an index: unused exactly where the unused-index check says so (with the foreign key it
 /// also backs, as that finding's caveat does); otherwise why not: it serves a foreign key or uniqueness, it may be new,
 /// the counters haven't run a week, it holds the rows, it costs too little or its size is unknown. Nothing when a
-/// wider index covers it: that note says what to do.
+/// wider index covers it, or when it replaces another: the note at the one to drop says what to do.
 fn unread(
     catalog: &CatalogReview<'_>,
     position: usize,
@@ -91,14 +96,16 @@ fn unread(
     required_foreign_key_note: Option<CatalogKey<'static>>,
     unused: bool,
     covered: bool,
-) -> Option<(Severity, String)> {
-    if !catalog.usage.all_read_members {
-        return Some((Severity::Low, t!("view.index_notes.incomplete_read_members")));
+) -> Option<String> {
+    if catalog.usage.scope.is_none() {
+        return Some(t!("view.index_notes.incomplete_read_members"));
     }
     let row = &catalog.rows[position];
+    let own = CounterPeriod::of_index(row.index, catalog.taken_at, catalog.usage.watched_days);
+    let since = catalog.usage.say(&own.map_or_else(|| since.to_owned(), CounterPeriod::say));
     let backing = catalog.backing_foreign_key(position);
     if unused {
-        let text = match backing {
+        return Some(match backing {
             Some(fk) => t!(
                 "view.index_notes.unused_foreign_key",
                 since = since,
@@ -107,11 +114,10 @@ fn unread(
                 parent = &fk.ref_table
             ),
             None => t!("view.index_notes.unused", since = since, table = row.index.table.as_str()),
-        };
-        return Some((Severity::High, text));
+        });
     }
     if let Some(fk) = backing {
-        let text = match required_foreign_key_note {
+        return Some(match required_foreign_key_note {
             Some(note_key) => {
                 i18n::t(note_key, &[("since", Arg::Text(since.to_owned())), ("key", Arg::Text(fk.name.clone()))])
             }
@@ -122,16 +128,22 @@ fn unread(
                 parent = &fk.ref_table,
                 table = row.index.table.as_str()
             ),
-        };
-        return Some((Severity::Low, text));
+        });
     }
     if row.index.is_unique {
-        return Some((Severity::Low, t!("view.index_notes.unique", since = since)));
+        return Some(t!("view.index_notes.unique", since = since));
     }
-    if covered {
+    if row.index.is_exclusion {
+        return Some(t!("view.index_notes.exclusion", since = since));
+    }
+    if covered || catalog.usage.unread(row.index, catalog.taken_at) {
         return None;
     }
-    let text = if super::catalog::too_new(row.index, catalog.taken_at) {
+    // The date of all counters says nothing about the age of one index.
+    let all_restarted = own.is_none()
+        && row.index.created_at_latest == row.index.counters_since
+        && !catalog.profile.per_node_index_usage_resets();
+    Some(if too_new(row.index, catalog.taken_at) && !all_restarted {
         match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),
             None => t!("view.index_notes.new"),
@@ -148,8 +160,7 @@ fn unread(
         t!("view.index_notes.small", since = since, size = format::bytes(size))
     } else {
         t!("view.index_notes.unsized", since = since)
-    };
-    Some((Severity::Low, text))
+    })
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.
@@ -183,3 +194,6 @@ pub fn foreign_key_indexes(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

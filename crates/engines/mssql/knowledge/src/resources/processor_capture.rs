@@ -166,6 +166,34 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_of_the_processor_needs_its_own_source_and_dataset() {
+        use crate::{
+            dataset::MssqlDataset,
+            test_support::{origin::Origin, process_cpu::original},
+        };
+        use culprit_protocol::{DatasetFields, StateSnapshotDescription};
+        let source = |source| Origin { source, context: original().0 };
+        let snapshot = |dataset, from: &str| StateSnapshotDescription {
+            dataset: DatasetFields::Native(dataset),
+            observed_from: from.into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 3,
+            sources: [PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE]
+                .map(|source| StateSourceCoverage::collected(source.into(), 1))
+                .into(),
+        };
+        let read = ProcessorRead::ProcessCpu;
+        let own = snapshot(MssqlDataset::ProcessCpu, "2020-01-01T11:59:59Z");
+        assert!(read.matches_snapshot(&source(read.source()), &own));
+        assert!(!read.matches_snapshot(&source("another source"), &own));
+        assert!(!ProcessorRead::NumaNodes.matches_snapshot(&source(ProcessorRead::NumaNodes.source()), &own));
+        let from = "2020-01-01T11:59:59Z";
+        assert!(!read.matches_snapshot(&source(read.source()), &snapshot(MssqlDataset::NumaNodes, from)));
+        let backwards = snapshot(MssqlDataset::ProcessCpu, "2020-01-01T12:00:02Z");
+        assert!(!read.matches_snapshot(&source(read.source()), &backwards));
+    }
+
+    #[test]
     fn cpu_and_numa_reads_require_their_own_populations_and_local_generation() {
         let member = SharedResourceIdentity {
             engine: crate::ID,

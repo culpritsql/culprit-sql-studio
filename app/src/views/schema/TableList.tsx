@@ -152,7 +152,7 @@ function AdvisorRow({ catalog, active, onOpen }: { catalog: TableCatalog; active
       <span className="tl-badges">
         {toAdd > 0 && <span className="tl-count medium" title={t("ui.schema.to_add", { count: String(toAdd) })}>{toAdd}</span>}
       </span>
-      <span className="tl-metric">{toClean > 0 ? t("ui.schema.to_clean", { count: String(toClean) }) : toAdd > 0 ? "" : t("ui.schema.all_good")}</span>
+      <span className="tl-metric">{toClean > 0 ? t("ui.schema.to_clean", { count: String(toClean) }) : ""}</span>
     </button>
   );
 }

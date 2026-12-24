@@ -47,11 +47,9 @@ impl ReadKind {
                 let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;
                 if !focus.is_valid()
                     || focus.target.engine() != crate::ID
-                    || !crate::request_work::matches_identity(
-                        &focus.original.key,
-                        focus.original.scope,
-                        &focus.statement_identity,
-                    )
+                    || !focus.statement_identity.as_ref().is_some_and(|statement| {
+                        crate::request_work::matches_identity(&focus.original.key, focus.original.scope, statement)
+                    })
                 {
                     return Err(invalid());
                 }

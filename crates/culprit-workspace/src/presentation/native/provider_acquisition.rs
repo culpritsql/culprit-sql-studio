@@ -37,7 +37,7 @@ pub fn provider_acquisition(report: &ProviderAcquisitionReport) -> String {
             text.push_str(&t!(
                 "view.provider_acquisition.reader",
                 reader = format::digits(reader.reader_id.to_string()),
-                count = format::digits(queries.to_string())
+                count = queries
             ));
         }
         text.push('\n');
@@ -52,7 +52,7 @@ pub fn provider_acquisition(report: &ProviderAcquisitionReport) -> String {
         if reader.setup_accounting == ProviderSetupAccounting::Separate {
             if let Some(count) = reader.setup_queries {
                 text.push('\n');
-                text.push_str(&t!("view.provider_acquisition.setup", count = format::digits(count.to_string())));
+                text.push_str(&t!("view.provider_acquisition.setup", count = count));
             }
             if let Some(setup) = &explained.setup_work {
                 super::source_overhead::append_work(

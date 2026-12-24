@@ -55,7 +55,6 @@ mod cache_entry_memory;
 pub use cache_entry_memory::cache_entry_memory;
 mod blocking;
 pub use blocking::blocking;
-mod configured_log_rates;
 mod connection_outcomes;
 mod instance_resources;
 pub use instance_resources::instance_resources;
@@ -76,17 +75,10 @@ mod change_capture;
 mod change_feed;
 pub use change_feed::change_feed;
 mod database_properties;
-mod hyperscale_log_components;
-mod memory_clerks;
-mod tempdb_metadata_memory;
 pub use cdc::cdc;
 pub use database_properties::database_properties;
-pub use memory_clerks::memory_clerks;
-pub use tempdb_metadata_memory::tempdb_metadata_memory;
 mod counter_ratios;
 mod performance_counters;
-pub use configured_log_rates::configured_log_rates;
-pub use hyperscale_log_components::hyperscale_log_components;
 pub use performance_counters::{performance_counters, populations as performance_counter_populations};
 mod wait_counters;
 pub use connection_outcomes::connection_outcomes;
@@ -342,7 +334,7 @@ pub fn compilation(report: &CompilationReport) -> String {
             let mut details = vec![entry.explanation.to_string()];
             details.extend(native_metrics(&entry.metrics));
             if let Some(statement) = &entry.statement {
-                details.push(statement.explanation.clone());
+                details.push(statement.explanation.to_string());
                 if let Some(sql) = &statement.preview {
                     details.push(t!("evidence.cli.compilation.statement", sql = sql));
                 }
@@ -601,7 +593,7 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
     let titles = plan
         .insights
         .as_ref()
-        .map(|insights| insights.items.iter().map(|item| item.title.clone()).collect::<Vec<_>>())
+        .map(|insights| insights.items.iter().map(|item| item.title.to_string()).collect::<Vec<_>>())
         .unwrap_or_default();
     if titles.is_empty() { t!("evidence.cli.cached_plan_unremarkable") } else { format::list(&titles) }
 }
@@ -906,7 +898,7 @@ mod tests {
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("replication-channels").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Native visibility is incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Native visibility is incomplete.")),
             }],
             read_complete: false,
             native_rows: 7,
@@ -928,7 +920,7 @@ mod tests {
                     },
                     scope: culprit_model::MeasurementScope::Server,
                     conditions: vec![culprit_model::replication::ReplicationCondition::ReceiverStopped],
-                    title: format!("Channel-{i}"),
+                    title: culprit_model::i18n::ReportText::display_only(format!("Channel-{i}")),
                     explanation: culprit_model::message!("view.replication.mysql.explanation").into(),
                     fields: vec![ReplicationField {
                         key: "received-source-log-position".into(),
@@ -1078,7 +1070,7 @@ mod tests {
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("cleanup-source").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Original native visibility was incomplete.")),
             }],
             boundaries: vec![],
             limitations: vec![ReportText::display_only("This observation has no qualified rate window.")],
@@ -1123,7 +1115,7 @@ mod tests {
             vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::engine("Original native visibility was incomplete.")),
             }],
             (0..8)
                 .map(|id| CachedPlanEntry {
@@ -1172,7 +1164,7 @@ mod tests {
                 SourceOutcome {
                     source: culprit_model::SourceId::parse("native-histogram").expect("a valid source identifier"),
                     state: SourceState::Unavailable,
-                    reason: Some(culprit_model::LocalizedText::raw("Histogram visibility was not established.")),
+                    reason: Some(culprit_model::LocalizedText::engine("Histogram visibility was not established.")),
                 },
             ],
             title: "Recorded distributions".into(),
@@ -1357,7 +1349,7 @@ mod tests {
                     native: culprit_model::identity::NativeIdentity::new("5:1:42"),
                 },
                 title: "memory-page wait".into(),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 explanation: ReportText::display_only("private detailed explanation"),
                 investigation: ReportText::display_only("resource investigation"),
                 verify: ReportText::display_only("equivalent load"),
@@ -1488,9 +1480,6 @@ mod hyperscale_replication_tests {
         assert!(text.contains("NAMED"));
     }
 }
-
-mod pool_settings;
-pub use pool_settings::pool_settings;
 
 mod managed_instance_resources;
 pub use managed_instance_resources::managed_instance_resources;

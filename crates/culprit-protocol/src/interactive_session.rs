@@ -1,7 +1,7 @@
 //! Source-qualified session observations and administrative action results.
 
 use crate::NativeReadContext;
-use culprit_model::{ActivityKey, NativeIdentity, SessionAction, wait_resources::ObservedWaitResource};
+use culprit_model::{ActivityKey, ClientName, NativeIdentity, SessionAction, wait_resources::ObservedWaitResource};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -110,9 +110,9 @@ pub struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub action_target: Option<SessionActionTarget>,
-    pub user: Option<String>,
-    pub application: Option<String>,
-    pub host: Option<String>,
+    pub user: Option<ClientName>,
+    pub application: Option<ClientName>,
+    pub host: Option<ClientName>,
     pub database: Option<String>,
     pub state: String,
     pub command: Option<String>,

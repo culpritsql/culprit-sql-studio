@@ -1,6 +1,7 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
 
 use culprit_core::telemetry::SnapshotInput;
+use culprit_model::Counter;
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
@@ -8,14 +9,11 @@ use culprit_core::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::coverage::SourceState;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
-};
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
 };
 use culprit_mssql_provider::capture_budgets;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
@@ -145,7 +143,7 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Collected);
 
     let point = extract_work_point(&records);
-    assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.work.logical_reads, None);
     let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, plan } = &point.work.current_plan
     else {
@@ -279,7 +277,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
         assert_eq!(records.len(), 1);
         assert_exported(&description, &records[0]);
         let work_point = extract_work_point(&records);
-        assert_eq!(work_point.work.reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(work_point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
         if defect == "payload-unavailable" {
             assert!(!work_point.statement.is_available());
             assert!(matches!(
@@ -414,36 +412,11 @@ async fn strict_total_caller_cannot_spend_the_reserved_setup_slot_on_final_ident
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
-    let budget = capture_budgets::current_request_work(&CollectionBudget::upper_limits());
+    let budget = capture_budgets::bounded("mssql.current-request-work", &CollectionBudget::upper_limits());
     assert_eq!(
         (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
         (11, 1, 1000, 5000)
     );
-}
-
-#[tokio::test]
-async fn cancellation_failure_and_unconfirmed_close_keep_the_original_owner_and_dispatch_no_retry() {
-    let (_, _, focus) = census_request_focus(true, 0, None).await;
-    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
-        let request = work_request(focus.clone());
-        let mut rows = replies();
-        rows[4] = Err(ScriptError::Stopped(stop));
-        let (mut source, trace) = open_source(rows, &request, Some(1));
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        let count = source.query_count();
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), count);
-        assert_eq!(trace.close_count(), 1);
-    }
-    let request = work_request(focus);
-    let (mut source, trace) = open_source(replies(), &request, Some(1));
-    trace.pause_on_query(4);
-    trace.unconfirmed_shutdown();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert!(source.finish().await.is_err());
-    assert_eq!(trace.close_count(), 1);
 }
 
 #[tokio::test]
@@ -467,29 +440,5 @@ async fn unknown_original_scope_or_role_refuses_before_reader_work_and_declared_
         assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err(), "{unknown}");
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
-    }
-}
-
-#[tokio::test]
-async fn cache_native_error_stops_before_a_retired_owner_can_require_replacement_setup_or_publish() {
-    let (_, _, focus) = census_request_focus(true, 0, None).await;
-    for cache_endpoint in [4, 5] {
-        for code in [ErrorCode::PermissionDenied, ErrorCode::QueryFailed, ErrorCode::Unsupported] {
-            let request = work_request(focus.clone());
-            let mut rows = replies();
-            rows[cache_endpoint] = Err(ScriptError::Source(Error::new(code, "controlled native cache failure")));
-            let (mut source, trace) = open_source(rows, &request, Some(1));
-            assert_eq!(source.describe().await.unwrap_err().code, code);
-            let expected_reads = cache_endpoint as u32 + 1;
-            assert_eq!(source.query_count(), expected_reads);
-            assert!(trace.calls().last().unwrap().sql.contains("FROM sys.dm_exec_query_stats stats"));
-            assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-            assert!(source.finish().await.is_err());
-            assert!(source.describe().await.is_err());
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
-            assert_eq!(trace.close_count(), 1);
-            assert_eq!(source.query_count(), expected_reads);
-            assert_eq!(trace.calls().len(), expected_reads as usize);
-        }
     }
 }

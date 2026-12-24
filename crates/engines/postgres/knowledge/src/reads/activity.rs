@@ -1,7 +1,10 @@
 //! One held PostgreSQL session brackets the unfiltered client population with metadata and member probes.
-use super::native::{
-    local_context::{self, Context},
-    metadata,
+use super::{
+    native::{
+        local_context::{self, Context},
+        metadata,
+    },
+    recipes::TELEMETRY,
 };
 use crate::{
     family::{
@@ -19,15 +22,9 @@ use culprit_protocol::{
 
 pub const SOURCE: &str = "pg_stat_activity";
 
-const MAX_BASELINE_ROWS: u32 = 500;
-const MAX_BASELINE_QUERIES: u32 = 6; // Owned setup, two database/member bounds and one Activity projection.
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
-    budget.max_queries = budget.max_queries.min(MAX_BASELINE_QUERIES);
-    budget
-}
+/// The session's own setup, two database and member bounds, and one activity frame.
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 6, ..TELEMETRY };
 
 pub async fn capture<R: QueryRead>(
     reader: &mut R,

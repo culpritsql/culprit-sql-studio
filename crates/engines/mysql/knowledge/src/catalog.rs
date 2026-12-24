@@ -17,14 +17,13 @@ mod innodb_filename;
 mod projection;
 mod retained;
 pub use changes::{
-    CatalogChange, CatalogChangeKind, RECORDED_MAX_ROWS, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
-    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change,
-    decode_trigger_change,
+    CatalogChange, CatalogChangeKind, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL,
+    RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
 };
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
-pub use projection::{apply_mixed_collations, delete_rule, index_key_part};
+pub use projection::{apply_mixed_collations, default_sql, delete_rule, index_key_part};
 
 pub const TABLE_IO_SUMMARY_SQL: &str =
     "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
@@ -430,60 +429,6 @@ impl CatalogRow {
             }
             _ => false,
         }
-    }
-
-    /// Public projections keep numeric metadata and normalized names. Native modules do not accept
-    /// stored routine bodies, expression indexes, histogram bucket values or column defaults here.
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String, redact_type: impl Fn(&str) -> String) -> Self {
-        let mask = |value: &mut String| *value = mask_name(value);
-        let mask_type = |value: &mut String| *value = redact_type(value);
-        match &mut self {
-            Self::Table { name, .. } => mask(name),
-            Self::Column { table, name, data_type, .. } => {
-                mask(table);
-                mask(name);
-                mask_type(data_type);
-            }
-            Self::IndexColumn { table, index, column, .. } => {
-                mask(table);
-                mask(index);
-                if let Some(column) = column {
-                    mask(column);
-                }
-            }
-            Self::ForeignKey { table, name, column, parent_schema, parent_table, parent_column, .. } => {
-                for part in [table, name, column, parent_schema, parent_table, parent_column] {
-                    mask(part);
-                }
-            }
-            Self::CheckConstraint { table, name } | Self::Trigger { table, name, .. } => {
-                mask(table);
-                mask(name);
-            }
-            Self::Routine { name, data_type, .. } => {
-                mask(name);
-                if let Some(data_type) = data_type {
-                    mask_type(data_type);
-                }
-            }
-            Self::Partition { table, name, subpartition, .. } => {
-                mask(table);
-                mask(name);
-                if let Some(subpartition) = subpartition {
-                    mask(subpartition);
-                }
-            }
-            Self::Histogram { table, column, .. } => {
-                mask(table);
-                mask(column);
-            }
-            Self::AutoIncrement { table, name, column_type, .. } => {
-                mask(table);
-                mask(name);
-                mask_type(column_type);
-            }
-        }
-        self
     }
 }
 

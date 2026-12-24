@@ -174,6 +174,16 @@ def render_standalone_defaults(message_keys: list[str]) -> str:
     )
 
 
+def standalone_stylesheet() -> str:
+    """The viewer's styles with the tokens and controls that Culprit's app supplies itself.
+
+    The app uses the controls for its own buttons and tags, so their source is unscoped. Nesting them under the
+    viewer's root keeps them away from another host's.
+    """
+    theme, controls, viewer = (INPUTS.path("viewer", name).read_text() for name in ("theme", "controls", "stylesheet"))
+    return f"{theme}\n.culprit-pv {{\n{controls}}}\n\n{viewer}"
+
+
 def verify_closed_imports() -> None:
     for path in sorted(OUTPUT.rglob("*")):
         if path.suffix not in (".js", ".ts"):
@@ -268,7 +278,7 @@ def build() -> None:
     tsc_bin = str(INPUTS.node_modules / "typescript/bin/tsc")
     run("node", tsc_bin, "--project", str(tsconfig_path))
 
-    shutil.copyfile(INPUTS.path("viewer", "stylesheet"), OUTPUT / "styles.css")
+    (OUTPUT / "styles.css").write_text(standalone_stylesheet())
     shutil.copyfile(THIRD_PARTY_NOTICES, OUTPUT / THIRD_PARTY_NOTICES.name)
 
     verify_closed_imports()

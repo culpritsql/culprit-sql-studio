@@ -11,7 +11,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 mod authority;
 mod capture;
 pub use authority::Authority;
-pub use capture::{Capture, bounded_budget};
+pub use capture::{BackupHistoryRequest, Capture, bounded_budget};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Metadata {

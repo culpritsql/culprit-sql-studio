@@ -1,4 +1,6 @@
-//! Bounded text excerpts for terminal and agent output. Escape controls before applying the display limit.
+//! Shortened text, and text that a terminal may show. JSON does its own escaping, so an agent's answer is only cut.
+
+use std::borrow::Cow;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TextPreview {
@@ -6,14 +8,48 @@ pub struct TextPreview {
     pub truncated: bool,
 }
 
-/// Keep at most `limit` escaped characters, followed by an ellipsis when any characters were omitted.
-pub fn escaped_preview(text: &str, limit: usize) -> TextPreview {
-    bounded_characters(text.chars().flat_map(char::escape_debug), limit)
+/// The first `limit` characters as they are, followed by an ellipsis when any were left out.
+pub fn excerpt(text: &str, limit: usize) -> TextPreview {
+    bounded_characters(text.chars(), limit)
 }
 
-/// Retain original characters in report text and mark any omitted suffix.
+/// The text of an [`excerpt`].
 pub fn text_excerpt(text: &str, limit: usize) -> String {
-    bounded_characters(text.chars(), limit).text
+    excerpt(text, limit).text
+}
+
+/// One line for a terminal, cut to `limit` characters. A control character is written out, a line break as `\n`.
+/// Everything else stays, also quotes and backslashes: they belong to names and sentences.
+pub fn escaped_preview(text: &str, limit: usize) -> TextPreview {
+    bounded_characters(text.chars().flat_map(visible), limit)
+}
+
+/// Text for a terminal that keeps its line breaks and tabs, such as SQL. Every other control character is written out.
+pub fn terminal_text(text: &str) -> Cow<'_, str> {
+    if !text.contains(|character| steers_a_terminal(character) && !matches!(character, '\n' | '\t')) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(character) = rest.next() {
+        match character {
+            '\r' if rest.peek() == Some(&'\n') => {}
+            '\n' | '\t' => shown.push(character),
+            _ => shown.extend(visible(character)),
+        }
+    }
+    Cow::Owned(shown)
+}
+
+/// A control character, or one that turns the reading direction around and so changes the order of what is shown.
+fn steers_a_terminal(character: char) -> bool {
+    character.is_control() || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn visible(character: char) -> impl Iterator<Item = char> {
+    let steers = steers_a_terminal(character);
+    let written_out = steers.then(|| character.escape_debug()).into_iter().flatten();
+    written_out.chain((!steers).then_some(character))
 }
 
 fn bounded_characters(mut characters: impl Iterator<Item = char>, limit: usize) -> TextPreview {
@@ -36,6 +72,22 @@ mod tests {
         let escape = escaped_preview("\u{1b}[31m", 32);
         assert_eq!(escape.text, "\\u{1b}[31m");
         assert!(!escape.truncated);
+        assert_eq!(escaped_preview("a\u{202e}b\u{9b}", 32).text, "a\\u{202e}b\\u{9b}");
+    }
+
+    #[test]
+    fn a_name_keeps_its_quotes_backslashes_and_accents() {
+        let name = "HOST\\SQL01 can't \"see\" e\u{301} हिन्दी";
+        assert_eq!(escaped_preview(name, 64).text, name);
+        assert!(matches!(terminal_text(name), Cow::Borrowed(shown) if shown == name));
+    }
+
+    #[test]
+    fn terminal_text_keeps_the_lines_of_sql_and_nothing_that_steers_the_terminal() {
+        assert_eq!(
+            terminal_text("CREATE INDEX \"ix\"\r\nON t (a)\n\t-- it's \\ \u{1b}[2J\rgone\u{202e}"),
+            "CREATE INDEX \"ix\"\nON t (a)\n\t-- it's \\ \\u{1b}[2J\\rgone\\u{202e}"
+        );
     }
 
     #[test]
@@ -45,8 +97,8 @@ mod tests {
     }
 
     #[test]
-    fn report_excerpts_keep_original_control_and_unicode_characters() {
-        assert_eq!(text_excerpt("é\nx", 2), "é\n…");
+    fn excerpts_keep_original_control_and_unicode_characters() {
+        assert_eq!(excerpt("é\nx", 2), TextPreview { text: "é\n…".into(), truncated: true });
         assert_eq!(text_excerpt("é\n", 2), "é\n");
     }
 

@@ -24,9 +24,22 @@ impl NativeEngineSpec for Postgres {
         retained_settings: NativeRetainedSettings,
         scan: NativeScan,
         sections: NativeSections,
+        snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
+    }
+
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        operational: NativeOperationalReports,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        samples: NativeSamples,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -51,6 +64,10 @@ impl NativeEngineSpec for Postgres {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -162,6 +179,12 @@ impl super::NativePressure for Postgres {
     }
 }
 
+impl super::NativeSnapshotRedaction for Postgres {
+    fn known_counter_property(&self, name: &str) -> bool {
+        culprit_postgres_knowledge::memory::known_counter_property(name)
+    }
+}
+
 impl super::NativeCleanup for Postgres {
     fn check_evidence(
         &self,
@@ -254,7 +277,7 @@ impl super::NativeCatalogPolicy for Postgres {
     fn permits_drift_index(&self, target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
         culprit_postgres_knowledge::timescale::permits_drift_index(
             target.and_then(|table| table.kind.as_deref()),
-            target.and_then(|table| table.storage.as_ref()?.hypertable.as_ref()),
+            target.and_then(crate::TableStat::hypertable),
             source.is_unique,
             &source.key_names(),
         )
@@ -265,8 +288,11 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
         culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
-    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
-        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
+    fn configuration_applicability_problem(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+    ) -> Option<culprit_model::LocalizedText> {
+        culprit_postgres_knowledge::settings::settings_problem(&snapshot.postgres_configuration()?, &snapshot.sources)
     }
 }
 
@@ -321,8 +347,8 @@ impl super::NativeRetainedSettings for Postgres {
 }
 
 impl super::NativeScan for Postgres {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_postgres_knowledge::scan_sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_postgres_knowledge::scan_sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
@@ -335,36 +361,15 @@ impl super::NativeScan for Postgres {
         }
     }
 }
-impl super::NativeSourceVocabulary for Postgres {
-    fn declares_native_source(&self, source: &str) -> bool {
-        culprit_postgres_knowledge::retention::declares_source(source)
-            || culprit_postgres_knowledge::replication::declares_source(source)
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_postgres_knowledge::redact::public_evidence_issues(source)
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_postgres_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_postgres_knowledge::redact::replica_statuses(role)
-    }
-
-    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
-    }
-}
+impl super::NativeSourceVocabulary for Postgres {}
 
 impl super::NativeReplication for Postgres {
     fn claims_view(&self, source: &str) -> bool {
         culprit_postgres_knowledge::replication::view_owner(source).is_some()
     }
 
-    fn owns_database_source(&self) -> bool {
-        true
+    fn known_property(&self) -> Option<fn(&str) -> bool> {
+        Some(culprit_postgres_knowledge::replication::known_property)
     }
 
     fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
@@ -374,6 +379,8 @@ impl super::NativeReplication for Postgres {
     fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
             inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
+            // Every supported version has pg_stat_replication.replay_lag.
+            measures_seconds: Some(|_| true),
             ..Default::default()
         }
     }

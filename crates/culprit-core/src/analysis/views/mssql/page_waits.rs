@@ -35,4 +35,4 @@ pub(crate) fn explain_with_admission(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

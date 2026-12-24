@@ -5,6 +5,7 @@ import type { ActivityCounters } from "./ActivityCounters";
 import type { ActivityKey } from "./ActivityKey";
 import type { ActivityScopeBasis } from "./ActivityScopeBasis";
 import type { ActivityWait } from "./ActivityWait";
+import type { Counter } from "./Counter";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { StatementMaintenance } from "./StatementMaintenance";
@@ -18,11 +19,11 @@ waiting_on_lock: boolean | null, key: ActivityKey, idle: boolean, scope: Activit
 /**
  * Age of the previous request start, separate from current request execution time.
  */
-last_request_age_ms: string | null, 
+last_request_age_ms: Counter | null, 
 /**
  * None means the metadata source did not measure transaction state.
  */
-open_transactions: number | null, elapsed_ms: string | null, transaction_age_ms: string | null, 
+open_transactions: number | null, elapsed_ms: Counter | null, transaction_age_ms: Counter | null, 
 /**
  * These are running totals for different native lifetimes. Never add them or infer a rate from one poll.
  */

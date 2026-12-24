@@ -1,0 +1,132 @@
+use super::fixture::azure_platform;
+use super::*;
+use crate::activity::reads::held::database_context::fixture::row;
+use crate::instance::fixture::{epoch, metadata};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::{Error, ErrorCode};
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
+#[tokio::test]
+async fn a_backwards_observation_clock_or_changed_transport_cannot_finish_the_source_context() {
+    let backwards = replace(&row(5), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![row(5)]), Ok(vec![backwards])]);
+    let before = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    let after = before.recheck(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    assert_eq!(CollectionStop::from_error(&before.completed(&after).unwrap_err()), CollectionStop::InvalidPage);
+
+    let mut reader = GenerationalRead {
+        inner: FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![row(5)]), Ok(vec![row(5)])]),
+        generation: 1,
+    };
+    let before = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    reader.generation = 2;
+    let after = before.recheck(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    assert_eq!(CollectionStop::from_error(&before.completed(&after).unwrap_err()), CollectionStop::SourceChanged);
+}
+
+struct GenerationalRead {
+    inner: FakeRead,
+    generation: u64,
+}
+#[async_trait::async_trait]
+impl SqlServerSession for GenerationalRead {
+    fn engine(&self) -> culprit_model::Engine {
+        crate::test_support::engine()
+    }
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
+        self.inner.query(sql, parameters, limit).await
+    }
+    fn queries(&self) -> u32 {
+        self.inner.queries()
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        Some(self.generation)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.inner.close().await
+    }
+}
+
+/// Script the same current-owned transition as ReadSession, including legitimate first acquisition.
+struct HeldEpochRead {
+    inner: FakeRead,
+    held: Option<u64>,
+    lose_epoch_owner: bool,
+}
+#[async_trait::async_trait]
+impl SqlServerSession for HeldEpochRead {
+    fn engine(&self) -> culprit_model::Engine {
+        crate::test_support::engine()
+    }
+    async fn query(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        limit: usize,
+    ) -> crate::session::ReadResult<Vec<NativeRow>> {
+        let result = self.inner.query(sql, parameters, limit).await;
+        match self.inner.queries() {
+            1 if result.is_ok() => self.held = Some(1),
+            2 if self.lose_epoch_owner => self.held = None,
+            _ => (),
+        }
+        result
+    }
+    fn queries(&self) -> u32 {
+        self.inner.queries()
+    }
+    fn connection_generation(&self) -> Option<u64> {
+        self.held
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.held = None;
+        self.inner.close().await
+    }
+}
+
+#[tokio::test]
+async fn optional_epoch_transport_loss_stops_before_projection_and_preserves_the_original_error() {
+    for failure in [false, true] {
+        let original = Error::new(ErrorCode::PermissionDenied, "controlled optional epoch failure");
+        let mut reader = HeldEpochRead {
+            inner: FakeRead::new(vec![
+                Ok(vec![metadata()]),
+                if failure { Err(ReadError::Source(original.clone())) } else { Ok(vec![epoch(100)]) },
+            ]),
+            held: None,
+            lose_epoch_owner: true,
+        };
+        assert_eq!(reader.connection_generation(), None);
+        let error = Context::read(&mut reader, "fixture.invalid", 1433).await.err().unwrap();
+        assert_eq!(reader.connection_generation(), None);
+        if failure {
+            assert_eq!(error.code, original.code);
+            assert_eq!(error.detail, original.detail);
+            assert_eq!(error.message, original.message);
+        } else {
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        }
+        assert_eq!(reader.queries(), 2, "no database projection or replacement authority read after ownership loss");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.inner.closed, 1);
+    }
+}
+#[tokio::test]
+async fn optional_epoch_unavailability_on_the_unchanged_held_connection_preserves_raw_unqualified_context() {
+    let original = Error::new(ErrorCode::PermissionDenied, "controlled optional epoch failure");
+    let mut reader = HeldEpochRead {
+        inner: FakeRead::new(vec![Ok(vec![metadata()]), Err(ReadError::Source(original)), Ok(vec![row(3)])]),
+        held: None,
+        lose_epoch_owner: false,
+    };
+    let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert!(!context.is_qualified());
+    assert_eq!(context.qualification_error, Some(ErrorCode::PermissionDenied));
+    assert_eq!(context.capture_context().unwrap().epoch, None);
+    assert_eq!(reader.queries(), 3);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}

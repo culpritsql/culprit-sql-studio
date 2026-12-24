@@ -39,10 +39,6 @@ enum PublishedScope<Snapshot> {
 }
 
 impl ClickhouseFact {
-    pub fn is_operational_health(&self) -> bool {
-        false
-    }
-
     pub fn investigation(&self) -> Option<&ClickHouseInvestigation> {
         match self {
             Self::ClickHouseInvestigationScope { focus } => Some(focus.as_ref()),
@@ -86,11 +82,34 @@ impl ClickhouseFact {
 
     pub fn redact_sample(&mut self) {
         match self {
-            Self::Observation(point) => {
-                if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
-                    row.redact_statement();
-                }
-            }
+            Self::Observation(point) => match point.as_mut() {
+                ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
+                // Names, IDs, states, clocks and counts. An exception has its name without its message.
+                ClickHouseObservation::NodeMinute(_)
+                | ClickHouseObservation::NodePressure(_)
+                | ClickHouseObservation::WorkerPoolWindow(_)
+                | ClickHouseObservation::ActivityMinute(_)
+                | ClickHouseObservation::DiskSpace(_)
+                | ClickHouseObservation::PartsMinute(_)
+                | ClickHouseObservation::QuerySample(_)
+                | ClickHouseObservation::ViewEvent(_)
+                | ClickHouseObservation::WorkerExecution(_)
+                | ClickHouseObservation::DistributedRegression(_)
+                | ClickHouseObservation::ExecutionPressure(_)
+                | ClickHouseObservation::Failure(_)
+                | ClickHouseObservation::Execution(_)
+                | ClickHouseObservation::PlanComparison(_)
+                | ClickHouseObservation::Replica(_)
+                | ClickHouseObservation::ReplicationTask(_)
+                | ClickHouseObservation::DistributedQueue(_)
+                | ClickHouseObservation::AsyncInsert(_) => {}
+                // Their rows are joined by partition and part, so the archive keeps both. A shared report hides them.
+                ClickHouseObservation::PartEvent(_)
+                | ClickHouseObservation::PartRetention(_)
+                | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::Merge(_)
+                | ClickHouseObservation::Mutation(_) => {}
+            },
             Self::CurrentRequestWork(point) => point.redact_statement(),
             Self::ClickHouseInvestigationScope { .. } => {}
         }
@@ -98,10 +117,10 @@ impl ClickhouseFact {
 
     pub fn withdraw_for_sharing(
         &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
+        hidden: &mut culprit_model::redact::HiddenValues,
     ) -> culprit_protocol::redact::FactShareDisposition {
         use culprit_protocol::redact::FactShareDisposition;
-        match self.redact_snapshot_observation(lookup) {
+        match self.redact_snapshot_observation(hidden) {
             Ok(()) => FactShareDisposition::Keep,
             Err(_) => FactShareDisposition::DropAndRecordUnavailable {
                 order: 0,
@@ -111,43 +130,22 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn redact_snapshot_observation(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+    pub fn redact_snapshot_observation(&mut self, hidden: &mut culprit_model::redact::HiddenValues) -> Result<()> {
         match self {
-            Self::Observation(point) => point.redact_for_sharing(lookup)?,
-            Self::CurrentRequestWork(point) => point.redact_for_sharing(lookup)?,
+            Self::Observation(point) => point.redact_for_sharing(hidden)?,
+            Self::CurrentRequestWork(point) => point.redact_for_sharing()?,
             Self::ClickHouseInvestigationScope { focus } => {
                 if !focus.is_valid() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
-                culprit_model::redact::redact_identity_with(&mut focus.target, lookup);
-                focus.request.redact_for_sharing(lookup);
+                culprit_model::redact::redact_identity(&mut focus.target);
+                focus.request.redact_for_sharing();
                 if let Some(earlier) = &mut focus.earlier_request {
-                    earlier.redact_for_sharing(lookup);
+                    earlier.redact_for_sharing();
                 }
             }
         }
         Ok(())
-    }
-
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use culprit_model::SensitiveKind;
-        match self {
-            Self::Observation(point) => point.visit_sensitive(visit),
-            Self::CurrentRequestWork(point) => {
-                visit(SensitiveKind::DatabaseName, &point.database);
-                visit(SensitiveKind::SessionId, &point.actor.session.id);
-                if let Some(request) = &point.actor.request {
-                    visit(SensitiveKind::QueryId, &request.id);
-                }
-            }
-            Self::ClickHouseInvestigationScope { focus } => {
-                culprit_model::redact::visit_identity(&focus.target, visit);
-                focus.request.visit_sensitive(visit);
-                if let Some(earlier) = &focus.earlier_request {
-                    earlier.visit_sensitive(visit);
-                }
-            }
-        }
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
@@ -288,7 +286,6 @@ mod tests {
         assert_eq!(OwnerVisitor::walk(&fact, &mut |_| false), Err(OwnerWalkError::Refused));
         assert_eq!(fact.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
         assert!(fact.capture_key("system.query_log").is_err());
-        assert!(!fact.is_operational_health());
 
         let mut wire = serde_json::to_value(&fact).unwrap();
         assert_eq!(wire["kind"], "current-request-work");

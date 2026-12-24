@@ -2016,45 +2016,53 @@
     "logical_reads": 59613,
     "nodes": [
      {
-      "cpu_ms": 357,
+      "cpu_ms": 357.0,
       "elapsed_ms": 105.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 0.193548375,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 7741935,
+      "over_estimate": null,
+      "rows": 7741935.0,
       "state": "running"
      },
      {
-      "cpu_ms": 377,
+      "cpu_ms": 377.0,
       "elapsed_ms": 111.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 0,
+      "cpu_ms": 0.0,
       "elapsed_ms": 0.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "pending"
      },
      {
-      "cpu_ms": 31,
+      "cpu_ms": 31.0,
       "elapsed_ms": 9.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -2430,6 +2438,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -2444,45 +2453,53 @@
     "logical_reads": 119226,
     "nodes": [
      {
-      "cpu_ms": 1421,
+      "cpu_ms": 1421.0,
       "elapsed_ms": 418.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 0.387096775,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 15483871,
+      "over_estimate": null,
+      "rows": 15483871.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1510,
+      "cpu_ms": 1510.0,
       "elapsed_ms": 444.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 0,
+      "cpu_ms": 0.0,
       "elapsed_ms": 0.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "pending"
      },
      {
-      "cpu_ms": 119,
+      "cpu_ms": 119.0,
       "elapsed_ms": 35.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -2858,6 +2875,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -2872,45 +2890,53 @@
     "logical_reads": 178839,
     "nodes": [
      {
-      "cpu_ms": 3199,
+      "cpu_ms": 3199.0,
       "elapsed_ms": 941.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 0.58064515,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 23225806,
+      "over_estimate": null,
+      "rows": 23225806.0,
       "state": "running"
      },
      {
-      "cpu_ms": 3400,
+      "cpu_ms": 3400.0,
       "elapsed_ms": 1000.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 0,
+      "cpu_ms": 0.0,
       "elapsed_ms": 0.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "pending"
      },
      {
-      "cpu_ms": 265,
+      "cpu_ms": 265.0,
       "elapsed_ms": 78.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -3286,6 +3312,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -3300,45 +3327,53 @@
     "logical_reads": 238452,
     "nodes": [
      {
-      "cpu_ms": 5685,
+      "cpu_ms": 5685.0,
       "elapsed_ms": 1672.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 0.77419355,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 30967742,
+      "over_estimate": null,
+      "rows": 30967742.0,
       "state": "running"
      },
      {
-      "cpu_ms": 6042,
+      "cpu_ms": 6042.0,
       "elapsed_ms": 1777.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 0,
+      "cpu_ms": 0.0,
       "elapsed_ms": 0.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "pending"
      },
      {
-      "cpu_ms": 469,
+      "cpu_ms": 469.0,
       "elapsed_ms": 138.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -3714,6 +3749,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -3728,45 +3764,53 @@
     "logical_reads": 288129,
     "nodes": [
      {
-      "cpu_ms": 8303,
+      "cpu_ms": 8303.0,
       "elapsed_ms": 2442.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 0.935483875,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 37419355,
+      "over_estimate": null,
+      "rows": 37419355.0,
       "state": "running"
      },
      {
-      "cpu_ms": 8823,
+      "cpu_ms": 8823.0,
       "elapsed_ms": 2595.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 0,
+      "cpu_ms": 0.0,
       "elapsed_ms": 0.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "pending"
      },
      {
-      "cpu_ms": 687,
+      "cpu_ms": 687.0,
       "elapsed_ms": 202.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -4142,6 +4186,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -4156,45 +4201,53 @@
     "logical_reads": 308000,
     "nodes": [
      {
-      "cpu_ms": 10098,
+      "cpu_ms": 10098.0,
       "elapsed_ms": 2970.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 40000000,
+      "over_estimate": null,
+      "rows": 40000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 11424,
+      "cpu_ms": 11424.0,
       "elapsed_ms": 3360.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.5008338884242264,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 4000000,
+      "over_estimate": null,
+      "rows": 4000000.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1064,
+      "cpu_ms": 1064.0,
       "elapsed_ms": 313.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 887,
+      "cpu_ms": 887.0,
       "elapsed_ms": 261.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -4570,6 +4623,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -4584,45 +4638,53 @@
     "logical_reads": 308000,
     "nodes": [
      {
-      "cpu_ms": 11322,
+      "cpu_ms": 11322.0,
       "elapsed_ms": 3330.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 40000000,
+      "over_estimate": null,
+      "rows": 40000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 13586,
+      "cpu_ms": 13586.0,
       "elapsed_ms": 3996.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 8000000,
+      "over_estimate": null,
+      "rows": 8000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 3577,
+      "cpu_ms": 3577.0,
       "elapsed_ms": 1052.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1119,
+      "cpu_ms": 1119.0,
       "elapsed_ms": 329.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -4998,6 +5060,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -5012,45 +5075,53 @@
     "logical_reads": 308000,
     "nodes": [
      {
-      "cpu_ms": 12852,
+      "cpu_ms": 12852.0,
       "elapsed_ms": 3780.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 40000000,
+      "over_estimate": null,
+      "rows": 40000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 15422,
+      "cpu_ms": 15422.0,
       "elapsed_ms": 4536.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 8000000,
+      "over_estimate": null,
+      "rows": 8000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 7439,
+      "cpu_ms": 7439.0,
       "elapsed_ms": 2188.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1438,
+      "cpu_ms": 1438.0,
       "elapsed_ms": 423.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.0,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 0,
+      "over_estimate": null,
+      "rows": 0.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -5426,6 +5497,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -5440,45 +5512,53 @@
     "logical_reads": 308000,
     "nodes": [
      {
-      "cpu_ms": 14382,
+      "cpu_ms": 14382.0,
       "elapsed_ms": 4230.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 40000000,
+      "over_estimate": null,
+      "rows": 40000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 17258,
+      "cpu_ms": 17258.0,
       "elapsed_ms": 5076.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 8000000,
+      "over_estimate": null,
+      "rows": 8000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 12111,
+      "cpu_ms": 12111.0,
       "elapsed_ms": 3562.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.14309537880571152,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 1142857,
+      "over_estimate": null,
+      "rows": 1142857.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1802,
+      "cpu_ms": 1802.0,
       "elapsed_ms": 530.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.14309537880571152,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 1142857,
+      "over_estimate": null,
+      "rows": 1142857.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -5854,6 +5934,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -5868,45 +5949,53 @@
     "logical_reads": 308000,
     "nodes": [
      {
-      "cpu_ms": 14994,
+      "cpu_ms": 14994.0,
       "elapsed_ms": 4410.0,
-      "est_rows": 40000000,
+      "est_rows": 40000000.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 3,
-      "rows": 40000000,
+      "over_estimate": null,
+      "rows": 40000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 17993,
+      "cpu_ms": 17993.0,
       "elapsed_ms": 5292.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 1.0,
       "logical_reads": null,
       "node_id": 2,
-      "rows": 8000000,
+      "over_estimate": null,
+      "rows": 8000000.0,
       "state": "done"
      },
      {
-      "cpu_ms": 14205,
+      "cpu_ms": 14205.0,
       "elapsed_ms": 4178.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.7154770192370297,
       "logical_reads": null,
       "node_id": 1,
-      "rows": 5714286,
+      "over_estimate": null,
+      "rows": 5714286.0,
       "state": "running"
      },
      {
-      "cpu_ms": 1958,
+      "cpu_ms": 1958.0,
       "elapsed_ms": 576.0,
-      "est_rows": 7986680,
+      "est_rows": 7986680.0,
+      "fraction": 0.7154770192370297,
       "logical_reads": null,
       "node_id": 0,
-      "rows": 5714286,
+      "over_estimate": null,
+      "rows": 5714286.0,
       "state": "running"
      }
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -6282,6 +6371,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    }
   ],
@@ -6296,7 +6386,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -6585,6 +6675,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -6597,7 +6688,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -6886,6 +6977,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -6898,7 +6990,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7187,6 +7279,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7199,7 +7292,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7488,6 +7581,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7500,7 +7594,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7789,6 +7883,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7801,7 +7896,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8090,6 +8185,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8102,7 +8198,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8391,6 +8487,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8403,7 +8500,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8692,6 +8789,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8704,7 +8802,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8993,6 +9091,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -9005,7 +9104,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -9294,6 +9393,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    }
   ],
@@ -9308,7 +9408,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -9754,6 +9854,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -9766,7 +9867,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -10212,6 +10313,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -10224,7 +10326,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -10670,6 +10772,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -10682,7 +10785,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -11128,6 +11231,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -11140,7 +11244,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -11586,6 +11690,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -11598,7 +11703,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -12044,6 +12149,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12056,7 +12162,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -12502,6 +12608,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12514,7 +12621,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -12960,6 +13067,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12972,7 +13080,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -13418,6 +13526,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -13430,7 +13539,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -13876,6 +13985,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    }
   ]

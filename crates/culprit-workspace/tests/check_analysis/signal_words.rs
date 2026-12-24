@@ -1,6 +1,7 @@
 //! What each signal check says, word for word, in every shape of finding it makes (the demo goldens reach only a few):
 //! its words come from locales/en.json, and these pin them, so a change to a message or to the code that says it shows.
 
+use culprit_check_kit::SharedCheck;
 use culprit_core::{Finding, SnapshotDraft as Snapshot};
 use culprit_model::{FileKind, resources::FileScope};
 
@@ -18,6 +19,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<OwnedFinding> {
 
 /// Everything a finding says, a field a line.
 fn words((engine, f): &OwnedFinding) -> String {
+    super::assert_sorted(f);
     let mut out = vec![
         format!("id: {}", f.id),
         format!("title: {}", f.title),
@@ -160,7 +162,6 @@ fn space(kind: FileKind, scope: FileScope, total_gb: f64, used_gb: f64) -> culpr
         origin: None,
         parts: Vec::new(),
         name: "shop".into(),
-        name_token: None,
         kind,
         scope,
         total_bytes: total_gb * GB,
@@ -181,11 +182,8 @@ fn storage_capacity(spaces: Vec<culprit_model::resources::SpaceUsage>) -> Vec<Ow
 fn storage_capacity_at_a_hard_limit() {
     let mut data = space(FileKind::Data, FileScope::Database, 100.0, 97.0);
     data.growth_enabled = Some(false);
-    data.parts = vec![culprit_model::resources::SpacePart {
-        name: "shop_data".into(),
-        name_token: None,
-        bytes: 97.0 * 1024.0 * 1024.0 * 1024.0,
-    }];
+    data.parts =
+        vec![culprit_model::resources::SpacePart { name: "shop_data".into(), bytes: 97.0 * 1024.0 * 1024.0 * 1024.0 }];
     says(
         &storage_capacity(vec![data]),
         r#"id: storage-capacity:shop
@@ -713,13 +711,13 @@ fn latched(
     mut c: culprit_mssql::catalog::index_operations::contention::IndexContention,
 ) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     c.reset = uptime_hours.map_or(culprit_model::time::ResetMarker::Unknown, |hours| {
         culprit_model::time::ResetMarker::At(culprit_model::format::iso_from_epoch(
             culprit_model::format::epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0,
         ))
     });
-    s.indexes[0].contention = Some(c);
+    s.indexes[0].native = Some(c.into());
     s.pressure.get_or_insert_with(Default::default).uptime_hours = uptime_hours;
     if uptime_hours.is_none() {
         s.server.started_at = None;
@@ -995,32 +993,25 @@ fn updates_that_are_not_hot() {
     fk.name = "fk_events_products".into();
     fk.table = "events".into();
     s.foreign_keys.push(fk);
-    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_core::TableStorage| {
+    let plant = |s: &mut Snapshot, table: &str, updates: f64, storage: culprit_model::catalog::TableStorage| {
         let t = s.tables.iter_mut().find(|t| t.name == table).expect("a table");
         t.updates = Some(updates);
         t.storage = Some(storage);
     };
-    use culprit_core::TableStorage;
     plant(
         &mut s,
         "events",
         10_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
-            ..Default::default()
-        },
+        culprit_model::catalog::TableStorage { hot_updates: Some(0.0), ..Default::default() },
     );
     plant(
         &mut s,
         "order_items",
         10_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(3_000.0),
-                new_page_updates: Some(6_000.0),
-                counter_hours: Some(48.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(3_000.0),
+            new_page_updates: Some(6_000.0),
+            counter_hours: Some(48.0),
             ..Default::default()
         },
     );
@@ -1028,14 +1019,11 @@ fn updates_that_are_not_hot() {
         &mut s,
         "orders",
         10_000_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(2_000_000.0),
-                new_page_updates: Some(1_000_000.0),
-                fillfactor: Some(90.0),
-                counter_hours: Some(24.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(2_000_000.0),
+            new_page_updates: Some(1_000_000.0),
+            fillfactor: Some(90.0),
+            counter_hours: Some(24.0),
             ..Default::default()
         },
     );
@@ -1043,13 +1031,10 @@ fn updates_that_are_not_hot() {
         &mut s,
         "products",
         20_000.0,
-        TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                hot_updates: Some(5_000.0),
-                new_page_updates: Some(7_500.0),
-                counter_hours: Some(2.0),
-                ..Default::default()
-            },
+        culprit_model::catalog::TableStorage {
+            hot_updates: Some(5_000.0),
+            new_page_updates: Some(7_500.0),
+            counter_hours: Some(2.0),
             ..Default::default()
         },
     );
@@ -1132,16 +1117,6 @@ fn churn_snapshot(name: &str, signals: &[(&str, f64)], settings: &[(&str, &str)]
     s
 }
 
-/// The built-in collectors do not declare these signals. Exercise the wording with a
-/// custom collector that admits the same product and explicitly supports them.
-fn churn_with_operational_signals(name: &str) -> Vec<OwnedFinding> {
-    let snapshot = churn_snapshot(name, &[("new-connections", 12.0)], &[]);
-    super::run_with_additional_support("connection-churn", &snapshot, |support| &mut support.operational_signals)
-        .into_iter()
-        .map(|finding| (snapshot.server.engine.clone(), finding))
-        .collect()
-}
-
 #[test]
 fn connection_churn_on_postgres() {
     let mut findings = churn("postgres-demo", &[("new-connections", 12.0), ("session-length", 0.5)], &[]);
@@ -1221,33 +1196,6 @@ metric: New connections per second
 fix: Pool connections in the application: the thread cache already keeps 100 threads, so each connection still pays for TLS and authentication.
 verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: MySQL counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
-    );
-}
-
-#[test]
-fn connection_churn_on_yugabyte_and_sqlite() {
-    let mut findings = churn_with_operational_signals("yugabyte-demo");
-    findings.extend(churn_with_operational_signals("sqlite-demo"));
-    says(
-        &findings,
-        r#"id: connection-churn:server
-title: The whole server recorded 12 new connections a second on average
-summary: Since YugabyteDB started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average, within the measured YSQL node scope. A YSQL logical client can share a physical backend through Connection Manager; these counts alone do not identify how clients are pooled. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
-impact: 12/s new connections
-metric: New connections per second
-fix: Reuse connections through the application pool or YSQL Connection Manager; compare connection setup latency and client/backend counts before changing pool sizes.
-verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
-caveat: YugabyteDB counts connections for the whole server, so other databases' applications are in this number.
-caveat: A rate since startup: one busy reconnect storm counts for the whole period.
-
-id: connection-churn:server
-title: This database recorded 12 new connections a second on average
-summary: Since SQLite started or its statistics were reset, 3.0 days ago the server accepted 12 new connections a second on average. SQLite has no connections to pool: each one opens the file. If the application connects for each request, pooling can avoid that setup cost; this rate alone does not prove it does so or that connection setup is slowing requests.
-impact: 12/s new connections
-metric: New connections per second
-fix: Keep one connection open per worker instead of opening the file for each request.
-verify: Compare new-connection counts over equal intervals before and after the change, together with request latency. Pooling should reduce connection setup for the same workload; there is no universal healthy connection rate.
 caveat: A rate since startup: one busy reconnect storm counts for the whole period."#,
     );
 }
@@ -1479,8 +1427,8 @@ fn failure_counts_without_an_owner_policy_cannot_borrow_another_engines_error_ad
             ..Default::default()
         },
     );
-    let findings = super::run_with_additional_support("failing-query", &source, |support| &mut support.failing_query);
-    assert!(findings.is_empty(), "a support flag does not declare a native failure source");
+    let findings = super::run_opted_in("failing-query", &source, SharedCheck::FailingQuery);
+    assert!(findings.is_empty(), "opting in does not declare a native failure source");
 }
 
 #[test]
@@ -1873,30 +1821,36 @@ type IndexWaits = (usize, (f64, f64), (f64, f64), f64);
 fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<OwnedFinding> {
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", rcsi);
     let mut before = s.clone();
     for &(i, then, now, escalations) in counts {
-        before.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(contention_owner()),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            row_lock_waits: then.0,
-            row_lock_wait_ms: then.1,
-            ..Default::default()
-        });
-        s.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(contention_owner()),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            row_lock_waits: now.0,
-            row_lock_wait_ms: now.1,
-            lock_escalations: escalations,
-            ..Default::default()
-        });
+        before.indexes[i].native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(contention_owner()),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                row_lock_waits: then.0,
+                row_lock_wait_ms: then.1,
+                ..Default::default()
+            }
+            .into(),
+        );
+        s.indexes[i].native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(contention_owner()),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                row_lock_waits: now.0,
+                row_lock_wait_ms: now.1,
+                lock_escalations: escalations,
+                ..Default::default()
+            }
+            .into(),
+        );
     }
     if let Some(hours) = before_hours {
         before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).expect("a time") - hours * 3600.0);
-        s.contention_before = s.index_baselines_from(&before).contention;
-        assert!(s.contention_before.is_some(), "a comparable earlier scan");
+        s.mssql_mut().unwrap().contention_before = s.index_baselines_from(&before).contention;
+        assert!(s.mssql().unwrap().contention_before.is_some(), "a comparable earlier scan");
     }
     run("hot-rows", &s)
 }
@@ -2121,7 +2075,6 @@ fn file(
     culprit_model::resources::FileIo {
         context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
-        name_token: Some(super::fixture_file_token(name)),
         kind,
         database: Some(db.into()),
         reads: reads.0,
@@ -2145,10 +2098,6 @@ fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_model::resourc
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = uptime_hours;
     p.files = files;
-    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
-        &s.server.database,
-        &s.pressure.as_ref().unwrap().files,
-    ));
     s
 }
 
@@ -2158,8 +2107,7 @@ fn slow_storage_findings(snapshot: &Snapshot) -> Vec<OwnedFinding> {
     let findings = run("slow-storage", snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-    let identities =
-        culprit_model::resources::StorageIdentities::new(&snapshot.server.database, snapshot.redaction_stamps.as_ref());
+    let identities = culprit_model::resources::StorageIdentities::new(&snapshot.server.database);
     for (_, finding) in &findings {
         let displayed = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
         assert_eq!(finding.id, displayed.id);
@@ -2168,8 +2116,7 @@ fn slow_storage_findings(snapshot: &Snapshot) -> Vec<OwnedFinding> {
         assert!(!original.is_empty());
         assert_eq!(original.len(), shared.len());
         for (raw, projected) in original.iter().zip(shared) {
-            assert_ne!(raw.name, projected.name);
-            assert_ne!(raw.database, projected.database);
+            assert_eq!(raw.name, projected.name);
             let key = identities.key(raw).expect("bound file population");
             assert_eq!(projected.custody_key().as_ref(), Some(&key));
         }
@@ -2224,7 +2171,7 @@ fn slow_storage_on_sql_server() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:d93ccb77ced52cfdf4e8aab2dd889e8ffae56df360340d3bd3d67cc686ba4fcd
+        r#"id: slow-storage:6817c050a7d3951c908203245f9475f6565d092982e50692c483d095d65c10a0
 title: Recorded reads from culprit_demo's data file shop_data averaged 40 ms
 summary: Reads from culprit_demo's data file shop_data took 40 ms on average across 50K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 40 ms per read
@@ -2237,7 +2184,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:0b545ea6f53bb1e4998b91d7006a2039c438d710e1f481b7381f92ffaf72eab7
+id: slow-storage:3ed8635cc33df80ff687a375f51b0e98b9c7dec535422a907997a015a570cc4a
 title: Recorded reads from reports's data files averaged 30 ms and 500 KB per operation
 summary: Reads from reports's data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay. These requests average 500 KB each. Large requests can take longer than smaller requests; this counter does not identify a backup, scan or issuing query.
 impact: 30 ms per read
@@ -2250,7 +2197,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:3310a907b857e49c7f13ceacc40a3f97d75765bea90df89ab83cec79be1c558a
+id: slow-storage:29df8d6154b1e25c648638d588a4a74a9280e779856f6f9b5c462b050034b08e
 title: Recorded reads from tempdb averaged 30 ms
 summary: Reads from tempdb took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2263,7 +2210,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:b438035902b701d97faf89471f47d15c283fa37b3bbf6b6af1770b517839df56
+id: slow-storage:6da3fed4b95948087b29d3b5cf52dd76b9d858586c8e11a635b1376c789a6823
 title: Recorded log writes to culprit_demo's log averaged 20 ms
 summary: Writes to culprit_demo's log took 20 ms on average across 20K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per write
@@ -2275,7 +2222,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:081bad111d796dd1a4f97c3a84ccf90c8cff8a67b2e0cf1f843d3b95bbf99a5d
+id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2287,7 +2234,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:081bad111d796dd1a4f97c3a84ccf90c8cff8a67b2e0cf1f843d3b95bbf99a5d
+id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2344,7 +2291,7 @@ fn slow_storage_on_postgres_and_mysql() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:29c8f2b507b914764eea66bd3644a92b78733ab9d8c057879df4b95c07d53e93
+        r#"id: slow-storage:bcc9cd4e9ec273c4c234d6c62b597f8449daf49b15da046c64f83870e31e3028
 title: Recorded reads from table and index files averaged 30 ms
 summary: Reads from table and index files took 30 ms on average across 5.0K reads (this database, since Oct 1). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2356,7 +2303,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 
-id: slow-storage:54ba22a27cea4d14f0903da2f19720e93f3d805d9fa11925d867849a87af6ab2
+id: slow-storage:6616205167519df730d3b9dea72eb416648ff460074a03a05649ad2605bffdd1
 title: Recorded reads from temporary tables averaged 30 ms
 summary: Reads from temporary tables took 30 ms on average across 5.0K reads (whole server, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2369,7 +2316,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:a76b9ab3476469bcc6f20ed171788f43a27657c7d9dd4f252fe1ee90a7cebf35
+id: slow-storage:8167f31d7acfc73263f0c842cb46940e2ebff8e17d8180bc6266f22d9bef1b92
 title: Recorded log writes to WAL averaged 30 ms
 summary: Writes to WAL took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2381,7 +2328,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:3a0d159dcb8a5057b87f9e234c4c4c498fcd48ad377740d212028c4de5e12bea
+id: slow-storage:539c83dd5c925fa5d7aee2c631f299784abbe4a60bd87edce6a131449ee74739
 title: Recorded reads from ./shop/orders.ibd averaged 30 ms
 summary: Reads from ./shop/orders.ibd took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2394,7 +2341,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:d7cd8dfbc4e1a089465b0305aad20211c7173d1e0068e5600e8e90894c53202b
+id: slow-storage:46f2d55c80c09de0d201d06d7662f19b31956b251db0eceeac32465895e4da8b
 title: Recorded reads from temporary files averaged 30 ms
 summary: Reads from temporary files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2407,7 +2354,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:79b678f55b5f3cb0826c2aac6ce111cad20645c54f1247e3acf34cf7dce2ea39
+id: slow-storage:d9d6888357a3beb437df252d98f2851af01332d41457e4dfdcf946aad21cfcac
 title: Recorded log writes to the log files averaged 30 ms
 summary: Writes to the log files took 30 ms on average across 10K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2446,7 +2393,7 @@ fn slow_storage_of_several_files_on_mysql() {
     );
     says(
         &slow_storage_findings(&s),
-        r#"id: slow-storage:a733e54f36acda5530f71922646fa0ebfbe56d16ee646ba837bfc6a247383dce
+        r#"id: slow-storage:8229c3c8a1c4541f18b0f51db295ac1ea691f410197d4e171ef21e6da263457d
 title: Recorded reads from data files averaged 30 ms
 summary: Reads from data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2459,7 +2406,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:c8412e2989b31e82a1bc3682ce271792fd87a8bb9a6a6da3e86db3675df74123
+id: slow-storage:996434b87bf0d265f294a471b894198f5b977158881493e84c1da8e0a206ee2d
 title: Recorded log flushes to ./binlog.000001 averaged 30 ms
 summary: Flushes to ./binlog.000001 took 30 ms on average across 5.0K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per flush
@@ -2471,7 +2418,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:5dc25764ea2191471e9223575487fa6e376a7e42ab0df6907c5bac378b1b74ee
+id: slow-storage:f60309136fd17db2bac68b5fcb06c9827bd63ff5fee59a8a22478acb7df2621e
 title: Recorded log writes to ./undo_001 averaged 30 ms
 summary: Writes to ./undo_001 took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -3025,7 +2972,7 @@ verify: Between two scans, the WAL it writes per row should drop: pg_stat_statem
 
 id: log-volume:9065391607317686058
 title: An update of events writes 10.2 KB of WAL per row it changes
-summary: It wrote 200 MB of WAL since its statistics began 5 hours ago: 20% of what statements wrote, about 10.2 KB per row it changed. Every byte of WAL is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints. Up to 78% of it is full-page images: the first change to each page after a checkpoint logs the whole page, 8 KB at most.
+summary: It wrote 200 MB of WAL since its statistics began 5 hours ago: 20% of what statements wrote, about 10.2 KB per row it changed. Every byte of WAL is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints. Up to 78% of it is full-page images: the first change to each page after a checkpoint logs the whole page, 8.0 KB at most.
 impact: 200 MB of WAL
 metric: Log written
 metric: Share of log
@@ -3241,12 +3188,9 @@ verify: Re-scan: its share of the transaction log and the bytes per row should d
 
 // ── table-bloat ────────────────────────────────────────────────────────────────────────────────────
 
-fn storage(options: &[&str]) -> Option<culprit_core::TableStorage> {
-    Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: options.iter().map(|o| o.to_string()).collect(),
-            ..Default::default()
-        },
+fn storage(options: &[&str]) -> Option<culprit_model::catalog::TableStorage> {
+    Some(culprit_model::catalog::TableStorage {
+        options: options.iter().map(|o| o.to_string()).collect(),
         ..Default::default()
     })
 }
@@ -3265,17 +3209,11 @@ fn bloated_tables() {
     const GB: f64 = 1024.0 * MB;
     let mut s = fixture("postgres-demo");
     let events = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
-    (events.data_bytes, events.dead_rows) = (Some(3.0 * GB), None);
-    events.storage = Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(1.5 * GB), ..Default::default() },
-        ..Default::default()
-    });
+    (events.data_bytes, events.dead_rows) = (Some(3.0 * GB), Some(0.0));
+    events.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(1.5 * GB), ..Default::default() });
     let orders = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     (orders.data_bytes, orders.rows, orders.dead_rows) = (Some(400.0 * MB), Some(1_000.0), Some(1_000.0));
-    orders.storage = Some(culprit_core::TableStorage {
-        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(200.0 * MB), ..Default::default() },
-        ..Default::default()
-    });
+    orders.storage = Some(culprit_model::catalog::TableStorage { bloat_bytes: Some(200.0 * MB), ..Default::default() });
     says(
         &run("table-bloat", &s),
         r#"id: table-bloat:public.events
@@ -3487,33 +3425,6 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
         assert_eq!(shared.id, identity);
         assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
     }
-
-    let mut forged = finding.clone();
-    forged.subject.kind = SubjectKind::Table;
-    forged.facts.table = Some(name.into());
-    let roster = culprit_portable_roster::builtin_subset(&[
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::MYSQL,
-    ])
-    .unwrap();
-    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let shared = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
-    assert_eq!(shared.subject.name, "…");
-    assert_eq!(shared.facts.table.as_deref(), Some("…"));
-    assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
-    assert_eq!(shared.id, identity);
-
-    snapshot.tables.push({
-        let mut derived_table = snapshot.tables[0].clone();
-        derived_table.base.schema = "public".into();
-        derived_table.base.name = r#"order_numbers "quoted-identifier""#.into();
-        derived_table
-    });
-    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let corroborated = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
-    assert_eq!(corroborated.subject.name, name);
-    assert_eq!(corroborated.facts.table.as_deref(), Some(name));
-    assert_eq!(corroborated.facts.catalog_refs, [link]);
 }
 
 #[test]
@@ -3656,28 +3567,35 @@ fn contention_owner() -> culprit_model::identity::SharedResourceIdentity {
 /// metadata-counter reset, independent of the probe, and query history contains only `SELECT 1`.
 fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&str>) -> Snapshot {
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let owner = contention_owner();
     let schema = s.indexes.iter().find(|i| i.table == table).unwrap().schema.clone();
     for index in s.indexes.iter_mut().filter(|i| i.schema == schema && i.table == table) {
-        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(owner.clone()),
+        index.native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(owner.clone()),
+                reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
+                    culprit_model::time::ResetMarker::At(at.into())
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+    }
+    let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
+    i.native = Some(
+        culprit_mssql::catalog::index_operations::contention::IndexContention {
+            source_owner: Some(owner),
             reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
                 culprit_model::time::ResetMarker::At(at.into())
             }),
+            lock_escalations: escalations,
+            row_lock_waits: if lock_wait_ms > 0.0 { 10.0 } else { 0.0 },
+            row_lock_wait_ms: lock_wait_ms,
             ..Default::default()
-        });
-    }
-    let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
-    i.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-        source_owner: Some(owner),
-        reset: started
-            .map_or(culprit_model::time::ResetMarker::Unknown, |at| culprit_model::time::ResetMarker::At(at.into())),
-        lock_escalations: escalations,
-        row_lock_waits: if lock_wait_ms > 0.0 { 10.0 } else { 0.0 },
-        row_lock_wait_ms: lock_wait_ms,
-        ..Default::default()
-    });
+        }
+        .into(),
+    );
     s.server.started_at = started.map(str::to_string);
     if let Some(p) = s.pressure.as_mut() {
         p.uptime_hours = None;
@@ -3700,15 +3618,16 @@ fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, r
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut before = s.clone();
     before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0);
-    for (position, i) in before.indexes.iter_mut().filter(|i| i.table == table && i.contention.is_some()).enumerate() {
-        if let Some(c) = i.contention.as_mut() {
+    for (position, i) in before.indexes.iter_mut().filter(|i| i.table == table && i.contention().is_some()).enumerate()
+    {
+        if let Some(c) = i.contention_mut() {
             c.lock_escalations = if position == 0 { escalations } else { 0.0 };
             if let Some(at) = reset_at {
                 c.reset = culprit_model::time::ResetMarker::At(at.into());
             }
         }
     }
-    s.escalations_before = s.index_baselines_from(&before).escalations;
+    s.mssql_mut().unwrap().escalations_before = s.index_baselines_from(&before).escalations;
 }
 
 #[test]
@@ -4053,7 +3972,7 @@ fn lock_escalations_since_an_earlier_scan() {
     // Native counters changed generation after the earlier point. A probe restart cannot turn their total into a delta.
     let mut s = escalated("orders", 4.0, 0.0, Some("2026-10-11T08:13:47Z"));
     scanned_before(&mut s, 6.0, "orders", 9.0, started);
-    assert!(s.escalations_before.is_none());
+    assert!(s.mssql().unwrap().escalations_before.is_none());
     findings.extend(run("lock-escalations", &s));
     // None since: history, with writes listed and without.
     let mut s = escalated("customers", 3.0, 0.0, started);

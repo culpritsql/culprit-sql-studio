@@ -10,7 +10,7 @@ use culprit_protocol::CollectionTarget;
 #[cfg(test)]
 use culprit_protocol::ObservationReadContext;
 
-pub type StorageRead = culprit_mssql::resources::space::read::StorageRead<crate::Observation>;
+pub use culprit_mssql::resources::space::read::StorageRead;
 impl StorageSource for CollectionDescription {
     fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)> {
         let header = match &self.observation {

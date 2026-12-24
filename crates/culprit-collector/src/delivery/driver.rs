@@ -1,4 +1,5 @@
 //! One bounded state transition per call; every non-idempotent intent is persisted before its side effect.
+use super::archive_driver;
 use super::committed_cache::CommittedRangeCache;
 use super::journal::DeliveryJournal;
 use super::journal::PendingRange;
@@ -58,26 +59,26 @@ impl DeliveryPolicy {
     }
 }
 pub struct DeliveryDriver<'a, D: RangeDomain + PartialEq> {
-    journal: &'a mut DeliveryJournal,
+    journal: &'a DeliveryJournal,
     store: &'a dyn RecoveryStore<D>,
     sink: &'a dyn TelemetrySink<D>,
-    committed: &'a mut CommittedRangeCache<D>,
+    committed: &'a CommittedRangeCache<D>,
     policy: DeliveryPolicy,
 }
 impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
     pub fn new(
-        journal: &'a mut DeliveryJournal,
+        journal: &'a DeliveryJournal,
         store: &'a dyn RecoveryStore<D>,
         sink: &'a dyn TelemetrySink<D>,
-        committed: &'a mut CommittedRangeCache<D>,
+        committed: &'a CommittedRangeCache<D>,
         policy: DeliveryPolicy,
     ) -> Result<Self> {
         policy.validate()?;
         Ok(Self { journal, store, sink, committed, policy })
     }
-    pub async fn step(&mut self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
+    pub async fn step(&self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
-        let mut entry = self.journal.load::<D>(id).await?;
+        let mut entry = self.journal.load_or_set_aside::<D>(id).await?;
         if entry.state.retry_at_ms > now_ms {
             return Ok(entry.status());
         }
@@ -98,11 +99,15 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         .await
     }
 
-    async fn advance(&mut self, entry: &mut PendingRange<D>, fence: &Fence, now: i64) -> Result<()> {
+    async fn advance(&self, entry: &mut PendingRange<D>, fence: &Fence, now: i64) -> Result<()> {
         let started = tokio::time::Instant::now();
         match entry.state.phase {
             DeliveryPhase::Captured => {
-                super::archive_driver::advance(self.journal, self.store, entry, fence, now).await?
+                if let Some(prepared) = archive_driver::prepare(self.journal, self.store, entry, fence).await? {
+                    let head = self.store.checkpoint_head().await?;
+                    archive_driver::commit(self.journal, self.store, entry, fence, head.as_deref(), prepared, now)
+                        .await?;
+                }
             }
             DeliveryPhase::Committed => {
                 self.sink.validate_contract(&entry.manifest.contract).await?;
@@ -122,30 +127,26 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
                     .ok_or_else(|| {
                         locate_error!(DeliveryProblem::Integrity.error(), "delivery.dispatch.batch_exists")
                     })?;
-                match self.sink.dispatch(&committed, attempt, &batch.batch_id).await? {
-                    Submission::Accepted | Submission::Unknown => {
-                        entry.state.dispatched_batches += 1;
-                        if entry.state.dispatched_batches
-                            < entry.manifest.batches.iter().filter(|batch| batch.delivery_required).count()
-                        {
-                            self.journal.save(entry).await?;
-                            return Ok(());
-                        }
-                        self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, completed_at(now, started))
-                            .await?
-                    }
-                    Submission::Rejected => {
-                        return Err(locate_error!(
-                            DeliveryProblem::Integrity.error(),
-                            "delivery.dispatch.submission_accepted"
-                        ));
-                    }
+                // Accepted or unknown, only reading the rows back tells whether they arrived.
+                self.sink.dispatch(&committed, attempt, &batch.batch_id).await?;
+                entry.state.dispatched_batches += 1;
+                if entry.state.dispatched_batches
+                    < entry.manifest.batches.iter().filter(|batch| batch.delivery_required).count()
+                {
+                    self.journal.save(entry).await?;
+                    return Ok(());
                 }
+                let sent = completed_at(now, started);
+                entry.state.times.dispatched_ms.get_or_insert(sent);
+                self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, sent).await?
             }
             DeliveryPhase::AwaitingData => {
                 let committed = self.committed(entry).await?;
                 match self.verify_page(entry, &committed, now).await {
-                    Ok(Some(_)) => self.attempt(entry, DeliveryPhase::PublicationPending, now).await?,
+                    Ok(Some(_)) => {
+                        entry.state.times.acknowledged_ms.get_or_insert(completed_at(now, started));
+                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?
+                    }
                     Ok(None) => (),
                     Err(error)
                         if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) =>
@@ -213,7 +214,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         }
         Ok(())
     }
-    async fn committed(&mut self, entry: &PendingRange<D>) -> Result<CommittedRange<D>> {
+    async fn committed(&self, entry: &PendingRange<D>) -> Result<CommittedRange<D>> {
         self.committed.get(self.store, entry.id(), &entry.manifest_digest, entry.manifest_bytes).await
     }
     async fn verify_page(
@@ -241,7 +242,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
         }
     }
-    async fn transition(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
+    async fn transition(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
         entry.state.verification = None;
         entry.state.phase = phase;
         entry.state.retry_at_ms = retry_at;
@@ -251,17 +252,12 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         }
         self.journal.save(entry).await
     }
-    async fn begin_visibility_wait(
-        &mut self,
-        entry: &mut PendingRange<D>,
-        phase: DeliveryPhase,
-        now: i64,
-    ) -> Result<()> {
+    async fn begin_visibility_wait(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         let timeout = self.policy.visibility_timeout_ms.unwrap_or(self.policy.visibility_delay_ms);
         entry.state.visibility_deadline_ms = Some(now.saturating_add(i64::from(timeout)));
         self.transition(entry, phase, now.saturating_add(i64::from(self.policy.visibility_delay_ms))).await
     }
-    async fn retry_visibility(&mut self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
+    async fn retry_visibility(&self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = entry
             .state
             .visibility_deadline_ms
@@ -273,7 +269,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         let phase = entry.state.phase;
         self.transition(entry, phase, next).await
     }
-    async fn attempt(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
+    async fn attempt(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         if phase == DeliveryPhase::DispatchPending {
             entry.state.dispatched_batches = 0;
         }

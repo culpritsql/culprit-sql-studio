@@ -1,5 +1,6 @@
 //! Shared native-field admission for closed SQL Server descriptor populations; no discovery or rate inference.
 mod layout;
+use crate::row::is_bigint;
 use MssqlNativeFieldKind::{BooleanProperty, Identity, IntegerProperty, TextProperty};
 use culprit_model::{
     Error, MeasurementScope, Result,
@@ -67,7 +68,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
             || sample.scope != MeasurementScope::Server
             || sample.identity.qualifiers.len() != 1
             || sample.identity.qualifiers.get("native_object").map(String::as_str) != Some(object)
-            || !signed_native(&sample.identity.id)
+            || !is_bigint(&sample.identity.id)
             || !sample.ratios.is_empty()
             || !sample.ratio_gaps.is_empty()
         {
@@ -173,7 +174,7 @@ fn read_field<'a>(
             culprit_model::Counter::parse_i64(native_value).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             Ok(Value::Unqualified { native_value, required_global_trace_flag })
         }
-        IntegerProperty => observed(signed_native),
+        IntegerProperty => observed(is_bigint),
         TextProperty => observed(|value| !value.is_empty() && !value.chars().any(char::is_control)),
         BooleanProperty => observed(|value| matches!(value, "0" | "1")),
     }
@@ -198,9 +199,6 @@ fn missing_columns(
         }
     }
     Ok(columns)
-}
-fn signed_native(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

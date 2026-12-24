@@ -12,7 +12,6 @@
       "core.engines.clickhouse.sort_key": "1e216859270c2f91bbbf60890913f7478e094851b64fd6a70f1168ff91545008",
       "core.engines.clickhouse.waits": "dc776b9b225c5260f530e5a59d155775608dd4660a218431276399fc6004568c",
       "provider.clickhouse.batch": "36087e0e2b614c368514ab16e10df9072bd02fd73f9e22636c2371d3c2c9f96b",
-      "provider.clickhouse.connections": "1d3d1ea9234236333e0b01d54653cc6cffb75e6eb640bc7595de03743ef8aa8a",
       "provider.clickhouse.history": "d426f50c7ccd33345438c860d526956ae886b2fff57672167f306c8fc6f3ef78",
       "provider.clickhouse.plan": "47824a2717dc7fb89be235d7eda972e4dc6bca80b4bfd317b7bc9d5457afb0e0"
     }
@@ -28,7 +27,6 @@
   "core.engines.clickhouse.sort_key": "Inspectez la clé de tri ainsi que les parts et granules sélectionnés pour cette requête.",
   "core.engines.clickhouse.waits": "ClickHouse fournit la durée des requêtes et des compteurs de travail sans répartition exclusive des temps d’attente.",
   "provider.clickhouse.batch": "Regroupez les petites insertions en lots et vérifiez le nombre de nouvelles parts par partition.",
-  "provider.clickhouse.connections": "Vérifiez la réutilisation des connexions applicatives et le keep-alive HTTP sur le nœud concerné.",
   "provider.clickhouse.history": "Journal des requêtes ClickHouse",
   "provider.clickhouse.plan": "ClickHouse a renvoyé un arbre EXPLAIN PLAN invalide."
 }

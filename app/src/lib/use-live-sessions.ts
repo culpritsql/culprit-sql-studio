@@ -1,15 +1,14 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { LiveState } from "../gen/LiveState";
 import { api, errorMessage, operationError } from "./api";
-import { liveSessionPresentation } from "./live-census";
+import { appendSample, liveSessionPresentation, type Sample } from "./live-census";
+import { shownConnection } from "./store";
 import { usePollClock } from "./use-poll-clock";
 import { pollResource } from "./use-resource";
 
 export const LIVE_REFRESH_MS = 2500;
 const HISTORY_MS = 5 * 60 * 1000;
-const MAX_SAMPLES = Math.ceil(HISTORY_MS / LIVE_REFRESH_MS);
 
-export type Sample = { at: number; active: number; blocked: number };
 type LiveFailure = ReturnType<typeof operationError>;
 type LiveFrame = {
   state: LiveState | null;
@@ -17,11 +16,6 @@ type LiveFrame = {
   history: Sample[];
   failure: LiveFailure | null;
 };
-
-function append(history: Sample[], { active, blocked }: LiveFrame["census"], at: number): Sample[] {
-  const recent = history.filter((sample) => sample.at > at - HISTORY_MS).slice(1 - MAX_SAMPLES);
-  return [...recent, { at, active, blocked }];
-}
 
 /** A manual resume or explicit return to Sessions authorizes details on just the first read. */
 export function liveFailure(reason: unknown, requested: boolean): LiveFailure {
@@ -53,7 +47,10 @@ export function useLiveSessions(connection: string, active: boolean) {
     if (stopped) return;
     return pollResource({
       intervalMs: LIVE_REFRESH_MS,
-      load: async (first, signal) => (await api(signal)).live(connection, first && askedFor),
+      load: async (first, signal) => {
+        const target = shownConnection(connection);
+        return (await api(signal)).live(target, first && askedFor);
+      },
       classify: (reason, first) => liveFailure(reason, first && askedFor),
       publish: (result) => {
         if (result.status === "error") {
@@ -62,8 +59,8 @@ export function useLiveSessions(connection: string, active: boolean) {
         }
         const state = result.value;
         const census = liveSessionPresentation(state);
-        const at = Date.now();
-        setFrame((previous) => ({ state, census, failure: null, history: append(previous.history, census, at) }));
+        const sample = { at: Date.now(), active: census.active, blocked: census.blocked };
+        setFrame((previous) => ({ state, census, failure: null, history: appendSample(previous.history, sample, HISTORY_MS) }));
         return "repeat";
       },
     });

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import vectors from "../../../locales/.tests/messages.json";
-import { type Locale, argumentsOf, formatMessage, parse } from "./message-format";
+import { argumentsOf } from "../test/message-arguments";
+import { type Locale, formatMessage, parse } from "./message-format";
 import pluralSamples from "../../../locales/.tests/plurals.json";
 import cardinals from "../../../locales/.cldr/cardinals.json";
 import { cardinalCategory } from "./plural";

@@ -3,16 +3,14 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
-    evidence::requirements::Requirement, workload_finding::number,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, SharedCheck, Verdict, Wording,
+    Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
 };
 use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
-use culprit_model::{
-    CheckId, Engine, EngineRefusal, Fix, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key, t,
-};
+use culprit_model::{Engine, EngineRefusal, Fix, ReplicaLagKind, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -20,11 +18,13 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 pub struct NativeAdvice {
     pub stopped: Option<fn() -> String>,
     pub inspect_slot: Option<fn(&str) -> culprit_model::AdviceSql>,
+    /// Whether a server that feeds a copy is told by its engine how many seconds the copy is late.
+    pub measures_seconds: Option<fn(&ServerInfo) -> bool>,
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("replica-lag").expect("declared check ID"),
+        SharedCheck::ReplicaLag,
         Category::Configuration,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
@@ -32,7 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.replica_lag.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
     // Normalized rows alone cannot qualify complete native replication coverage.
@@ -130,7 +130,13 @@ fn lag_words(lag: Lag) -> String {
 
 /// Native replication states and slot retention points; inactivity alone does not establish abandonment.
 pub enum Lagging<'s> {
-    Replica { replica: &'s Replica, status: ReplicaStatus, kind: ReplicaLagKind },
+    Replica {
+        replica: &'s Replica,
+        status: ReplicaStatus,
+        kind: ReplicaLagKind,
+        /// The scan lacks what could show that the copy isn't late, or that its lag is another database's.
+        unread: bool,
+    },
     Slot(InactiveSlot<'s>),
     LostSlot(&'s Replica),
 }
@@ -158,10 +164,9 @@ fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine, advic
                 Some(Lagging::LostSlot(r))
             }
             ReplicaRole::Slot => advice.inspect_slot.and_then(|_| inactive_slot(server, r)).map(Lagging::Slot),
-            _ => stopped_or_behind(server, r).map(|status| Lagging::Replica {
-                replica: r,
-                status,
-                kind: engine.spec().replica_lag_kind(),
+            _ => stopped_or_behind(server, r).map(|status| {
+                let kind = engine.spec().replica_lag_kind();
+                Lagging::Replica { replica: r, status, kind, unread: is_unread(server, r, kind, advice) }
             }),
         })
         .collect()
@@ -175,6 +180,13 @@ fn stopped_or_behind(server: &ServerInfo, r: &Replica) -> Option<ReplicaStatus> 
         return None;
     }
     Some(replica_status(r)).filter(|s| *s != ReplicaStatus::Fine)
+}
+
+/// Only the server that feeds a copy is told the seconds and whose consumer it is. A standby knows its bytes alone.
+fn is_unread(server: &ServerInfo, r: &Replica, kind: ReplicaLagKind, advice: NativeAdvice) -> bool {
+    let no_seconds = r.lag_seconds.is_none() && advice.measures_seconds.is_some_and(|measures| measures(server));
+    let no_database = r.logical.is_none_or(|logical| logical && r.database.is_none());
+    r.role == ReplicaRole::Replica && (no_seconds || kind == ReplicaLagKind::WalSlots && no_database)
 }
 
 /// An inactive replication slot with a current-to-restart WAL position distance of at least a gigabyte.
@@ -208,6 +220,9 @@ fn verdict(case: &Lagging<'_>) -> Verdict {
     let (severity, actionability) = match case {
         Lagging::Replica { status: ReplicaStatus::Stopped, .. } => (Severity::High, Actionability::OptionalImprovement),
         Lagging::Replica { status: ReplicaStatus::ThreadsStopped, .. } => (Severity::Low, Actionability::Information),
+        Lagging::Replica { status: ReplicaStatus::Behind(_), unread: true, .. } => {
+            (Severity::Low, Actionability::OptionalImprovement)
+        }
         Lagging::Replica { replica, status: ReplicaStatus::Behind(_), .. } => (
             if replica.lag_seconds.is_some_and(|seconds| seconds >= 600.0) { Severity::High } else { Severity::Medium },
             Actionability::OptionalImprovement,
@@ -265,7 +280,7 @@ fn decision(case: Lagging<'_>) -> Decision<Lagging<'_>> {
 
 fn words(case: &Lagging<'_>, advice: NativeAdvice) -> Words {
     let mut words = match case {
-        Lagging::Replica { replica, status, kind } => replica_words(replica, *status, *kind, advice),
+        Lagging::Replica { replica, status, kind, .. } => replica_words(replica, *status, *kind, advice),
         Lagging::Slot(slot) => slot_words(slot, advice),
         Lagging::LostSlot(slot) => lost_slot_words(slot, advice),
     };
@@ -308,12 +323,7 @@ fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: ReplicaLagKind, a
             } else {
                 culprit_model::message!("check.replica_lag.summary.stopped")
             });
-            let summary_message = culprit_model::i18n::Message::paragraph(summary);
-            words.summary = summary_message.render();
-            if r.error.is_some() {
-                words.messages.summary = Some(summary_message);
-            }
-
+            words.summary = culprit_model::i18n::Message::paragraph(summary).render();
             words.fix = Some(Fix {
                 summary: advice.stopped.map_or_else(|| t!("check.replica_lag.fix.stopped"), |word| word()),
                 sql: None,
@@ -421,3 +431,6 @@ fn lost_slot_words(slot: &Replica, advice: NativeAdvice) -> Words {
 
     words
 }
+
+#[cfg(test)]
+mod tests;

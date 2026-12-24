@@ -35,19 +35,22 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         })
     }
 
-    pub fn participant(&self) -> (&ActivityKey, &NativeIdentity, TransactionMetadataWait) {
+    pub fn participant(&self) -> (&ActivityKey, Option<&NativeIdentity>, TransactionMetadataWait) {
         match self {
             Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism } => {
-                (key, statement_identity, *mechanism)
+                (key, Some(statement_identity), *mechanism)
             }
             Self::ObservedTransactionMetadataContinuation { continuation } => {
-                (&continuation.request.original.key, &continuation.request.statement_identity, continuation.mechanism)
+                let request = &continuation.request;
+                (&request.original.key, request.statement_identity.as_ref(), continuation.mechanism)
             }
         }
     }
 
     pub fn matches_signal(&self, signal: &PostgresDiagnosticSignal) -> bool {
-        signal.metadata_participant() == Some(self.participant())
+        signal
+            .metadata_participant()
+            .is_some_and(|(key, statement, mechanism)| self.participant() == (key, Some(statement), mechanism))
     }
 
     pub fn observation_ordinal(&self) -> ObservationOrdinal {
@@ -118,7 +121,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         let (key, statement, mechanism) = self.participant();
         self.accepts_basis(basis, target)
             && key == &original.key
-            && original.statement_identity.as_ref() == Some(statement)
+            && original.statement_identity.as_ref() == statement
             && PostgresDiagnosticSignal::observed_wait(original) == Some(mechanism)
             && N::profile_for_engine(&crate::ID)
                 .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))

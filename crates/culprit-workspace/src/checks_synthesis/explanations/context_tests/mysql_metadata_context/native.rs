@@ -2,12 +2,6 @@
 //! The answer is recorded manually because the new37 recipe remains Unqualified; no admission is fabricated.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisInput, SynthesisRequest},
-};
 use crate::{Provider, TelemetryRequest};
 use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_model::limits::OperationGuard;
@@ -19,6 +13,12 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    capture::SourceFactory,
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisInput, SynthesisRequest},
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
@@ -32,8 +32,9 @@ struct Factory(Arc<dyn Provider>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

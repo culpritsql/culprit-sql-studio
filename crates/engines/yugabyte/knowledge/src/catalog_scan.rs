@@ -71,7 +71,7 @@ pub fn indexes_sql() -> String {
           CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
           CASE WHEN x.indcollation[k-1] <> 0 AND x.indcollation[k-1] IS DISTINCT FROM COALESCE(
             (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid=x.indrelid AND a.attnum=x.indkey[k-1]),100)
-            THEN 'COLLATE ' || quote_ident(coll.collname) END)
+            THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE})
           FROM generate_series(1,x.indnkeyatts) k JOIN pg_opclass opc ON opc.oid=x.indclass[k-1]
           LEFT JOIN pg_collation coll ON coll.oid=x.indcollation[k-1] ORDER BY k))::text AS opclasses,
         array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
@@ -174,6 +174,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         definition: c.value("definition")?.map(str::to_owned),
         partition_of: c.value("partition_of")?.map(str::to_owned),
         is_primary_key: native.is_primary,
+        is_exclusion: false,
         is_clustered: native.is_primary,
         is_unique: native.is_unique,
         is_disabled: !native.valid,
@@ -353,7 +354,7 @@ impl OriginalRelation {
                               AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
                                   (SELECT a.attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
                                   100)
-                             THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
+                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k)
                      FROM generate_series(1, x.indnkeyatts) AS k
                      JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
                      LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
@@ -380,7 +381,7 @@ impl OriginalRelation {
     }
 }
 
-use crate::family::catalog::USER_SCHEMA;
+use crate::family::catalog::{NULL_PLACE, USER_SCHEMA};
 
 fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
     let c = Columns(row);
@@ -458,6 +459,7 @@ pub fn project_archived_index(
         filter,
         is_unique: unique,
         is_primary_key: primary,
+        is_exclusion: false,
         is_clustered: primary,
         is_disabled: !(valid && ready),
         state: None,
@@ -522,4 +524,22 @@ pub fn project_check_constraint(
     properties: &BTreeMap<String, String>,
 ) -> Option<culprit_model::catalog::ConstraintIssue> {
     crate::family::catalog::project_constraint_issue(properties, culprit_model::catalog::ConstraintKind::Check, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {
+        for sql in [indexes_sql(), OriginalRelation::Index.sql(10)] {
+            assert!(
+                sql.contains(
+                    "THEN 'COLLATE ' || quote_ident(coll.collname) END, \
+                     CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END)"
+                ),
+                "{sql}"
+            );
+        }
+    }
 }

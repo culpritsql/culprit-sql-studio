@@ -1,7 +1,6 @@
 //! Controlled native-shaped corpus through the actual pure view, not a live measurement or source approval.
 
-use culprit_workspace::fixture_admission;
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
 use crate::capture_fixtures::storage::StorageCase;
@@ -37,7 +36,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
         reports
-            .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, rows, true)?)?);
+            .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, &rows, true)?)?);
     }
     let path = std::env::args_os()
         .nth(1)

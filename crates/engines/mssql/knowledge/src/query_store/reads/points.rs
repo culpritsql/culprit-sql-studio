@@ -9,22 +9,28 @@ use crate::{
     session::stops_remaining_reads,
 };
 use crate::{
-    session::{SqlServerSession, source_failure},
+    session::{FrozenRequest, Opening, SqlServerSession, source_failure},
     subject::{
         DatabaseAuthority, Identity,
-        observation::{DatabaseObservation, DatabasePoint, ObservedDatabase},
+        observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture},
     },
 };
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
-pub struct QueryPlanRequest {
+pub struct QueryPlanRead {
     point: QueryPlanPoint,
     max_rows: usize,
 }
-impl QueryPlanRequest {
-    pub fn new(point: QueryPlanPoint, max_rows: u32) -> Self {
-        Self { point, max_rows: max_rows as usize }
+
+impl FrozenRequest for QueryPlanPoint {
+    type Capture = PointCapture<QueryPlanRead>;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Self::Capture> {
+        let read = QueryPlanRead { point: self, max_rows: budget.max_snapshot_rows as usize };
+        Ok(PointCapture::new(read, host, port))
     }
+}
+
+impl QueryPlanRead {
     async fn admit(&self, io: &mut impl SqlServerSession, owner: &Identity, used: usize) -> Result<usize> {
         let remaining = self.max_rows.saturating_sub(used);
         if remaining == 0 {
@@ -74,12 +80,13 @@ impl QueryPlanRequest {
         let remaining = self.admit(io, owner, rows.len()).await?;
         match read_kind(io, kind, layout, remaining).await {
             Ok(Some(batch)) => {
-                if batch.len() > remaining {
+                if batch.rows.len() > remaining {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch);
-                let coverage = StateSourceCoverage::observed(source, batch.len() as u32, complete);
-                rows.extend(batch);
+                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch.rows);
+                let coverage = StateSourceCoverage::observed(source, batch.rows.len() as u32, complete)
+                    .with_unread_counts(batch.unread_counts);
+                rows.extend(batch.rows);
                 Ok(coverage)
             }
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
@@ -105,7 +112,7 @@ impl QueryPlanRequest {
 }
 
 #[async_trait::async_trait]
-impl DatabasePoint for QueryPlanRequest {
+impl DatabasePoint for QueryPlanRead {
     type Frame = QueryPlanFrame;
     type Rows = (Vec<StateSourceCoverage>, QueryPlanRows);
     fn authority(&self) -> DatabaseAuthority {

@@ -1,7 +1,6 @@
 //! Native sharing for findings/reports. Pure plan/diff formatting is owned by culprit-plans.
 mod html;
 mod markdown;
-use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 use culprit_core::{Finding, Report, ResolvedSnapshot};
 pub use culprit_model::plan::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_model::{Severity, error::Result, finding::Confidence, t};
@@ -16,29 +15,20 @@ use std::borrow::Cow;
 
 struct ReportExport<'a> {
     report: &'a Report,
-    identities: Option<IdentityMasker<'a>>,
     snapshot: ResolvedSnapshot<'a>,
     options: &'a ExportOptions,
 }
 
 impl<'a> ReportExport<'a> {
     fn new(report: &'a Report, snapshot: ResolvedSnapshot<'a>, options: &'a ExportOptions) -> Result<Self> {
-        if options.redact {
+        if options.redacts() {
             crate::analysis::validate_export_input(report, snapshot.roster())?;
         }
-        let identities = options.redact.then(|| IdentityMasker::for_report(report));
-        Ok(Self { report, identities, snapshot, options })
-    }
-
-    fn finding_id(&self, finding: &Finding) -> String {
-        match &self.identities {
-            Some(masker) => mask_finding_id_for_redaction(finding, masker),
-            None => finding.id.to_string(),
-        }
+        Ok(Self { report, snapshot, options })
     }
 
     fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
-        if self.options.redact {
+        if self.options.redacts() {
             culprit_core::redact::redact_finding_in(finding, &self.snapshot).map(Cow::Owned)
         } else {
             Ok(Cow::Borrowed(finding))
@@ -51,7 +41,7 @@ impl<'a> ReportExport<'a> {
 
     fn prepare_plan<'p>(&self, plan: &'p Plan) -> Result<Cow<'p, Plan>> {
         let view = self.plan_view(plan)?;
-        Ok(if self.options.redact {
+        Ok(if self.options.redacts() {
             Cow::Owned(culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(self.snapshot.roster()))?)
         } else {
             Cow::Borrowed(plan)
@@ -60,7 +50,7 @@ impl<'a> ReportExport<'a> {
 
     fn fix_sql(&self, sql: &culprit_model::SuggestedSql) -> Result<String> {
         let engine = self.snapshot.engine();
-        let target = if self.options.redact {
+        let target = if self.options.redacts() {
             culprit_model::AdvicePresentation::redacted_for(engine)
         } else {
             culprit_model::AdvicePresentation::granted_for(engine)
@@ -84,7 +74,7 @@ pub(crate) fn finding_file_in(
     options: &ExportOptions,
 ) -> Result<ExportFile> {
     let export = ReportExport::new(report.wire(), *report.snapshot(), options)?;
-    let stem = if options.redact {
+    let stem = if options.redacts() {
         // A filename may use a registered check identifier, never an arbitrary saved label.
         if culprit_core::analysis::is_builtin_check_id(&finding.check)
             && finding.id.split_once(':').is_some_and(|(check, _)| finding.check == check)
@@ -121,7 +111,7 @@ fn finding_no_share_reason(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(runs.view()).portable(),
         runs.context(),
         node.id,
-        export.options.redact,
+        export.options.redacts(),
     )
 }
 
@@ -185,77 +175,22 @@ pub(crate) fn exported_at() -> String {
 
 fn server_line(export: &ReportExport<'_>) -> String {
     let snapshot = &export.report.snapshot;
-    let product = if export.options.redact {
-        crate::presentation::disclosure::sanitize_product_label(&snapshot.server.product, export.snapshot.engine())
+    let product = if export.options.redacts() {
+        culprit_model::without_secrets(&snapshot.server.product).into_owned()
     } else {
         snapshot.server.product.clone()
     };
     t!("engine.export.server_line", product = &product, environment = snapshot.environment.as_str())
 }
 
-/// Render a finding as Markdown at an explicit publication boundary (`policy` and `masker`), avoiding full
-/// shared-report reanalysis when `!policy.allows_original()` (`D7`).
+/// The same document as every other export of a finding, masked by what the agent's access allows.
 pub fn finding_markdown_at_publication(
     report: &culprit_core::ResolvedReport<'_>,
-    original: &Finding,
+    finding: &Finding,
     policy: culprit_model::disclosure::SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Result<String> {
-    use crate::presentation::findings::{self, FixSql};
-    use culprit_plans::export::markdown::{code, fence, footer, text};
-    use std::fmt::Write as _;
-
-    if policy.allows_original() {
-        let options = ExportOptions { redact: false, notes: Vec::new() };
-        return finding_markdown_in(report, original, &options);
-    }
-
-    let mut finding = original.clone();
-    findings::project_with(&mut finding, policy, FixSql::Unproven, masker)?;
-    let mut out = String::new();
-    let _ = writeln!(out, "## {}\n", text(&finding.title));
-    let severity = match finding.severity {
-        Severity::Low => t!("cli.severity.low"),
-        Severity::Medium => t!("cli.severity.medium"),
-        Severity::High => t!("cli.severity.high"),
-    };
-    let _ = writeln!(out, "{} · {}\n", severity, finding.actionability.label());
-    let _ = writeln!(out, "{}\n", text(&finding.summary));
-    for metric in &finding.metrics {
-        let _ = writeln!(
-            out,
-            "- {}: **{}**",
-            text(&metric.label),
-            text(&culprit_core::analysis::metric_text_in(metric, report.snapshot().policies()))
-        );
-    }
-    out.push('\n');
-    if let Some(workload) = &report.snapshot().wire().workload {
-        for query in finding.queries.iter().filter_map(|link| workload.query(&link.id)).take(3) {
-            let _ = writeln!(out, "**{}**\n", t!("engine.export.query", id = code(&query.id)));
-            fence(&mut out, "sql", &policy.sql(&query.text));
-        }
-    }
-    if let Some(fix) = &finding.fix {
-        let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.fix"), text(&fix.summary));
-        if let Some(sql) = &fix.sql {
-            fence(&mut out, "sql", &policy.present_suggested(sql)?);
-        }
-    }
-    if !finding.verify.is_empty() {
-        let _ = writeln!(out, "**{}**\n", t!("engine.export.how_to_verify"));
-        for (index, step) in finding.verify.iter().enumerate() {
-            let _ = writeln!(out, "{}. {}", index + 1, text(step));
-        }
-    }
-    if !finding.caveats.is_empty() {
-        let _ = writeln!(out, "**{}**\n", t!("engine.export.before_you_act"));
-        for caveat in &finding.caveats {
-            let _ = writeln!(out, "- {}", text(caveat));
-        }
-    }
-    footer(&mut out, Some(&finding.id), &exported_at());
-    Ok(out)
+    let policy = crate::presentation::disclosure::policy_for(report, policy);
+    finding_markdown_in(report, finding, &ExportOptions::under(policy))
 }
 
 #[cfg(test)]

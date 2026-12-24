@@ -7,6 +7,7 @@ use culprit_core::{
         RuntimeMeasurement, TelemetryRecord, TelemetrySource,
     },
 };
+use culprit_model::Counter;
 use culprit_model::{
     AuthKind, ServerInfo,
     error::{Error, ErrorCode, Result},
@@ -60,6 +61,7 @@ enum Scenario {
     QueryOnly,
     CumulativeStatements,
     PagedOperational,
+    PagedRefusesTheRowOverTheLimit,
     PagedWrongCounts,
     PagedMissingClosure,
     PagedBlockedClosure,
@@ -140,6 +142,9 @@ impl CaptureSource<BuiltinCaptureFiles> for PagedStateSource {
         assert_eq!(stream, TelemetryStream::OperationalSamples);
         assert_eq!(cursor, if self.offset == 0 { None } else { Some("next") });
         self.state.calls.fetch_add(1, Ordering::SeqCst);
+        if cursor.is_some() && matches!(self.state.scenario, Scenario::PagedRefusesTheRowOverTheLimit) {
+            return Err(CollectionStop::RowLimit.error());
+        }
         let mut records = operational_rows(Scenario::OperationalState);
         let TelemetryRecord::Operational(row) = &mut records[0] else { panic!("operational row") };
         row.key = format!("row-{}", self.offset);
@@ -283,7 +288,7 @@ fn measurement(id: usize) -> TelemetryRecord {
                 }),
             },
         },
-        executions: "9007199254740993".into(),
+        executions: Counter::new(9_007_199_254_740_993),
         metrics: vec![
             RuntimeMetric {
                 minimum: Some(MeasurementValue::Real(1.0)),
@@ -328,9 +333,10 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                     cancellations: 0,
                     unconfirmed_cancellations: 0,
                     stop_causes: vec![],
-                    rows_decoded: "1".into(),
-                    charged_value_bytes: "16".into(),
+                    rows_decoded: Counter::new(1),
+                    charged_value_bytes: Counter::new(16),
                     client_elapsed_ms: 1.0,
+                    slowest: None,
                 }],
             });
         }
@@ -537,6 +543,12 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
 struct TestProvider(Arc<State>, culprit_model::EngineId);
 #[async_trait]
 impl TelemetryProvider for TestProvider {
+    async fn check_lost_read(
+        &self,
+        _: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
     async fn telemetry_resources(
         &self,
         _: &culprit_protocol::ResourceDiscoveryRequest,
@@ -587,6 +599,7 @@ impl TelemetryProvider for TestProvider {
         if matches!(
             self.0.scenario,
             Scenario::PagedOperational
+                | Scenario::PagedRefusesTheRowOverTheLimit
                 | Scenario::PagedWrongCounts
                 | Scenario::PagedMissingClosure
                 | Scenario::PagedBlockedClosure
@@ -799,7 +812,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
 
 #[tokio::test]
 async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off_collection() {
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
@@ -845,7 +858,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
 
 #[tokio::test]
 async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
-    use culprit_workspace::collector::fleet::FleetBackend;
+    use culprit_native_collector::collector::fleet::FleetBackend;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1192,8 +1205,8 @@ async fn pressure_during_source_verification_withholds_completion_and_closes_own
 
 #[tokio::test]
 async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_capture() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxCaptureState, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1224,8 +1237,8 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
 
 #[tokio::test]
 async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1243,8 +1256,8 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
 
 #[tokio::test]
 async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_restart() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Unconfirmed);
     let ws = dir.workspace(state.clone());
@@ -1283,8 +1296,8 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
 
 #[tokio::test]
 async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Blocked);
     let ws = dir.workspace(state.clone());
@@ -1361,8 +1374,8 @@ fn resource_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn a_runtime_provider_can_capture_and_replay_resource_history_without_query_store_files() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ResourceHistory);
     let ws = dir.workspace(state.clone());
@@ -1396,8 +1409,8 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
 }
 #[tokio::test]
 async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     for (scenario, reason) in [
         (Scenario::ExpiredResourceHistory, CollectionStop::RetentionGap),
         (Scenario::ResourceCountMismatch, CollectionStop::SourceChanged),
@@ -1444,10 +1457,10 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("100000".into()),
+        elapsed_ms: Some(Counter::new(100_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
-        request_counters: Some(ActivityCounters { cpu_ms: Some("0".into()), ..ActivityCounters::default() }),
+        request_counters: Some(ActivityCounters { cpu_ms: Some(Counter::new(0)), ..ActivityCounters::default() }),
         wait: None,
         waiting_on_lock: None,
         query_hash: Some("query-hash".into()),
@@ -1477,7 +1490,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.state = "active".into();
         row.command = None;
-        row.elapsed_ms = Some((100_000 + step * 60_000).to_string());
+        row.elapsed_ms = Some(Counter::new(100_000 + step as u64 * 60_000));
         row.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
             &row.key.session.id,
             &row.key.session.generation,
@@ -1493,7 +1506,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
         row.blocking_status = ActivityBlockingStatus::Unknown;
         row.state = "suspended".into();
         row.waiting_on_lock = Some(true);
-        row.elapsed_ms = Some("40000".into());
+        row.elapsed_ms = Some(Counter::new(40_000));
         row.wait = Some(ActivityWait {
             class: None,
             native_type: Some("LCK_M_X".into()),
@@ -1562,11 +1575,11 @@ fn activity_request() -> CollectionRequest {
     }
 }
 async fn analyze_activity_checkpoint(
-    outbox: &mut culprit_workspace::collector::outbox::Outbox,
+    outbox: &mut culprit_native_collector::collector::outbox::Outbox,
 ) -> culprit_core::telemetry::DiagnosticCheckpoint {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
     use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
-    use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, drain_pending};
     let policies =
         DiagnosticPolicies::for_activity("pilot", CollectionSubject::Database, ActivityPolicy::default()).unwrap();
     drain_pending(outbox, &policies, &CancellationToken::new(), None).await.unwrap();
@@ -1576,11 +1589,51 @@ async fn analyze_activity_checkpoint(
     assert_eq!(page.checkpoints.len(), 1);
     page.checkpoints.remove(0)
 }
+/// What the one diagnosis of this capture says.
+async fn diagnosed_revisions(
+    outbox: &culprit_native_collector::collector::outbox::Outbox,
+    root: &std::path::Path,
+    replay: &std::path::Path,
+    capture: &culprit_model::CaptureIdentity,
+) -> Vec<culprit_core::telemetry::DiagnosticRevision> {
+    use culprit_core::telemetry::*;
+    let status = outbox.status(50, None).await.unwrap();
+    let history = status
+        .entries
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. }
+                if parent.capture == *capture)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
+    culprit_native_collector::collector::outbox::Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        root,
+        &history[0].capture.observation_id,
+        replay,
+    )
+    .await
+    .unwrap();
+    let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
+        .filter_map(|row| match row.record {
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
+                ..
+            }) => Some(*revision),
+            _ => None,
+        })
+        .collect()
+}
 #[tokio::test]
 async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_restarting_the_episode() {
     use culprit_core::telemetry::*;
-    use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
+    use culprit_protocol::{
+        DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+    };
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityQualifiedSequence);
     let ws = dir.workspace(state.clone());
@@ -1612,7 +1665,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let DiagnosticFocus::CurrentRequestWork { focus } = *focus else { panic!("PostgreSQL request work") };
     assert_eq!(focus.parent, original.first);
     assert_eq!(focus.original.key, row.key);
-    assert_eq!(Some(&focus.statement_identity), row.statement_identity.as_ref());
+    assert_eq!(focus.statement_identity, row.statement_identity);
     assert_eq!(focus.partition, source.partition);
     drop(outbox);
     let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
@@ -1629,7 +1682,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].id, original.id);
     assert_eq!(checkpoint.episodes[0].first, original.first);
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
-    assert_eq!(checkpoint.episodes[0].last_seen_at, "2020-01-01T06:02:00Z");
+    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:02:00Z");
     let unchanged =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
@@ -1640,17 +1693,17 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     assert_eq!(cleared.status, CollectionStatus::Complete);
     let cleared_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
-    let recovered = &cleared_checkpoint.episodes[0];
+    assert!(cleared_checkpoint.episodes.is_empty(), "nobody can ask about a request that has ended");
+    let ended = diagnosed_revisions(&outbox, &root, &dir.0.path().join("ended"), &cleared.capture).await;
+    let [ended] = ended.as_slice() else { panic!("the poll ends one incident") };
+    let recovered = &ended.episode;
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.id, original.id);
     assert_eq!(recovered.first, original.first);
     assert_eq!(recovered.latest.capture, unchanged.capture, "absence does not invent a native observation");
     assert_eq!(recovered.recovery.as_ref().unwrap().capture().capture, cleared.capture);
-    assert_eq!(
-        recovered.analysis,
-        DiagnosticAnalysisStatus::Pending,
-        "recovery does not erase historical analysis debt"
-    );
+    assert_eq!(recovered.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(recovered.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
     let replay = dir.0.path().join("activity-replay");
     Outbox::replay(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -1668,11 +1721,11 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
 #[tokio::test]
 async fn missing_original_native_identity_retires_only_after_resolution_and_keeps_an_unresolved_history() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{
         DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourcePartition,
-        collector_fleet::DiagnosticAnalysisIssue,
+        collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     };
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
@@ -1685,7 +1738,10 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     assert_eq!(original.first.capture, first.capture);
     assert_eq!(original.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(original.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(original.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(
+        original.issue,
+        Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+    );
     let (source, row) = outbox.diagnostic_evidence(&original.first).await.unwrap();
     assert_eq!(source.partition, SourcePartition::Target);
     assert_eq!(source.observation.activity().unwrap().database_writable, None);
@@ -1707,55 +1763,32 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
             assert_eq!(next.episodes.len(), 1);
             assert_eq!(next.episodes[0].first, original.first);
             assert_eq!(next.episodes[0].analysis, DiagnosticAnalysisStatus::Unresolved);
-            assert_eq!(next.episodes[0].issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            assert_eq!(
+                next.episodes[0].issue,
+                Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+            );
         }
     }
     let cleared = cleared.unwrap();
-    let status = outbox.status(50, None).await.unwrap();
-    let history = status
-        .entries
-        .iter()
-        .filter(|entry| {
-            matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. }
-                if parent.capture == cleared)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
     let replay = dir.0.path().join("resolved-history");
-    Outbox::replay(
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        &root,
-        &history[0].capture.observation_id,
-        &replay,
-    )
-    .await
-    .unwrap();
-    let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
-    let revisions = text
-        .lines()
-        .map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap())
-        .filter_map(|row| match row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::DiagnosticRevision(revision),
-                ..
-            }) => Some(revision),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let revisions = diagnosed_revisions(&outbox, &root, &replay, &cleared).await;
     assert_eq!(revisions.len(), 1);
     let resolved = &revisions[0].episode;
     assert_eq!(resolved.id, original.id);
     assert_eq!(resolved.first, original.first);
     assert_eq!(resolved.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(resolved.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(
+        resolved.issue,
+        Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+    );
     assert_eq!(resolved.recovery.as_ref().unwrap().capture().capture, cleared);
 }
 #[tokio::test]
 async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive_an_episode() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityConflictingRows);
     let ws = dir.workspace(state);
@@ -1773,8 +1806,8 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_polls_as_unknown() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state);
@@ -1799,8 +1832,8 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityUnconfirmed);
     let ws = dir.workspace(state.clone());
@@ -1828,8 +1861,8 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_cancels_while_idle_without_another_source_read() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state.clone());
@@ -1853,8 +1886,8 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
 }
 #[tokio::test]
 async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and_qualified_coverage() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -1873,8 +1906,8 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricating_recovery() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -1901,8 +1934,8 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
 #[tokio::test]
 async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -1932,7 +1965,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
         panic!("the incident must reference its original native activity")
     };
     assert_eq!(row.waiting_on_lock, Some(true));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
+    assert_eq!(row.elapsed_ms, Some(Counter::new(40_000)));
     let wait = row.wait.as_ref().unwrap();
     assert_eq!(wait.native_type.as_deref(), Some("LCK_M_X"));
     assert!(wait.elapsed_ms.is_none() && wait.owners.is_empty() && wait.resources.is_none());
@@ -2015,7 +2048,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 database: None,
                 scope: culprit_model::resources::FileScope::Database,
                 native_name: None,
-                total_bytes: Some("1024".into()),
+                total_bytes: Some(Counter::new(1024)),
                 used_bytes: None,
                 limit_bytes: None,
                 growth_enabled: Some(true),
@@ -2037,7 +2070,7 @@ fn operational_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn current_operational_facts_commit_and_replay_without_inventing_unknown_space_usage() {
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalState));
     let mut outbox =
@@ -2076,7 +2109,7 @@ async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_covera
 
 #[tokio::test]
 async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_record_identities() {
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     for (scenario, expected) in [
         (Scenario::PagedOperational, CollectionStatus::Complete),
         (Scenario::PagedWrongCounts, CollectionStatus::Incomplete(CollectionStop::SourceChanged)),
@@ -2121,19 +2154,22 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
 }
 
 #[tokio::test]
-async fn snapshot_row_budget_stops_paging_before_native_completion_or_publication() {
-    let dir = TestDirectory::new();
-    let state = State::new(Scenario::PagedOperational);
-    let workspace = dir.workspace(state.clone());
-    let mut request = operational_request();
-    request.budget.max_snapshot_rows = 1;
-    let manifest =
-        workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
-    assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
-    assert_eq!(manifest.files[0].rows, 1);
-    assert_eq!(state.completions.load(Ordering::SeqCst), 0);
-    assert_eq!(state.calls.load(Ordering::SeqCst), 1, "no next native page is admitted after the row budget is full");
-    assert!(state.closed.load(Ordering::SeqCst));
+async fn a_snapshot_over_its_row_budget_keeps_the_rows_that_fit_and_never_completes() {
+    for scenario in [Scenario::PagedOperational, Scenario::PagedRefusesTheRowOverTheLimit] {
+        let dir = TestDirectory::new();
+        let state = State::new(scenario);
+        let workspace = dir.workspace(state.clone());
+        let mut request = operational_request();
+        request.budget.max_snapshot_rows = 1;
+        let manifest =
+            workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
+        assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
+        assert_eq!(manifest.files[0].rows, 1);
+        assert_eq!(state.completions.load(Ordering::SeqCst), 0);
+        // Only the next page shows whether the list has more rows than the budget, or exactly as many.
+        assert_eq!(state.calls.load(Ordering::SeqCst), 2);
+        assert!(state.closed.load(Ordering::SeqCst));
+    }
 }
 
 #[tokio::test]
@@ -2182,7 +2218,7 @@ async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
 #[tokio::test]
 async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay() {
     use culprit_core::telemetry::{CollectionSelection, SnapshotDataset};
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::CumulativeStatements));
     let path = dir.0.path().join("outbox");
@@ -2220,12 +2256,12 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
 
 #[tokio::test]
 async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_debt_quiet() {
-    use culprit_protocol::SourceWorkState;
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
+    use culprit_protocol::SourceWorkState;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Unconfirmed);
     let workspace = dir.workspace(state.clone());
@@ -2314,12 +2350,12 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 #[tokio::test]
 async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence_when_capture_fails() {
     use culprit_core::telemetry::{CollectionManifest, ExportedRecord};
-    use culprit_protocol::{OutboxCaptureState, SourceWorkState};
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
+    use culprit_protocol::{OutboxCaptureState, SourceWorkState};
     let dir = TestDirectory::new();
     let state = State::new(Scenario::LateFailure);
     let workspace = dir.workspace(state.clone());

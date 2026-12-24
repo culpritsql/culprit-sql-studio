@@ -22,19 +22,15 @@ pub mod tables;
 pub mod triggers;
 pub mod visibility;
 
-fn valid_counter(value: &str) -> bool {
-    culprit_model::Counter::from_native_decimal(value).is_some()
-}
-
 pub mod sql;
 
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionStop, EngineTypes};
+use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::row::{NativeRow, integer, text};
+use crate::row::{NativeRow, integer, text, valid_counter};
 
 pub use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
@@ -59,16 +55,6 @@ impl CatalogScope {
         }
         Ok(())
     }
-}
-
-/// Native identity part shared by each object-bearing catalog read.
-pub struct CatalogIdentityRead;
-
-impl EngineTypes for CatalogIdentityRead {
-    type Row = MssqlObjectIdentity;
-    type Scope = CatalogScope;
-    type Target = ();
-    type Dataset = ();
 }
 
 pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<MssqlObjectIdentity> {

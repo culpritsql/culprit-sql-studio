@@ -132,7 +132,7 @@ export function ArchiveInvestigation({ source, target, page }: Scope) {
       {busy && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
       {result.status === "error" && <ResourceFailure error={result.error} retry={result.reload} />}
       {baseline && current && current !== baseline &&
-        <ArchiveWindowCompare baseline={baseline} current={current} onClear={() => setBaseline(null)} />}
+        <ArchiveWindowCompare source={source} baseline={baseline} current={current} onClear={() => setBaseline(null)} />}
       {answer && <ArchiveAnswer source={source} target={target} page={page} answer={answer} onNext={nextPage} />}
     </>
   );

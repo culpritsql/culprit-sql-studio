@@ -337,18 +337,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(analyzed.snapshot.server.engine, engine_ids::SQLITE);
     assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
 
-    // Only the saved analysis input and prepared snapshot carry workspace stamps.
-    // Compare the typed evidence before serialization can collapse identical snapshots.
-    let expect_scan_stamps = |detached: &mut Snapshot, live: &Snapshot| {
-        assert!(detached.redaction_stamps.is_none());
-        detached.redaction_stamps = Some(live.redaction_stamps.clone().expect("keyed scan"));
-    };
-    let mut expected_saved = analyzed;
-    expect_scan_stamps(&mut expected_saved.snapshot, &report.snapshot);
-    let evidence = expected_saved.evidence.as_mut().unwrap();
-    assert!(evidence.collected.as_ref().unwrap().redaction_stamps.is_none());
-    expect_scan_stamps(&mut evidence.input, &report.evidence.as_ref().unwrap().input);
-    assert_eq!(serde_json::to_value(&expected_saved).unwrap(), serde_json::to_value(&selected).unwrap());
+    assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
 
     let allowed = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
@@ -473,7 +462,7 @@ impl culprit_core::Check for AnalysisWitness {
             id: culprit_model::CheckId::parse("replay-witness").expect("declared check ID"),
             title: "Replay witness".into(),
             category: culprit_model::finding::Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
             description: "Witness for resolved replay".into(),
         }
@@ -504,15 +493,10 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     let root = tempfile::tempdir().unwrap();
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = Workspace::open_in(root.path(), roster);
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: "no-driver".into(),
-            input: "postgres://127.0.0.1/orders".into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+    // This build refuses to add such a connection, but another build can have saved it.
+    let saved =
+        "[connections.no-driver]\nengine = 'postgres'\nhost = '127.0.0.1'\nenvironment = 'local'\nauth = 'none'\n";
+    std::fs::write(workspace.paths().connections_file(), saved).unwrap();
     assert!(matches!(
         workspace.resolve_driver(&engine_ids::POSTGRES),
         Err(culprit_workspace::registry::DriverAdmissionError::Refused(
@@ -615,10 +599,10 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_evidence::analytical::projection;
     use culprit_evidence::delivery::contract::Contract;
     use culprit_model::AuthKind;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{
         CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream, collector_fleet::ActivityPolicy,
     };
-    use culprit_workspace::collector::outbox::Outbox;
     use culprit_workspace::{NewConnection, Workspace};
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
@@ -686,7 +670,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None }) {
-            use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, drain_pending};
+            use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);
             let policies =

@@ -1,5 +1,6 @@
 //! Genuine isolated Galera evidence through the installed adapter and sealed Outbox.
 
+use culprit_model::Counter;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 use super::*;
@@ -42,7 +43,7 @@ async fn verify_native_component() {
     assert_eq!(point.ready, Some(true));
     assert_eq!(point.connected, Some(true));
     assert_eq!(point.component_status.as_deref(), Some("Primary"));
-    assert_eq!(point.cluster_size.as_deref(), Some("1"));
+    assert_eq!(point.cluster_size, Some(Counter::new(1)));
     assert_eq!(point.local_state.as_deref(), Some("4"));
     assert_eq!(point.local_state_comment.as_deref(), Some("Synced"));
     assert!(point.node_uuid.as_ref().is_some_and(|value| value != "00000000-0000-0000-0000-000000000000"));

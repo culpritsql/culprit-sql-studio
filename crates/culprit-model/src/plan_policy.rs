@@ -1,6 +1,6 @@
 use crate::{
-    DateCastIndexUse, Dialect, EngineId, GrammarProfile, ParallelWorkerRows, PlanCatalogNumbers, PlanCostInput,
-    PlanCoverageWording, PlanProfile, ProductDescriptor, ReadUnit,
+    DateCastIndexUse, Dialect, EngineId, GrammarProfile, ParallelWorkerRows, PlanCostInput, PlanCoverageWording,
+    PlanProfile, ProductDescriptor, ReadUnit,
 };
 
 #[derive(Clone, Copy)]
@@ -101,36 +101,20 @@ impl PlanPolicy {
         self.plan.supports_memory_grant_feedback
     }
 
-    pub fn redact_database_qualifiers(self) -> bool {
-        self.plan.redact_database_qualifiers
-    }
-
     pub fn preserve_subplan_references(self) -> bool {
         self.plan.preserve_subplan_references
-    }
-
-    pub fn redact_function_to_two_parts(self) -> bool {
-        self.plan.redact_function_to_two_parts
-    }
-
-    pub fn redact_parameter_type_schema(self) -> bool {
-        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(self) -> bool {
         self.plan.xml_plan_redaction.is_some()
     }
 
-    pub fn plan_ident_keep_parts(self) -> usize {
-        usize::from(self.plan.plan_ident_keep_parts.max(1))
-    }
-
     pub fn plan_profile(self) -> &'static PlanProfile {
         self.plan
     }
 
-    pub fn catalog_numbers(self) -> PlanCatalogNumbers {
-        self.plan.catalog_numbers
+    pub fn logical_table_row_estimates(self) -> bool {
+        self.plan.logical_table_row_estimates
     }
 
     pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {

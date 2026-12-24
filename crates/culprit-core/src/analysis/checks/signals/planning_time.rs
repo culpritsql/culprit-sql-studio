@@ -14,7 +14,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
         .application_queries()
         .filter_map(|(position, _)| {
             let costs = snapshot.queries().get(position)?.costs.as_ref()?;
-            Some((position, costs.compile_history.as_ref()?.memory?))
+            Some((position, costs.compile_history()?.memory?))
         })
         .collect();
     PlanningTimeDiagnosis::bind(

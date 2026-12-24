@@ -5,7 +5,7 @@ import {
   healthReader, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
   hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
 } from "./health-evidence";
-import { healthLeadPanelFor, NativeHealthPanels } from "./engine-panels";
+import { enginePanels, healthLeadPanelFor, NativeHealthPanels } from "./engine-panels";
 import { CleanupEvidence, operationalHealthPanels, RetainedNativeFailures } from "./report-evidence";
 
 export function HealthTab(props: HealthTabProps) {
@@ -20,6 +20,7 @@ export function HealthTab(props: HealthTabProps) {
   return <HealthFrame {...props} presentation={{
     lead: Lead && <Lead key={snapshot.id} snapshot={snapshot} />,
     panels: (group) => <NativeHealthPanels report={report} group={group} />,
+    sectionGroups: owner && enginePanels(owner)?.sectionGroups,
     hasEvidence: hasNativeHealthEvidence(report),
     hasReadIssue: hasNativeHealthReadIssue(report),
     failures,
@@ -30,7 +31,6 @@ export function HealthTab(props: HealthTabProps) {
     cleanupReads,
     renderCleanup: (props) => <CleanupEvidence key={`cleanup-evidence:${snapshot.id}`} {...props} />,
     operational: operationalHealthPanels(report),
-    configuredLogRate: extras?.configuredLogRateHealth?.(report),
     instance: extras?.instanceHealth?.({ report, pressure, hasResourceOriginals: hasNativeInstanceResourceOriginals(snapshot) }),
   }} />;
 }

@@ -18,6 +18,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, MAX_READ_CONNECTION_ATTEMPTS,
     MAX_READ_CONNECTION_PHASES, MAX_READ_TEMPLATES, NativeReadContext, ReadConnectionOutcome, ReadConnectionStage,
     ReadConnectionUse, ReadStopCount, SourceAdmissionRoute, SourcePartition, SourceShutdown, SourceWorkState,
+    StatementTiming,
     provider_observation::{ProviderReadDisposition, ProviderReadKind},
 };
 use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
@@ -77,6 +78,36 @@ fn normal_completion_and_unknown_original_causes_never_invent_stop_requests() {
         assert!(metrics.is_valid());
         assert!(metrics.templates[0].stop_causes.is_empty());
     }
+}
+
+#[test]
+fn the_slowest_statement_keeps_its_first_and_last_row_and_the_round_trip_that_was_known_before_it() {
+    let recorder = ReadMetricsRecorder::with_grammar(
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
+    );
+    let run = |elapsed, finished: bool, outcome| {
+        let progress = ReadProgress::default();
+        if finished {
+            progress.row_arrived();
+            progress.drained.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let id = recorder.begin("SELECT 1");
+        recorder.finish(id.as_deref(), Duration::from_millis(elapsed), &progress, &outcome);
+        let metrics = recorder.snapshot().unwrap();
+        assert!(metrics.is_valid());
+        metrics.templates[0].slowest.unwrap()
+    };
+    let slow = run(20_000, true, ReadTaskOutcome::default());
+    assert_eq!((slow.last_row_ms, slow.round_trip_ms), (Some(20_000.0), None));
+    assert!(slow.first_row_ms.is_some_and(|first| first < 20_000.0), "{slow:?}");
+    assert_eq!(run(5, true, ReadTaskOutcome::default()), slow, "a quicker statement replaces nothing");
+    assert_eq!(run(1, false, ReadTaskOutcome::stopped(CollectionStop::TimedOut)), slow);
+    let stopped = run(30_000, false, ReadTaskOutcome::stopped(CollectionStop::TimedOut));
+    // The statement that was stopped after 1 ms says nothing about a round trip.
+    assert_eq!(stopped, StatementTiming { first_row_ms: None, last_row_ms: None, round_trip_ms: Some(5.0) });
 }
 
 #[test]

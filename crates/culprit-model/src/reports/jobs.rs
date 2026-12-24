@@ -121,6 +121,8 @@ impl JobExecutionAssessment {
                     complete_scope: source.complete_scope,
                     stopped: source.stopped,
                     error_code: source.error_code,
+                    unread_counts: Vec::new(),
+                    part: None,
                 }
                 .is_valid()
                     && sources.insert(&source.source)

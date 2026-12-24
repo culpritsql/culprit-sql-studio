@@ -13,7 +13,8 @@ use culprit_model::reports::digest::{
     DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, PlanBaseline,
 };
 use culprit_model::{
-    Environment, Severity, SnapshotBase, UtcInstant,
+    CheckAssessment, Environment, FindingId, Severity, SnapshotBase, UtcInstant,
+    check_evidence::unlisted_findings,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
     finding::{Finding, SubjectKind, VerificationBasis},
@@ -43,6 +44,7 @@ pub struct DigestFindingInput<'a, Facts> {
 pub struct DigestBaseline<'a, Facts> {
     reference: ScanReference,
     findings: Vec<DigestFinding>,
+    unlisted: Vec<FindingId>,
     originals: BTreeMap<&'a str, Option<&'a Finding<Facts>>>,
 }
 
@@ -54,7 +56,11 @@ fn record_original<'a, Facts>(
 }
 
 impl<'a, Facts> DigestBaseline<'a, Facts> {
-    pub fn from_scan(reference: ScanReference, findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>) -> Self {
+    pub fn from_scan(
+        reference: ScanReference,
+        findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>,
+        assessments: &[CheckAssessment],
+    ) -> Self {
         let mut originals = BTreeMap::new();
         let findings = findings
             .filter(|input| !input.evidence.inactive)
@@ -63,21 +69,21 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                 finding_item(&input, None)
             })
             .collect();
-        Self { reference, findings, originals }
+        Self { reference, findings, unlisted: unlisted(assessments), originals }
     }
 
     /// Imported digests have no private scan ID. Never reuse their display details for a later scan.
     pub fn published(previous: &Digest) -> Self {
         let reference =
             ScanReference { id: None, taken_at: previous.taken_at.clone(), database: previous.identity.clone() };
-        Self::import(reference, previous.findings.clone())
+        Self { unlisted: previous.unlisted.clone(), ..Self::import(reference, previous.findings.clone()) }
     }
 
     fn import(reference: ScanReference, mut findings: Vec<DigestFinding>) -> Self {
         for finding in &mut findings {
             finding.detail = None;
         }
-        Self { reference, findings, originals: BTreeMap::new() }
+        Self { reference, findings, unlisted: Vec::new(), originals: BTreeMap::new() }
     }
 
     pub fn observed_at(&self) -> Option<UtcInstant> {
@@ -105,6 +111,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
             taken_at: self.reference.taken_at.clone(),
             new: active
                 .iter()
+                .filter(|input| !self.unlisted.contains(&input.evidence.id))
                 .filter(|input| {
                     previous
                         .get(input.evidence.id.as_str())
@@ -128,10 +135,15 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                 .collect(),
             worse: active
                 .iter()
-                .filter(|input| input.event_count.is_none())
                 .filter_map(|input| {
+                    if self.unlisted.contains(&input.evidence.id) {
+                        let note = Some(t!("model.verify.listed_again"));
+                        return Some(DigestFinding { note, ..finding_item(input, None) });
+                    }
                     let prior = previous.get(input.evidence.id.as_str())?;
-                    (prior.actionability.is_actionable() && input.evidence.severity > prior.severity)
+                    (input.event_count.is_none()
+                        && prior.actionability.is_actionable()
+                        && input.evidence.severity > prior.severity)
                         .then(|| finding_item(input, Some(prior.severity)))
                 })
                 .take(top)
@@ -154,6 +166,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
 pub struct DigestComposeInput<'a, Facts> {
     pub base: &'a SnapshotBase,
     pub findings: &'a [DigestFindingInput<'a, Facts>],
+    pub assessments: &'a [CheckAssessment],
     pub headline: &'a str,
     pub measurement: Option<MeasurementContext>,
     pub baseline: Option<DigestBaseline<'a, Facts>>,
@@ -171,6 +184,10 @@ pub struct DigestWorkload<'a, P, C, V, W> {
     pub display: Option<&'a Workload<P, C, V, W>>,
     pub engine: culprit_model::Engine,
     pub policies: &'a AnalysisPolicies,
+}
+
+fn unlisted(assessments: &[CheckAssessment]) -> Vec<FindingId> {
+    assessments.iter().flat_map(|assessment| &assessment.unlisted).cloned().collect()
 }
 
 struct Candidate<'a, Query> {
@@ -217,6 +234,8 @@ pub fn compose<Facts>(
         since,
         top: grouped(&active, input.top),
         findings: input.findings.iter().filter(|f| !f.evidence.inactive).map(|f| finding_item(f, None)).collect(),
+        unlisted: unlisted(input.assessments),
+        unlisted_note: unlisted_findings(input.assessments),
         top_queries: input.top_queries,
         index_advice: Some(input.index_advice),
         deadlocks: Some(input.deadlocks),
@@ -267,7 +286,7 @@ impl<P, C, V, W> DigestWorkload<'_, P, C, V, W> {
                 let q = c.display;
                 DigestTopQuery {
                     id: q.id.clone(),
-                    label: rules.query_handle_of(q).words(),
+                    label: rules.query_handle_of(q, grammar).words(),
                     statement: one_line(&q.text, grammar),
                     tables: sql::tables_in_for_grammar(&q.text, grammar),
                     object: q.object_name.clone(),
@@ -309,7 +328,7 @@ pub fn compose_index_advice(
             keys: candidate.keys,
             include: candidate.include,
             source: culprit_model::wire_name(&candidate.source),
-            reason: candidate.reason,
+            reason: candidate.reason.to_string(),
             db_time_share: candidate.db_time_share,
             sql: candidate.sql,
             finding: candidate.finding_id,
@@ -327,14 +346,21 @@ pub fn compose_index_advice(
             keys: cleanup.keys,
             other: cleanup.other,
             size_bytes: cleanup.size_bytes,
-            reason: cleanup.reason,
+            reason: cleanup.reason.to_string(),
             sql: cleanup.sql,
             finding: cleanup.finding_id,
         })
         .chain(native_drops)
         .take(top)
         .collect();
-    DigestIndexAdvice { create, create_total, drop, drop_total, counters: advice.counters, notes: advice.notes }
+    DigestIndexAdvice {
+        create,
+        create_total,
+        drop,
+        drop_total,
+        counters: advice.counters.to_string(),
+        notes: advice.notes.iter().map(ToString::to_string).collect(),
+    }
 }
 
 pub fn pattern_name(p: DeadlockPattern) -> &'static str {
@@ -379,7 +405,7 @@ pub fn projected_deadlocks(
             source: Some(d.source.clone()).filter(|source| !source.is_empty()),
             note: Some(
                 std::iter::once(t!("evidence.deadlocks.database_scope"))
-                    .chain(d.note.clone())
+                    .chain(d.note.as_ref().map(ToString::to_string))
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
@@ -458,9 +484,9 @@ pub fn projected_deadlocks(
             .map(|after| ours.iter().filter(|x| at(&x.at).is_some_and(|t| t > after)).count() as u32),
         patterns: groups,
         note: if d.recent_only {
-            Some(crate::deadlocks::limited_history_note(d.note.as_deref()))
+            Some(crate::deadlocks::limited_history_note(d.note.as_ref()))
         } else {
-            d.note.clone()
+            d.note.as_ref().map(ToString::to_string)
         },
     }
 }
@@ -505,7 +531,7 @@ pub fn day_sentence(d: &DigestDay) -> String {
     }
     let ratio = d.last_ms / before;
     let change = if ratio >= 2.0 {
-        t!("view.digest.day.up_times", ratio = format!("{ratio:.1}"))
+        t!("view.digest.day.up_times", ratio = format::digits(format!("{ratio:.1}")))
     } else if ratio >= 1.1 {
         t!("view.digest.day.up_percent", percent = format::percent(ratio - 1.0))
     } else if ratio <= 0.9 {
@@ -541,6 +567,7 @@ fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severi
         db_time_share: evidence.impact.db_time_share,
         impact: input.display_impact.to_string(),
         was,
+        note: None,
         also: Vec::new(),
         count: input.event_count,
         count_since: None,
@@ -548,201 +575,4 @@ fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severi
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::finding::Actionability;
-
-    fn evidence(subject: &str) -> Finding<()> {
-        use culprit_model::finding::{Category, Confidence, Impact, Subject};
-        let check = culprit_model::CheckId::parse("test").unwrap();
-        Finding {
-            id: culprit_model::FindingId::new(&check, subject).unwrap(),
-            check,
-            category: Category::Queries,
-            severity: Severity::Medium,
-            actionability: Actionability::NeedsAttention,
-            confidence: Confidence::High,
-            title: "PRIVATE_TITLE".into(),
-            summary: "PRIVATE_SUMMARY".into(),
-            subject: Subject { kind: SubjectKind::Query, name: subject.into() },
-            impact: Impact { label: "PRIVATE_IMPACT".into(), ..Default::default() },
-            metrics: vec![],
-            queries: vec![],
-            fix: None,
-            verify: vec![],
-            verification_basis: VerificationBasis::Rescan,
-            caveats: vec![],
-            last_seen: None,
-            inactive: false,
-            facts: (),
-        }
-    }
-
-    fn projected(finding: &Finding<()>) -> DigestFindingInput<'_, ()> {
-        DigestFindingInput {
-            evidence: finding,
-            display_title: "shared title",
-            display_impact: "shared impact",
-            event_count: None,
-            plan_baseline: None,
-        }
-    }
-
-    #[test]
-    fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
-        let before = [
-            evidence("confirmed"),
-            evidence("unknown"),
-            evidence("present"),
-            Finding { verification_basis: VerificationBasis::CounterChange, ..evidence("counter") },
-            Finding { actionability: Actionability::Information, ..evidence("context") },
-        ];
-        let prior =
-            DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected));
-        let stopped = Finding { inactive: true, ..evidence("present") };
-        let changes = prior.changes(
-            &[projected(&stopped)],
-            &[],
-            5,
-            |finding| {
-                assert!(matches!(finding.id.as_str(), "test:confirmed" | "test:unknown"));
-                finding.id == "test:confirmed"
-            },
-            |_, _, _| panic!("inactive evidence cannot authorize event deltas"),
-        );
-        assert_eq!(changes.fixed.len(), 1);
-        assert_eq!(changes.fixed[0].id, "test:confirmed");
-        assert_eq!(changes.fixed[0].title, "shared title");
-        assert_eq!(changes.fixed[0].impact, "shared impact");
-    }
-
-    #[test]
-    fn ambiguous_or_imported_event_evidence_cannot_authorize_growth() {
-        let repeated = [evidence("same"), evidence("same")];
-        let reference = ScanReference::dated("2026-01-01T00:05:00Z");
-        let inputs = repeated.each_ref().map(projected);
-        for (prior, current) in [
-            (DigestBaseline::from_scan(reference.clone(), repeated.iter().map(projected)), &inputs[..1]),
-            (DigestBaseline::from_scan(reference.clone(), repeated[..1].iter().map(projected)), &inputs[..]),
-            (DigestBaseline::import(reference.clone(), vec![finding_item(&inputs[0], None)]), &inputs[..1]),
-        ] {
-            let active = current.iter().collect::<Vec<_>>();
-            let changes =
-                prior.changes(current, &active, 3, |_| false, |_, _, _| panic!("missing or duplicated original"));
-            assert!(changes.again.is_empty());
-        }
-    }
-
-    #[test]
-    fn event_growth_uses_the_matching_scan_and_active_finding_even_after_reordering() {
-        let before = [evidence("rising"), evidence("flat")];
-        let reference = ScanReference { id: Some("previous".into()), ..ScanReference::dated("2026-01-01T00:05:00Z") };
-        let prior = DigestBaseline::from_scan(reference.clone(), before.iter().map(projected));
-        let now = [evidence("new"), evidence("flat"), evidence("rising")];
-        let current = now.each_ref().map(projected);
-        let active = current.iter().collect::<Vec<_>>();
-        let changes = prior.changes(
-            &current,
-            &active,
-            3,
-            |_| panic!("both original events are present"),
-            |finding, prior_finding, selected| {
-                assert_eq!(selected, &reference);
-                assert_eq!(prior_finding.id, finding.id);
-                match finding.subject.name.as_str() {
-                    "rising" => Some(3.0),
-                    "flat" => Some(0.0),
-                    _ => panic!("a new finding has no earlier observation"),
-                }
-            },
-        );
-        assert_eq!(changes.new.len(), 1);
-        assert_eq!(changes.new[0].id, "test:new");
-        assert_eq!(changes.again.len(), 1);
-        assert_eq!(changes.again[0].id, "test:rising");
-        assert_eq!(changes.again[0].count_since, Some(3.0));
-        assert_eq!(changes.again[0].title, "shared title");
-    }
-
-    #[test]
-    fn a_baseline_keeps_recovery_evidence_but_never_carries_prior_display_details() {
-        let finding = DigestFinding {
-            id: "plan_regression:42".into(),
-            check: "plan_regression".into(),
-            title: "Plan regression".into(),
-            severity: Severity::High,
-            actionability: Actionability::NeedsAttention,
-            verification_basis: VerificationBasis::Rescan,
-            db_time_share: Some(0.35),
-            impact: "35%".into(),
-            was: None,
-            also: Vec::new(),
-            count: None,
-            count_since: None,
-            queries: vec!["42".into()],
-            plan_baseline: Some(PlanBaseline {
-                query: "42".into(),
-                mean_ms: 20.0,
-                observed_until: "2026-01-01T00:00:00Z".into(),
-            }),
-            detail: None,
-        };
-        let mut submitted = finding.clone();
-        submitted.detail = Some(culprit_model::reports::digest::DigestDetail {
-            confidence: "high".into(),
-            summary: "PRIVATE_PREVIOUS_SUMMARY".into(),
-            metrics: Vec::new(),
-            queries: Vec::new(),
-            fix: None,
-            verify: Vec::new(),
-            caveats: Vec::new(),
-        });
-
-        let prior = DigestBaseline::<()>::import(ScanReference::dated("2026-01-01T00:05:00Z"), vec![submitted]);
-        assert_eq!(prior.findings, vec![finding]);
-    }
-
-    #[test]
-    fn day_sentence_scales_across_regimes() {
-        let up_times = day_sentence(&DigestDay { last_ms: 60_000.0, before_ms: Some(20_000.0) });
-        assert!(up_times.contains("3.0"), "{up_times}");
-        let same = day_sentence(&DigestDay { last_ms: 10_000.0, before_ms: Some(10_500.0) });
-        assert!(same.contains("about the same"), "{same}");
-        let last_only = day_sentence(&DigestDay { last_ms: 2_400.0, before_ms: None });
-        assert_eq!(last_only, "Database time: 2.4 s in the last 24 hours.");
-    }
-
-    #[test]
-    fn a_limited_empty_history_cannot_establish_a_digest_zero_or_a_change_since_the_previous_scan() {
-        let report = DeadlockReport {
-            scope: Some(culprit_model::MeasurementScope::Database),
-            recent_only: true,
-            ..Default::default()
-        };
-        let digest = deadlocks(Some(&report), None, Some("2026-10-11T00:00:00Z"), 5, |_| unreachable!());
-        assert_eq!((digest.count, digest.new_since), (None, None));
-        assert_eq!(digest.note.as_deref(), Some("Some deadlocks may be missing from the retained history."));
-    }
-
-    #[test]
-    fn deadlocks_missing_and_unscoped_preserve_notes() {
-        let missing = deadlocks(None, Some("Need permission.".into()), None, 5, |_| unreachable!());
-        assert_eq!(missing.count, None);
-        assert_eq!(missing.note.as_deref(), Some("Need permission."));
-
-        let unscoped = DeadlockReport {
-            source: "ring".into(),
-            since_hours: 24.0,
-            scope: None,
-            deadlocks: vec![],
-            counted: None,
-            counted_since: None,
-            note: Some("Instance-wide.".into()),
-            lock_waits_logged: None,
-            recent_only: false,
-        };
-        let out = deadlocks(Some(&unscoped), None, None, 5, |_| unreachable!());
-        assert_eq!(out.count, None);
-        assert!(out.note.as_deref().unwrap().contains("Instance-wide."));
-    }
-}
+mod tests;

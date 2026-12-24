@@ -1,41 +1,21 @@
 //! Pure driver tests for Hyperscale log components: wait classification, layout recheck and shutdown.
 use super::*;
 use crate::LogicalRead::HyperscaleLogComponents;
-use crate::telemetry::hyperscale_log_components::tests::{layout_row, native_row};
-use culprit_protocol::ActivityWaitClass;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{layout_row, native_row};
 use culprit_read::NativePagedCapture;
-
-#[test]
-fn only_native_log_rate_wait_types_are_classified_for_the_new_source_question() {
-    for wait in [
-        "LOG_RATE_GOVERNOR",
-        "RBIO_RG_STORAGE",
-        "RBIO_RG_REPLICA",
-        "RBIO_RG_DESTAGE",
-        "RBIO_RG_LOCALDESTAGE",
-        "RBIO_RG_GEOREPLICA",
-        "RBIO_RG_STORAGE_CHECKPOINT",
-        "RBIO_RG_MIGRATION_TARGET",
-    ] {
-        assert_eq!(crate::waits::activity_wait_class(wait), Some(ActivityWaitClass::LogRateGovernance), "{wait}");
-    }
-    for wait in ["WRITELOG", "PAGEIOLATCH_SH", "RBIO_RG_UNKNOWN", "LOG_RATE_GOVERNOR_FOREIGN"] {
-        assert_eq!(crate::waits::activity_wait_class(wait), None, "{wait}");
-    }
-}
 
 #[tokio::test]
 async fn hyperscale_logical_reader_rejects_layout_drift_and_settles_close() {
     let drifted = replace(&layout_row(), &[("supported_columns", Val::Int(9))]);
     let io = StreamingRead {
         native: FakeRead::new(vec![
-            Ok(vec![crate::grants::fixture::platform()]),
-            Ok(vec![crate::grants::fixture::authority("2020-01-01T06:02:00Z")]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority("2020-01-01T06:02:00Z")]),
             Ok(vec![pressure()]),
             Ok(vec![layout_row()]),
             Ok(vec![pressure()]),
             Ok(vec![drifted]),
-            Ok(vec![crate::grants::fixture::authority("2020-01-01T06:02:01Z")]),
+            Ok(vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority("2020-01-01T06:02:01Z")]),
         ]),
         batches: vec![batch(native_row(), true)].into(),
         starts: 0,

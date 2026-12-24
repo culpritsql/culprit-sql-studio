@@ -69,7 +69,7 @@ impl<Identity> ChangeEvent<Identity> {
             at: at.to_string(),
             after: None,
             until: None,
-            title: LocalizedText::new(title),
+            title: LocalizedText::new(title.into()),
             detail: None,
             table: None,
             object: None,
@@ -115,13 +115,13 @@ impl<Identity> ChangeEvent<Identity> {
             CatalogEventKind::Table => EventKind::Table,
             CatalogEventKind::Code => EventKind::Code,
             CatalogEventKind::Setting => EventKind::Setting,
+            CatalogEventKind::NotCompared => EventKind::NotCompared,
         };
-        let action = match change.action {
+        let mut event = Self::new(kind, EventSource::Database, &change.subject, &change.at, change.title);
+        event.action = change.action.map(|action| match action {
             CatalogEventAction::Created => EventAction::Created,
             CatalogEventAction::Changed => EventAction::Changed,
-        };
-        let mut event =
-            Self::new(kind, EventSource::Database, &change.subject, &change.at, change.title).action(action);
+        });
         if let Some(detail) = change.detail {
             event = event.detail(detail);
         }
@@ -146,7 +146,7 @@ impl<Identity> ChangeEvent<Identity> {
     }
 
     pub fn detail(mut self, detail: impl Into<crate::i18n::Message>) -> Self {
-        self.detail = Some(LocalizedText::new(detail));
+        self.detail = Some(LocalizedText::new(detail.into()));
         self
     }
 
@@ -178,6 +178,13 @@ impl<Identity> ChangeEvent<Identity> {
     pub fn until(mut self, until: &str) -> Self {
         self.until = Some(until.to_string());
         self
+    }
+
+    /// Move an event to the moment, or the window between two scans, that something else gives it.
+    pub fn redate(&mut self, after: Option<&str>, at: &str) {
+        self.id = format!("{}{at}", self.id.strip_suffix(self.at.as_str()).unwrap_or(&self.id));
+        self.at = at.to_owned();
+        self.after = after.map(str::to_owned);
     }
 
     /// The original clock for ordering events. An inferred change starts at the earlier scan.
@@ -277,8 +284,8 @@ impl<Identity> TimelineEvent for ChangeEvent<Identity> {
     fn until(&self) -> Option<&str> {
         self.until.as_deref()
     }
-    fn title_text(&self) -> &str {
-        self.title.text()
+    fn title(&self) -> &LocalizedText {
+        &self.title
     }
     fn table(&self) -> Option<&EventTable> {
         self.table.as_ref()
@@ -354,7 +361,7 @@ impl<Identity> EventSelection<Identity> {
     fn consider(&mut self, event: ChangeEvent<Identity>) {
         let (Some(before), Some(after)) = (&self.event.job_execution, &event.job_execution) else { return };
         let clock = |job: &JobExecutionEvent<Identity>| {
-            chrono::DateTime::parse_from_rfc3339(&job.reference.acquisition.observed_until).ok()
+            crate::parse_utc_instant(&job.reference.acquisition.observed_until).ok()
         };
         match clock(before).zip(clock(after)).map(|(a, b)| a.cmp(&b)) {
             Some(std::cmp::Ordering::Less) => {

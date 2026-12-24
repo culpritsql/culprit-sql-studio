@@ -9,10 +9,12 @@ use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
 use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
 use crate::row::invalid_data;
-use crate::session::{FrozenDeclaration, MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, source_failure};
+use crate::session::{
+    FrozenDeclaration, FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure,
+};
 use crate::subject::{self, observation::HeldSubject};
 use culprit_model::time::canonical_time;
-use culprit_model::{ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{ErrorCode, Result, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext};
 struct Observed {
     owner: subject::Identity,
@@ -27,17 +29,20 @@ pub struct Capture {
     profile: Option<ActivityBinding>,
     observed: Option<Observed>,
 }
-impl Capture {
-    pub fn new(
-        subject: CollectionSubject,
-        budget: CollectionBudget,
-        host: String,
-        port: u16,
-        profile: Option<ActivityBinding>,
-    ) -> Self {
-        Self { subject, budget, host, port, profile, observed: None }
+/// The operational state of whatever the caller selected: a database, an instance or an elastic pool.
+#[derive(Clone, Copy)]
+pub struct OperationalRequest;
+
+impl FrozenRequest for OperationalRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, approval }: Opening) -> Result<Capture> {
+        subject::is_shared(&subject)?;
+        Ok(Capture { subject, budget, host, port, profile: approval, observed: None })
     }
-    #[cfg(feature = "native-test-support")]
+}
+
+impl Capture {
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn read_one_family(
         &self,
         io: &mut impl SqlServerSession,
@@ -181,7 +186,8 @@ impl Populations {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
         let mut coverage =
-            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope);
+            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.complete_scope)
+                .with_unread_counts(batch.population.unread_counts().to_vec());
         coverage.error_code = batch.error_code;
         self.batches.push(batch);
         Ok(coverage)
@@ -225,7 +231,7 @@ impl FrozenDeclaration for Capture {
             sources.push(match read.configured_log_rates {
                 Ok(Some(point)) => {
                     if let Some(at) = &point.observed_at
-                        && canonical_time(at)? < from
+                        && UtcInstant::parse(at)? < UtcInstant::parse(&from)?
                     {
                         from = at.clone();
                     }

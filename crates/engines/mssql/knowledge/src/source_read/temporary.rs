@@ -6,7 +6,7 @@ use crate::{
     read_sources::activity::TASK_SPACE,
     request_work::task_space::{TaskSpaceObservation, report::TaskSpaceRequest},
 };
-use culprit_model::{Counter, Result, SourceState, locate_error};
+use culprit_model::{Result, SourceState, locate_error};
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
@@ -210,11 +210,11 @@ const MAX_TEMPORARY_CHECKED_CONTEXTS: usize = 8;
 impl TemporaryResourceMechanism {
     fn observed_allocation<R>(self, row: &TaskSpaceObservation<R>) -> bool {
         let pages = match self {
-            Self::UserAllocations => &row.user_allocated_pages,
-            Self::InternalAllocations => &row.internal_allocated_pages,
+            Self::UserAllocations => row.user_allocated_pages,
+            Self::InternalAllocations => row.internal_allocated_pages,
             _ => return false,
         };
-        pages.as_deref().and_then(Counter::from_native_decimal).is_some_and(|pages| pages.get() > 0)
+        pages.is_some_and(|pages| pages.get() > 0)
     }
 
     fn contribution<R>(

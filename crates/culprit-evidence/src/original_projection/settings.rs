@@ -6,7 +6,7 @@ use super::{
     invalid,
     state::{SnapshotEnvelope, SnapshotRow},
 };
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::{
     MeasurementScope, Result, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue,
     error_detail::DeliveryProblem, locate_error, time::canonical_time,
@@ -26,7 +26,7 @@ pub mod recorded;
 struct Candidate<'a, D: RetainedRecord> {
     original: &'a OriginalProjection<'a, D>,
     input: usize,
-    until: DateTime<FixedOffset>,
+    until: DateTime<Utc>,
     key: (&'a str, &'a SourcePartition),
     observed_from: &'a str,
     observed_until: &'a str,
@@ -143,8 +143,8 @@ where
     }
 }
 
-fn time(value: &str) -> Result<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
+fn time(value: &str) -> Result<DateTime<Utc>> {
+    culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(invalid()))
 }
 
 #[derive(Default)]

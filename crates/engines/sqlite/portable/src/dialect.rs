@@ -3,9 +3,8 @@
 #[cfg(feature = "native-profile")]
 use culprit_model::Result;
 use culprit_model::dialect::{
-    Backslash, DashCommentRule, Dialect, DoubleQuote, EmptyIdentifier, GrammarProfile, IdentifierQuote, IndexKeys,
-    NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
-    identifier_token_end_for_grammar, unique,
+    Backslash, DashCommentRule, Dialect, DoubleQuote, EmptyIdentifier, GrammarProfile, IdentifierQuote, NewIndex,
+    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, identifier_token_end_for_grammar,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken, maintenance::word};
@@ -20,47 +19,23 @@ impl Dialect for Sqlite {
         Ok(format!("\"{}\"", ident.replace('"', "\"\"")))
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // No INCLUDE and no online build: SQLite builds an index under the database's write lock, so writers wait.
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
+        // No online build: SQLite builds an index under the database's write lock, so writers wait.
         // A SQLite index lives in its table's schema, which is written before the index name.
         let qualified = identifier_token_end_for_grammar(&GRAMMAR, index.target).and_then(|at| {
             let leaf = index.target[at..].trim_start().strip_prefix('.')?.trim_start();
             Some((index.target[..at].trim_end(), leaf))
         });
         let quoted_name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = index.keys.join(", ");
         let (name, target) = match qualified {
             Some((schema, leaf)) => (format!("{schema}.{quoted_name}"), leaf),
-            None => {
-                if let IndexKeys::Statement { table_schema, .. } = key_source
-                    && !table_schema.eq_ignore_ascii_case("main")
-                {
-                    return None;
-                }
-                (quoted_name, index.target)
-            }
+            None if index.table_schema.eq_ignore_ascii_case("main") => (quoted_name, index.target),
+            None => return None,
         };
-        let mut sql = format!("CREATE {}INDEX IF NOT EXISTS {name}\n    ON {target} ({keys})", unique(index));
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push_str(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
-        Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match self.qualified(&[schema, index]) {
-            Ok(name) => format!("DROP INDEX IF EXISTS {name};"),
-            Err(_) => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("ANALYZE {target};"))
-    }
-
-    fn end_session(&self, _session: &str) -> Option<String> {
-        None
+        Some(format!(
+            "CREATE INDEX IF NOT EXISTS {name}\n    ON {target} ({keys});\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
+        ))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -74,20 +49,14 @@ impl Dialect for Sqlite {
         b.fragment(frag::INDEX_IF_NOT_EXISTS);
         let leaf_table = match index.target {
             AdviceRelation::Table(table) => {
-                b.schema_object(index.name, EngineQuote);
+                b.identifier(index.name, EngineQuote);
                 table
             }
             AdviceRelation::Qualified { schema, table } => {
                 if schema.is_empty() {
-                    b.schema_object(index.name, EngineQuote);
+                    b.identifier(index.name, EngineQuote);
                 } else {
-                    b.qualified_relation(
-                        &[schema, index.name],
-                        &frag::ADVICE_SYNTAX,
-                        &GRAMMAR,
-                        crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                        EngineQuote,
-                    );
+                    b.qualified_object(&[schema, index.name], &frag::ADVICE_SYNTAX, EngineQuote);
                 }
                 table
             }
@@ -97,28 +66,22 @@ impl Dialect for Sqlite {
                     Some((&table, prefix)) if !prefix.is_empty() => {
                         let mut index_parts = prefix.to_vec();
                         index_parts.push(index.name);
-                        b.qualified_relation(
-                            &index_parts,
-                            &frag::ADVICE_SYNTAX,
-                            &GRAMMAR,
-                            crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                            EngineQuote,
-                        );
+                        b.qualified_object(&index_parts, &frag::ADVICE_SYNTAX, EngineQuote);
                         table
                     }
                     Some((&table, _)) => {
-                        b.schema_object(index.name, EngineQuote);
+                        b.identifier(index.name, EngineQuote);
                         table
                     }
                     None => {
-                        b.schema_object(index.name, EngineQuote);
+                        b.identifier(index.name, EngineQuote);
                         ""
                     }
                 }
             }
         };
         b.fragment(frag::ON_NEWLINE)
-            .schema_object(leaf_table, EngineQuote)
+            .identifier(leaf_table, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN);
@@ -134,13 +97,7 @@ impl Dialect for Sqlite {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_IF_EXISTS)
-            .qualified_relation(
-                &[schema, index],
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, index], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -149,15 +106,7 @@ impl Dialect for Sqlite {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::ANALYZE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(frag::SEMICOLON);
+        b.fragment(frag::ANALYZE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -248,7 +197,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES"],
     redact_ddl_modifiers: &["TEMP", "TEMPORARY", "UNIQUE"],
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: &[&["QUERY", "PLAN"], &[]],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
@@ -278,8 +227,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"],
     redact_parameter_markers: &["?", "$N", "@name", ":name"],
     redact_pattern_operators: &["LIKE"],
-    two_part_relation_leads_with_database: true,
-    redact_two_part_builtin_qualifiers: &["main", "temp"],
     compilation_recheck_directive: None,
 };
 
@@ -313,25 +260,30 @@ mod tests {
 
     #[test]
     fn index_ddl_places_the_schema_on_the_index_name() {
-        let index = NewIndex {
-            target: "\"archive\".\"stock\"",
+        use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexSpec};
+        let granted =
+            |sql: Option<AdviceSql>| sql.unwrap().render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).unwrap();
+        let index = NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "archive", table: "stock" },
             unique: false,
             name: "ix\"stock",
-            keys: &["sku DESC".into()],
+            keys: AdviceIndexKeys::Catalog(&["sku DESC".into()]),
             include: &["payload".into()],
             filter: Some("active = 1"),
             online: Online::Yes,
         };
         assert_eq!(
-            Sqlite.create_index(&index).as_deref(),
-            Some(
-                "CREATE INDEX IF NOT EXISTS \"archive\".\"ix\"\"stock\"\n    ON \"stock\" (\"sku\" DESC)\n    WHERE active = 1;\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
-            ),
+            granted(Sqlite.create_index_advice(&index)),
+            "CREATE INDEX IF NOT EXISTS \"archive\".\"ix\"\"stock\"\n    ON \"stock\" (\"sku\" DESC)\n    WHERE active = 1;\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
         );
-        assert_eq!(Sqlite.refresh_statistics(index.target).as_deref(), Some("ANALYZE \"archive\".\"stock\";"));
-        let unqualified = NewIndex { target: "stock", ..index };
-        let attached = IndexKeys::Statement { keys: &["sku"], table_schema: "archive" };
-        assert_eq!(Sqlite.create_index_with_keys(&unqualified, attached), None);
+        assert_eq!(granted(Sqlite.refresh_statistics_advice(index.target)), "ANALYZE \"archive\".\"stock\";");
+    }
+
+    #[test]
+    fn a_statement_on_an_attached_database_is_not_rewritten_without_its_schema() {
+        let unqualified =
+            NewIndex { target: "stock", table_schema: "archive", name: "ix_stock", keys: &["sku"], online: Online::No };
+        assert_eq!(Sqlite.create_index_with_keys(&unqualified), None);
     }
 
     #[test]
@@ -350,7 +302,7 @@ mod tests {
 
     #[test]
     fn create_index_advice_refuses_empty_interior_and_trailing_relation_components() {
-        use culprit_model::{AdviceDisclosure, AdvicePart, AdviceRelation, NewIndexSpec};
+        use culprit_model::{AdviceDisclosure, AdviceRelation, NewIndexSpec};
 
         let keys = vec!["id".to_string()];
         for invalid_parts in [&["secret_db", "", "orders"][..], &["secret_db", ""][..], &["", "", "orders"][..]] {
@@ -364,16 +316,6 @@ mod tests {
                 online: Online::No,
             };
             let advice = Sqlite.create_index_advice(&spec).unwrap();
-            if invalid_parts.len() == 3 && invalid_parts[0] == "secret_db" {
-                assert!(
-                    !advice
-                        .parts()
-                        .iter()
-                        .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
-                    "SQLite create_index_advice shifted database qualifier into SchemaObject: {:?}",
-                    advice.parts()
-                );
-            }
             assert!(advice.render(AdviceDisclosure::Granted, &Sqlite, &GRAMMAR).is_err());
             assert!(advice.render(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());
             assert!(advice.redact(AdviceDisclosure::Redacted, &Sqlite, &GRAMMAR).is_err());

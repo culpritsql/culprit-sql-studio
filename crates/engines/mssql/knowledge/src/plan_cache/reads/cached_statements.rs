@@ -5,7 +5,7 @@ pub mod details;
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
+    NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_text, signed_integer, text,
 };
 use culprit_model::Result;
 use culprit_model::dialect::GrammarProfile;
@@ -85,11 +85,11 @@ pub fn selected_statements_for(selected: bool) -> String {
     }
     sql
 }
-pub fn context(row: &NativeRow) -> Result<CachedStatementContext> {
+pub fn context(row: &NativeRow) -> Result<CachedStatementContext, RowError> {
     context_in(row, &culprit_mssql_portable::GRAMMAR)
 }
 
-pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedStatementContext> {
+pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedStatementContext, RowError> {
     let prefix = optional_text(row, "text_prefix")?;
     let complete = optional_boolean(row, "text_complete")? == Some(true);
     let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
@@ -106,11 +106,11 @@ pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedSta
         query_hash: optional_text(row, "query_hash")?,
         origin: provenance.origin,
         monitoring_template_id: provenance.template_id,
-        source_text_bytes: optional_counter(row, "source_text_bytes")?,
+        source_text_bytes: optional_count(row, "source_text_bytes")?,
         source_text_complete: complete,
     };
     if !value.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }

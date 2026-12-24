@@ -111,7 +111,7 @@ function ShareComparison({ comparison }: { comparison: Comparison }) {
 
 function LoadingComparison() {
   return (
-    <div className="cmp-verdict" aria-busy="true">
+    <div className="culprit-pv cmp-verdict" aria-busy="true">
       <div className="skeleton" style={{ height: 22, width: "62%" }} />
       <div className="skeleton" style={{ height: 15, width: "38%", marginTop: 10 }} />
       <div className="skeleton" style={{ height: 44, width: "100%", marginTop: 14 }} />

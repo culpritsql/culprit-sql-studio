@@ -1,5 +1,6 @@
 //! MariaDB Galera status projections for scans and selected captures.
 
+use culprit_model::Counter;
 use std::collections::BTreeMap;
 
 use culprit_model::{Error, ErrorCode, Result};
@@ -14,7 +15,6 @@ use crate::{
 
 mod observation;
 pub use crate::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
-pub(crate) use observation::is_galera_member;
 pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
@@ -23,13 +23,8 @@ pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uid AS server_uid,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub fn supported(flavor: Flavor, version: &str) -> bool {
-    AvailabilityRule::Galera.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema: false,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
+    AvailabilityRule::Galera.available(ServerFeatures { flavor, version, performance_schema: false })
+        == Availability::Available
 }
 
 pub fn unsupported() -> Error {
@@ -99,10 +94,6 @@ impl GaleraRead {
     }
 }
 
-pub fn galera_status_query() -> String {
-    GaleraRead::Selected.query()
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct ClusterHealth {
@@ -142,8 +133,8 @@ impl Status {
     fn flag(&self, name: &str) -> Result<Option<bool>> {
         flag(self.text(name))
     }
-    fn count(&self, name: &str) -> Result<Option<String>> {
-        self.text(name).map(|value| value.parse::<u64>().map(|n| n.to_string()).map_err(|_| invalid())).transpose()
+    fn count(&self, name: &str) -> Result<Option<Counter>> {
+        self.text(name).map(|value| value.parse().map(Counter::new).map_err(|_| invalid())).transpose()
     }
     fn state(&self) -> Result<Option<String>> {
         self.text("wsrep_local_state")

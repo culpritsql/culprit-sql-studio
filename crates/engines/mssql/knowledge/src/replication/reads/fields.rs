@@ -1,6 +1,7 @@
 //! The fixed native projection retains each health scope and never converts log positions into byte counters.
 use super::*;
 use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
+use crate::row::optional_count;
 
 pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample> {
     let group_id = text(row, "group_id")?;
@@ -34,13 +35,13 @@ pub(super) fn database_progress(row: &NativeRow) -> Result<crate::replication::s
         synchronization_health: native_code(row, "synchronization_health")?,
         native_synchronization_health: optional_text(row, "native_synchronization_health")?,
         native_suspend_reason: optional_text(row, "native_suspend_reason")?,
-        log_send_queue_kb: counter(row, "log_send_queue_kb")?,
-        redo_queue_kb: counter(row, "redo_queue_kb")?,
-        log_send_rate_kb_per_second: counter(row, "log_send_rate_kb_per_second")?,
-        redo_rate_kb_per_second: counter(row, "redo_rate_kb_per_second")?,
-        secondary_lag_seconds: counter(row, "secondary_lag_seconds")?,
-        filestream_send_rate_kb_per_second: counter(row, "filestream_send_rate_kb_per_second")?,
-        low_water_mark_for_ghosts: counter(row, "low_water_mark_for_ghosts")?,
+        log_send_queue_kb: optional_count(row, "log_send_queue_kb")?,
+        redo_queue_kb: optional_count(row, "redo_queue_kb")?,
+        log_send_rate_kb_per_second: optional_count(row, "log_send_rate_kb_per_second")?,
+        redo_rate_kb_per_second: optional_count(row, "redo_rate_kb_per_second")?,
+        secondary_lag_seconds: optional_count(row, "secondary_lag_seconds")?,
+        filestream_send_rate_kb_per_second: optional_count(row, "filestream_send_rate_kb_per_second")?,
+        low_water_mark_for_ghosts: optional_count(row, "low_water_mark_for_ghosts")?,
         recovery_lsn: optional_text(row, "recovery_lsn")?,
         truncation_lsn: optional_text(row, "truncation_lsn")?,
         last_sent_lsn: optional_text(row, "last_sent_lsn")?,
@@ -76,7 +77,7 @@ fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<Availability
         synchronization_health: native_code(row, "group_synchronization_health")?,
         native_synchronization_health: optional_text(row, "group_native_synchronization_health")?,
         failure_condition_level: native_code(row, "group_failure_condition_level")?,
-        health_check_timeout_ms: counter(row, "group_health_check_timeout_ms")?,
+        health_check_timeout_ms: optional_count(row, "group_health_check_timeout_ms")?,
         automated_backup_preference: native_code(row, "group_automated_backup_preference")?,
         native_automated_backup_preference: optional_text(row, "group_native_automated_backup_preference")?,
         is_distributed: crate::row::optional_boolean(row, "group_is_distributed")?,
@@ -85,8 +86,8 @@ fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<Availability
         database_failover: crate::row::optional_boolean(row, "group_database_failover")?,
         cluster_type: native_code(row, "group_cluster_type")?,
         native_cluster_type: optional_text(row, "group_native_cluster_type")?,
-        required_synchronized_secondaries_to_commit: counter(row, "group_required_secondaries")?,
-        configuration_sequence: counter(row, "group_configuration_sequence")?,
+        required_synchronized_secondaries_to_commit: optional_count(row, "group_required_secondaries")?,
+        configuration_sequence: optional_count(row, "group_configuration_sequence")?,
     })))
 }
 
@@ -116,7 +117,7 @@ fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<Availabi
         last_connect_error_without_offset: local_time(row, "replica_last_connect_error_without_offset")?,
         failover_mode: native_code(row, "replica_failover_mode")?,
         native_failover_mode: optional_text(row, "replica_native_failover_mode")?,
-        session_timeout_seconds: counter(row, "replica_session_timeout_seconds")?,
+        session_timeout_seconds: optional_count(row, "replica_session_timeout_seconds")?,
         primary_role_allow_connections: native_code(row, "replica_primary_role_allow_connections")?,
         native_primary_role_allow_connections: optional_text(row, "replica_native_primary_role_allow_connections")?,
         secondary_role_allow_connections: native_code(row, "replica_secondary_role_allow_connections")?,
@@ -156,7 +157,7 @@ pub(super) fn local_time(row: &NativeRow, field: &str) -> Result<Option<String>>
 
 pub fn geo_link(row: &NativeRow) -> Result<OwnedSample> {
     let role = native_code(row, "role")?;
-    let lag = counter(row, "lag_seconds")?;
+    let lag = optional_count(row, "lag_seconds")?;
     let last_replication_at =
         optional_text(row, "last_replication_at")?.map(|value| canonical_time(&value)).transpose()?;
     if role != Some(0) && (lag.is_some() || last_replication_at.is_some()) {

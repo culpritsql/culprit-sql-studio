@@ -55,15 +55,15 @@ function throttleEvents(cloud: CloudSignals | null): ChangeEvent[] {
   }));
 }
 
-export function demoTimeline({ reportName }: Pick<DemoWorkspace, "reportName">): TimelineApi {
+export function demoTimeline({ reportName, savedConnection }: Pick<DemoWorkspace, "reportName" | "savedConnection">): TimelineApi {
   const demoMarks = new Map<string, Mark[]>();
   return {
-    changes: async (name) => {
+    changes: async ({ name }) => {
       await delay(350);
       const sample = (await changesSample())?.[reportName(name)];
       return sample ?? unsupported();
     },
-    events: async (name, request) => {
+    events: async ({ name }, request) => {
       const { start, end } = timeRange(request, 168);
       if (request.cloud) await delay(700);
       const fixture = (await eventsSample())?.[reportName(name)] ?? [];
@@ -74,17 +74,19 @@ export function demoTimeline({ reportName }: Pick<DemoWorkspace, "reportName">):
         .sort((a, b) => Date.parse(a.after ?? a.at) - Date.parse(b.after ?? b.at));
       return { connection: name, start: new Date(start).toISOString(), end: new Date(end).toISOString(), events, notes: [] };
     },
-    cloud: async (name, request) => {
+    cloud: async ({ name }, request) => {
       await delay(500);
       const { start, end } = timeRange(request, 24);
       return demoCloud(reportName(name), start, end) ?? Promise.reject({ code: "unsupported", message: t("ui.demo_api.not_cloud"), hint: null });
     },
-    mark: async (name, text, at) => {
+    mark: async (target, text, at) => {
+      const { name } = savedConnection(target);
       const mark: Mark = { id: `m${Date.now()}`, at: at ?? new Date().toISOString().replace(/\.\d+Z$/, "Z"), text: text.trim(), by: "app", created_at: new Date().toISOString() };
       demoMarks.set(name, [...(demoMarks.get(name) ?? []), mark]);
       return mark;
     },
-    unmark: async (name, id) => {
+    unmark: async (target, id) => {
+      const { name } = savedConnection(target);
       const list = demoMarks.get(name) ?? [];
       const mark = list.find((m) => m.id === id);
       if (!mark) return Promise.reject({ code: "not_found", message: t("ui.demo_api.no_mark", { id }), hint: null });

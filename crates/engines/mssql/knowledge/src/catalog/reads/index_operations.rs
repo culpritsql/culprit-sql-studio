@@ -1,4 +1,6 @@
 //! One database-scoped native relation supplies scan projections and streamed index observations.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod layout;
 pub mod targeted;
 use crate::catalog::index_operations::{MssqlIndexOperations, summary};
@@ -17,3 +19,6 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<summary:
     let decoded = rows.iter().map(|row| decode(row, &layout)).collect::<Result<Vec<_>>>()?;
     summary::summarize(&decoded)
 }
+
+#[cfg(test)]
+mod tests;

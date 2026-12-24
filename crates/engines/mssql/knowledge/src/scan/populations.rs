@@ -47,7 +47,7 @@ impl Workloads {
         self.configured_log_rates.take()
     }
 
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn has_pending_compilation(&self) -> bool {
         self.pending_compilation.is_some()
     }
@@ -306,3 +306,9 @@ pub fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulati
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part
 }
+
+#[cfg(test)]
+mod acquisition_tests;
+
+#[cfg(test)]
+mod tests;

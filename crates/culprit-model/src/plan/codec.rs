@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    EngineId, EngineOwners, EngineRefusal, Error, ErrorCode, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result,
+    EngineId, EngineOwners, EngineRefusal, Error, ErrorCode, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result, format,
     i18n::CatalogKey, message, t,
 };
 
@@ -87,7 +87,10 @@ impl<'a> Probe<'a> {
     ) -> Result<Self> {
         let size = [original, document, block, text].into_iter().map(str::len).max().unwrap_or(0);
         if size > super::MAX_PLAN_BYTES {
-            return Err(Error::invalid(t!("engine.plans.too_large", size = (size / (1024 * 1024)).to_string())));
+            return Err(Error::invalid(t!(
+                "engine.plans.too_large",
+                size = format::digits((size / (1024 * 1024)).to_string())
+            )));
         }
         let mut saved_plan = false;
         let json = if text.trim_start().starts_with(['{', '[']) {

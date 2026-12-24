@@ -166,6 +166,7 @@ fn export_engine_declarations() {
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
     crate::plan_cache::PlanCacheUse::export(&config).unwrap();
+    crate::snapshot_facts::MssqlSnapshotFacts::export(&config).unwrap();
     crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
     crate::plan_cache::runtime::read::CachedRuntimeRead::<(), ()>::export(&config).unwrap();
@@ -213,12 +214,14 @@ fn export_engine_declarations() {
     crate::query_store::compilation::capture::CompilationSnapshot::<()>::export(&config).unwrap();
     crate::request_work::compiler::snapshot::CompilerAdmissionSnapshot::<()>::export(&config).unwrap();
     crate::operations::transactions::CleanupSnapshot::<()>::export(&config).unwrap();
-    crate::resources::space::read::StorageRead::<()>::export(&config).unwrap();
+    crate::resources::space::read::StorageRead::export(&config).unwrap();
+    crate::resources::space::read::StorageSample::export(&config).unwrap();
+    crate::resources::space::read::StoragePoint::export(&config).unwrap();
     crate::operations::change_capture::history::RecordedChangeCaptureHistories::<()>::export(&config).unwrap();
-    crate::resources::session_read::qualification::accounting::ReadPhaseAccounting::<()>::export(&config).unwrap();
-    crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork::<()>::export(&config)
-        .unwrap();
-    crate::facts::MssqlFact::<(), (), (), ()>::export(&config).unwrap();
+    crate::resources::session_read::qualification::accounting::PhaseSessionWork::export(&config).unwrap();
+    crate::resources::session_read::qualification::accounting::ReadPhaseAccounting::export(&config).unwrap();
+    crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork::export(&config).unwrap();
+    crate::facts::MssqlFact::<(), (), ()>::export(&config).unwrap();
     crate::catalog::check_constraints::MssqlCheckConstraint::export(&config).unwrap();
     crate::catalog::columns::MssqlColumnDefinition::export(&config).unwrap();
     crate::catalog::foreign_keys::MssqlForeignKeyAction::export(&config).unwrap();

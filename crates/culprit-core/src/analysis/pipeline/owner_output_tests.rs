@@ -11,8 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
 
+culprit_check_kit::check_list! {
+    enum FixtureCheck {
+        Fixture = "fixture-check",
+    }
+}
+
 fn fixture_id() -> culprit_model::CheckId {
-    culprit_model::CheckId::parse("fixture-check").unwrap()
+    culprit_check_kit::ListedCheck::id(FixtureCheck::Fixture)
 }
 
 impl Check for FixedFinding {
@@ -118,8 +124,8 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
             &self.declaration
         }
 
-        fn run(&self, _: &Scan<'_>) -> culprit_model::Result<Vec<culprit_check_kit::Finding>> {
-            Ok(self.findings.clone())
+        fn run(&self, _: &Scan<'_>) -> culprit_model::Result<culprit_check_kit::Findings> {
+            Ok(self.findings.clone().into())
         }
     }
 
@@ -136,14 +142,14 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
     // A finding family may deliberately differ from the owning check. Its family never proves check ownership.
     let mut plugin = Portable {
         declaration: CheckDecl::new(
-            fixture_id(),
+            FixtureCheck::Fixture,
             Category::Queries,
             &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
             || CheckText { title: "Test".into(), description: "Test".into() },
         ),
         findings: vec![admitted.clone()],
     };
-    assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted]);
+    assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted].into());
     plugin.findings.push(original);
     let standalone = culprit_checks::analyze(&scan, &roster, &[&plugin]);
     let replay = crate::analysis::analyze_portable_snapshot(source, Contributions::default(), &[&plugin]);
@@ -230,15 +236,16 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
             [culprit_model::finding::CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() }]
         );
     }
-    assert_eq!(
-        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "d1bd31ca974849b08c057c33d9b8886979374aa7d9b16d7807233462926c1b8b"
-    );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
+    let digests =
+        [serde_json::to_vec(&admitted).unwrap(), presented.into_bytes()].map(|text| culprit_model::plan::digest(&text));
     assert_eq!(
-        culprit_model::plan::digest(presented.as_bytes()),
-        "a49e203710d1e6a78432a55a539015913f58a425c2b55dd979ca3ff23f1a043e"
+        digests,
+        [
+            "90bb6fb94756c686d3047c164ffe94bb40c971bf999fcd6d09b8cc7d8ac62781",
+            "2e3c598bafd2b8a1dcb4508d2c8edadecf0de0fc15cffdd7548ca075efb3a229",
+        ]
     );
 }

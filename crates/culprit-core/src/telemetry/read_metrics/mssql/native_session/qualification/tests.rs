@@ -2,10 +2,10 @@ use super::super::{MssqlQualificationReadWork, NativeReadSettlement, ReadPhaseAc
 use crate::telemetry::NativeSessionReadWork;
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::plan::{DefinitionPayload, digest};
-use culprit_mssql::resources::session_read::NativeSessionReadSummary;
+use culprit_mssql::resources::session_read::{NativeSessionReadSummary, qualification::accounting::PhaseSessionWork};
 use culprit_protocol::{CollectionBudget, ReadQueryMetrics, SourcePartition};
 
-fn metrics(queries: u32) -> ReadWorkMetrics {
+fn metrics<Native>(queries: u32) -> culprit_protocol::read_metrics::ReadWorkMetrics<Native> {
     let templates = if queries == 0 {
         vec![]
     } else {
@@ -24,18 +24,25 @@ fn metrics(queries: u32) -> ReadWorkMetrics {
             cancellations: 0,
             unconfirmed_cancellations: 0,
             stop_causes: vec![],
-            rows_decoded: "0".into(),
-            charged_value_bytes: "0".into(),
+            rows_decoded: culprit_model::Counter::new(0),
+            charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 0.0,
+            slowest: None,
         }]
     };
-    ReadWorkMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates, native_session_work: None }
+    culprit_protocol::read_metrics::ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates,
+        native_session_work: None,
+    }
 }
 fn native() -> NativeSessionReadWork {
     super::super::tests::work()
 }
 fn proof() -> (ReadWorkMetrics, MssqlQualificationReadWork) {
-    let mut source = metrics(9);
+    let mut source: ReadWorkMetrics = metrics(9);
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(mut original),
     )) = native()
@@ -54,17 +61,13 @@ fn proof() -> (ReadWorkMetrics, MssqlQualificationReadWork) {
     interval.latest = None;
     interval.context.observed_from = "2020-01-01T11:59:59Z".into();
     interval.context.observed_until = interval.context.observed_from.clone();
-    preparation.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
-        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(prepared)),
-    )));
+    preparation.native_session_work = Some(Box::new(PhaseSessionWork { session: prepared }));
     let mut observer = metrics(6);
     let interval = original.interval.as_mut().unwrap();
     interval.initial.query_ordinal = 2;
     interval.latest.as_mut().unwrap().query_ordinal = 6;
     interval.session.id = "72".into();
-    observer.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
-        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(original)),
-    )));
+    observer.native_session_work = Some(Box::new(PhaseSessionWork { session: original }));
     (
         source,
         MssqlQualificationReadWork {
@@ -93,7 +96,7 @@ fn paid_phases_preserve_real_setup_and_original_native_identity_without_measurin
     assert_eq!(paid.preparation.session_setup.task_count(), 1);
     assert!(paid.preparation.session_setup.native_session_work.is_none());
     assert_eq!(
-        paid.preparation.metrics.native_session_work.as_deref().unwrap().settlement(),
+        paid.preparation.metrics.native_session_work.as_deref().unwrap().session.settlement,
         NativeReadSettlement::Pending
     );
 }
@@ -105,8 +108,9 @@ fn aggregate_includes_source_preparation_observer_and_both_actual_set_batches() 
     paid.aggregate_budget.max_queries = 18;
     assert!(!paid.covers_source(&source, 9));
     paid.aggregate_budget.max_queries = 19;
-    paid.observer.metrics.templates[0].charged_value_bytes = paid.aggregate_budget.total_bytes.to_string();
-    paid.preparation.metrics.templates[0].charged_value_bytes = "1".into();
+    paid.observer.metrics.templates[0].charged_value_bytes =
+        culprit_model::Counter::new(paid.aggregate_budget.total_bytes.into());
+    paid.preparation.metrics.templates[0].charged_value_bytes = culprit_model::Counter::new(1);
     assert!(!paid.covers_source(&source, 9));
 }
 #[test]
@@ -141,12 +145,7 @@ fn missing_foreign_reused_or_unsettled_phase_proof_never_covers_the_original_win
                 metric.unconfirmed_cancellations = 1;
             }
             _ => {
-                let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlSessionReadWork(work),
-                )) = changed.preparation.metrics.native_session_work.as_deref_mut().unwrap()
-                else {
-                    unreachable!()
-                };
+                let work = &mut changed.preparation.metrics.native_session_work.as_deref_mut().unwrap().session;
                 let interval = work.interval.as_mut().unwrap();
                 match case {
                     "login" => interval.session.generation = "2020-01-01T09:00:00.0000000".into(),
@@ -171,15 +170,17 @@ fn missing_foreign_reused_or_unsettled_phase_proof_never_covers_the_original_win
 fn nested_qualification_is_rejected_before_recursive_validation() {
     let (source, mut paid) = proof();
     let nested = paid.clone();
-    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
-        crate::facts::MssqlFact::MssqlSessionReadWork(work),
-    )) = paid.preparation.metrics.native_session_work.as_deref_mut().unwrap()
-    else {
-        unreachable!()
-    };
+    let work = &mut paid.preparation.metrics.native_session_work.as_deref_mut().unwrap().session;
     work.qualification_work = Some(Box::new(nested));
     assert!(!paid.is_valid());
     assert!(!paid.covers_source(&source, 9));
+}
+#[test]
+fn a_paid_phase_needs_a_session_measurement_or_the_reason_it_is_missing() {
+    let (_, mut paid) = proof();
+    assert!(paid.is_valid());
+    paid.observer.metrics.native_session_work.as_deref_mut().unwrap().session.interval = None;
+    assert!(!paid.is_valid());
 }
 #[test]
 fn public_summary_keeps_only_opaque_receipt_and_existing_numerical_allowlist() {

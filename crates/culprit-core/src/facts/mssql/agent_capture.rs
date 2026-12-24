@@ -1,6 +1,9 @@
 //! Project settled SQL Agent rows without changing their original family, key or platform metadata.
 use super::MssqlFact;
-use crate::{Observation, telemetry::MssqlAgentJobsSnapshot};
+use super::capture_binding::{CaptureBinding, require_snapshot};
+use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::agent_jobs::reads::inventory::AgentJobsRequest;
 use culprit_mssql::agent_jobs::{AgentRow, capture::AgentInventory};
 
 pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
@@ -24,28 +27,21 @@ pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
     }
 }
 
-pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) -> culprit_model::error::Result<()> {
-    use crate::telemetry::{CollectionSelection, SnapshotDataset};
-    request.validate()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for AgentJobsRequest {
+    type Frame = AgentInventory;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        require_snapshot(request, SnapshotDataset::Jobs)?;
+        Ok(Self)
     }
-    Ok(())
+
+    fn bind(read: AgentInventory, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_agent_read(read, request)
+    }
 }
 
-pub fn prepare_agent_capture(
-    request: &crate::telemetry::CollectionRequest,
-) -> culprit_model::error::Result<crate::read_adapter::FrozenBinding<AgentInventory>> {
-    require_agent_selection(request)?;
-    Ok(crate::read_adapter::FrozenBinding::new(request.clone(), bind_agent_read))
-}
-
-fn bind_agent_read(
-    read: AgentInventory,
-    request: &crate::telemetry::CollectionRequest,
-) -> culprit_model::error::Result<crate::read_adapter::FrozenObservation> {
-    use crate::telemetry::*;
-    use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+fn bind_agent_read(read: AgentInventory, request: &CollectionRequest) -> Result<FrozenObservation> {
     let read = bind_agent_inventory(read);
     let description = CollectionDescription {
         target: read.context.target,
@@ -66,7 +62,7 @@ fn bind_agent_read(
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
-    Ok(crate::read_adapter::FrozenObservation {
+    Ok(FrozenObservation {
         description,
         records: read.observations.into_iter().map(TelemetryRecord::Operational).collect(),
     })

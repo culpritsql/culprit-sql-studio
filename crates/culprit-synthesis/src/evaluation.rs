@@ -1,11 +1,7 @@
 //! One compact inventory retains assessment and lock coverage even when there are no findings.
 use culprit_model::{
-    CheckAssessment, CheckStatus, Engine, Result,
-    derived_diagnosis::DerivedCheckEvaluation,
-    error_detail::DeliveryProblem,
-    finding::LockedCheck,
-    locate_error,
-    sql::{ProseSource, redact_prose_for_grammar},
+    CheckAssessment, CheckStatus, Engine, Result, derived_diagnosis::DerivedCheckEvaluation,
+    error_detail::DeliveryProblem, finding::LockedCheck, locate_error,
 };
 use culprit_protocol::{
     AssessedChecks, EvaluationSink,
@@ -92,12 +88,13 @@ fn check_states(
         states.push(DerivedCheckEvaluation {
             check: assessment.check.to_string(),
             status: assessment.status,
-            reason: assessment
-                .reason
-                .as_ref()
-                .map(|reason| redact_prose_for_grammar(reason, engine.grammar(), ProseSource::Engine)),
+            reason: assessment.reason.clone().map(|mut reason| {
+                reason.share(engine.grammar());
+                reason.to_string()
+            }),
             missing: vec![],
             assessed_queries: assessment.assessed_queries.len().try_into().map_err(|_| capacity())?,
+            unlisted: assessment.unlisted.len().try_into().map_err(|_| capacity())?,
         });
     }
     let mut locks = BTreeSet::new();
@@ -119,6 +116,7 @@ fn check_states(
                 reason: None,
                 missing: lock.missing.clone(),
                 assessed_queries: 0,
+                unlisted: 0,
             });
         }
     }

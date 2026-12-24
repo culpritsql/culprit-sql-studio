@@ -11,7 +11,6 @@
   "core.engines.clickhouse.sort_key": "Inspect the sorting key and the parts and granules selected for this query.",
   "core.engines.clickhouse.waits": "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.",
   "provider.clickhouse.batch": "Combine small inserts into batches and check the number of new parts per partition.",
-  "provider.clickhouse.connections": "Review application connection reuse and HTTP keep-alive on the affected node.",
   "provider.clickhouse.history": "ClickHouse query log",
   "provider.clickhouse.plan": "ClickHouse returned an invalid EXPLAIN PLAN tree."
 }

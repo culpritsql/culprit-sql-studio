@@ -3,7 +3,7 @@ use crate::{
     relation_locks::PostgresLockPoint,
     transaction_metadata::{ActorWitness, TransactionActor},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result};
 use culprit_protocol::{
     CollectionStop, NativeRow, Session,
     activity::{
@@ -159,7 +159,8 @@ where
     Ok(ActivityDetailStatus::Collected)
 }
 
-pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str) -> Option<String>) -> Session {
+/// `command` reads the statement's command, and nothing when its first word is none.
+pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Option<String>) -> Session {
     let row = &record.row;
     let text = |alias| row.value(alias).flatten();
     let number = |alias| text(alias)?.trim().parse::<f64>().ok().filter(|value| value.is_finite());
@@ -171,15 +172,11 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
         activity_key: None,
         action_target: None,
         id: text("pid").unwrap_or_default().into(),
-        user: text("username").map(str::to_owned),
-        application: text("application_name").map(str::to_owned).filter(|value| !value.is_empty()),
-        host: text("host").map(str::to_owned),
+        user: text("username").map(ClientName::from),
+        application: text("application_name").filter(|value| !value.is_empty()).map(ClientName::from),
+        host: text("host").map(ClientName::from),
         database: text("database").map(str::to_owned),
-        command: if active {
-            record.sql.as_deref().and_then(leading_keyword).map(|value| value.to_uppercase())
-        } else {
-            None
-        },
+        command: if active { record.sql.as_deref().and_then(command) } else { None },
         wait: if active { activity::native_wait(row) } else { None },
         waiting_on_lock: activity::waiting_on_lock(row),
         wait_resources: None,
@@ -187,16 +184,21 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
             .facts
             .as_ref()
             .and_then(|facts| facts.wait.as_ref())
-            .and_then(|wait| wait.elapsed_ms.as_ref())
-            .and_then(|value| value.parse().ok()),
+            .and_then(|wait| wait.elapsed_ms)
+            .map(|value| value.get() as f64),
         blocked_by: record
             .facts
             .as_ref()
             .and_then(|facts| facts.wait.as_ref())
-            .and_then(|wait| wait.owners.first())
-            .and_then(|owner| match owner {
-                ActivityWaitOwner::Session { id, .. } => Some(id.clone()),
-                _ => None,
+            .and_then(|wait| {
+                let mut owners = wait.owners.iter();
+                let session = owners.clone().find(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
+                session.or_else(|| owners.find(|owner| owner.is_blocker()))
+            })
+            .map(|owner| match owner {
+                ActivityWaitOwner::Session { id: native_id, .. }
+                | ActivityWaitOwner::Transaction { native_id, .. }
+                | ActivityWaitOwner::Unknown { native_id, .. } => native_id.clone(),
             }),
         elapsed_ms: number(if active { "elapsed_ms" } else { "idle_ms" }),
         transaction_ms: number("transaction_ms"),
@@ -217,7 +219,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
 pub struct LiveSessions {
     pub taken_at: String,
     pub sessions: Vec<Session>,
-    pub unqualified_owners: Vec<String>,
+    pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
     pub session_actions: Vec<culprit_model::SessionAction>,
 }

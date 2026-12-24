@@ -10,6 +10,11 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    vec![TARGET.to_owned(), ROWGROUPS.to_owned()]
+}
+
 pub async fn target(
     reader: &mut impl SqlServerSession,
     target: &MssqlColumnstoreTarget,

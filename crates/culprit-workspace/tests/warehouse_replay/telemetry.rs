@@ -45,8 +45,8 @@ async fn activity_window_counts_one_session_for_two_concurrent_requests_but_keep
     let (source, mut rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let mut second = rows[0].activity_observation().unwrap().clone();
     second.key.request.as_mut().unwrap().id = "1".into();
-    second.elapsed_ms = Some("5".into());
-    second.wait.as_mut().unwrap().elapsed_ms = Some(u64::MAX.to_string());
+    second.elapsed_ms = Some(culprit_model::Counter::new(5));
+    second.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(u64::MAX));
     rows[1] = second.into();
     let capture = read_capture(source, rows, 970_010, &[EvidenceFamily::ActivityObservations]).await;
     let roster = culprit_portable_roster::builtin_roster();
@@ -98,10 +98,10 @@ async fn wait_capture<'a>(
                 wait_type: name.into(),
                 mechanism: waits.mechanism(name),
                 reset: ResetMarker::Generation("shared-generation".into()),
-                wait_time_ms: total_ms.to_string(),
-                waiting_tasks_count: "2".into(),
-                signal_wait_time_ms: "1".into(),
-                max_wait_time_ms: max_ms.to_string(),
+                wait_time_ms: culprit_model::Counter::new(total_ms),
+                waiting_tasks_count: culprit_model::Counter::new(2),
+                signal_wait_time_ms: culprit_model::Counter::new(1),
+                max_wait_time_ms: culprit_model::Counter::new(max_ms),
             })
         })
         .collect::<Vec<_>>();
@@ -126,9 +126,9 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
         ("HTTP_ENUMERATION", "Other"),
         ("HTTP_START", "Other"),
         ("HTTP_STORAGE_CONNECTION", "Other"),
-        ("LOG_RATE_GOVERNOR", "Log"),
+        ("LOG_RATE_GOVERNOR", "Log Governance"),
         ("NET_WAITFOR_PACKET", "Network"),
-        ("POOL_LOG_RATE_GOVERNOR", "Log"),
+        ("POOL_LOG_RATE_GOVERNOR", "Log Governance"),
         ("RBIO_RG_STORAGE", "Log Governance"),
         ("RESOURCE_GOVERNOR_IDLE", "CPU"),
         ("RESOURCE_SEMAPHORE_QUERY_COMPILE", "Compilation"),
@@ -175,7 +175,7 @@ async fn retained_wait_deltas_require_a_later_observation_end_even_at_one_nanose
     let positive = EvidenceService::project_telemetry_for_test(&[&later, &first], &roster).unwrap().unwrap();
     let [interval] = positive.wait_intervals.as_slice() else { panic!("expected an exact positive interval") };
     assert_eq!(interval.waits[0].wait_ms, 5.0);
-    assert_eq!(interval.until, next);
+    assert_eq!(interval.until.as_str(), next);
     let unmeasured = EvidenceService::project_telemetry_for_test(&[&first, &equal], &roster).unwrap();
     assert!(unmeasured.is_none_or(|report| report.wait_intervals.is_empty()));
 }
@@ -253,7 +253,7 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
     assert_eq!(projected.storage.len(), 1);
     assert!(projected.storage[0].report.file_summary.is_some());
     assert_eq!(projected.memory_clerks.len(), 1);
-    assert!(!projected.memory_clerks[0].report.entries.is_empty());
+    assert!(!projected.memory_clerks[0].report.body.entries.is_empty());
     assert_eq!(projected.memory_grants.len(), 1);
     assert_eq!(projected.memory_grants[0].kind, WindowMemoryGrantKind::RequestGrants);
     assert_eq!(projected.spills.len(), 1);

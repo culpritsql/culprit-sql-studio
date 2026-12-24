@@ -22,7 +22,6 @@ pub static WAITS: WaitPolicy = WaitPolicy {
         interval_window_key: Some(culprit_model::catalog_key!("support.window.query_store_intervals")),
     },
     local_words: None,
-    display_labels: &[],
     report_notes,
 };
 

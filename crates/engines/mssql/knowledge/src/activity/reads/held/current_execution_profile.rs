@@ -109,18 +109,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
         owner: &crate::local_source::Context,
         mut first: Box<request_work::Point>,
     ) -> Result<SelectedDetail> {
-        let state = first.check.selector_state(origin.actor, origin.statement_identity);
+        let recorded = origin.recorded_statement()?;
+        let state = first.check.selector_state(origin.actor, recorded);
         if state != RequestState::SameStatement {
             return Ok(unavailable(&first.check, state));
         }
         let (_, plan) = first.check.identities(&first.check).ok_or_else(invalid_data)?;
         let Some(plan) = plan else {
             let after = self.current_work_point(origin.actor, owner.activity.writable).await?;
-            if after.check.selector_state(origin.actor, origin.statement_identity) != RequestState::SameStatement {
-                return Ok(unavailable(
-                    &after.check,
-                    after.check.selector_state(origin.actor, origin.statement_identity),
-                ));
+            if after.check.selector_state(origin.actor, recorded) != RequestState::SameStatement {
+                return Ok(unavailable(&after.check, after.check.selector_state(origin.actor, recorded)));
             }
             let mut work = first.work.take().ok_or_else(invalid_data)?;
             work.checked_until = after.check.at.clone();
@@ -170,7 +168,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             self.current_execution_cache(origin, &plan, owner.activity.writable).await?
         };
         let after = self.current_work_point(origin.actor, owner.activity.writable).await?;
-        let state = after.check.selector_state(origin.actor, origin.statement_identity);
+        let state = after.check.selector_state(origin.actor, recorded);
         if state != RequestState::SameStatement {
             return Ok(unavailable(&after.check, state));
         }

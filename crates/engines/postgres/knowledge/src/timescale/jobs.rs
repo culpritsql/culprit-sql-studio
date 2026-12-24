@@ -93,27 +93,47 @@ fn timestamp(view: &Columns, alias: &str, column: &str) -> String {
         iso_micros(&expression)
     )
 }
+const JOB_FIELDS: [&str; 14] = [
+    "job_id",
+    "proc_schema",
+    "proc_name",
+    "owner",
+    "scheduled",
+    "schedule_interval",
+    "max_runtime",
+    "max_retries",
+    "retry_period",
+    "fixed_schedule",
+    "check_schema",
+    "check_name",
+    "hypertable_schema",
+    "hypertable_name",
+];
+const JOB_CLOCKS: [&str; 2] = ["initial_start", "next_start"];
+const STATISTICS_FIELDS: [&str; 6] =
+    ["job_status", "last_run_status", "last_run_duration", "total_runs", "total_successes", "total_failures"];
+const STATISTICS_CLOCKS: [&str; 3] = ["last_run_started_at", "last_successful_finish", "next_start"];
+/// The native column of a run and the name that the read gives it.
+const RUN_FIELDS: [(&str, &str); 5] = [
+    ("job_id", "job_id"),
+    ("pid", "process_id"),
+    ("sqlerrcode", "sql_state"),
+    ("proc_schema", "proc_schema"),
+    ("proc_name", "proc_name"),
+];
+
+/// Every column that a release can lack. The read leaves a missing one out.
+pub(crate) fn known_columns() -> Columns {
+    let names = JOB_FIELDS.into_iter().chain(JOB_CLOCKS).chain(STATISTICS_FIELDS).chain(STATISTICS_CLOCKS);
+    names.chain(RUN_FIELDS.map(|(native, _)| native)).map(|name| (name.to_owned(), 0)).collect()
+}
+
 pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> String {
     let mut columns = vec![format!("{} AS observed_at", iso_micros("stamp.at"))];
-    for column in [
-        "job_id",
-        "proc_schema",
-        "proc_name",
-        "owner",
-        "scheduled",
-        "schedule_interval",
-        "max_runtime",
-        "max_retries",
-        "retry_period",
-        "fixed_schedule",
-        "check_schema",
-        "check_name",
-        "hypertable_schema",
-        "hypertable_name",
-    ] {
+    for column in JOB_FIELDS {
         columns.push(format!("{} AS {column}", field(jobs, "j", column)));
     }
-    for column in ["initial_start", "next_start"] {
+    for column in JOB_CLOCKS {
         columns.push(format!("{} AS {column}", timestamp(jobs, "j", column)));
     }
     columns.push(if statistics.is_some() {
@@ -121,13 +141,11 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
     } else {
         "false::text AS stats_present".into()
     });
-    for column in
-        ["job_status", "last_run_status", "last_run_duration", "total_runs", "total_successes", "total_failures"]
-    {
+    for column in STATISTICS_FIELDS {
         let value = statistics.map_or_else(|| "NULL::text".into(), |view| field(view, "s", column));
         columns.push(format!("{value} AS stats_{column}"));
     }
-    for column in ["last_run_started_at", "last_successful_finish", "next_start"] {
+    for column in STATISTICS_CLOCKS {
         let value = statistics.map_or_else(|| "NULL::text".into(), |view| timestamp(view, "s", column));
         columns.push(format!("{value} AS stats_{column}"));
     }
@@ -150,13 +168,7 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
     } else {
         "NULL::text AS succeeded".into()
     });
-    for (native, output) in [
-        ("job_id", "job_id"),
-        ("pid", "process_id"),
-        ("sqlerrcode", "sql_state"),
-        ("proc_schema", "proc_schema"),
-        ("proc_name", "proc_name"),
-    ] {
+    for (native, output) in RUN_FIELDS {
         columns.push(format!("{} AS {output}", field(columns_in_view, "r", native)));
     }
     columns.push(format!("{} AS started_at", iso_micros("r.start_time")));

@@ -58,7 +58,7 @@ async fn authenticated_native_family_survives_analysis_with_scoped_ids_without_a
     let expected_family = definition.variant_family.clone().unwrap();
     let definition_id = definition.id.clone();
     let TelemetryRecord::QueryRuntime(runtime) = &records[1] else { panic!() };
-    let executions = runtime.executions.parse::<f64>().unwrap();
+    let executions = runtime.executions.get() as f64;
     let total = runtime.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap() * executions;
     let references = runtime.key.references.clone();
     let measurement = runtime.key.clone();

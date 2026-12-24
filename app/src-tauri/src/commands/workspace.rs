@@ -111,8 +111,7 @@ mod workspace_write_tests {
                 ..Default::default()
             })
             .unwrap();
-        let held = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("queries.toml.lock")).unwrap();
-        held.lock().unwrap();
+        let held = culprit_admission::durable_fs::own_file(&dir.join("queries.toml.lock")).ok().unwrap();
         let (started, waiting) = tokio::sync::oneshot::channel();
         let write = tokio::spawn(blocking_workspace(ws.clone(), LanguageContext::english(), move |ws| {
             let _ = started.send(());

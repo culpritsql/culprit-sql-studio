@@ -1,7 +1,8 @@
 //! Portable right-now (live sessions) dashboard tile.
 
+use crate::blocking::blocking_status;
 use culprit_check_kit::statement_handle::statement_handle;
-use culprit_model::{Profile, catalog_key, changes::short_time, format, profile::SessionActivity, t};
+use culprit_model::{Profile, catalog_key, changes::short_time, format, i18n::ReportText, profile::SessionActivity, t};
 
 use culprit_model::reports::dashboard::{
     Dashboard, ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus,
@@ -16,9 +17,11 @@ const VISIBLE_ROWS_PER_GROUP: usize = 3;
 
 pub struct LiveStateInput<'a, Native> {
     pub taken_at: &'a str,
-    pub notes: &'a [String],
+    pub notes: &'a [ReportText],
     pub sessions: &'a [Session],
     pub chains: &'a [BlockingChain<Native>],
+    /// How many sessions wait for another one, across all chains.
+    pub waiting: u32,
     pub blocking_incomplete: bool,
 }
 
@@ -26,8 +29,6 @@ pub struct LiveStateInput<'a, Native> {
 struct Activity<'a> {
     running: usize,
     longest_running_ms: Option<f64>,
-    blocked: usize,
-    longest_wait_ms: Option<f64>,
     idle: usize,
     long_idle: usize,
     oldest_idle: Option<(&'a str, f64)>,
@@ -39,10 +40,6 @@ impl<'a> Activity<'a> {
         let heads: HashSet<_> = live.chains.iter().map(|chain| chain.head.as_str()).collect();
         let mut activity = Self::default();
         for session in live.sessions {
-            if session.blocked_by.is_some() {
-                activity.blocked += 1;
-                record_longest(&mut activity.longest_wait_ms, session.wait_ms);
-            }
             match session.activity_in(profile) {
                 SessionActivity::Running => {
                     activity.running += 1;
@@ -107,26 +104,26 @@ pub fn not_read(profile: &Profile) -> Tile {
 }
 
 fn without_now_tile(reason: &str) -> Tile {
-    let mut tile =
-        Tile::new(TileKey::Now, TileStatus::Unavailable, t!("view.dashboard.now.unreadable", reason = reason));
-    tile.detail = Some(t!("view.dashboard.now.unreadable_detail"));
-    tile
+    Tile::worded(|| {
+        let takeaway = t!("view.dashboard.now.unreadable", reason = reason);
+        let mut tile = Tile::new(TileKey::Now, TileStatus::Unavailable, takeaway);
+        tile.detail = Some(t!("view.dashboard.now.unreadable_detail"));
+        tile
+    })
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile {
-    let activity = Activity::from_read(profile, &live);
-    let blocked = activity.blocked;
+    Tile::worded(|| word_now(profile, &live))
+}
+
+fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Tile {
+    let activity = Activity::from_read(profile, live);
+    let blocked = live.waiting;
     let chains = live.chains;
 
     let (status, takeaway) = if let Some(chain) = chains.first() {
-        let status = blocking_status(chain.waiters as usize, chain.longest_wait_ms);
-        (status, chain.headline.clone())
-    } else if blocked > 0 {
-        (
-            blocking_status(blocked, activity.longest_wait_ms),
-            t!("view.dashboard.now.blocked", n = blocked, count = blocked.to_string()),
-        )
+        (chain.status, chain.headline.to_string())
     } else if let Some((id, ms)) = activity.oldest_idle.filter(|(_, ms)| *ms >= LONG_IDLE_MS) {
         (TileStatus::Watch, t!("view.dashboard.now.idle_transaction", session = id, duration = format::duration(ms)))
     } else if live.blocking_incomplete {
@@ -134,7 +131,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     } else if activity.running == 0 {
         (TileStatus::Good, t!("view.dashboard.now.quiet"))
     } else {
-        let (n, count) = (activity.running, activity.running.to_string());
+        let (n, count) = (activity.running, format::digits(activity.running.to_string()));
         let takeaway = match activity.longest_running_ms {
             Some(ms) if ms >= LONG_RUNNING_MS => {
                 t!("view.dashboard.now.running_longest", n = n, count = count, duration = format::duration(ms))
@@ -154,8 +151,8 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         TileMetric::measured(
             "blocked",
             catalog_key!("view.dashboard.now.metric.blocked"),
-            (!live.blocking_incomplete).then_some(blocked as f64),
-            if live.blocking_incomplete { MetricFormat::AtLeast(blocked) } else { MetricFormat::Integer },
+            (!live.blocking_incomplete).then_some(f64::from(blocked)),
+            if live.blocking_incomplete { MetricFormat::AtLeast(blocked as usize) } else { MetricFormat::Integer },
         ),
         TileMetric::measured(
             "idle-in-transaction",
@@ -180,15 +177,17 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         .iter()
         .take(VISIBLE_ROWS_PER_GROUP)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Session, &c.head, &c.headline);
-            item.value = Some(t!("view.dashboard.now.waiting", count = c.waiters.to_string()));
-            item.status = Some(blocking_status(c.waiters as usize, c.longest_wait_ms));
+            let mut item = TileItem::new(ItemKind::Session, &c.head, c.headline.to_string());
+            item.value = Some(t!("view.dashboard.now.waiting", count = format::digits(c.waiters.to_string())));
+            item.status = Some(c.status);
             item
         })
         .collect();
     items.extend(activity.visible.into_iter().map(|s| {
-        let label =
-            s.sql.as_deref().map(statement_handle).unwrap_or_else(|| s.command.as_ref().unwrap_or(&s.state).clone());
+        let label = match &s.sql {
+            Some(sql) => statement_handle(sql, profile.grammar()),
+            None => s.command.as_ref().unwrap_or(&s.state).clone(),
+        };
         let mut item =
             TileItem::new(ItemKind::Session, &s.id, t!("view.dashboard.now.session", session = &s.id, label = label));
         item.value = s.elapsed_ms.map(format::duration);
@@ -196,23 +195,11 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         item
     }));
     tile.items = items;
-    // The time it was read, then what the read couldn't see (a space after it, as ever, when there is nothing).
+    // The time it was read, then what the read couldn't see.
     let read = t!("view.dashboard.now.read_at", time = short_time(live.taken_at));
-    tile.detail = Some(format!("{read} {}", live.notes.join(" ")));
+    let notes = live.notes.iter().map(|note| note.message().render());
+    tile.detail = Some(std::iter::once(read).chain(notes).collect::<Vec<_>>().join(" "));
     tile
-}
-
-fn blocking_status(waiters: usize, ms: Option<f64>) -> TileStatus {
-    const BLOCKING_BAD_MS: f64 = 30_000.0;
-    const BLOCKING_WATCH_MS: f64 = 1_000.0;
-    const BLOCKING_WATCH_COUNT: usize = 5;
-    if ms.is_some_and(|ms| ms >= BLOCKING_BAD_MS) {
-        TileStatus::Bad
-    } else if waiters >= BLOCKING_WATCH_COUNT || ms.is_some_and(|ms| ms >= BLOCKING_WATCH_MS) {
-        TileStatus::Watch
-    } else {
-        TileStatus::Info
-    }
 }
 
 /// Re-rank attention whenever the live result replaces the selected dashboard's previous reading.
@@ -231,3 +218,6 @@ fn replace_now(dashboard: &mut Dashboard, tile: Tile) {
     }
     super::summarize(dashboard);
 }
+
+#[cfg(test)]
+mod tests;

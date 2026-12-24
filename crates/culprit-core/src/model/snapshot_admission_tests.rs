@@ -97,7 +97,7 @@ fn report_admission_checks_snapshot_and_section_identity_before_policy() {
         .contribute(culprit_model::GenericSection {
             header: culprit_model::SectionHeader {
                 id: culprit_mssql::suspect_pages::SOURCE.into(),
-                title: culprit_model::LocalizedText::raw(""),
+                title: culprit_model::LocalizedText::engine(""),
                 provenance: culprit_model::SectionProvenance {
                     engine: culprit_portable_roster::engine_ids::MSSQL,
                     scan_id: Some(report.snapshot.id.clone()),

@@ -8,6 +8,7 @@ use culprit_core::{CachedPlanIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::Counter;
 use culprit_model::plan::facts::RelationalInputKind;
 use culprit_model::{MeasurementScope, coverage::SourceState, plan::PlanKind};
 use culprit_model::{
@@ -51,7 +52,7 @@ fn payload(raw: &str) -> MssqlCachedPayload {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload: culprit_plans::redact::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
@@ -211,23 +212,22 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
 }
 
 #[tokio::test]
-async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_capture_target() {
+async fn a_join_namespace_cannot_be_reconstructed_from_an_authenticated_capture_target() {
     let (original_source, original_records) = object_definition_hydration_evidence();
     let original_key = definition(&original_records[1]).key.clone();
     for evidence in [
         "original",
         "other-capture-database",
-        "capture-database-named-database",
+        "capture-database-of-the-plan",
         "missing-native-database",
         "missing-module",
     ] {
         let mut source = original_source.clone();
         let mut records = original_records.clone();
-        if matches!(evidence, "other-capture-database" | "capture-database-named-database") {
+        if matches!(evidence, "other-capture-database" | "capture-database-of-the-plan") {
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.database =
-                if evidence == "capture-database-named-database" { "database" } else { "other-captured-database" }
-                    .into();
+                if evidence == "capture-database-of-the-plan" { "db" } else { "other-captured-database" }.into();
         }
         replace_fact(&mut records[1], |fact| {
             let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -240,7 +240,7 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
                 native.module_parameters = None;
             } else if evidence == "missing-native-database" {
                 let DefinitionPayload::Available { text, .. } = &native.estimated_plan.payload else { panic!() };
-                let changed = text.replace("Database=\"[database]\"", "");
+                let changed = text.replace("Database=\"[db]\"", "");
                 assert_ne!(&changed, text, "the counterexample must change the original native namespace");
                 native.estimated_plan = payload(&changed);
             }
@@ -267,7 +267,7 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
         assert_eq!(
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             RelationalInputKind::Unknown,
-            "a redacted Object.Database is not the original namespace: {evidence}"
+            "a stored plan does not say which database its statement ran in: {evidence}"
         );
         assert!(entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnknownRelationalInput));
         assert!(plan.root.warnings.contains(&culprit_model::plan::PlanWarning::NoJoinPredicate));
@@ -318,7 +318,7 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
                 culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
             )) => {
                 assert!(originals.insert(native.relational_input_proof.as_ref().unwrap().input_sha256.clone()));
-                assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
+                assert_eq!(native.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(plan.kind, PlanKind::Actual);
                 assert_eq!(plan.root.children[0].facts().access_rows.unwrap().actual_total, Some(20000.0));
                 assert_eq!(plan.root.children[0].act_rows, Some(10000.0));

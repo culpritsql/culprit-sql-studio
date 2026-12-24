@@ -1,10 +1,10 @@
 use super::*;
-use crate::collector::{
+use culprit_admission::SourceGate;
+use culprit_model::{error::Result, plan::digest};
+use culprit_native_collector::collector::{
     capture::{SourceFactory, collect},
     outbox::Outbox,
 };
-use culprit_admission::SourceGate;
-use culprit_model::{error::Result, plan::digest};
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, ReadConnectionOutcome,
@@ -21,8 +21,9 @@ struct Factory<'a>(&'a MssqlBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

@@ -20,6 +20,7 @@ export const demoWarehouses: WarehousesApi = {
   warehouseFleet: archiveUnavailable,
   warehouseResources: archiveUnavailable,
   warehouseWindow: archiveUnavailable,
+  warehouseWindowComparison: archiveUnavailable,
   warehouseArtifacts: archiveUnavailable,
   warehouseIncident: archiveUnavailable,
 };

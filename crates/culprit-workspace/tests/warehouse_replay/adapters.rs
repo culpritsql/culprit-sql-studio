@@ -101,10 +101,15 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         .unwrap();
     let adx_names: BTreeSet<&str> = adx.examples.iter().map(|ex| ex.name).collect();
     let ch_names: BTreeSet<&str> = ch.examples.iter().map(|ex| ex.name).collect();
-    const BATCHING: &str = "opt-in-adx-queued-batching";
-    let common_adx_names: BTreeSet<_> = adx_names.iter().copied().filter(|name| *name != BATCHING).collect();
-    assert_eq!(common_adx_names, ch_names);
-    assert!(!ch_names.contains(BATCHING));
+    // A policy that only Azure Data Explorer has, and the views as plain queries for a cluster where nothing is installed.
+    let adx_only = BTreeSet::from([
+        "opt-in-adx-queued-batching",
+        "query-store-interval-standalone",
+        "query-store-runtime-standalone",
+        "query-store-wait-standalone",
+    ]);
+    assert_eq!(&adx_names - &ch_names, adx_only);
+    assert!(ch_names.is_subset(&adx_names));
     assert!(!adx.script.contains("ingestionbatching"));
 
     // Verify all three Gold tables and independent freshness/availability wrappers appear in both helper scripts,

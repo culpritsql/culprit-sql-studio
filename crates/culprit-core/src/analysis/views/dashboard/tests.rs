@@ -1,4 +1,5 @@
-use super::{Capability, DashboardSignalSlot, Report, Severity, dashboard_in, finding_evidence, in_sentence, t, trend};
+use super::{Capability, DashboardSignalSlot, Severity, dashboard_in, finding_evidence, in_sentence, t, trend};
+use crate::Report;
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
@@ -7,7 +8,7 @@ fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
     let profile = roster.require(&owner).unwrap().spec();
-    let live: crate::LiveState = serde_json::from_value(serde_json::json!({
+    let mut live: crate::LiveState = serde_json::from_value(serde_json::json!({
         "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
         "session_actions_note": null, "blocking": null,
         "sessions": [
@@ -21,12 +22,33 @@ fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
         ]
     }))
     .unwrap();
+    live.blocking = crate::blocking::analyze_in(profile, &live.sessions, &[], &[]);
     let tile = super::now(profile, &live);
     assert_eq!(tile.status, TileStatus::Bad);
-    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["4", "1", "2"]);
+    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["1", "4", "2", "3"]);
     assert_eq!(tile.metric("active").unwrap().value, Some(6.0));
     assert_eq!(tile.metric("long-idle-in-transaction").unwrap().value, Some(1.0));
     assert_eq!(tile.metric("blocked").unwrap().value, None, "the native wait has no named blocker");
+}
+
+#[test]
+fn a_blocked_chain_has_the_same_status_on_the_tile_as_in_live() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+    let profile = roster.require(&owner).unwrap().spec();
+    for (wait_ms, status) in [(900, TileStatus::Info), (2_000, TileStatus::Watch), (45_000, TileStatus::Bad)] {
+        let mut live: crate::LiveState = serde_json::from_value(serde_json::json!({
+            "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
+            "session_actions_note": null, "blocking": null,
+            "sessions": [{"id": "1", "state": "active"}, {"id": "2", "state": "active", "blocked_by": "1", "wait_ms": wait_ms}]
+        }))
+        .unwrap();
+        live.blocking = crate::blocking::analyze_in(profile, &live.sessions, &[], &[]);
+        assert_eq!(live.blocking.as_ref().unwrap().chains[0].status, status);
+        let tile = super::now(profile, &live);
+        assert_eq!((tile.status, tile.items[0].status), (status, Some(status)), "{wait_ms} ms");
+        assert_eq!(tile.metric("blocked").unwrap().value, Some(1.0), "{wait_ms} ms");
+    }
 }
 
 #[test]
@@ -85,10 +107,12 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     snapshot.workload = None;
     snapshot.server.missing = vec![MissingCapability::sql(
         Capability::IntervalHistory,
-        "La collecte n’est pas disponible.",
+        "La collecte n’est pas disponible.".into(),
         culprit_model::AdviceSql::from_fragment(culprit_mssql_portable::advice_fragments::ENABLE_CURRENT_QUERY_STORE),
     )];
-    snapshot.server.missing[0].fix = Some("Instructions mention CREATE TABLE example; without authorizing it.".into());
+    snapshot.server.missing[0].fix = Some(culprit_model::LocalizedText::engine(
+        "Instructions mention CREATE TABLE example; without authorizing it.",
+    ));
     let report = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -253,8 +277,8 @@ fn the_first_of_equally_severe_findings_leads() {
     report.findings.retain(|f| f.check != "failing-query");
     report.findings.extend([make("first"), make("second")]);
     assert_eq!(
-        finding_evidence(&report).headline(DashboardSignalSlot::FailingQuery),
-        Some((Severity::High, "first fails"))
+        finding_evidence(&report.findings).headline(DashboardSignalSlot::FailingQuery),
+        Some((Severity::High, culprit_model::i18n::LocalizedText::engine("first fails")))
     );
 }
 
@@ -312,12 +336,12 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = dashboard_in(&source);
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "c2ff1655efb9f8348393e7bd265352bb873b7a7338e466b6adf6c23e7d87b09a"
+        "46698bdbf0b69e4f162d3aee4eec021b1115948ff3ee92aa862c31e834884a71"
     );
     let admitted = crate::analysis::digest_in(&source, None, 5, 5).unwrap();
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "cba595afe874e17c32af82a7cc22fc33c4bc055f9df87634cb50ab9deeb4428c"
+        "d704a2383726d256342afef645d62e19923734a307b6e4a217fdd8e5842bd73c"
     );
     // Rendering the typed index advice must reproduce the original public digest byte for byte.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
@@ -450,7 +474,7 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.server.missing =
-        vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
+        vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.".into())];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
@@ -489,7 +513,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
         source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("Catalog unavailable")),
+        reason: Some(culprit_model::LocalizedText::engine("Catalog unavailable")),
     });
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert!(crate::ResolvedReport::resolve(&r, &roster).is_err());

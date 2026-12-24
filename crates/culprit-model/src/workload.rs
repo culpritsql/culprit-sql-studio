@@ -8,8 +8,11 @@ use crate::format::{self, digits, moments};
 use crate::i18n::{Message, MessageValue};
 use crate::plan::PortablePlan;
 use crate::span::{SpanLength, last_span_message, log_span_message, since_reset_span_message, span_length, span_words};
+use crate::time::RATE_MIN_HOURS;
 use crate::waits::{QueryWaitCoverage, WaitStat};
-use crate::{BaselineReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, WorkloadKind, span_when, t};
+use crate::{
+    BaselineReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WorkloadKind, span_when, t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,8 +43,8 @@ pub struct LoggedFailure {
     pub statement: String,
     pub code: String,
     pub count: f64,
-    pub first_at: Option<String>,
-    pub last_at: Option<String>,
+    pub first_at: Option<UtcInstant>,
+    pub last_at: Option<UtcInstant>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -142,11 +145,6 @@ fn plural_runs(runs: f64) -> f64 {
 /// Under this many hours of data, a per-day rate would be an extrapolation: say what was measured instead.
 pub const PER_DAY_MIN_HOURS: f64 = 20.0;
 
-/// Under this much data a count isn't a rate at all: a threshold on a rate (runs a day, ms a day) needs at least an
-/// hour of it, so minutes of counters can't pass for a busy day. Saying "a day" in a sentence needs
-/// [`PER_DAY_MIN_HOURS`].
-pub const RATE_MIN_HOURS: f64 = 1.0;
-
 impl<P, C, V, W> Workload<P, C, V, W> {
     pub fn source_message(&self) -> Message {
         if let Some(label) = &self.source_label {
@@ -169,7 +167,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
     }
 
     pub fn set_source_label(&mut self, message: impl Into<Message>) {
-        self.source_label = Some(crate::LocalizedText::new(message));
+        self.source_label = Some(crate::LocalizedText::new(message.into()));
     }
 
     pub fn refresh_language(&mut self) {
@@ -222,6 +220,15 @@ impl<P, C, V, W> Workload<P, C, V, W> {
     /// [`Workload::share_weight`]): what every check grades a statement's share on.
     pub fn share_of(&self, time_ms: f64, q: &QueryStat<P, C, V, W>) -> f64 {
         self.share(time_ms) * self.share_weight(q)
+    }
+
+    /// Mark in each statement's trend the buckets that don't account for it, so a chart needn't know the rule.
+    pub fn mark_unknown_trend_buckets(&mut self) {
+        let Some(timeline) = &self.timeline else { return };
+        for trend in self.queries.iter_mut().filter_map(|query| query.trend.as_mut()) {
+            let unknown: Vec<_> = (0..timeline.len()).map(|i| timeline.statement_bucket(trend, i).is_none()).collect();
+            trend.unknown = unknown.contains(&true).then_some(unknown);
+        }
     }
 
     pub fn is_cumulative(&self) -> bool {
@@ -634,12 +641,14 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             scans.as_ref().map(|s| s.per_day(s.runs)).or_else(|| self.runs_per_day_of(q))
         };
         StatementCost {
-            query: q.id.clone(),
             share: self.statement_share(q),
             runs: activity.as_ref().map_or(runs, StatementActivity::runs_phrase),
             runs_per_day,
             counted: activity.as_ref().map_or(counted, |a| a.runs),
             mean_ms: self.statement_mean_ms(q),
+            cpu_ms_per_run: q.cpu_ms_per_execution(),
+            rows_per_run: q.rows_per_execution(),
+            reads_per_run: q.reads_per_execution(),
             over: scans.map(|s| s.phrase()),
             totals: scans.and_then(|s| self.totals_beside(q, &s)),
             activity,
@@ -767,7 +776,12 @@ fn on_days(days: &[String]) -> String {
     match days {
         [] => String::new(),
         [first, .., last] if days.len() > 3 => {
-            t!("model.when.on_days_between", count = days.len().to_string(), first = day(first), last = day(last))
+            t!(
+                "model.when.on_days_between",
+                count = digits(days.len().to_string()),
+                first = day(first),
+                last = day(last)
+            )
         }
         _ => t!("model.when.on_days", days = format::list(&days.iter().map(|d| day(d)).collect::<Vec<_>>())),
     }
@@ -894,8 +908,6 @@ fn apart(now: f64, all: f64) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StatementCost {
-    /// The statement's id in the workload.
-    pub query: String,
     /// Its share of database time ([`Workload::statement_share`]).
     pub share: f64,
     /// How often it ran: "about 1.7K runs a day over 72 hours of Culprit's scans", or [`Workload::how_often_of`].
@@ -907,6 +919,11 @@ pub struct StatementCost {
     pub counted: f64,
     /// Its average run ([`Workload::statement_mean_ms`]).
     pub mean_ms: f64,
+    /// CPU time, rows returned and logical reads of an average run, over the source's own totals. `None` where the
+    /// source doesn't measure one, or counted no runs to divide by.
+    pub cpu_ms_per_run: Option<f64>,
+    pub rows_per_run: Option<f64>,
+    pub reads_per_run: Option<f64>,
     /// What these figures are over where Culprit's scans measured them: "72 hours of Culprit's scans". `None`: the
     /// workload's window.
     pub over: Option<String>,
@@ -1092,13 +1109,25 @@ impl TimelineSource {
     pub const fn is_complete_interval_history(self) -> bool {
         matches!(self, Self::IntervalHistory)
     }
+
+    /// Whether the engine recorded this history of its statements, so that its own words describe it.
+    pub(crate) const fn is_recorded_by_the_engine(self) -> bool {
+        matches!(self, Self::IntervalHistory | Self::TerminalQueryLog)
+    }
 }
 
-/// Native wording for a terminal-event history's coverage and missing comparison.
+/// Words the switch from one numbered plan to another, and what differs between them when known.
+type PlanSwitchWords = fn(&str, &str, Option<&str>) -> String;
+
+/// An engine's own words for the query history it records.
 #[derive(Clone, Copy)]
-pub struct TerminalHistoryWording {
+pub struct HistoryWording {
+    /// How much of the baseline period the history covers.
     pub coverage: fn(&str) -> String,
+    /// Why a query can't be compared when the history misses the baseline period.
     pub incomplete: fn() -> String,
+    /// The switch between two plans that the history numbers, and what differs between them when known.
+    pub plan_switch: Option<PlanSwitchWords>,
 }
 
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.
@@ -1159,7 +1188,7 @@ impl Timeline {
     /// statement wasn't tracked, in a bucket the source can't account for in full ([`Timeline::unknown`]), and where
     /// the statement ran more than the whole database did (a counter misread in a saved scan, not a run). Every reading
     /// of a statement's trend (its rate over Culprit's scans, a regression, the app's charts) takes its buckets from
-    /// here; the app mirrors it (`statementBucket` in `app/src/components/Trends.tsx`).
+    /// here. A report carries the answer as [`QueryTrend::unknown`].
     pub fn statement_bucket(&self, trend: &QueryTrend, i: usize) -> Option<(f64, f64)> {
         let (time, runs) = measured_bucket(&trend.time_ms, &trend.executions, i)?;
         let (all_time, all_runs) = self.complete_totals(i)?;
@@ -1174,6 +1203,11 @@ impl Timeline {
 pub struct QueryTrend {
     pub time_ms: Vec<Option<f64>>,
     pub executions: Vec<Option<f64>>,
+    /// Buckets that don't account for the statement, by index ([`Timeline::statement_bucket`]). Set while a report is
+    /// prepared. `None` when every bucket does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unknown: Option<Vec<bool>>,
 }
 
 impl QueryTrend {
@@ -1234,6 +1268,11 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
     pub fn rows_handled_per_execution(&self) -> Option<f64> {
         let rows = if self.writes_rows() { self.rows_affected.or(self.rows)? } else { self.rows? };
         (self.executions > 0.0).then(|| rows / self.executions)
+    }
+
+    pub fn cpu_ms_per_execution(&self) -> Option<f64> {
+        let cpu = self.cpu_time_ms?;
+        (self.executions > 0.0).then(|| cpu / self.executions)
     }
 
     pub fn reads_per_execution(&self) -> Option<f64> {
@@ -1327,7 +1366,7 @@ pub struct PlanHistory<P = PortablePlan> {
 
 impl<P> PlanHistory<P> {
     pub fn set_note(&mut self, message: impl Into<Message>) {
-        self.note.set(message);
+        self.note.set(message.into());
     }
 
     pub fn append_note(&mut self, message: impl Into<Message>) {

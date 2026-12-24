@@ -188,7 +188,7 @@ fn select_original(capture: &Captured) -> Result<ActivityRequestFocus> {
             source: source.source.clone(),
             epoch: native.epoch.clone().ok_or_else(invalid)?,
             original_observed_at: native.at.clone(),
-            statement_identity: original.statement_identity.clone().ok_or_else(invalid)?,
+            statement_identity: original.statement_identity.clone(),
             original: original.as_ref().clone(),
         };
         if focus.is_blocking_focus() {

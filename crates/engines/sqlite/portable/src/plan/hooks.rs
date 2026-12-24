@@ -1,4 +1,5 @@
 //! Render the temporary index evidence SQLite attaches to its operators.
+use culprit_model::i18n::recipe;
 use culprit_model::plan::{ContributionInput, InsightArea, InsightDraft, PlanContributions, PlanInsight};
 use culprit_model::{Result, t};
 use culprit_model::{i18n::MessageValue, message};
@@ -34,7 +35,7 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         let policy = input.policy;
         let mut draft = InsightDraft::new(SqlitePlanRule::AutomaticIndex.id(), InsightArea::Index, 1.0, vec![step.id]);
         draft.fixed_weight = true;
-        draft.title = t!("insight.automatic_index.title", table = &leaf);
+        draft.title = recipe(|| t!("insight.automatic_index.title", table = &leaf));
         draft.detail = detail;
         draft.fix = message!("insight.automatic_index.fix");
         let parts = target.qualified_parts().unwrap_or_else(|| vec![table]);

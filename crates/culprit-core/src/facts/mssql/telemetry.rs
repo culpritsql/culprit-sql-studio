@@ -92,6 +92,8 @@ impl MssqlCaptureFact for MssqlFact {
             }
             Some(SnapshotInput::Source(selected)) => self.matches_source_selection(Some(selected)),
             None => self.matches_source_selection(None),
+            // Only a catalog is read in parts, and a catalog has no scope of its own.
+            Some(SnapshotInput::After(_)) => false,
         }
     }
 

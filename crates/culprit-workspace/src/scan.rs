@@ -12,7 +12,7 @@ use culprit_core::{
     Check, PopulationAcquisition, PopulationSnapshots, Report, SnapshotDraft as Snapshot, SnapshotOptIn,
 };
 use culprit_model::{
-    CollectorNote,
+    CollectorNote, UtcInstant,
     error::{ErrorCode, Result},
     snapshot_options::SnapshotOptions,
     workload::RuntimePopulationCatalog,
@@ -117,9 +117,9 @@ impl<'a> Scan<'a> {
             .await?;
         let since = previous
             .iter()
-            .map(|previous| previous.as_ref().map(|summary| summary.taken_at.clone()))
+            .map(|previous| UtcInstant::parse(&previous.as_ref()?.taken_at).ok())
             .collect::<Option<Vec<_>>>()
-            .and_then(|times| times.into_iter().min())
+            .and_then(|times| times.into_iter().min().map(UtcInstant::into_string))
             .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(HISTORY_DAYS as i64)).to_rfc3339());
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.
@@ -221,14 +221,10 @@ impl CollectedPopulationScan {
         if !summary.is_valid() {
             return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
         }
-        self.requested.snapshot.set_provider_acquisition(Some(Box::new(
-            culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
-        )));
         for population in &mut self.populations {
-            population.snapshot.set_provider_acquisition(Some(Box::new(
-                culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
-            )));
+            population.snapshot.set_provider_acquisition(Some(Box::new(summary.clone())));
         }
+        self.requested.snapshot.set_provider_acquisition(Some(Box::new(summary)));
         Ok(())
     }
     /// The caller must settle the scan's native owner before attaching independently captured evidence.
@@ -252,21 +248,14 @@ impl CollectedPopulationScan {
         self,
         routes: crate::connection::RouteStore,
         route: crate::connection::SavedRoute,
-        config: PathBuf,
-        secrets: Arc<dyn crate::secrets::SecretStore>,
     ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
         self.blocking
             .run(move || {
-                let ingress = crate::redaction_ingress::RedactionIngress::for_connection(
-                    &config,
-                    secrets.as_ref(),
-                    &route.stored,
-                )?;
-                let requested = self.requested.prepare(&ingress)?;
+                let requested = self.requested.prepare()?;
                 let mut populations = Vec::with_capacity(self.populations.len());
                 for population in self.populations {
-                    let prepared = population.prepare(&ingress);
+                    let prepared = population.prepare();
                     let failed = prepared.is_err();
                     populations.push(prepared);
                     if failed {
@@ -290,7 +279,7 @@ impl CollectedPopulationScan {
 fn auxiliary_read<T>(source: &str, result: Result<T>, notes: &mut Vec<CollectorNote>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => Err(error),
+        Err(error) if culprit_read::shutdown_unknown(&error) => Err(error),
         Err(error) if error.code == ErrorCode::Unsupported => Ok(None),
         Err(error) => {
             notes.push(CollectorNote::recorded(source, error.summary_message()));
@@ -379,11 +368,9 @@ pub(crate) struct CollectedScan {
     collection: culprit_model::analysis_provenance::CollectionProvenance,
 }
 impl CollectedScan {
-    fn prepare(self, ingress: &crate::redaction_ingress::RedactionIngress) -> Result<PreparedScan> {
-        let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
+    fn prepare(self) -> Result<PreparedScan> {
+        let Self { dir, checks, roster, engine, snapshot, recorded, previous, collection } = self;
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
-        // An admitted provider supplies observations. Only Workspace may supply identity stamps.
-        crate::redaction_ingress::detach_snapshot(&mut snapshot);
         let collected = snapshot.clone();
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
@@ -391,12 +378,9 @@ impl CollectedScan {
         let history = reports::SavedHistory::new(&dir, &roster);
         let previous = previous.filter(|p| p.id != snapshot.id).and_then(|p| history.snapshot(&p.id));
         let mode = Preparation::Scan { previous: previous.as_ref(), recorded };
-        let PreparedHistory { changes, mut age_inputs } = history.prepare(mode, &mut snapshot, engine)?;
-        // History contributions are complete. One scoped issuance covers the entire analysis input.
-        crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
+        let PreparedHistory { changes, age_inputs } = history.prepare(mode, &mut snapshot, engine)?;
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
-        let mut report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
-        crate::redaction_ingress::stamp_report_ids(&mut report, ingress);
+        let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
         Ok(PreparedScan { dir, report, previous, changes })
     }
 }
@@ -528,16 +512,7 @@ mod tests {
             catalog: None,
         };
 
-        assert!(
-            scan.finish(
-                workspace.connections().durable_routes(),
-                route,
-                workspace.paths.config.clone(),
-                workspace.secrets.clone(),
-            )
-            .await
-            .is_err()
-        );
+        assert!(scan.finish(workspace.connections().durable_routes(), route,).await.is_err());
         assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
     }
 
@@ -691,7 +666,7 @@ mod tests {
                 snapshot.sources.push(SourceOutcome {
                     source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                     state,
-                    reason: Some(culprit_model::LocalizedText::raw("provider job assessment")),
+                    reason: Some(culprit_model::LocalizedText::engine("provider job assessment")),
                 });
             }
             let original = snapshot.sources.clone();
@@ -701,7 +676,7 @@ mod tests {
                 source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_model::LocalizedText::raw("explicit retained-log source failure")),
+                reason: Some(culprit_model::LocalizedText::engine("explicit retained-log source failure")),
             };
             snapshot.sources.push(explicit.clone());
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);
@@ -743,7 +718,7 @@ mod tests {
             snapshot.sources = vec![SourceOutcome {
                 source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
                 state: SourceState::Unavailable,
-                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::engine("provider-owned qualification")),
             }];
             let original_sources = snapshot.sources.clone();
             let original_notes = snapshot.notes.len();
@@ -771,7 +746,7 @@ mod tests {
                 source: culprit_model::SourceId::parse(culprit_core::source_id::NATIVE_FAILURES)
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("provider-owned qualification")),
+                reason: Some(culprit_model::LocalizedText::engine("provider-owned qualification")),
             });
             let original = snapshot.sources.clone();
             record_unreported_optional_sources_in(&mut snapshot, &options, owner);

@@ -7,7 +7,7 @@ use culprit_model::{
     native_counters::{MeasurementValue, NativeCounterSample},
 };
 use std::collections::BTreeMap;
-fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
+pub(crate) fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
     let mut sample = NativeCounterSet {
         identity: NativeIdentity::new("0").qualified("native_object", kind.object()),
         scope: MeasurementScope::Server,

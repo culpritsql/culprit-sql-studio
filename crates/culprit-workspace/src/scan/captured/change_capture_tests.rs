@@ -2,21 +2,24 @@
 
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
-    crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    crate::LocalCaptureRoute {
+        id,
+        generation: culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+    }
 }
 use super::*;
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
-use crate::collector::analytical::test_support::LocalCaptureFixture;
-use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
     OutboxCaptureReader,
 };
 use culprit_core::{ResolvedSnapshot, telemetry::*};
 use culprit_model::{coverage::SourceState, limits::OperationGuard};
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
@@ -162,7 +165,7 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
     assert!(cdc.context.is_none() && cdc.entries.is_empty());
 }
 #[tokio::test]
-async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reissuing_original_receipts() {
+async fn a_shared_scan_keeps_both_change_capture_histories() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut saved = snapshot();
@@ -173,27 +176,17 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
     }
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&saved, &roster, owner).unwrap()).unwrap();
-    let twice =
-        culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&shared, &roster, owner).unwrap()).unwrap();
-    assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::Cdc),
-        culprit_core::facts::mssql::change_capture_originals(&twice, MssqlChangeCaptureFamily::Cdc)
-    );
-    assert_eq!(
-        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::ChangeFeed),
-        culprit_core::facts::mssql::change_capture_originals(&twice, MssqlChangeCaptureFamily::ChangeFeed)
-    );
-    for originals in [
-        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::Cdc),
-        culprit_core::facts::mssql::change_capture_originals(&shared, MssqlChangeCaptureFamily::ChangeFeed),
-    ] {
-        assert!(matches!(&originals[0], RecordedOperationalRead::Unavailable { .. }));
-        assert!(!serde_json::to_string(originals).unwrap().contains("original-instance"));
+    for family in [MssqlChangeCaptureFamily::Cdc, MssqlChangeCaptureFamily::ChangeFeed] {
+        let originals = culprit_core::facts::mssql::change_capture_originals(&saved, family);
+        assert_eq!(originals.len(), 1);
+        assert_eq!(culprit_core::facts::mssql::change_capture_originals(&shared, family), originals);
     }
-    let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let cdc = &report.sections.cdc().unwrap()[0];
-    let feed = &report.sections.change_feed().unwrap()[0];
-    assert!(cdc.context.is_none() && feed.context.is_none());
-    assert!(cdc.entries.is_empty() && feed.entries.is_empty());
-    assert!(!cdc.read_complete && !feed.read_complete);
+    let original = culprit_core::analysis::analyze_admitted(saved, &[], &roster, owner).unwrap();
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    for (shared, original) in [
+        (serde_json::to_value(shared.sections.cdc()), serde_json::to_value(original.sections.cdc())),
+        (serde_json::to_value(shared.sections.change_feed()), serde_json::to_value(original.sections.change_feed())),
+    ] {
+        assert_eq!(shared.unwrap(), original.unwrap());
+    }
 }

@@ -1,11 +1,9 @@
 //! Publish the observations and independent source coverage of a native query-plan snapshot.
 
+use super::capture_binding::{CaptureBinding, requested};
 use super::{bind_cache_summary, bind_tuning_row};
 use crate::telemetry::NativeDataset;
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::query_store::snapshot::{QueryPlanFrame, QueryPlanPoint, QueryPlanRows};
@@ -40,16 +38,16 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
     })
 }
 
-pub fn prepare_query_plan_capture(
-    point: QueryPlanPoint,
-    request: &CollectionRequest,
-) -> Result<FrozenBinding<QueryPlanFrame>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
-    {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for QueryPlanPoint {
+    type Frame = QueryPlanFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        requested(request, [Self::Tuning, Self::CacheSummary], Self::dataset)
     }
-    Ok(FrozenBinding::with_envelope_bytes(request.clone(), super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
+
+    fn bind(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }

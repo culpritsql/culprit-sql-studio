@@ -44,3 +44,6 @@ impl FileIoCounters {
             && self.maximum_size.as_ref().is_none_or(FileSizeLimit::is_valid)
     }
 }
+
+#[cfg(test)]
+mod tests;

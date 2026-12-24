@@ -5,13 +5,14 @@ import type { SourceState } from "../../gen/SourceState";
 import { contextPreview } from "../../lib/context-preview";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { indexFacts } from "./facts";
 
 const MAX_COLUMNS = 16;
 const MAX_COLUMN_NAME = 256;
 
 /** Render the captured child in its original index; labels only refuse contradictory attachment. */
 export function ColumnstoreConfiguration({ engine, index, sourceState }: { engine: Engine; index: IndexStat; sourceState: SourceState | null }) {
-  const configuration = index.mssql?.columnstore ?? null;
+  const configuration = indexFacts(index)?.columnstore ?? null;
   if (engine !== "mssql" || sourceState === "unavailable" || !configuration || configuration.schema !== index.schema
     || configuration.table_name !== index.table || configuration.name !== index.name) return null;
   const columns = configuration.columns.slice(0, MAX_COLUMNS);

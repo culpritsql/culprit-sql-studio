@@ -3,7 +3,6 @@ use super::{
     Snapshot, counters_may_be_reset, duplicate_index, filtered_scan, unindexed_fk, unused_index, watched_long_enough,
     widen_fix, widen_index, write_cost, write_cost_of,
 };
-use culprit_check_kit::index_filter::{compared_to, filter_equalities, same_literal};
 use culprit_check_kit::index_remedy::ExistingIndexAdvice as Widening;
 use culprit_model::plan::NodeKind;
 mod filter_proof;
@@ -73,7 +72,6 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             q
         })
         .collect();
-    crate::redact::stamp_snapshot_for_test(&mut s);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -121,69 +119,6 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     );
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("private-alpha") && !output.contains("private-beta"));
-}
-
-#[test]
-fn filters_made_of_literal_equalities() {
-    let pairs =
-        |f: &str| filter_equalities(f).map(|v| v.into_iter().map(|(c, l)| format!("{c}={l}")).collect::<Vec<_>>());
-    assert_eq!(pairs("([is_deleted]=(0))"), Some(vec!["is_deleted=0".to_string()]));
-    assert_eq!(
-        pairs("([status]='open' AND [kind]=(2))"),
-        Some(vec!["status='open'".to_string(), "kind=2".to_string()])
-    );
-    assert_eq!(pairs("([customer_id] IS NOT NULL)"), None);
-    assert_eq!(pairs("([is_deleted]=(0) AND [due_at]>=getdate())"), None);
-    assert_eq!(pairs("([status]<>'closed')"), None);
-}
-
-#[test]
-fn a_parameter_compared_on_either_side() {
-    let passes = |text| culprit_mssql::index_filter::parameterizes(text, "t", &[("is_deleted".into(), "0".into())]);
-    assert!(passes("select id from [t] where (([a] = @p0) and ([is_deleted] = @par1))"));
-    assert!(passes("SELECT id FROM t WHERE @deleted = t.is_deleted"));
-    assert!(!passes("SELECT id FROM t WHERE is_deleted = 0 AND a = @p"));
-    assert!(!passes("SELECT id FROM t WHERE is_deleted >= @p"));
-    assert!(!passes("SELECT id FROM t WHERE was_is_deleted = @p"));
-    assert!(!passes("SELECT id FROM t WHERE @p <= is_deleted"));
-}
-
-#[test]
-fn a_literal_compared_on_either_side() {
-    let fits = |text: &str, literal: &str| {
-        compared_to(culprit_mssql_portable::filter_grammar(), text, "t", "status", |v| same_literal(v, literal))
-    };
-    assert!(fits("SELECT id FROM t WHERE [t].[status] = N'open' AND a = @p", "'open'"));
-    assert!(fits("SELECT id FROM t WHERE 'open' = status", "N'open'"));
-    assert!(fits("SELECT id FROM t WHERE (status = (2))", "2"));
-    assert!(fits("SELECT id FROM t WHERE status=2.0", "(2)"));
-    assert!(!fits("SELECT id FROM t WHERE status = 'closed'", "'open'"));
-    assert!(!fits("SELECT id FROM t WHERE status = @p", "'open'"));
-    assert!(!fits("SELECT id FROM t WHERE status >= 2", "2"));
-    assert!(!fits("SELECT id FROM t WHERE 2 <= status", "2"));
-    assert!(!fits("SELECT id FROM t WHERE a = 2", "2"));
-}
-
-// A staging scan's dispatch_intents: a join compares the other table's is_deleted with a value, not this one's. A column
-// qualified by this table, or by the alias the statement gives it, is this table's.
-#[test]
-fn a_column_qualified_by_another_table_is_that_tables() {
-    let deleted = |text: &str| {
-        compared_to(culprit_mssql_portable::filter_grammar(), text, "dispatch_intents", "is_deleted", |v| {
-            same_literal(v, "0")
-        })
-    };
-    assert!(!deleted(
-        "select [i].[id] from [app].[call_sessions] left join [app].[dispatch_intents] on [app].[dispatch_intents].[call_session_id] = [app].[call_sessions].[id] where [app].[call_sessions].[is_deleted] = 0"
-    ));
-    assert!(deleted("select id from [app].[dispatch_intents] where [app].[dispatch_intents].[is_deleted] = 0"));
-    assert!(deleted(
-        "select i.id from app.call_sessions s join app.dispatch_intents i on i.call_session_id = s.id where i.is_deleted = 0"
-    ));
-    assert!(!deleted(
-        "select i.id from app.call_sessions s join app.dispatch_intents i on i.call_session_id = s.id where s.is_deleted = 0"
-    ));
-    assert!(deleted("select id from dispatch_intents where is_deleted = 0"));
 }
 
 #[test]
@@ -249,7 +184,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     assert!(mismatch.title.contains("(integer)") && mismatch.title.contains("(bigint)"), "{}", mismatch.title);
     assert_eq!(mismatch.facts.index_advice, None);
 
-    // ON DELETE CASCADE on an unindexed FK elevates severity and calls out cascade amplification.
+    // ON DELETE CASCADE on an unindexed FK calls out cascade amplification.
     s.foreign_keys[0].delete_rule = Some("CASCADE".into());
     let findings = unindexed_fk(&s);
     let cascade_fk = findings
@@ -347,7 +282,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     );
 }
 #[test]
-fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
+fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let index = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
     s.indexes = vec![index];
@@ -361,9 +296,9 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
     s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ObservedMembers));
     assert!(unused_index(&s).is_empty(), "complete totals with unknown reset dates cannot establish a week");
     s.indexes[0].counters_since = Some("2026-10-15T00:00:00Z".into());
-    assert!(unused_index(&s).is_empty(), "old counters on current members cannot exclude reads on a departed member");
-    s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
-    assert_eq!(unused_index(&s).len(), 1, "every node has now watched at least a week");
+    let found = unused_index(&s);
+    assert_eq!(found.len(), 1, "every node has now watched at least a week");
+    assert!(found[0].fix.as_ref().is_some_and(|fix| fix.sql.is_none()), "a departed node may have read it");
     assert_eq!(
         crate::analysis::support::counter_days(&s),
         None,

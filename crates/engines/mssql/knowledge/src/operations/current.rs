@@ -9,7 +9,9 @@ use crate::{
         pool::MssqlPoolCurrentAuthority, processor::Topology,
     },
 };
-use culprit_model::{ErrorCode, StateSourceCoverage, native_counters::NativeCounterSet, resources::FileIoCounters};
+use culprit_model::{
+    ErrorCode, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet, resources::FileIoCounters,
+};
 use culprit_protocol::NativeReadContext;
 
 pub mod points;
@@ -27,6 +29,12 @@ pub enum OperationalPopulation {
     ConfiguredLogRates(Box<ConfiguredLogRateLimits>),
 }
 impl OperationalPopulation {
+    pub fn unread_counts(&self) -> &[UnreadCount] {
+        match self {
+            Self::Storage(rows) => rows.unread_counts(),
+            _ => &[],
+        }
+    }
     pub fn record_count(&self) -> usize {
         match self {
             Self::Storage(rows) => rows.row_count(),
@@ -65,7 +73,7 @@ impl OperationalBatch {
             OperationalPopulation::Storage(rows) => {
                 rows.require_source(self.source)?;
                 let spaces = match rows.as_ref() {
-                    OperationalRows::Files { spaces, files } => {
+                    OperationalRows::Files { spaces, files, .. } => {
                         for file in files {
                             file.key()?;
                         }

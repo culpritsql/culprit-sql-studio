@@ -54,7 +54,10 @@ fn has_mariadb_markers(value: &Value) -> bool {
 
 #[cfg(feature = "plan-codecs")]
 pub(super) fn too_large(len: usize) -> Error {
-    Error::invalid(t!("engine.plans.too_large", size = (len / (1024 * 1024)).to_string()))
+    Error::invalid(t!(
+        "engine.plans.too_large",
+        size = culprit_model::format::digits((len / (1024 * 1024)).to_string())
+    ))
 }
 
 pub(super) fn first_plan(value: &Value) -> &Value {

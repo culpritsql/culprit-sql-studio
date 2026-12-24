@@ -68,7 +68,7 @@ impl CulpritMcp {
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: WarehousePlanInsightsArgs = arguments(value)?;
         let reference = args.reference;
         let request = WarehouseArtifactQuery {
@@ -97,30 +97,25 @@ impl CulpritMcp {
         insights_view["qualifications"] = json!(report.qualifications);
         insights_view["limitations"] = json!(limitations);
         insights_view["gaps_available"] = json!(report.gaps.len());
-        let output = super::response::bounded_tool_result(insights_view)?;
+        let output = super::response::bounded(insights_view)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 
     pub(super) async fn warehouse_plan_compare(
         &self,
         value: Value,
         cancellation: Option<CancellationToken>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let args: WarehousePlanCompareArgs = arguments(value)?;
         let ref_a = args.plan_a;
         let ref_b = args.plan_b;
         let label_a = args.label_a.unwrap_or_else(|| "Plan A".into());
         let label_b = args.label_b.unwrap_or_else(|| "Plan B".into());
-        if label_a.len() > 128
-            || label_b.len() > 128
-            || label_a.chars().any(char::is_control)
-            || label_b.chars().any(char::is_control)
-        {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
-                "mcp.warehouse.invalid_arguments"
-            ))));
+        for (field, label) in [("label_a", &label_a), ("label_b", &label_b)] {
+            if label.len() > 128 || label.contains(char::is_control) {
+                return Err(super::arguments::wrong(field, culprit_model::t!("mcp.error.argument.label")));
+            }
         }
 
         let req_a = WarehouseArtifactQuery {
@@ -181,8 +176,8 @@ impl CulpritMcp {
                     "kind": change.kind,
                     "title": change.title,
                     "detail": change.detail,
-                    "node_a": change.a,
-                    "node_b": change.b,
+                    "a": change.a,
+                    "b": change.b,
                     "weight": change.weight,
                 })
             })
@@ -206,10 +201,9 @@ impl CulpritMcp {
             )?["insights"],
             "qualifications": rep_b.qualifications,
         });
-        let output = super::response::bounded_tool_result(output)?;
+        let output = super::response::bounded(output)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(output)
+        Ok(Disclosed::from_archive(delegation, output)?)
     }
 }
 
@@ -429,6 +423,16 @@ mod tests {
             collector_targets: None,
         };
 
+        let fleet_record = json!(fleet_report);
+        let ws = &host.server.ws;
+        let plans = culprit_workspace::plan_io::compare(
+            (ws.plan_view(&plan_seek).unwrap().wire(), "Plan 68"),
+            (ws.plan_view(&plan_scan).unwrap().wire(), "Plan 69"),
+            culprit_plans::CompareCatalogs::default(),
+            ws.roster(),
+        );
+        let plans_record = json!(plans.unwrap());
+
         let mock = Arc::new(MockWarehouse {
             artifacts: Mutex::new(vec![
                 artifact_report(&host, ref_b.clone(), plan_scan.clone()),
@@ -455,6 +459,7 @@ mod tests {
         assert_eq!(fleet_json["rows"][0]["recent_changes"], 3);
         assert_eq!(fleet_json["rows"][0]["recent_regressions"], 1);
         assert_eq!(fleet_json["rows"][0]["needs_attention"], true);
+        crate::record_names::assert_from_record(&fleet_json, &fleet_record, &[]);
 
         // 2. warehouse_plan_insights
         let ins_res = server
@@ -468,8 +473,7 @@ mod tests {
         let ins_json = body(&ins_res);
         assert_eq!(ins_json["engine"], "mssql");
         let tree = ins_json["tree"].as_str().unwrap();
-        assert!(tree.contains("Scan"), "{tree}");
-        assert!(!tree.contains("Clustered Index Scan"), "{tree}");
+        assert!(tree.contains("Clustered Index Scan"), "{tree}");
 
         // 3. warehouse_plan_compare
         let cmp_res = server
@@ -489,9 +493,13 @@ mod tests {
             )
             .await;
         assert_ne!(cmp_res.is_error, Some(true));
-        let cmp_json = body(&cmp_res);
+        let mut cmp_json = body(&cmp_res);
         assert!(cmp_json["cost_b"].as_f64().unwrap() > cmp_json["cost_a"].as_f64().unwrap());
         assert!(!cmp_json["changes"].as_array().unwrap().is_empty());
+        // The insights are those of the second plan, and the clocks and the scope those of the saved originals.
+        cmp_json.as_object_mut().unwrap().remove("plan_b_insights");
+        let own = ["engine", "collected_until_a", "collected_until_b", "changes_total", "qualifications"];
+        crate::record_names::assert_from_record(&cmp_json, &plans_record, &own);
 
         // 4. Monotonic revocation denies all new warehouse tools immediately.
         delegation.revoke();

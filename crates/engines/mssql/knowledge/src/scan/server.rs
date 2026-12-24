@@ -92,6 +92,9 @@ impl ServerRead {
             advice::query_families(client, options.window_in_minutes(), query_store.then_some(&mut reader)).await;
         if let Some(read) = out.read(&sources::QUERY_FAMILIES, families) {
             out.completed(&sources::QUERY_FAMILIES, read.families.len());
+            if let Some(reason) = read.left_out {
+                out.partial(&sources::QUERY_FAMILIES, reason);
+            }
             if let Some(error) = read.cache_failure {
                 out.partial(&sources::QUERY_FAMILIES, error.message_source());
             }

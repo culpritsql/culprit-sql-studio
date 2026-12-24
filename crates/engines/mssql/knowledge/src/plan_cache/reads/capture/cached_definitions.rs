@@ -3,7 +3,7 @@ use crate::plan_cache::reads::cached_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -43,7 +43,12 @@ impl CacheRecipe for CachedDefinitions {
     fn query(&self, layout: &Self::Layout) -> String {
         cached_definitions::acquisition_sql(&layout.limits)
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(
+        &self,
+        row: &NativeRow,
+        layout: &Self::Layout,
+        origin: PlanInputOrigin<'_>,
+    ) -> Result<CacheRow, RowError> {
         let admitted = layout
             .bindings
             .contains(&crate::plan_cache::reads::cached_statements::context_in(row, layout.engine.grammar())?);

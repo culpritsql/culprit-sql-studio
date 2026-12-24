@@ -1,4 +1,17 @@
 //! Query Store period aggregation uses only the native population selected for the read.
+
+use culprit_model::{t, workload::HistoryWording};
+
+/// What Query Store says about a comparison that its history covers in part, and about its numbered plans.
+pub const HISTORY_WORDING: HistoryWording = HistoryWording {
+    coverage: |share| t!("core.changes.coverage.query_store", share = share),
+    incomplete: || t!("core.changes.reason.query_store"),
+    plan_switch: Some(|from, to, what| match what {
+        None => t!("core.changes.switch.query_store", from = from, to = to),
+        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+    }),
+};
+
 const MAX_QUERIES: usize = 400;
 /// Period boundaries snap to the start of the Query Store interval they fall in.
 fn snapped(b0: &str, r0: &str) -> String {
@@ -74,18 +87,22 @@ FROM s GROUP BY replica_group_id, recent
     )
 }
 
-/// Global intervals do not establish that a replica group was recording. A partitioned baseline counts only
+/// Global intervals do not establish that a replica group was recording. A partitioned period counts only
 /// intervals with native rows for that exact group; an idle or unobserved interval cannot prove query absence.
-pub fn coverage_sql(b0: &str, r0: &str, predicate: Option<&str>) -> String {
+pub fn coverage_sql(b0: &str, r0: &str, r1: &str, predicate: Option<&str>, until: &str) -> String {
     let membership = predicate.map_or_else(String::new, |predicate| format!(
         " AND EXISTS (SELECT 1 FROM sys.query_store_runtime_stats rs WHERE rs.runtime_stats_interval_id=i.runtime_stats_interval_id AND {predicate})"
     ));
     format!(
         r#"{snap}
-SELECT SUM(CAST(DATEDIFF(second, start_time, CASE WHEN end_time > @r0 THEN @r0 ELSE end_time END) AS float)) AS covered,
-       CAST(DATEDIFF(second, @b0, @r0) AS float) AS wanted
+DECLARE @r1 datetimeoffset = {r1};
+SELECT SUM(CASE WHEN start_time < @r0 THEN CAST(DATEDIFF(second, start_time, CASE WHEN end_time > @r0 THEN @r0 ELSE end_time END) AS float) ELSE 0 END) AS covered,
+       CAST(DATEDIFF(second, @b0, @r0) AS float) AS wanted,
+       SUM(CASE WHEN start_time >= @r0 THEN CAST(DATEDIFF(second, start_time, CASE WHEN end_time > @r1 THEN @r1 ELSE end_time END) AS float) ELSE 0 END) AS recent_covered,
+       CAST(DATEDIFF(second, @r0, @r1) AS float) AS recent_wanted,
+       {until} AS recorded_until
 FROM sys.query_store_runtime_stats_interval i
-WHERE start_time >= @b0 AND start_time < @r0{membership}
+WHERE start_time >= @b0 AND start_time < @r1{membership}
 "#,
         snap = snapped(b0, r0),
     )

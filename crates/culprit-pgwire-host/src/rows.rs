@@ -20,14 +20,6 @@ pub async fn checked_query(client: &impl SimpleQuery, sql: &str, limit: usize) -
     Ok(rows)
 }
 
-pub async fn checked_query_with_state(client: &impl SimpleQuery, sql: &str, limit: usize) -> NativeResult<Vec<Row>> {
-    let (rows, stopped) = bounded_rows(client, sql, limit).await?;
-    if let Some(stopped) = stopped {
-        return Err(stopped.error().into());
-    }
-    Ok(rows)
-}
-
 /// Retain a bounded prefix of collector rows, draining completion and late errors after retention stops. The caller
 /// must record partial coverage when truncated; dropping rows never establishes absence or a complete catalog.
 pub async fn query_bounded(client: &impl SimpleQuery, sql: &str, limit: usize) -> Result<(Vec<Row>, bool)> {

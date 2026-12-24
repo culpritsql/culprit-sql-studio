@@ -88,7 +88,7 @@ test("an empty recent-only history shows the retention limit without a healthy z
   expect(html).not.toContain("Stale database count");
   expect(html).not.toContain("dash-ticks");
   expect(html).not.toContain("dash-big");
-  expect(emptyRetainedWindow({ ...report, note: "The ring restarted." })?.detail).toBe("The ring restarted.");
+  expect(emptyRetainedWindow({ ...report, note: { text: "The ring restarted." } })?.detail).toBe("The ring restarted.");
   expect(emptyRetainedWindow({ ...report, scope: null })).toBeNull();
   expect(emptyRetainedWindow({ ...report, counted: 0 })).toBeNull();
   expect(emptyRetainedWindow({ ...report, recent_only: false })).toBeNull();
@@ -100,7 +100,7 @@ test("empty shared or unresolved history never becomes a green database zero or 
     for (const counted of [0, 72]) {
       const evidence = history(scope);
       evidence.counted = counted;
-      evidence.note = "Source limit <img src=x onerror=alert(1)>";
+      evidence.note = { text: "Source limit <img src=x onerror=alert(1)>" };
       const html = renderToStaticMarkup(<DeadlockUnavailableHistory report={evidence} />);
       expect(html).toContain(t("evidence.deadlocks.database_scope"));
       expect(html).toContain("Source limit &lt;img");

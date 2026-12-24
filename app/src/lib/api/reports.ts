@@ -23,7 +23,7 @@ export interface ReportsApi {
   scan(target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
   brief(name: string, reportId: string, findingId: string): Promise<string>;
   /** What differs between the latest scans of two connections of the same engine. */
-  drift(a: string, b: string): Promise<Drift>;
+  drift(a: SavedConnectionTarget, b: SavedConnectionTarget): Promise<Drift>;
   /** The index advisor for the displayed report: indexes to add, to clean up, and tables to look at. */
   indexAdvice(name: string, reportId: string): Promise<IndexAdvice>;
   /** The dashboard for the displayed report. The app polls live sessions separately. */
@@ -49,7 +49,7 @@ export function desktopReports(invoke: Invoke): ReportsApi {
       return requireScan(decodeDesktopAttempt<ObservedScanAttempt>(wire), acquisition);
     },
     brief: (name, reportId, findingId) => invoke("brief", { name, reportId, findingId }),
-    drift: (a, b) => invoke("drift", { a, b }),
+    drift: (a, b) => invoke("drift", { a: savedConnectionTarget(a), b: savedConnectionTarget(b) }),
     indexAdvice: (name, reportId) => invoke("index_advice", { name, reportId }),
     dashboard: (name, reportId) => invoke("dashboard", { name, reportId }),
     verifyFindings: (connection, reportId, ids, askedFor) => invoke("verify_findings", { target: savedConnectionTarget(connection), reportId, ids, askedFor }),

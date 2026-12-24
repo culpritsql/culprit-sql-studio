@@ -1,38 +1,38 @@
 use super::super::*;
-use crate::telemetry::processor_capture::{ProcessorCapture, fixtures::capture};
+use crate::resources::test_support::refusal;
+use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::{
     instance::test_support::{epoch, metadata},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_mssql_knowledge::resources::processor_capture::{ProcessorPopulation, ProcessorRead::ProcessCpu};
+use culprit_mssql_knowledge::resources::processor_capture::{
+    ProcessorPopulation,
+    ProcessorRead::{self, ProcessCpu},
+};
 use std::sync::atomic::Ordering;
 
 fn budget(total: u32) -> CollectionBudget {
     CollectionBudget { max_queries: total, ..super::super::shared_tests::budget() }
 }
-fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
+fn capture(io: FakeRead, subject: &CollectionSubject, caller: &CollectionBudget) -> Result<Scripted<ProcessorRead>> {
+    scripted("mssql.process-cpu", io, ProcessCpu, subject, caller, None)
+}
+pub(in crate::telemetry) fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
     vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:00:00Z")]),
-        Ok(vec![crate::processors::tests::row()]),
-        Ok(vec![crate::processors::cpu_test_support::pool_row()]),
-        Ok(vec![crate::processors::cpu_test_support::history_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::fixture::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::cpu::native::fixture::pool_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::cpu::native::fixture::history_row()]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:00:01Z")]),
         Ok(vec![replace(&metadata(), &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))])]),
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> ProcessorCapture {
-    capture(
-        FakeRead::new(replies).with_generation(1),
-        ProcessCpu,
-        &super::super::shared_tests::subject(),
-        &budget(total),
-    )
-    .unwrap()
-    .0
+fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> Scripted<ProcessorRead> {
+    capture(FakeRead::new(replies).with_generation(1), &super::super::shared_tests::subject(), &budget(total)).unwrap()
 }
 #[tokio::test]
 async fn explicit_cpu_profile_pays_nine_original_queries_plus_setup_and_keeps_independent_native_populations() {
@@ -70,7 +70,7 @@ async fn tighter_caller_cannot_spend_setup_or_omit_the_final_native_identity() {
 async fn denied_cpu_family_preserves_original_totals_and_other_population_without_healthy_zero() {
     for index in [4, 5] {
         let mut rows = replies();
-        rows[index] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")));
+        rows[index] = Err(refusal(ErrorCode::PermissionDenied, 300));
         let mut source = source(10, rows);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.sources[index - 3].state, SourceState::Unavailable);
@@ -90,19 +90,16 @@ async fn socket_process_or_backward_final_clock_refuses_and_unknown_socket_stops
         assert!(!source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let (mut changed, trace) = capture(
-        FakeRead::new(replies()).with_generation(1),
-        ProcessCpu,
-        &super::super::shared_tests::subject(),
-        &budget(10),
-    )
-    .unwrap();
+    let mut changed =
+        capture(FakeRead::new(replies()).with_generation(1), &super::super::shared_tests::subject(), &budget(10))
+            .unwrap();
     changed.observe().await.unwrap();
-    trace.retired.store(true, Ordering::SeqCst);
+    changed.trace.retired.store(true, Ordering::SeqCst);
     assert!(!changed.verify().await.unwrap());
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
     let mut unknown =
-        capture(FakeRead::new(replies()), ProcessCpu, &super::super::shared_tests::subject(), &budget(10)).unwrap().0;
+        capture(FakeRead::new(replies()).without_generation(), &super::super::shared_tests::subject(), &budget(10))
+            .unwrap();
     assert!(unknown.observe().await.is_err());
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
@@ -113,7 +110,7 @@ async fn cancelled_native_family_stops_followup_and_preserves_original_shutdown_
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut io = FakeRead::new(rows).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, ProcessCpu, &super::super::shared_tests::subject(), &budget(10)).unwrap().0;
+    let mut source = capture(io, &super::super::shared_tests::subject(), &budget(10)).unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
@@ -136,7 +133,7 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
             },
         },
     ] {
-        assert!(capture(FakeRead::new(vec![]), ProcessCpu, &subject, &budget(10)).is_err());
+        assert!(capture(FakeRead::new(vec![]), &subject, &budget(10)).is_err());
     }
     let budget = ProcessCpu.budget(&CollectionBudget::upper_limits());
     assert_eq!(budget.max_queries, 10);
@@ -145,4 +142,22 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
     assert_eq!(budget.total_bytes, 256 * 1024);
     assert_eq!(budget.statement_timeout_ms, 1000);
     assert_eq!(budget.total_timeout_ms, 5000);
+}
+
+#[test]
+fn concrete_native_cpu_helpers_keep_reader_future_and_output_storage_bounded() {
+    fn future_size<Args, Future>(_: impl FnOnce(Args) -> Future) -> usize {
+        std::mem::size_of::<Future>()
+    }
+    let pool =
+        future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static crate::instance::Context)| {
+            culprit_mssql_knowledge::resources::reads::processors::read_cpu_pools(reader, owner, 64)
+        });
+    let history =
+        future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static crate::instance::Context)| {
+            culprit_mssql_knowledge::resources::reads::processors::read_cpu_history(reader, owner, 1)
+        });
+    assert!(pool <= 4096, "native pool CPU future {pool}");
+    assert!(history <= 4096, "native CPU history future {history}");
+    assert!(std::mem::size_of::<Vec<culprit_model::native_counters::NativeCounterSet>>() <= 4096);
 }

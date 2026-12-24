@@ -9,7 +9,7 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
         assert_sql_clean(
             &engine,
             "SELECT CAST(x AS varchar(64)), CONVERT(nvarchar(200), y, 121), CHAR(83) FROM t LIMIT 50",
-            &["64", "200", "121", "83", "50"],
+            &["121", "83", "50"],
         );
         assert_sql_clean(
             &engine,
@@ -21,13 +21,15 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
             "SELECT 550e8400-e29b-41d4-a716-446655440000, b'1010', X'4142', N'secret', _utf8mb4'secret', DATE'2026-01-01', U&'sec\\0061'",
             &["550e8400", "e29b", "1010", "4142", "secret", "2026-01-01", "0061"],
         );
-        // Round 38 #7: DDL CHECK / DEFAULT expressions must never keep char(N) / varchar(N) sizes.
+        // `char(83)` is a call with a value in several engines, and no type is 987,654 long.
         assert_sql_clean(&engine, "CREATE TABLE t (a bool CHECK (NOT char(83) = 'x'))", &["83", "'x'"]);
         assert_sql_clean(
             &engine,
-            "CREATE TABLE t (a text DEFAULT CASE WHEN flag THEN char(65) ELSE varchar(54321) END)",
-            &["65", "54321"],
+            "CREATE TABLE t (a text DEFAULT CASE WHEN flag THEN char(65) ELSE varchar(987654) END)",
+            &["65", "987654"],
         );
+        let cast = "SELECT CAST(x AS char(36)) FROM t WHERE y = char(65)";
+        assert!(assert_sql_clean(&engine, cast, &["65"]).contains("char(36)"), "{engine:?}");
         // R42a-L1: 16+ letter-only hex hashes are masked just like mixed-digit hex hashes.
         assert_eq!(
             assert_sql_clean(&engine, "SELECT deadbeefcafebabe FROM t", &["deadbeef", "cafebabe"]),
@@ -59,8 +61,8 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
 fn unicode_identifier_tokens_follow_the_owning_grammar_and_shared_content_bounds() {
     let owner = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let grammar = grammar_of(&owner);
-    let query = "SELECT “orders”.“status” FROM “private_db”.“orders”";
-    assert_eq!(assert_sql_clean(&owner, query, &["private_db"]), "SELECT “orders”.“status” FROM ….“orders”");
+    let query = "SELECT “orders”.“status” FROM “shop”.“orders”";
+    assert_eq!(assert_sql_clean(&owner, query, &[]), query);
     assert!(grammar.is_valid_quoted_identifier_token("“col_name”"));
     assert!(!grammar_of(&culprit_portable_roster::engine_ids::POSTGRES).is_valid_quoted_identifier_token("“col_name”"));
     for token in ["‘private’", "“”", "“unterminated", "“a””tail”", "“a\u{202e}tail”", &format!("“{}”", "a".repeat(129))]
@@ -79,7 +81,7 @@ fn s2_multi_mode_double_quotes_and_native_identifiers() {
         let out = redact_sql_for_grammar(r#"SELECT "orders"."id" FROM "public"."orders""#, grammar_of(&engine));
         assert!(out.contains(r#""orders""#) && out.contains(r#""id""#), "{engine:?}: {out}");
     }
-    // Policy S2: "x" is masked to "?" on MySQL, SQL Server, and SQLite.
+    // Policy S2: where "x" can be a name or a text, it is masked to "?" on MySQL, SQL Server, and SQLite.
     for engine in [
         culprit_portable_roster::engine_ids::MYSQL,
         culprit_portable_roster::engine_ids::MSSQL,
@@ -87,7 +89,33 @@ fn s2_multi_mode_double_quotes_and_native_identifiers() {
     ] {
         let out = assert_sql_clean(&engine, r#"SELECT "secret_val" FROM t"#, &["secret_val"]);
         assert_eq!(out, r#"SELECT "?" FROM t"#, "{engine:?}");
+        for (sql, expected) in [
+            (r#"SELECT "o"."id" AS "n" FROM "orders" "o""#, r#"SELECT "o"."id" AS "n" FROM "orders" "?""#),
+            (r#"SELECT 1 FROM "a" JOIN "b" ON "a"."x" = "v""#, r#"SELECT ? FROM "a" JOIN "b" ON "a"."x" = "?""#),
+            (r#"INSERT INTO "t" ("a", "b") VALUES ("v", "w")"#, r#"INSERT INTO "t" ("a", "b") VALUES ("?", "?")"#),
+            (r#"INSERT INTO t VALUES ("v")"#, r#"INSERT INTO t VALUES ("?")"#),
+            (r#"SELECT TRIM("v" FROM "w") FROM t"#, r#"SELECT TRIM("?" FROM "?") FROM t"#),
+            (r#"SELECT a FROM t WHERE a IS DISTINCT FROM "v""#, r#"SELECT a FROM t WHERE a IS DISTINCT FROM "?""#),
+            (r#"INSERT INTO t (SELECT a, "v" FROM s)"#, r#"INSERT INTO t (SELECT a, "?" FROM s)"#),
+            (r#"SELECT CAST("v" AS "w") FROM t"#, r#"SELECT CAST("?" AS "?") FROM t"#),
+            (r#"UPDATE "t" SET a = "v""#, r#"UPDATE "t" SET a = "?""#),
+        ] {
+            assert_eq!(assert_sql_clean(&engine, sql, &[]), expected, "{engine:?}");
+        }
+        let listed = |word: &str| word == "status";
+        let statement = r#"SELECT 1 FROM t WHERE "status" = "paid""#;
+        let expected = r#"SELECT ? FROM t WHERE "status" = "?""#;
+        assert_eq!(culprit_model::sql::redact_scanned_sql(statement, grammar_of(&engine), &listed), expected);
     }
+    // Only the first words of these are shown, and the name after them when the scan lists it.
+    let shown = |sql: &str| {
+        let grammar = grammar_of(&culprit_portable_roster::engine_ids::CLICKHOUSE);
+        culprit_model::sql::redact_scanned_sql(sql, grammar, &|word| word == "shop")
+    };
+    assert_eq!(shown("CREATE DATABASE shop"), "CREATE DATABASE shop");
+    assert_eq!(shown("CREATE DATABASE `shop` COMMENT 'paid'"), "CREATE DATABASE `shop` …");
+    assert_eq!(shown("CREATE DATABASE other"), "CREATE DATABASE …");
+    assert_eq!(shown("shop 'paid'"), "…");
     for engine in [
         culprit_portable_roster::engine_ids::MYSQL,
         culprit_portable_roster::engine_ids::SQLITE,

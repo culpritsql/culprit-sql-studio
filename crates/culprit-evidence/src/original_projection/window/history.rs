@@ -13,7 +13,6 @@ use culprit_model::{
     },
     identity::NativePlanIdentity,
     locate_error,
-    native_counters::exact_count,
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
@@ -31,14 +30,14 @@ mod query;
 
 /// A present but empty counter does not establish a measured variant.
 pub(super) fn executed<Pages>(row: &RuntimeMeasurement<Pages>) -> bool {
-    exact_count(&row.executions).is_some_and(|count| count > 0)
+    row.executions.exact_count().is_some_and(|count| count > 0)
 }
 
 /// Record the provenance of the selected variant, even if its plan text is unavailable.
 pub(super) fn plan_history<P>(source: &str, plan_id: Option<&str>) -> Option<PlanHistory<P>> {
     let id = plan_id?;
     Some(PlanHistory {
-        source: culprit_model::LocalizedText::raw(source.to_owned()),
+        source: culprit_model::LocalizedText::engine(source.to_owned()),
         kind: PlanHistoryKind::Workload,
         note: culprit_model::LocalizedText::new(culprit_model::message!("engine.collected_analysis.plan_population")),
         captured_plan_id: Some(id.to_owned()),

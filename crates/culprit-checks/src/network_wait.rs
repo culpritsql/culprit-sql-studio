@@ -3,27 +3,27 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-    Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
+    SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
         severity_for_recent_time,
     },
     severity_score, share_score,
-    statement_handle::{Handle, capitalize},
+    statement_handle::Handle,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::waits::WaitClass;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
 
 const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
-        CheckId::parse("network-wait").expect("declared check ID"),
+        SharedCheck::NetworkWait,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Network))],
         || culprit_check_kit::CheckText {
@@ -40,6 +40,10 @@ impl Diagnosis for NetworkWaitDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -87,7 +91,6 @@ pub struct NetworkWait<'s> {
 const MATERIAL_NETWORK_RUNTIME_RATIO: f64 = 0.25;
 const MIN_QUERY_WORKLOAD_SHARE: f64 = 0.01;
 const LARGE_RECORDED_ROWS: f64 = 1_000.0;
-const MAX_NETWORK_FINDINGS: usize = 5;
 
 fn cases<'s>(
     workload: &'s Workload,
@@ -129,7 +132,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));
-    cases.truncate(MAX_NETWORK_FINDINGS);
     cases
 }
 
@@ -142,8 +144,7 @@ fn severity(workload: &Workload, recorded_ms: f64, share: f64) -> Severity {
         .map(|time| workload.total_time_ms + time)
         .filter(|total| *total > 0.0)
         .map_or(share, |total| share.min(recorded_ms / total));
-    let severity = severity_for_recent_time(24.0, rate, share);
-    if workload.window_unknown() { severity.min(Severity::Medium) } else { severity }
+    severity_for_recent_time(24.0, rate, share)
 }
 
 fn verdict(wait: &NetworkWait<'_>) -> Verdict {
@@ -181,7 +182,7 @@ fn decision(wait: NetworkWait<'_>) -> Decision<NetworkWait<'_>> {
 fn words(wait: &NetworkWait<'_>, handle: Handle) -> Words {
     let query = wait.query;
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     let recorded = format::duration(wait.recorded_ms);
     words.title = match (wait.rows_per_execution.filter(|rows| *rows >= LARGE_RECORDED_ROWS), wait.stopped) {
         (Some(rows), false) => {
@@ -213,3 +214,6 @@ fn words(wait: &NetworkWait<'_>, handle: Handle) -> Words {
     words.verify = vec![t!("check.network_wait.verify")];
     words
 }
+
+#[cfg(test)]
+mod tests;

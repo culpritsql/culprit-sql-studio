@@ -94,7 +94,7 @@ pub(crate) fn activity_with_wait_resource(
             }
             .into(),
         ),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![],
         resources: None,
         identified_resources: vec![culprit_model::wait_resources::ObservedWaitResource {

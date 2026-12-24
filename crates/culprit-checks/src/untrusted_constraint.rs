@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words, evidence::requirements::Requirement,
+    SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, Setting};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::i18n;
 use culprit_model::profile::{ConstraintContext, ConstraintGuidance};
 use culprit_model::{
-    CheckId, ConstraintValidation, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
+    ConstraintValidation, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
 };
 
 const METRIC: &str = key!("check.untrusted_constraint.metric.constraints");
@@ -32,7 +32,7 @@ fn applies(engine: Engine) -> bool {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("untrusted-constraint").expect("declared check ID"),
+        SharedCheck::UntrustedConstraint,
         Category::Maintenance,
         &[Requirement::Source(culprit_model::coverage::sources::CONSTRAINTS)],
         || culprit_check_kit::CheckText {
@@ -152,15 +152,9 @@ fn validation_sql(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -
         let mut statement = AdviceSql::builder();
         statement
             .fragment(alter_table)
-            .qualified_relation(
-                &[&case.schema, &case.table],
-                syntax,
-                profile.grammar(),
-                profile.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .qualified_object(&[&case.schema, &case.table], syntax, Engine)
             .fragment(validate)
-            .schema_object(&constraint.name, Engine)
+            .identifier(&constraint.name, Engine)
             .fragment(syntax.semicolon);
         statement.build()
     });
@@ -184,7 +178,7 @@ fn title(case: &UntrustedTable<'_>, count: &str) -> String {
 
 fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
     let n = case.list.len();
-    let count = n.to_string();
+    let count = format::digits(n.to_string());
     let title = title(case, &count);
     let names = format::list(&case.list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     let summary_key = (case.guidance.summary)(case.context);
@@ -213,3 +207,6 @@ fn words(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -> Words {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests;

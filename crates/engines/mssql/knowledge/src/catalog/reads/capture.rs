@@ -4,16 +4,19 @@ use crate::{
     database_identity::{GovernanceProjection, acquisition::DatabaseAcquisition, profile},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     resources::reads::admission::admit_resources,
-    row::{NativeRow, integer, invalid_data},
-    session::{ReadError, SqlServerSession, StreamQuery, clock},
+    row::{NativeRow, RowError, decode_rows, integer, invalid_data},
+    session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode, Result};
+use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount, serialization::json_size};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
-use std::convert::Infallible;
+use std::{
+    convert::Infallible,
+    time::{Duration, Instant},
+};
 pub mod check_constraints;
 pub mod columns;
-mod cursor;
+pub(crate) mod cursor;
 pub mod foreign_keys;
 pub mod index_operations;
 pub mod indexes;
@@ -28,7 +31,7 @@ pub trait CatalogRecipe: Send + Sync {
     const READ: CatalogRead;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout>;
     fn query(&self, layout: &Self::Layout) -> String;
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow>;
+    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow, RowError>;
 }
 
 enum Authority {
@@ -62,17 +65,24 @@ struct ObservedCatalog<L> {
     authority: Authority,
     layout: L,
     cursor: CatalogCursor,
+    unread_counts: Vec<UnreadCount>,
 }
 pub struct CatalogCapture<D: CatalogRecipe> {
     recipe: D,
     budget: CollectionBudget,
     host: String,
     port: u16,
+    after: Option<Vec<i32>>,
+    ends: Option<Instant>,
     observed: Option<ObservedCatalog<D::Layout>>,
 }
 impl<D: CatalogRecipe> CatalogCapture<D> {
     pub fn new(recipe: D, budget: CollectionBudget, host: String, port: u16) -> Self {
-        Self { recipe, budget, host, port, observed: None }
+        Self { recipe, budget, host, port, after: None, ends: None, observed: None }
+    }
+    /// Go on behind the last row of an earlier capture.
+    pub fn after(self, row: Option<Vec<i32>>) -> Self {
+        Self { after: row, ..self }
     }
     fn needs_visibility(&self) -> bool {
         D::READ != CatalogRead::IndexOperations
@@ -87,6 +97,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Row = CatalogRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
+        self.ends = Some(Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into()));
         if let Some(guard) = io.read_binding() {
             guard.ensure_active()?;
         }
@@ -109,8 +120,8 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
-        let cursor = CatalogCursor::new(D::READ, self.budget.max_snapshot_rows);
-        self.observed = Some(ObservedCatalog { authority, layout, cursor });
+        let cursor = CatalogCursor::new(D::READ, self.after.clone(), &self.budget)?;
+        self.observed = Some(ObservedCatalog { authority, layout, cursor, unread_counts: Vec::new() });
         Ok(CatalogHeader {
             read: D::READ,
             target: context.target,
@@ -128,22 +139,36 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         original.cursor.statement(self.recipe.query(&original.layout)).map(Some)
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
-        let original = self.original()?;
+        let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
                 let database = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
                 owner.require_database_id(database)?;
             }
         }
-        let decoded = rows.iter().map(|row| self.recipe.decode(row, &original.layout)).collect::<Result<_>>()?;
-        self.observed.as_mut().ok_or_else(invalid_data)?.cursor.observe(rows)?;
-        Ok(decoded)
+        let ObservedCatalog { layout, cursor, unread_counts, .. } = original;
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !cursor.has_room() {
+                break;
+            }
+            let decoded = decode_rows([row], unread_counts, |row| self.recipe.decode(row, layout))?;
+            let mut bytes = 0;
+            for row in &decoded {
+                bytes += json_size(row, self.budget.total_bytes as usize).map_err(|_| invalid_data())?;
+            }
+            if cursor.keep(row, bytes)? {
+                kept.extend(decoded);
+            }
+        }
+        Ok(kept)
     }
-    fn advance(&mut self) -> bool {
-        self.observed.as_mut().is_some_and(|original| original.cursor.advance())
+    fn advance(&mut self, took: Duration) -> bool {
+        let left = self.ends.map_or(Duration::ZERO, |ends| ends.saturating_duration_since(Instant::now()));
+        self.observed.as_mut().is_some_and(|original| original.cursor.advance(took, left))
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let authority = &self.original()?.authority;
+        let ObservedCatalog { authority, cursor, unread_counts, .. } = self.original()?;
         let (observed_until, execution, complete, visible) = match authority {
             Authority::Azure { database, physical, .. } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
@@ -180,9 +205,44 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             settings_context: None,
             scopes: vec![SnapshotScope::Available {
                 source: D::READ.source().into(),
-                complete,
+                complete: complete && !cursor.is_cut_short(),
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                unread_counts: unread_counts.clone(),
+                part: cursor.part(),
             }],
         })
+    }
+}
+
+/// A catalog from its beginning, or behind the last row of an earlier capture.
+#[derive(Clone)]
+pub struct CatalogRequest {
+    pub read: CatalogRead,
+    pub after: Option<Vec<i32>>,
+}
+
+impl StreamRequest for CatalogRequest {
+    type Header = CatalogHeader;
+    type Row = CatalogRow;
+    fn declare<H: StreamHolder<CatalogHeader, CatalogRow>>(self, opening: Opening, holder: H) -> H::Held {
+        let Opening { budget, host, port, .. } = opening;
+        let Self { read, after } = self;
+        macro_rules! hold {
+            ($recipe:expr) => {
+                holder.hold(CatalogCapture::new($recipe, budget, host, port).after(after))
+            };
+        }
+        match read {
+            CatalogRead::Tables => hold!(tables::Tables),
+            CatalogRead::Indexes => hold!(indexes::Indexes),
+            CatalogRead::IndexOperations => hold!(index_operations::IndexOperations),
+            CatalogRead::Statistics => hold!(statistics::Statistics),
+            CatalogRead::Columns => hold!(columns::Columns),
+            CatalogRead::CheckConstraints => hold!(check_constraints::CheckConstraints),
+            CatalogRead::ForeignKeys => hold!(foreign_keys::ForeignKeys),
+            CatalogRead::Objects => hold!(objects::Objects),
+            CatalogRead::Triggers => hold!(triggers::Triggers),
+            CatalogRead::Partitions => hold!(partitions::Partitions),
+        }
     }
 }

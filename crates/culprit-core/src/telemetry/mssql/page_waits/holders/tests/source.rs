@@ -1,7 +1,5 @@
-use super::{
-    MssqlPageTaskHolder, NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
-    PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture,
-};
+use super::super::MssqlPageTaskHolder;
+use super::{NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, fixture};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
@@ -11,7 +9,10 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::{
+    MappedPageIdentity, PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation,
+    writers::PageWriterTargetState,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};

@@ -27,6 +27,13 @@ impl SavedConnectionTarget {
     ) -> Result<culprit_workspace::SelectedConnection<'a>> {
         connections.displayed(&self.name, &self.preference_scope)
     }
+
+    /// The connection as a window shows it right now.
+    #[cfg(test)]
+    pub(crate) fn shown(ws: &culprit_workspace::Workspace, name: &str) -> Self {
+        let preference_scope = ws.connections().get(name).unwrap().preference_scope;
+        Self { name: name.into(), preference_scope }
+    }
 }
 
 pub(crate) struct ConnectionTests(requests::WindowRequests);

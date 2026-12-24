@@ -115,3 +115,47 @@ impl<'a> CounterReadBinding<'a> {
         sample.is_valid().then_some(Self::Portable)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        publication_references::DATABASE_PERFORMANCE_COUNTER_PROFILE,
+        resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY, test_support::process_cpu::original,
+    };
+    use culprit_model::NativeIdentity;
+
+    /// A counter of somebody else, with nothing in it that points to SQL Server.
+    fn foreign() -> NativeCounterSet {
+        let (_, mut sample) = original();
+        sample.identity = NativeIdentity::new("orders");
+        sample.properties.clear();
+        for counter in &mut sample.counters {
+            counter.native_object = "shop".into();
+        }
+        assert!(sample.is_valid());
+        sample
+    }
+
+    #[test]
+    fn a_counter_belongs_to_sql_server_by_its_read_or_by_one_label() {
+        let mut sample = foreign();
+        assert!(!claims_mssql_counter_set(&sample, "another source"));
+        assert!(claims_mssql_counter_set(&sample, PROCESSOR_TOPOLOGY_SOURCE));
+        sample
+            .properties
+            .insert(PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(), DATABASE_PERFORMANCE_COUNTER_PROFILE.into());
+        assert!(claims_mssql_counter_set(&sample, "another source"));
+    }
+
+    #[test]
+    fn a_process_sample_and_its_source_are_taken_only_together() {
+        let (_, process) = original();
+        let bind = CounterReadBinding::from_source;
+        assert!(matches!(bind(&process, PROCESSOR_TOPOLOGY_SOURCE), Some(CounterReadBinding::ProcessCpu(_))));
+        assert!(bind(&process, "another source").is_none());
+        let foreign = foreign();
+        assert!(matches!(bind(&foreign, "another source"), Some(CounterReadBinding::Portable)));
+        assert!(bind(&foreign, PROCESSOR_TOPOLOGY_SOURCE).is_none());
+    }
+}

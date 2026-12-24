@@ -1,4 +1,5 @@
 //! One native read qualifies execution-reservation participants and their observed memory mechanisms.
+use culprit_model::Counter;
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -34,8 +35,8 @@ pub enum AdmissionShortfall {
 pub struct AdmissionRelation<'a> {
     pub shortfall: AdmissionShortfall,
     pub available: &'a str,
-    pub required: &'a str,
-    pub requested: &'a str,
+    pub required: Counter,
+    pub requested: Counter,
 }
 
 impl<'a, Request> Participant<'a, Request> {
@@ -93,11 +94,11 @@ impl<'a, Request> Participant<'a, Request> {
             return None;
         }
         let available = observation.resource_observation.as_ref()?.available_kibibytes.as_deref()?;
-        let required = observation.required_kibibytes.as_deref()?;
-        let requested = observation.requested_kibibytes.as_deref()?;
+        let required = observation.required_kibibytes?;
+        let requested = observation.requested_kibibytes?;
         let available_value = i128::from(available.parse::<i64>().ok()?);
-        let required_value = i128::from(required.parse::<u64>().ok()?);
-        let requested_value = i128::from(requested.parse::<u64>().ok()?);
+        let required_value = i128::from(required.get());
+        let requested_value = i128::from(requested.get());
         if required_value == 0 || requested_value < required_value {
             return None;
         }

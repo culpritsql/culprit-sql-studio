@@ -1,13 +1,13 @@
-//! Saved analysis and derived report views. Replay binds the selected report to saved metadata
-//! and optional redaction keys. It never opens a provider.
+//! Saved analysis and derived report views. Replay binds the selected report to saved metadata.
+//! It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
+use crate::{ReportSummary, analysis, export, reports, store::Paths};
 use culprit_core::analysis::DigestView;
 use culprit_core::{Check, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::drift::Drift;
 use culprit_model::{
-    CheckEngines, EngineRefusal, Roster,
+    CheckEngines, Engine, EngineRefusal, Roster,
     engine_access::{CheckPlans, EngineAccess},
     error::{Error, Result},
     t,
@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 mod digest_baseline;
 mod digest_publication;
-use crate::presentation::mask::IdentityMasker;
 use digest_baseline::{PriorInput, read_digest};
 
 /// A trusted owner's selection of a saved row, regardless of its agent access.
@@ -26,29 +25,53 @@ pub struct LocalSavedReport<'a> {
 }
 
 impl LocalSavedReport<'_> {
-    /// Derive only from this admitted route. A later alias lookup must never
-    /// choose the key used to publish an earlier read.
-    pub fn identity_masker(&self) -> Result<IdentityMasker<'static>> {
-        self.require_current()?;
-        let masker = self.workspace.identity_masker_for_route(&self.route)?;
-        self.require_current()?;
-        Ok(masker)
+    pub fn engine(&self) -> Result<Engine> {
+        self.workspace.roster().require(&self.route.stored.engine)
+    }
+
+    /// The folder that holds this connection's reports.
+    pub fn reports_directory(&self) -> std::path::PathBuf {
+        self.workspace.paths().reports_dir(&self.route.stored.id)
     }
 
     pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
         self.workspace.timeline().changes_on(&self.route, request).await
     }
 
+    pub async fn cloud(&self, request: &crate::EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
+        self.workspace.timeline().cloud_on(&self.route, request).await
+    }
+
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
+        self.workspace.execution().deadlocks_on(&self.route, since_hours).await
+    }
+
     pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         self.workspace.execution().query_progress_on(self.route.clone(), session, with_plan).await
     }
 
+    /// The plan of `sql` on this connection. Refused if the connection has changed since it was looked up.
+    pub async fn explain(
+        &self,
+        sql: &str,
+        mode: culprit_model::interactive::ExplainMode,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        self.workspace.execution().explain_on(&self.route, sql, mode).await
+    }
+
+    /// The estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`).
+    pub async fn explain_hypothetical(
+        &self,
+        sql: &str,
+        indexes: &[String],
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        self.workspace.execution().explain_hypothetical_on(&self.route, sql, indexes).await
+    }
+
     pub fn report(&self) -> Result<Option<Report>> {
-        let connections = self.workspace.connections();
-        connections.require_current_route(&self.route)?;
-        let result = self.workspace.reports().report_on(&self.route, None, None, None);
-        connections.require_current_route(&self.route)?;
-        result
+        self.workspace
+            .connections()
+            .while_current(&self.route, || self.workspace.reports().report_on(&self.route, None, None, None))
     }
 
     pub fn require_current(&self) -> Result<()> {
@@ -61,15 +84,23 @@ impl LocalSavedReport<'_> {
         })
     }
 
-    pub async fn scan(
+    pub async fn scan<'r>(
         &mut self,
-        options: &culprit_model::snapshot_options::SnapshotOptions,
+        request: impl Into<crate::ScanRequest<'r>>,
         observation: crate::ProviderOperationObservation,
     ) -> Result<crate::ProviderCall<Box<Report>>> {
+        let crate::ScanRequest { options, query_log } = request.into();
         let (call, successor) =
-            self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
+            Box::pin(self.workspace.scan_observation_and_route(&self.route, options, query_log, None, observation))
+                .await?;
         self.route = successor;
         call.map(crate::provider_reads::requested_call)
+    }
+
+    /// A scan that also takes in an original from the local journal.
+    #[cfg(feature = "collector")]
+    pub fn capture_local_scan(&self, attachment: crate::ScanAttachment) -> crate::LocalCaptureScan<'_> {
+        crate::LocalCaptureScan::on(self.workspace, self.route.clone(), attachment)
     }
 
     pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
@@ -77,11 +108,9 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
-        let connections = self.workspace.connections();
-        connections.require_current_route(&self.route)?;
-        let result = self.workspace.reports().select_from_route(&self.route, None, None, select);
-        connections.require_current_route(&self.route)?;
-        result
+        self.workspace
+            .connections()
+            .while_current(&self.route, || self.workspace.reports().select_from_route(&self.route, None, None, select))
     }
 }
 
@@ -117,8 +146,38 @@ impl crate::Workspace {
         report
     }
 
+    /// A saved report as the app's window receives it. Nothing is hidden from the person at this computer.
+    pub fn report_for_app(
+        &self,
+        alias: &str,
+        preference_scope: &str,
+        target: ReportTarget<'_>,
+    ) -> Result<Option<culprit_model::PresentedJson>> {
+        self.report_for_target(alias, preference_scope, target)?
+            .map(|report| present_report_for_app(self.roster(), report))
+            .transpose()
+    }
+
     pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
         self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
+    }
+
+    /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
+    pub fn drift(
+        &self,
+        a: &crate::connection::SelectedConnection<'_>,
+        b: &crate::connection::SelectedConnection<'_>,
+    ) -> Result<Drift> {
+        let load = |route: &crate::connection::SavedRoute| -> Result<Report> {
+            let saved =
+                self.connections().while_current(route, || self.reports().report_on(route, None, None, None))?;
+            saved.ok_or_else(|| no_saved_report(&route.name))
+        };
+        let (a, b) = (load(&a.route()?)?, load(&b.route()?)?);
+        let (a_engine, _) = self.reports().view_scope(&a)?;
+        let (b_engine, _) = self.reports().view_scope(&b)?;
+        require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
+        Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
     /// Capture an exact saved alias before deciding whether the input is a local report file.
@@ -149,20 +208,17 @@ impl<'a> ReportSelection<'a> {
         Self(report)
     }
 
-    /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        self.select_finding(id, true)
+        self.select_finding(id)
     }
 
     /// Select only the ID that publication of this replay would issue.
     pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
-        self.select_finding(id, false)
+        self.select_finding(id)
     }
 
-    fn select_finding(&self, id: &str, allows_original: bool) -> Option<usize> {
-        let masker = IdentityMasker::for_report(self.0);
-        crate::presentation::mask::unique_finding_match(&self.0.findings, id, allows_original, &masker)
-            .map(|(index, _)| index)
+    fn select_finding(&self, id: &str) -> Option<usize> {
+        crate::presentation::mask::unique_finding_match(&self.0.findings, id).map(|(index, _)| index)
     }
 
     /// `None` means there is no query history. Only a unique, nonblank ID selects a query.
@@ -221,7 +277,6 @@ pub struct Reports<'a> {
     pub(crate) store: &'a crate::store::Store,
     pub(crate) roster: &'a Arc<culprit_model::Roster>,
     pub(crate) checks: &'a [Arc<dyn Check>],
-    pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
 
 /// Only an interactive cache lookup can pass over a previous endpoint's latest pointer.
@@ -239,6 +294,16 @@ impl<'a> RouteSelection<'a> {
     }
 }
 
+/// A saved report keeps the connection's name and environment from the day of the scan. A reader needs the ones it has
+/// today: a brief says which command to run, and after a rename the old name finds nothing.
+fn known_today(mut report: Report, name: &str, row: Option<&crate::store::StoredConnection>) -> Report {
+    report.snapshot.connection = name.to_owned();
+    if let Some(row) = row {
+        report.snapshot.environment = row.environment;
+    }
+    report
+}
+
 struct RouteReportInput {
     path: std::path::PathBuf,
     input: analysis::Input,
@@ -252,15 +317,13 @@ impl Reports<'_> {
     }
 
     fn try_reports_target(&self, name: &str) -> Result<(std::path::PathBuf, Option<crate::store::StoredConnection>)> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.store.record_name_lookup(name);
         let saved = self.store.list()?;
         if let Some((_, row)) = saved.iter().find(|(alias, _)| alias == name) {
             return Ok((self.paths.reports_dir(&row.id), Some(row.clone())));
         }
         Ok((self.unclaimed_reports_dir(name, &saved)?, None))
-    }
-
-    pub(crate) fn standalone_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
-        self.unclaimed_reports_dir(name, &self.store.list()?)
     }
 
     fn unclaimed_reports_dir(
@@ -275,33 +338,15 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
-    /// Reissue stamps only for a verified owner. A missing key on an owned report
-    /// is an error, never a request to reinterpret the report as a detached file.
-    fn bind_saved_input(
-        &self,
-        input: &mut analysis::Input,
-        owner: Option<&crate::store::StoredConnection>,
-    ) -> Result<()> {
-        let ingress = match owner {
-            Some(row) => {
-                let store = self.secrets.ok_or(crate::redaction_ingress::RedactionKeyUnavailable)?;
-                Some(RedactionIngress::for_connection(&self.paths.config, store.as_ref(), row)?)
-            }
-            None => None,
-        };
-        input.bind_redaction(ingress.map(Arc::new));
-        Ok(())
-    }
-
     fn analyze_saved_file(
         &self,
         path: &std::path::Path,
+        name: &str,
         row: Option<&crate::store::StoredConnection>,
     ) -> Result<Report> {
-        let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
+        let input = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
-        self.replay_route_input(path, input)
+        Ok(known_today(self.replay_route_input(path, input)?, name, row))
     }
 
     pub(crate) async fn background<T: Send + 'static>(
@@ -311,19 +356,11 @@ impl Reports<'_> {
         let paths = Paths { config: self.paths.config.clone(), data: self.paths.data.clone() };
         let checks = self.checks.to_vec();
         let roster = self.roster.clone();
-        let secrets = self.secrets.cloned();
         let blocking = self.blocking.clone();
         self.blocking
             .run(move || {
                 let store = crate::store::Store::new(&paths);
-                read(Reports {
-                    blocking,
-                    paths: &paths,
-                    store: &store,
-                    roster: &roster,
-                    checks: &checks,
-                    secrets: secrets.as_ref(),
-                })
+                read(Reports { blocking, paths: &paths, store: &store, roster: &roster, checks: &checks })
             })
             .await
     }
@@ -342,7 +379,7 @@ impl Reports<'_> {
     pub fn latest(&self, name: &str, options: ReportOptions<'_>) -> Result<Option<Report>> {
         let (directory, row) = self.try_reports_target(name)?;
         let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
-        self.analyze_saved_file(&path, row.as_ref()).map(Some)
+        self.analyze_saved_file(&path, name, row.as_ref()).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -370,7 +407,7 @@ impl Reports<'_> {
         else {
             return Ok(None);
         };
-        self.replay_route_input(&path, input).map(Some)
+        Ok(Some(known_today(self.replay_route_input(&path, input)?, &route.name, Some(&route.stored))))
     }
 
     fn route_report_input(
@@ -398,8 +435,7 @@ impl Reports<'_> {
             }
         };
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
-        let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        self.bind_saved_input(&mut input, owned.then_some(&route.stored))?;
+        let (input, collected) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
         if !matches!(selection, RouteSelection::Exact(_))
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -435,7 +471,7 @@ impl Reports<'_> {
     ) -> Result<Option<(Report, T)>> {
         let (directory, row) = self.try_reports_target(name)?;
         let Some(path) = options.latest_path(&directory)? else { return Ok(None) };
-        self.select_from_saved_file(&path, row.as_ref(), select).map(Some)
+        self.select_from_saved_file(&path, name, row.as_ref(), select).map(Some)
     }
 
     pub fn select_from_file<T>(
@@ -443,20 +479,20 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let mut input = reports::load_selection_input(path, self.roster)?;
-        input.detach_redaction_tokens();
+        let input = reports::load_selection_input(path, self.roster)?;
         self.select_from_input(path, input, select)
     }
 
     fn select_from_saved_file<T>(
         &self,
         path: &std::path::Path,
+        name: &str,
         row: Option<&crate::store::StoredConnection>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
-        self.select_from_input(path, input, select)
+        let input = reports::load_saved_selection_input(path, row, self.roster)?;
+        let (report, selected) = self.select_from_input(path, input, select)?;
+        Ok((known_today(report, name, row), selected))
     }
 
     pub(crate) fn select_from_route<T>(
@@ -479,7 +515,7 @@ impl Reports<'_> {
         if let Some(collected) = collected {
             reports::attach_selected_collection(&path, &mut report, collected, self.roster)?;
         }
-        Ok(Some((report, selected)))
+        Ok(Some((known_today(report, &route.name, Some(&route.stored)), selected)))
     }
 
     fn select_from_input<T>(
@@ -506,7 +542,18 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.select_from_saved_file(&report_path_at(&directory, name, report_id, None)?, row.as_ref(), select)
+        let path = report_path_at(&directory, name, report_id, None)?;
+        self.select_from_saved_file(&path, name, row.as_ref(), select)
+    }
+
+    /// The brief the app copies for a coding agent. `culprit show` and MCP print the same one, as far as they may.
+    pub fn finding_brief(&self, name: &str, report_id: &str, finding_id: &str) -> Result<String> {
+        let (report, at) = self.select_at(name, report_id, |report| {
+            report.finding_index(finding_id).ok_or_else(|| {
+                Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id.to_owned()))
+            })
+        })?;
+        culprit_core::analysis::agent_brief_in(&resolve_report(&report, self.roster)?, &report.findings[at])
     }
 
     pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
@@ -577,11 +624,6 @@ impl Reports<'_> {
     ) -> Result<(culprit_model::reports::digest::Digest, culprit_model::Engine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
         let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
-        // Offline replay is limited to explicit files. It detaches all incoming
-        // tokens and never acquires the identity of a saved connection.
-        if self.secrets.is_none() && report.is_none() && name.is_some() {
-            return Err(crate::redaction_ingress::RedactionKeyUnavailable.into());
-        }
         let target = name.filter(|_| report.is_none()).map(|name| self.try_reports_target(name)).transpose()?;
         let directory = target.as_ref().map(|(dir, _)| dir.as_path());
         let row = target.as_ref().and_then(|(_, row)| row.as_ref());
@@ -628,14 +670,13 @@ impl Reports<'_> {
         let admit = |path: &std::path::Path, value, owner| {
             reports::decode_saved_document(path, value, owner, Some(self.roster), reports::ReplayPurpose::Analyze)
         };
-        let (current, current_owned) = admit(&current_path, current_document, row)?;
-        let (previous_input, previous_owned) = previous_scan
+        let current = admit(&current_path, current_document, row)?;
+        let previous_input = previous_scan
             .map(|(path, value)| {
-                let (input, owned) = admit(&path, value, row.filter(|_| since.is_none()))?;
-                Ok::<_, Error>(((path, input), owned))
+                let input = admit(&path, value, row.filter(|_| since.is_none()))?;
+                Ok::<_, Error>((path, input))
             })
-            .transpose()?
-            .map_or((None, true), |(input, owned)| (Some(input), owned));
+            .transpose()?;
         current.validate_retained_baselines()?;
         ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
         if let Some((_, previous)) = &previous_input {
@@ -643,7 +684,7 @@ impl Reports<'_> {
             ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
         let (mut current, current_engine) = rebase_digest_input(&current_path, current, self.roster)?;
-        let unbased = current.snapshot.escalations_before.is_none();
+        let unbased = current.snapshot.mssql().is_some_and(|facts| facts.escalations_before.is_none());
         if let Some(previous) = &previous_digest {
             self.roster.admit_value(previous).map_err(|error| {
                 // A baseline's engine tag is untrusted. Keep the refusal without quoting that tag.
@@ -652,42 +693,25 @@ impl Reports<'_> {
                 error
             })?;
         }
-        let mut previous_rebased =
+        let previous_rebased =
             previous_input.map(|(path, input)| rebase_digest_input(&path, input, self.roster)).transpose()?;
-        // Compare both sides under one key. An imported baseline never gets to mint a saved
-        // connection's tokens, even if its own provenance claims that connection.
-        let verified_owner = row.filter(|_| current_owned && previous_owned);
-        let ingress = self
-            .secrets
-            .map(|store| store.as_ref())
-            .map(|store| match verified_owner {
-                Some(row) => RedactionIngress::for_connection(&self.paths.config, store, row),
-                None => {
-                    // Consecutive scheduled scans use different file names in the same source directory.
-                    // Never let a document's connection alias choose this detached key.
-                    let source = directory.or_else(|| current_path.parent()).unwrap_or(&current_path);
-                    RedactionIngress::for_detached_digest(&self.paths.config, store, source)
-                }
-            })
-            .transpose()?
-            .map(Arc::new);
-
-        if let Some((input, _)) = &mut previous_rebased {
-            input.bind_redaction(ingress.clone());
-        }
-        current.bind_redaction(ingress);
         let previous = previous_rebased.map(analyze).transpose()?;
         if previous_digest.is_some() {
             // An imported digest has no native proof for a per-index baseline.
-            current.snapshot.escalations_before = None;
+            if let Some(facts) = current.snapshot.mssql_mut() {
+                facts.escalations_before = None;
+            }
         } else if let Some(previous) = &previous {
             if unbased || since.is_some() {
-                current.snapshot.escalations_before = previous
+                let escalations = previous
                     .snapshot
                     .report_comparison(&current.snapshot)
                     .allows_comparison()
                     .then(|| current.snapshot.index_baselines_from(&previous.snapshot).escalations)
                     .flatten();
+                if let Some(facts) = current.snapshot.mssql_mut() {
+                    facts.escalations_before = escalations;
+                }
             }
             if current.snapshot.evictions_before.is_none() {
                 current.snapshot.evictions_before =
@@ -739,7 +763,7 @@ impl Reports<'_> {
     pub fn at(&self, name: &str, report_id: &str) -> Result<Report> {
         let (directory, row) = self.try_reports_target(name)?;
         let path = report_path_at(&directory, name, report_id, None)?;
-        self.analyze_saved_file(&path, row.as_ref())
+        self.analyze_saved_file(&path, name, row.as_ref())
     }
 
     fn selected(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<Report>> {
@@ -747,20 +771,6 @@ impl Reports<'_> {
             ReportTarget::Latest(options) => self.latest(name, options),
             ReportTarget::Exact(id) => self.at(name, id).map(Some),
         }
-    }
-
-    /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
-    pub fn drift(&self, a: &str, b: &str) -> Result<Drift> {
-        let load = |name: &str| -> Result<Report> {
-            let mut report = self.latest(name, ReportOptions::default())?.ok_or_else(|| no_saved_report(name))?;
-            report.snapshot.connection = name.to_string();
-            Ok(report)
-        };
-        let (a, b) = (load(a)?, load(b)?);
-        let (a_engine, _) = self.view_scope(&a)?;
-        let (b_engine, _) = self.view_scope(&b)?;
-        require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
-        Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
     pub(crate) fn plan_report_on(
@@ -804,9 +814,8 @@ pub(crate) mod comparison_read_test {
 }
 
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
-    let mut input = reports::load_analysis_input_in(path, Some(roster))?;
+    let input = reports::load_analysis_input_in(path, Some(roster))?;
     input.validate_retained_binding()?;
-    input.detach_redaction_tokens();
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
 }
@@ -886,7 +895,7 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
 /// Preserve private join keys through comparison and issue the public selectors
 /// only after the advisory rows, top queries and finding details have been joined.
 pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<'a>> {
-    DigestView::for_publication(source, crate::presentation::disclosure::project_advice_messages)
+    DigestView::for_publication(source)
 }
 
 /// Render the selected original findings with the same disclosure policy as an export.
@@ -933,6 +942,13 @@ fn require_same_drift_engine(
         )));
     }
     Ok(())
+}
+
+pub fn present_report_for_app(roster: &Roster, report: Report) -> Result<culprit_model::PresentedJson> {
+    let display = report_for_ui(report)?;
+    let owner = resolve_report(&display, roster)?.snapshot().engine();
+    culprit_model::present_json_for_engine(&display, owner, roster, culprit_model::AdviceDisclosure::Granted)
+        .map(culprit_model::PresentedJson)
 }
 
 /// Strip replay evidence and raw plan XML/JSON and pre-render population labels for UI transport (`D10`).

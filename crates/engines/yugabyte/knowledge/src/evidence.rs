@@ -1,9 +1,10 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use crate::family::maintenance_command::MaintenanceCommand;
-use chrono::DateTime;
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
-    Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
+    Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
+    waits::ActivityHistory,
 };
 use culprit_model::{Error, locate_error};
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
@@ -17,8 +18,6 @@ use culprit_yugabyte_portable::reports::{
 };
 
 pub mod incidents;
-
-type SensitiveVisitor<'a> = dyn FnMut(culprit_model::SensitiveKind, &str) + 'a;
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
@@ -84,8 +83,7 @@ impl YsqlTerminationObservation {
             && self.database_oid > 0
             && self.emitter_node.as_deref().is_none_or(|emitter| !emitter.is_empty() && emitter.len() <= 128)
             && self.query_id.as_deref().is_none_or(|query| !query.is_empty() && query.len() <= 128)
-            && self.ended_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.ended_at).is_ok()
+            && culprit_model::parse_utc_instant(&self.ended_at).is_ok()
             && self.started_at.as_deref().is_none_or(|start| ObservationBounds::new(start, &self.ended_at).is_some())
     }
 
@@ -250,10 +248,6 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    pub fn is_operational_health(&self) -> bool {
-        false
-    }
-
     pub fn commit_context_summary(&self) -> Option<ReportText> {
         matches!(self, Self::MaintenanceProgress(_)).then(crate::maintenance_progress::commit_context)
     }
@@ -334,101 +328,43 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    /// Mask node and display context without rewriting the native original.
-    pub fn redact_presentation(
-        &mut self,
-        redact_scoped_message: &dyn Fn(&mut culprit_model::i18n::Message),
-        lookup: &culprit_model::StampLookup<'_>,
-    ) {
-        let mask_node = |node: &str| lookup.mask(culprit_model::SensitiveKind::Node, node);
+    /// The facts of a shared copy. A source and a memory tracker without a recipe hold the name YugabyteDB gives them.
+    pub fn redact_presentation(&mut self, grammar: &GrammarProfile) {
+        let share_name = |name: &mut LocalizedText| {
+            if name.source().is_some() {
+                name.share(grammar);
+            }
+        };
+        let share_notes = |notes: &mut [LocalizedText]| {
+            for note in notes {
+                note.share(grammar);
+            }
+        };
         match self {
             Self::NodeResources(resources) => {
-                resources.source.redact(redact_scoped_message);
-                for note in &mut resources.notes {
-                    note.redact(redact_scoped_message);
-                }
+                share_name(&mut resources.source);
+                share_notes(&mut resources.notes);
                 for node in &mut resources.nodes {
-                    node.node = mask_node(&node.node);
+                    hide_secrets([&mut node.node]);
                     if let Some(memory) = &mut node.process_memory {
-                        memory.name.redact(redact_scoped_message);
+                        share_name(&mut memory.name);
                     }
                 }
             }
             Self::ActivityHistory(history) => {
-                history.period.source.redact(redact_scoped_message);
-                for note in &mut history.period.notes {
-                    note.redact(redact_scoped_message);
-                }
-                for node in &mut history.period.nodes {
-                    *node = mask_node(node);
-                }
-                for event in &mut history.events {
-                    event.node = event.node.as_deref().map(mask_node);
-                }
+                share_name(&mut history.period.source);
+                share_notes(&mut history.period.notes);
+                hide_secrets(&mut history.period.nodes);
+                hide_secrets(history.events.iter_mut().filter_map(|event| event.node.as_mut()));
             }
             Self::TerminationHistory(history) => {
-                history.source.redact(redact_scoped_message);
-                history.visibility.redact(redact_scoped_message);
-                for note in &mut history.notes {
-                    note.redact(redact_scoped_message);
-                }
-                for node in &mut history.nodes {
-                    *node = mask_node(node);
-                }
-                for event in &mut history.events {
-                    event.node = event.node.as_deref().map(mask_node);
-                }
+                share_name(&mut history.source);
+                history.visibility.share(grammar);
+                share_notes(&mut history.notes);
+                hide_secrets(&mut history.nodes);
+                hide_secrets(history.events.iter_mut().filter_map(|event| event.node.as_mut()));
             }
-            _ => {}
-        }
-    }
-
-    /// Visit every sensitive node and message scope so workspace ingress stamps the exact set.
-    pub fn visit_sensitive(&self, visit: &mut SensitiveVisitor<'_>) {
-        use culprit_model::redact::visit_localized_text;
-        match self {
-            Self::NodeResources(resources) => {
-                visit_localized_text(&resources.source, visit);
-                for note in &resources.notes {
-                    visit_localized_text(note, visit);
-                }
-                for node in &resources.nodes {
-                    visit(culprit_model::SensitiveKind::Node, &node.node);
-                    if let Some(memory) = &node.process_memory {
-                        visit_localized_text(&memory.name, visit);
-                    }
-                }
-            }
-            Self::ActivityHistory(history) => {
-                visit_localized_text(&history.period.source, visit);
-                for note in &history.period.notes {
-                    visit_localized_text(note, visit);
-                }
-                for node in &history.period.nodes {
-                    visit(culprit_model::SensitiveKind::Node, node);
-                }
-                for event in &history.events {
-                    if let Some(node) = &event.node {
-                        visit(culprit_model::SensitiveKind::Node, node);
-                    }
-                }
-            }
-            Self::TerminationHistory(history) => {
-                visit_localized_text(&history.source, visit);
-                visit_localized_text(&history.visibility, visit);
-                for note in &history.notes {
-                    visit_localized_text(note, visit);
-                }
-                for node in &history.nodes {
-                    visit(culprit_model::SensitiveKind::Node, node);
-                }
-                for event in &history.events {
-                    if let Some(node) = &event.node {
-                        visit(culprit_model::SensitiveKind::Node, node);
-                    }
-                }
-            }
-            _ => {}
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::MaintenanceProgressRead(_) => {}
         }
     }
 }
@@ -500,7 +436,6 @@ mod tests {
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
-        assert!(!replayed.is_operational_health());
         assert!(replayed.commit_context_summary().is_none());
 
         let maintenance: YugabyteFact<()> =

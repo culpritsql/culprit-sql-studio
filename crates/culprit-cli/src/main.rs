@@ -10,16 +10,21 @@ mod conn_cmd;
 mod dashboard_cmd;
 mod evidence_cmd;
 mod fleet_cmd;
+mod gaps_cmd;
 mod incident_cmd;
 mod input;
 mod lint_cmd;
 mod live_cmd;
 mod locks;
 mod logs_cmd;
+#[cfg(test)]
+mod name_lookup_tests;
 mod notify_cmd;
 mod outbox_cmd;
 mod output;
 mod plan_cmd;
+#[cfg(test)]
+mod printed_commands;
 mod query_assets_cmd;
 mod report_target;
 mod resources_cmd;
@@ -181,7 +186,7 @@ enum Command {
     /// the latest two scans of a connection, or the report files given (no database access).
     Digest(share_cmd::DigestArgs),
     /// A finding (--finding <id>) or the whole latest scan as Markdown for a pull request, or a self-contained HTML page
-    /// (--html). Literal values are redacted unless --no-redact; connection names and hosts are never included.
+    /// (--html). Literal values are redacted unless --no-redact; the saved connection's name is never included.
     Export(share_cmd::ExportArgs),
     /// Current sessions, blocking and waits. On non-production connections, --cancel or --kill acts on one session.
     Live(LiveArgs),
@@ -356,7 +361,8 @@ struct ExplainArgs {
     /// With --query-id: a specific stored plan, e.g. one of the plans Query Store kept for the query.
     #[arg(long, requires = "query_id", allow_hyphen_values = true)]
     plan_id: Option<String>,
-    /// Execute the statement and report actual rows and timings.
+    /// Execute the statement and report actual rows and timings. On production, only a statement that provably just
+    /// reads.
     #[arg(long, conflicts_with = "last_actual")]
     analyze: bool,
     /// With --query-id: the actual plan of the query's last run as SQL Server kept it (2019+, LAST_QUERY_PLAN_STATS).
@@ -366,8 +372,6 @@ struct ExplainArgs {
     /// Test virtual indexes in planner memory without building them (PostgreSQL or YugabyteDB `hypopg`).
     #[arg(long = "with-index", allow_hyphen_values = true, value_name = "CREATE_INDEX_SQL", conflicts_with_all = ["analyze", "last_actual"])]
     with_index: Vec<String>,
-    #[arg(long)]
-    yes_execute_on_production: bool,
 }
 
 #[derive(Subcommand)]
@@ -742,6 +746,15 @@ mod tests {
     }
 
     #[test]
+    fn help_calls_notify_experimental_because_nothing_writes_the_alerts_it_reads() {
+        use clap::CommandFactory;
+
+        let command = Cli::command();
+        let notify = command.find_subcommand("collect").and_then(|collect| collect.find_subcommand("notify")).unwrap();
+        assert!(notify.get_about().unwrap().to_string().starts_with("Experimental: "));
+    }
+
+    #[test]
     fn unrelated_commands_do_not_retain_background_collection_state_on_their_stack() {
         let out = Out::new(Format::Json);
         let request = run(Command::Checks, &out, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -962,7 +975,7 @@ mod tests {
         let signal =
             report.snapshot.pressure.as_mut().unwrap().signals.iter_mut().find(|s| s.key == "cache-hit").unwrap();
         signal.status = culprit_model::resources::SignalStatus::Bad;
-        signal.healthy = Some("Legacy cache threshold".into());
+        signal.healthy = Some(culprit_model::LocalizedText::engine("Legacy cache threshold"));
         let path = dir.join("saved.json");
         let bytes = serde_json::to_vec(&report).unwrap();
         std::fs::write(&path, &bytes).unwrap();

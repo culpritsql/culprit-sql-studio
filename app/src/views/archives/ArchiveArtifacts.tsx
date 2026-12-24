@@ -9,6 +9,7 @@ import { type ArchivedComparablePlan, extractComparablePlans } from "../../lib/a
 import { key, t, useLanguage } from "../../lib/i18n";
 import { compare as openInPlanCompare } from "../../lib/plans";
 import { TimedText } from "../../components/ui/When";
+import { ArchiveGaps } from "./ArchiveGaps";
 
 const label = (value: string) => nativeTextPreview(value, 2000);
 
@@ -159,7 +160,7 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
         <p>{t("artifact.ui.record_scope")}</p>
         <p>{t("artifact.ui.content_match")}</p>
       </details>
-      {value.gaps.length > 0 && <p role="status">{t("artifact.reader.partial")}</p>}
+      {value.gaps.length > 0 && <ArchiveGaps gaps={value.gaps} partial={t("artifact.reader.partial")} />}
     </ObservationList>
   );
 }

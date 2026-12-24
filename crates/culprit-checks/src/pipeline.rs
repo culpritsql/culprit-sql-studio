@@ -1,15 +1,15 @@
 //! Pure portable pipeline stages: snapshot preparation, check-evidence gating, and post-refinement ranking.
 
-use culprit_check_kit::query_health::InflatedLockTime;
-use culprit_model::catalog::IndexStat;
+use culprit_check_kit::{Findings, query_health::InflatedLockTime};
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
+use culprit_model::i18n::Message;
 use culprit_model::time::MeasurementContext;
 use culprit_model::waits::{RecordedWait, WaitClass};
 use culprit_model::workload::{RuntimePopulationCatalog, Workload};
 use culprit_model::{
     Capability, CheckId, CollectorNote, EngineRefusal, IndexState, LocalizedText, MeasurementScope, Profile,
-    ServerInfo, Severity, SourceId, SourceOutcome, SourceState, WorkloadKind, message, t,
+    ServerInfo, Severity, SourceId, SourceOutcome, SourceState, WorkloadKind, message,
 };
 
 use crate::refine::PortableFacts;
@@ -83,17 +83,6 @@ pub fn prepare_index_state(
     }
 }
 
-/// Fill each portable index's state and maintenance flag from the engine profile's inactive-index policy.
-pub fn prepare_index_states<'a>(
-    indexes: impl IntoIterator<Item = &'a mut IndexStat>,
-    profile: &Profile,
-    server: &ServerInfo,
-) {
-    for index in indexes {
-        prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, server);
-    }
-}
-
 /// Withdraw only actual measurements rejected by the source's timing rule.
 /// Two recorded rows can share a statement identifier and still have different timings.
 pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, Wait>(
@@ -152,7 +141,7 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
     roster: &culprit_model::Roster,
     describe: impl Fn(&Slot) -> culprit_model::Result<CheckInfo>,
     evidence: impl Fn(&Slot) -> CheckEvidence,
-    run: impl Fn(&Slot) -> culprit_model::Result<Vec<Output>>,
+    run: impl Fn(&Slot) -> culprit_model::Result<Findings<Output>>,
 ) -> culprit_model::Result<Detection<Output>> {
     roster.require(&server.engine)?;
     let mut findings = Vec::new();
@@ -177,15 +166,17 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             title: info.title,
             status: CheckStatus::Assessed,
             reason: None,
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
         };
-        let eligible = apply_check_evidence(&mut assessment, evidence(check));
-        assessments.push(assessment);
-        if eligible {
+        if apply_check_evidence(&mut assessment, evidence(check)) {
             let emitted = run(check)?;
-            roster.admit_value(&emitted)?;
-            findings.extend(emitted);
+            roster.admit_value(&emitted.listed)?;
+            findings.extend(emitted.listed);
+            assessment.unlisted = emitted.unlisted;
         }
+        assessments.push(assessment);
     }
     Ok(Detection { registered_checks, findings, locked, assessments })
 }
@@ -203,17 +194,18 @@ fn missing_capabilities_assessment(
                 .missing
                 .iter()
                 .find(|m| m.capability == *c)
-                .map(|m| m.reason.to_string())
-                .unwrap_or_else(|| t!("pipeline.not_collected", capability = format!("{c:?}")))
+                .map(|m| m.reason.message())
+                .unwrap_or_else(|| message!("pipeline.not_collected", capability = format!("{c:?}")))
         })
-        .collect::<Vec<_>>()
-        .join(" ");
+        .collect::<Vec<_>>();
     let assessment = CheckAssessment {
         check: info.id.clone(),
         title: info.title.clone(),
         status: CheckStatus::Unavailable,
-        reason: Some(reason),
+        reason: Some(Message::paragraph(reason).into()),
+        reason_about: Vec::new(),
         assessed_queries: Vec::new(),
+        unlisted: Vec::new(),
     };
     (assessment, LockedCheck { check: info, missing })
 }
@@ -237,6 +229,11 @@ fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidenc
             assessment.reason = reason;
             assessment.assessed_queries = assessed;
         }
+        CheckEvidence::AllBut { findings, reason } => {
+            assessment.status = CheckStatus::InsufficientEvidence;
+            assessment.reason = Some(reason);
+            assessment.reason_about = findings;
+        }
         CheckEvidence::NotApplicable(reason) => {
             assessment.status = CheckStatus::NotApplicable;
             assessment.reason = Some(reason);
@@ -247,15 +244,20 @@ fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidenc
 
 /// Finalize post-refinement finding fields and rank findings into report order.
 ///
-/// Active findings rank first, then by severity, then by impact score.
+/// Active findings rank first, then by severity, then by impact score. `by_first_scan` says whether a last run is only
+/// the first scan of the workload.
 pub fn finalize_and_rank_findings<T, Facts: PortableFacts>(
     findings: &mut [T],
     mut portable_mut: impl FnMut(&mut T) -> &mut Finding<Facts>,
     portable: impl Fn(&T) -> &Finding<Facts>,
+    by_first_scan: impl Fn(&str) -> bool,
 ) {
     for item in findings.iter_mut() {
         let f = portable_mut(item);
         f.facts.portable_mut().plan_timeline = None;
+        f.facts.portable_mut().last_seen_by_first_scan =
+            f.inactive && f.last_seen.as_ref().is_some_and(|last| by_first_scan(last.as_str()));
+        culprit_check_kit::recipes::drop_unused_recipes(f, |facts| &mut facts.portable_mut().messages);
         f.actionability = if f.inactive {
             Actionability::History
         } else if f.actionability == Actionability::OptionalImprovement {
@@ -267,15 +269,18 @@ pub fn finalize_and_rank_findings<T, Facts: PortableFacts>(
     crate::rank_by(findings, portable);
 }
 
-/// Mark every check assessment that produced at least one finding.
+/// Mark every check assessment that produced at least one finding, or knows of one that the report doesn't list.
 pub fn finalize_check_assessments<T, Facts>(
     assessments: &mut [CheckAssessment],
     findings: &[T],
     portable: impl Fn(&T) -> &Finding<Facts>,
 ) {
     for assessment in assessments {
-        if findings.iter().any(|f| portable(f).check == assessment.check) {
+        if !assessment.unlisted.is_empty() || findings.iter().any(|f| portable(f).check == assessment.check) {
             assessment.status = CheckStatus::Findings;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -150,6 +150,31 @@ impl EvidenceReader {
         super::resources::page(contract, &request, candidates, metrics)
     }
 
+    /// Count collected query-history intervals that no published analysis covers. The number comes from the warehouse
+    /// and isn't authenticated, so it only says that an answer can be incomplete.
+    pub async fn unanalyzed_intervals(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        budget: EvidenceReadBudget,
+    ) -> Result<(u32, CollectedEvidenceMetrics)> {
+        let request = request.within_budget(contract, budget)?;
+        let (counts, metrics) = self
+            .read_candidates(
+                contract,
+                0,
+                budget,
+                |byte_limit| self.store.unanalyzed_intervals(contract, &request, byte_limit),
+                |_, row| {
+                    let count = row.first().and_then(Value::as_u64).filter(|_| row.len() == 1);
+                    count.and_then(|count| u32::try_from(count).ok()).ok_or_else(|| locate_error!(invalid()))
+                },
+            )
+            .await?;
+        let [count] = counts[..] else { return Err(locate_error!(invalid())) };
+        Ok((count, metrics))
+    }
+
     /// Bounded one-row-per-resource publication search; every returned candidate is authenticated via recovery proofs.
     pub async fn fleet_candidates(
         &self,

@@ -10,6 +10,8 @@ use culprit_protocol::CollectionStop;
 use std::collections::{BTreeSet, HashMap};
 pub mod database;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 mod ratios;
 pub mod resource_governor;
 pub use crate::resources::performance::PerformanceRead;
@@ -147,3 +149,6 @@ pub fn sampled_rates(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

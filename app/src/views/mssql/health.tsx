@@ -10,24 +10,20 @@ import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import { configuredLogRateHealth } from "./ConfiguredLogRates";
 import {
   cachedRuntime,
   changeCapture,
   cleanupReads,
   compilerAdmission as compilerAdmissionRead,
   databasePropertiesRead as databasePropertiesReadOf,
-  hyperscaleLogComponents as hyperscaleLogComponentsRead,
   managedInstanceResources as managedInstanceResourcesReadOf,
   memoryFailures as memoryFailuresRead,
   numaNodes as numaNodesRead,
   pageWaits as pageWaitsRead,
-  poolSettings as poolSettingsReadOf,
   processCpuOriginals,
   queryCompilation,
   storageRead as storageReadOf,
   taskSpace as taskSpaceRead,
-  tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
 import { instanceHealth } from "./InstanceHealth";
 import { memoryFailureReadIssue } from "./RetainedMemoryFailures";
@@ -61,14 +57,8 @@ export function mssqlHealthState(report: Report) {
   const completedSpillReport = sectionBody(report, "native", "completed_spills");
   const completedSpillIssue = observationReadIssue(SOURCE_IDS.STATEMENT_RUNTIME_CACHE, sources);
   const completedSpillUnexplained = Boolean((completedSpillRead || completedSpillReport) && !(completedSpillRead && completedSpillReport));
-  const hyperscaleLogComponents = sectionBody(report, "native", "hyperscale_log_components");
-  const hyperscaleLogRead = hyperscaleLogComponentsRead(report.snapshot);
-  const hyperscaleLogRecorded = sources.some((s) => s.source === SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS);
-  const hyperscaleLogIssue = observationReadIssue(SOURCE_IDS.HYPERSCALE_LOG_COMPONENTS, sources, hyperscaleLogRecorded);
   const numaNodes = sectionBody(report, "native", "numa_nodes") ?? [];
   const numaRecorded = numaNodesRead(report.snapshot).length > 0 || sources.some((s) => s.source === SOURCE_IDS.MSSQL_CPU_NODES || s.source === SOURCE_IDS.MSSQL_MEMORY_NODES);
-  const poolSettings = sectionBody(report, "native", "pool_settings");
-  const poolSettingsRead = poolSettingsReadOf(report.snapshot);
   const capture = changeCapture(report.snapshot);
   const cdcHistory = changeCaptureHistoryState(sectionBody(report, "native", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
   const changeFeedHistory = changeCaptureHistoryState(sectionBody(report, "native", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
@@ -78,13 +68,6 @@ export function mssqlHealthState(report: Report) {
   const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);
   const fullTextPopulations = sectionBody(report, "native", "full_text_populations") ?? [];
-  const tempdbMetadataMemory = sectionBody(report, "native", "tempdb_metadata_memory");
-  const tempdbMetadataRead = tempdbMetadataReadOf(report.snapshot);
-  const tempdbMetadataRecorded = Boolean(tempdbMetadataRead) || sources.some((s) => s.source === SOURCE_IDS.TEMPDB_METADATA_MEMORY);
-  const tempdbMetadataIssue = observationReadIssue(SOURCE_IDS.TEMPDB_METADATA_MEMORY, sources, tempdbMetadataRecorded);
-  const memoryClerks = sectionBody(report, "native", "memory_clerks");
-  const memoryClerkRecorded = sources.some((s) => s.source === SOURCE_IDS.MEMORY_CLERKS);
-  const memoryClerkIssue = observationReadIssue(SOURCE_IDS.MEMORY_CLERKS, sources, memoryClerkRecorded);
   const pageServerReads = sectionBody(report, "native", "page_server_reads");
   const pageServerCarrier = report.snapshot.workload?.queries.some((query) => query.plans?.some((plan) => Boolean(plan.page_server_reads))) ?? false;
   const pageServerIssue = pageServerReadIssue(sources);
@@ -97,15 +80,11 @@ export function mssqlHealthState(report: Report) {
     databaseProperties, databasePropertiesRead, databasePropertiesRecorded, databasePropertiesIssue,
     compilation, compilationReport, compilationIssue,
     completedSpillRead, completedSpillReport, completedSpillIssue, completedSpillUnexplained,
-    hyperscaleLogComponents, hyperscaleLogRead, hyperscaleLogRecorded, hyperscaleLogIssue,
     numaNodes, numaRecorded,
-    poolSettings, poolSettingsRead,
     cdcHistory, changeFeedHistory,
     indexConfiguration, indexedViews, tableMemory,
     managedInstanceResources, managedInstanceResourcesRead,
     fullTextPopulations,
-    tempdbMetadataMemory, tempdbMetadataRead, tempdbMetadataRecorded, tempdbMetadataIssue,
-    memoryClerks, memoryClerkRecorded, memoryClerkIssue,
     pageServerReads, pageServerCarrier, pageServerIssue,
   };
 }
@@ -120,7 +99,6 @@ function TransactionContext({ session, transaction }: { session: NativeActivityI
 }
 
 export const health = Object.freeze<HealthReader>({
-  configuredLogRateHealth,
   instanceHealth,
   hasInstanceResourceOriginals: (snapshot: Snapshot) => processCpuOriginals(snapshot).length > 0,
   hasHealthEvidence: (report: Report) => {
@@ -136,9 +114,6 @@ export const health = Object.freeze<HealthReader>({
       s.compilation && s.compilationReport, s.completedSpillRead, s.completedSpillReport,
       s.indexConfiguration.length > 0, s.indexedViews.length > 0, s.tableMemory.length > 0, s.fullTextPopulations.length > 0,
       s.managedInstanceResources, s.managedInstanceResourcesRead,
-      s.poolSettings, s.poolSettingsRead, s.memoryClerks, s.memoryClerkRecorded,
-      s.tempdbMetadataMemory, s.tempdbMetadataRead, s.tempdbMetadataRecorded,
-      s.hyperscaleLogComponents, s.hyperscaleLogRead, s.hyperscaleLogRecorded,
       s.pageServerReads, s.pageServerCarrier,
     ].some(Boolean);
   },
@@ -148,7 +123,7 @@ export const health = Object.freeze<HealthReader>({
       s.memoryIssue, s.pageIssue, s.taskIssue, s.compilerAdmissionIssue,
       s.storageIssue, s.databasePropertiesIssue,
       s.cdcHistory.issue, s.changeFeedHistory.issue, s.compilationIssue, s.completedSpillIssue,
-      s.memoryClerkIssue, s.tempdbMetadataIssue, s.hyperscaleLogIssue, s.pageServerIssue,
+      s.pageServerIssue,
     ].some(Boolean);
   },
   extractCleanupReads: cleanupReads,

@@ -13,6 +13,8 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, NativeReadContext};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 pub const RUNTIME_FIELDS: &[&str] = &[
     "population_database_id",
@@ -43,6 +45,14 @@ pub enum StatePermission {
 pub struct TargetPoint {
     pub metadata: MssqlFullTextPopulationMetadata,
 }
+
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let permissions =
+        [StatePermission::ServerState, StatePermission::ServerPerformanceState, StatePermission::AzureDatabase];
+    std::iter::once(sql::target()).chain(permissions.map(sql::populations)).collect()
+}
+
 fn parameters(target: &MssqlFullTextPopulationTarget, limit: u32) -> Vec<SqlParameter> {
     vec![
         SqlParameter::Integer(i64::from(limit) + 1),
@@ -215,3 +225,6 @@ impl Read {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

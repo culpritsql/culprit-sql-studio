@@ -3,15 +3,17 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{BlockNode, LiveState};
+use culprit_core::BlockNode;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     deadlock::{Deadlock, DeadlockReport},
     error::{Error, Result},
     format, t,
 };
-use culprit_workspace::{Workspace, presentation::statement::bounded_template};
-use serde_json::{Value, json};
+use culprit_workspace::{
+    Workspace,
+    presentation::{records, statement::bounded_template},
+};
 
 use crate::output::{Format, Out};
 
@@ -47,10 +49,10 @@ pub fn parse_since(text: &str) -> Result<f64> {
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let prepared = ws.execution().live(connection).await?;
+    let prepared = ws.execution().live(&ws.connections().select(connection)?).await?;
     let live = prepared.view();
     if out.format() == Format::Json {
-        out.value(&blocking_json(live));
+        out.value(&records::blocking(live));
         return Ok(0);
     }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
@@ -93,9 +95,11 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
             Some(ms) => t!("cli.blocking.waits", duration = format::duration(ms)),
             None => t!("cli.blocking.waiting"),
         },
+        // Its name says all there is to know: no session holds it.
+        (_, None) if node.transaction.is_some() => String::new(),
         (_, None) => t!("cli.blocking.not_visible"),
     };
-    let lock = node.waits_for.clone().unwrap_or_default();
+    let lock = node.waits_for.as_deref().unwrap_or_default().to_owned();
     let who = s
         .map(|s| {
             let user = s.user.clone().unwrap_or_default();
@@ -107,7 +111,8 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
     let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
     let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
     let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
-    format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
+    let name = node.transaction.as_ref().unwrap_or(&node.session);
+    format!("{prefix}{}  {}  {}", out.bold(name), detail, out.dim(&sql))
 }
 
 fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) {
@@ -115,13 +120,6 @@ fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) 
     for child in &node.children {
         print_node(child, out, policy, depth + 1);
     }
-}
-
-fn blocking_json(live: &LiveState) -> Value {
-    let Some(b) = live.blocking.as_ref() else {
-        return json!({ "taken_at": live.taken_at, "waiting": 0, "chains": [], "incomplete": live.blocking_incomplete(), "notes": live.notes });
-    };
-    json!({ "taken_at": live.taken_at, "waiting": b.waiting, "chains": b.chains, "incomplete": live.blocking_incomplete(), "notes": live.notes })
 }
 
 pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result<u8> {
@@ -137,18 +135,14 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             )
         }
         (None, Some(connection)) => {
-            let report = ws.execution().deadlocks(connection, parse_since(&args.since)?).await?;
-            let engine = ws.roster().require(&ws.connections().get(connection)?.engine)?;
-            (report, SqlDisclosure::redacted(engine))
+            let since_hours = parse_since(&args.since)?;
+            let source = ws.require_local_saved_report(connection)?;
+            (source.deadlocks(since_hours).await?, SqlDisclosure::redacted(source.engine()?))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
     if out.format() == Format::Json {
-        let mut presented = culprit_model::present_json_value(&report, policy.advice_presentation())?;
-        if args.file.is_some() {
-            presented["source"] = json!(t!("cli.deadlocks.from_file"));
-        }
-        out.value(&presented);
+        out.value(&records::deadlocks(&report, policy)?);
         return Ok(0);
     }
     let local = culprit_model::AdvicePresentation {
@@ -233,8 +227,8 @@ fn print_deadlock(
         let tag = if p.victim { out.red(&rolled_back) } else { " ".repeat(rolled_back.chars().count()) };
         let who = [
             p.session.as_deref().map(|s| t!("cli.deadlocks.session", session = s)),
-            p.application.clone(),
-            p.login.clone(),
+            p.application.clone().map(String::from),
+            p.login.clone().map(String::from),
         ]
         .into_iter()
         .flatten()
@@ -256,10 +250,13 @@ fn print_deadlock(
 
 #[cfg(test)]
 mod tests {
+    use culprit_core::LiveState;
     use culprit_model::{
         deadlock::{Deadlock, DeadlockReport},
         t,
     };
+    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    use serde_json::json;
 
     use super::*;
 
@@ -323,7 +320,7 @@ mod tests {
         assert_eq!(report_count_line(&report), "No deadlocks in the last 24 hours.");
     }
 
-    fn blocking_live(unqualified: &[String]) -> LiveState {
+    fn blocking_live(unresolved: &[ActivityWaitOwner]) -> LiveState {
         let sessions: Vec<culprit_protocol::Session> = serde_json::from_value(json!([
             {"id":"20","state":"active","sql":"SELECT original_head","application":"original-owner-program","user":"original-owner-login","host":"original-owner-host"},
             {"id":"10","state":"active","blocked_by":"20","waiting_on_lock":true,"sql":"SELECT waiting_request","wait_ms":5000.0}
@@ -335,10 +332,10 @@ mod tests {
                 .spec(),
             &sessions,
             &[],
-            unqualified,
+            unresolved,
         );
         LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             activity_census: None,
             session_census: None,
             session_action_route: None,
@@ -357,7 +354,7 @@ mod tests {
         let mut live = blocking_live(&[]);
         live.sessions[0].sql = Some("DELETE FROM later_request".into());
         live.sessions[0].application = Some("later-program".into());
-        let response = blocking_json(&live);
+        let response = records::blocking(&live);
         assert!(response.get("sessions").is_none(), "qualified contexts live only under their tree nodes");
         assert_eq!(response["chains"][0]["tree"]["context"]["sql"], "SELECT original_head");
         let output = response.to_string();
@@ -370,8 +367,8 @@ mod tests {
 
     #[test]
     fn an_unqualified_blocker_keeps_topology_without_its_independent_client_or_sql() {
-        let live = blocking_live(&["20".into()]);
-        let response = blocking_json(&live);
+        let live = blocking_live(&[ActivityWaitOwner::Session { id: "20".into(), generation: None }]);
+        let response = records::blocking(&live);
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"][0]["tree"]["session"], "20");
         assert!(response["chains"][0]["tree"]["context"].is_null());
@@ -389,6 +386,37 @@ mod tests {
             Some("SELECT original_head"),
             "keep the independent original observation"
         );
+    }
+
+    #[test]
+    fn a_transaction_that_no_session_holds_is_named_above_whoever_waits_for_it() {
+        let mut live = blocking_live(&[]);
+        live.sessions.remove(0);
+        live.sessions[0].blocked_by = Some("0".into());
+        live.sessions[0].wait = Some("Lock: transactionid".into());
+        let lock = culprit_core::LockWait {
+            session: "10".into(),
+            mode: Some("RowExclusiveLock".into()),
+            resource: Some("relation".into()),
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        live.blocking = culprit_core::blocking::analyze_in(
+            engine.spec(),
+            &live.sessions,
+            &[lock],
+            &[ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }],
+        );
+        let tree = &live.blocking.as_ref().unwrap().chains[0].tree;
+        let out = Out::new(Format::Json);
+        assert_eq!(node_line(tree, &out, test_policy(), 0).trim_end(), "  Prepared transaction");
+        let waiter = &tree.children[0];
+        let line = node_line(waiter, &out, test_policy(), 1);
+        assert!(line.starts_with("   └─ 10  waits 5.0 s · "), "{line}");
+        assert!(line.contains(waiter.waits_for.as_deref().unwrap()) && line.contains("shop.orders"), "{line}");
     }
 
     #[test]

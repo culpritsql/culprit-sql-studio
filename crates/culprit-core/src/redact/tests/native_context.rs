@@ -3,6 +3,7 @@ use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
 use crate::telemetry::NativeDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -64,7 +65,7 @@ fn original_grant() -> StatementGrantStatistics {
             query_hash: Some("0x0123456789ABCDEF".into()),
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((text.encode_utf16().count() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
             source_text_complete: true,
         },
         statement: DefinitionPayload::Available {
@@ -74,10 +75,10 @@ fn original_grant() -> StatementGrantStatistics {
             recompile_on_execution: None,
         },
         available_columns: vec!["execution_count".into(), "total_grant_kb".into(), "total_used_grant_kb".into()],
-        executions: Some("40".into()),
+        executions: Some(Counter::new(40)),
         last_execution_without_offset: Some("2026-11-01T05:59:59.997".into()),
-        total_grant_kibibytes: Some("9007199254740993".into()),
-        total_used_kibibytes: Some("1638400".into()),
+        total_grant_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        total_used_kibibytes: Some(Counter::new(1_638_400)),
         last_grant_kibibytes: None,
         last_used_kibibytes: None,
         min_grant_kibibytes: None,
@@ -136,13 +137,13 @@ fn current_grant(context: &NativeReadContext) -> RequestMemorySnapshot {
             scope: None,
             requested_without_offset: "2026-11-01T04:00:00.001".into(),
             granted_without_offset: Some("2026-11-01T04:00:00.002".into()),
-            requested_kibibytes: Some("4096".into()),
-            required_kibibytes: Some("1024".into()),
-            granted_kibibytes: Some("4096".into()),
-            used_kibibytes: Some("1024".into()),
-            maximum_used_kibibytes: Some("2048".into()),
+            requested_kibibytes: Some(Counter::new(4096)),
+            required_kibibytes: Some(Counter::new(1024)),
+            granted_kibibytes: Some(Counter::new(4096)),
+            used_kibibytes: Some(Counter::new(1024)),
+            maximum_used_kibibytes: Some(Counter::new(2048)),
             ideal_kibibytes: None,
-            wait_ms: Some("0".into()),
+            wait_ms: Some(Counter::new(0)),
             timeout_seconds: None,
             degree_of_parallelism: None,
             reserved_workers: None,
@@ -205,9 +206,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     plan.facts_mut().memory_granted_kb = Some(4096.0);
     plan.facts_mut().memory_max_used_kb = Some(1024.0);
     query.plan_history = Some(crate::PlanHistory {
-        source: culprit_model::LocalizedText::raw("native-cache"),
+        source: culprit_model::LocalizedText::engine("native-cache"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("native cache counters"),
+        note: culprit_model::LocalizedText::engine("native cache counters"),
         captured_plan_id: Some("variant".into()),
         captured_plan: Some(plan.clone()),
     });
@@ -219,10 +220,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         "the fixture must exercise the new leak surfaces"
     );
 
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
-    assert!(!serialized.to_string().to_ascii_lowercase().contains("new-private"));
+    assert!(!serialized.to_string().contains("NEW-PRIVATE-statement-value"));
     let query = shared.queries().iter().find(|query| query.id == query_id).unwrap();
     assert!(query.native_identity.is_none() && query.native_plan_identity.is_none());
     assert!(query.plans.iter().all(|plan| plan.native_identity.is_none()));
@@ -236,9 +236,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let shared_read = &pressure.native.grants[0];
     assert!(shared_read.is_valid());
     assert!(shared_read.capture.revision.is_none());
-    assert!(shared_read.capture.observation_id.starts_with("redacted-"));
+    assert_eq!(shared_read.capture.observation_id, read.capture.observation_id);
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
-    assert_eq!(shared_read.observations[0].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
     assert!(shared_read.observations[0].statement.is_valid());
     let shared_requests = pressure.native.request_memory.as_ref().unwrap();
@@ -269,7 +269,6 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.native.grants = vec![read.clone()];
     pressure.native.request_memory = Some(requests);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
     assert!(matches!(
@@ -282,7 +281,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     );
     let current = pressure.native.request_memory.as_ref().unwrap();
     assert!(!current.context.has_qualified_local_owner());
-    assert_eq!(current.observations[0].granted_kibibytes.as_deref(), Some("4096"));
+    assert_eq!(current.observations[0].granted_kibibytes, Some(Counter::new(4096)));
     assert_eq!(current.observations[0].scope, None);
     assert!(pressure.native.grants[0].is_valid() && current.is_valid());
 }
@@ -325,31 +324,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
 }
 
 #[test]
-fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordinary_original() {
-    let original = crate::telemetry::activity_frame::tests::idle_connection();
-    let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
-    assert!(shared.is_valid());
-    assert_eq!(shared.key, original.key);
-    assert_eq!(shared.scope, original.scope);
-    assert_eq!(shared.session_counters, original.session_counters);
-    let native = |row: &ActivityObservation| {
-        let Some(SessionNativeContext::Mssql(native)) = row.session_context.as_deref().unwrap().native.as_deref()
-        else {
-            unreachable!()
-        };
-        native.clone()
-    };
-    assert!(native(&original).idle_connection.is_some());
-    assert!(native(&shared).idle_connection.is_none());
-    assert_eq!(native(&shared).request_connection_id, None);
-    let before = serde_json::to_value(&shared).unwrap();
-    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
-    assert_eq!(serde_json::to_value(&shared).unwrap(), before);
-}
-
-#[test]
-fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdrawn() {
+fn a_shared_session_names_its_database_and_its_client() {
     let mut original = crate::telemetry::activity_frame::tests::idle_connection();
     let database = "private-session-database";
     original.database = Some(database.into());
@@ -361,25 +336,9 @@ fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdra
     native.session_database_name = Some(database.into());
     assert!(original.is_valid());
 
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
-        crate::redact::visit::visit_activity_context(&original, visit);
-    });
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared, &stamps.lookup());
-    assert!(shared.is_valid());
-    let session = shared.session_context.as_deref().unwrap();
-    assert!(session.client_library.is_none() && session.client_process_id.is_none());
-    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref() else { panic!() };
-    assert_eq!(native.session_database_id.as_deref(), Some("7"));
-    assert_eq!(shared.database, native.session_database_name);
-    assert!(culprit_model::RedactionToken::parse(shared.database.as_deref().unwrap()).is_ok());
-    let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("private-"));
-    assert_eq!(original.database.as_deref(), Some(database));
-    assert!(serde_json::to_string(&original).unwrap().contains("private-client-library"));
-    let mut reopened: ActivityObservation = serde_json::from_str(&wire).unwrap();
-    redact_activity_context_for_sharing(&mut reopened, &culprit_model::StampLookup::shared());
-    assert_eq!(reopened, shared);
+    redact_activity_context_for_sharing(&mut shared);
+    assert_eq!(shared, original);
 }
 
 #[test]
@@ -425,6 +384,6 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     .unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
-    assert_eq!(shared.summary, "Observed …");
+    assert_eq!(shared.summary, "…");
     assert!(shared.facts.statement_grant.is_none());
 }

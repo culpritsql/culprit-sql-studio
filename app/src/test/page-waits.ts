@@ -1,5 +1,5 @@
 import type { PageWaitObservation, PageWaitSnapshot } from "../views/mssql/facts";
-import type { PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport } from "../views/mssql/reports";
+import type { PageWaitRecordedRequest, PageWaitReport } from "../views/mssql/reports";
 
 export const PAGE_SOURCE = "page wait targets";
 export const PAGE_FROM = "2026-11-13T10:00:00.200000Z";
@@ -45,7 +45,7 @@ export function pageEvidence(observations = [pageWait()]): PageWaitSnapshot {
 }
 
 /** Presentation receives the backend's authenticated original, independently of any current rows. */
-export function recordedPageIncident(row = pageWait()): PageWaitRecordedIncident {
+export function recordedPageIncident(row = pageWait()): NonNullable<PageWaitReport["recorded_incident"]> {
   return {
     original: {
       capture: { observation_id: "private-original-capture", revision: null },

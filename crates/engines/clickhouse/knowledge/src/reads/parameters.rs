@@ -1,4 +1,5 @@
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use culprit_model::time::{Clock, parse_clock};
 use culprit_model::{DatabaseIdentity, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use serde::{Deserialize, Serialize};
@@ -61,8 +62,9 @@ impl Identity {
     }
 }
 
+/// ClickHouse prints a `DateTime64(6, 'UTC')` without its zone, and these reads ask for no other.
 pub fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f").map(|at| at.and_utc()).map_err(|_| invalid_response())
+    parse_clock(value).map(Clock::read_as_utc).ok_or_else(invalid_response)
 }
 
 pub fn instant(value: DateTime<Utc>) -> String {

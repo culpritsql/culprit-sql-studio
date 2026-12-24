@@ -1,3 +1,7 @@
+use crate::{
+    CheckDecl, SharedCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+};
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
 use culprit_model::{
@@ -127,24 +131,30 @@ pub struct Scan<'s> {
     base: &'s SnapshotBase,
     engine: Engine,
     contributions: &'s Contributions,
-    file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
-    plan_rules: &'static crate::engine_policy::PlanAnalysisPolicy,
+    policy: Option<&'static EngineAnalysisPolicy>,
+    pub(crate) opt_in_checks: &'static [SharedCheck],
 }
 
 impl<'s> Scan<'s> {
     /// The caller admits the saved graph and supplies a roster-issued handle for the root.
     /// Contributions must originate in the paired acquisition before a check can see them.
-    pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
+    /// The policies say how the scan's engine wants its evidence read.
+    pub fn open(
+        base: &'s SnapshotBase,
+        engine: Engine,
+        contributions: &'s Contributions,
+        policies: &AnalysisPolicies,
+    ) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
         let scan = Self {
             base,
             engine,
             contributions,
-            file_stamps: None,
             application_positions: OnceLock::new(),
-            plan_rules: &crate::engine_policy::PlanAnalysisPolicy::DEFAULT,
+            policy: policies.get(engine),
+            opt_in_checks: policies.opt_in_checks(engine),
         };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
@@ -157,24 +167,22 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    /// Keep a standalone scan portable until the host supplies its analysis registry.
-    pub fn with_analysis_policies(mut self, policies: &crate::engine_policy::AnalysisPolicies) -> Self {
-        self.plan_rules = policies.plan_for_engine(self.engine);
-        self
+    /// Whether this scan's engine runs the check.
+    pub fn runs(&self, declaration: &CheckDecl) -> bool {
+        declaration.applies(self.engine, self.opt_in_checks)
     }
 
-    pub fn plan_rules(&self) -> &'static crate::engine_policy::PlanAnalysisPolicy {
-        self.plan_rules
+    /// What this scan's engine answers about its own evidence, if it registered a policy.
+    pub fn policy(&self) -> Option<&'static EngineAnalysisPolicy> {
+        self.policy
     }
 
-    /// Bind the admitted snapshot's projection without exposing the underlying label map to checks.
-    pub fn with_file_stamps(mut self, stamps: Option<&'s culprit_model::RedactionStamps>) -> Self {
-        self.file_stamps = stamps;
-        self
+    pub fn plan_rules(&self) -> &'static PlanAnalysisPolicy {
+        self.policy.map_or(&PlanAnalysisPolicy::DEFAULT, |policy| policy.plan)
     }
 
     pub fn storage_identities(&self) -> culprit_model::resources::StorageIdentities<'_> {
-        culprit_model::resources::StorageIdentities::new(&self.server().database, self.file_stamps)
+        culprit_model::resources::StorageIdentities::new(&self.server().database)
     }
 
     /// Bind source identities and clocks before a composition resolves the scan's owner.

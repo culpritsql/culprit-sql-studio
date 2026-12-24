@@ -1,10 +1,9 @@
-use super::{GenericSection, Result, explain_snapshot, suspect_pages};
-use crate::SnapshotDraft as Snapshot;
-use crate::analysis::views::mssql::suspect_pages::scan_provenance;
-use culprit_model::t;
+use crate::{SnapshotDraft as Snapshot, analysis::labelled::explain_scan};
 use culprit_model::time::SourceContinuity;
 use culprit_model::{Counter, UtcInstant};
-use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
+use culprit_model::{GenericSection, Result, t};
+use culprit_mssql::suspect_pages::{self, READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 fn read(active: &str, total: &str) -> SuspectPagesRead {
@@ -51,11 +50,11 @@ fn explain(read: &SuspectPagesRead) -> Result<GenericSection> {
     snapshot.identity = None;
     snapshot.server.database = "sample".into();
     snapshot.taken_at = "2020-01-01T00:00:01Z".into();
-    suspect_pages::from_scan(scan_provenance(&snapshot)?, &snapshot.server.database, read)
+    suspect_pages::from_scan(snapshot.section_origin()?, &snapshot.server.database, read)
 }
 
 fn text(report: &GenericSection, key: &str) -> Option<String> {
-    report.text(key).map(ToString::to_string)
+    report.value(key).map(culprit_model::SectionCell::shown)
 }
 
 #[test]
@@ -73,7 +72,7 @@ fn repaired_history_and_known_zero_remain_recorded_counts_without_an_integrity_v
                 .iter()
                 .any(|limit| limit.to_string() == t!("view.suspect_pages.limit.incarnation"))
         );
-        assert!(report.text("last_active_at").is_none());
+        assert!(report.value("last_active_at").is_none());
     }
 }
 #[test]
@@ -88,8 +87,8 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
         sources[0] = culprit_model::StateSourceCoverage::unavailable(READ.source.name.into(), code, None);
         let report = explain(&read).unwrap();
         assert_eq!(report.header.status, culprit_model::SectionStatus::Unavailable);
-        assert!(report.text("retained_rows").is_none());
-        assert!(report.text("active_rows").is_none());
+        assert!(report.value("retained_rows").is_none());
+        assert!(report.value("active_rows").is_none());
         assert_eq!(report.header.observed_rows, None);
         assert_eq!(report.header.unavailable_reasons.len(), 1);
     }
@@ -104,7 +103,7 @@ fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_his
     read.rows.clear();
     read.read_complete = false;
     let report = explain(&read).unwrap();
-    assert!(report.text("retained_rows").is_none());
+    assert!(report.value("retained_rows").is_none());
     assert_eq!(report.header.status, culprit_model::SectionStatus::Partial);
 }
 #[test]
@@ -115,20 +114,20 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.sources.clear();
     scan.identity = None;
     scan.server.database = "sample".into();
-    scan.set_mssql_suspect_pages(Some(read("0", "3"))).unwrap();
-    assert!(explain_snapshot(&scan).unwrap().is_some());
+    scan.mssql_mut().unwrap().suspect_pages = Some(read("0", "3"));
+    assert!(explain_scan(LabelledSection::SuspectPages, &scan).unwrap().is_some());
     scan.record_unavailable_evidence(
         crate::source_id::SUSPECT_PAGES,
         culprit_model::message!("view.suspect_pages.invalid"),
     );
-    assert!(explain_snapshot(&scan).is_err());
+    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
     scan.sources.clear();
     let database = scan.server.database.clone();
     scan.server.database = "another-database".into();
-    assert!(explain_snapshot(&scan).is_err());
+    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
     scan.server.database = database;
     scan.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(explain_snapshot(&scan).is_err());
+    assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
 }
 
 #[test]
@@ -146,7 +145,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
         );
     }
 
-    let native = explain_snapshot(&sql_server).unwrap().unwrap();
+    let native = explain_scan(LabelledSection::SuspectPages, &sql_server).unwrap().unwrap();
     assert_eq!(native.header.status, culprit_model::SectionStatus::Unavailable);
     assert_eq!(native.header.unavailable_reasons[0].message.to_string(), t!("engine.collected_analysis.not_captured"));
     assert!(native.body.values.is_empty());

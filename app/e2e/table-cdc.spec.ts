@@ -12,13 +12,7 @@ test("captured CDC enrollment is a folded header tag and resets when the selecte
       if (current.status !== "ready") throw new Error("The owned demo report must be ready");
       const report = structuredClone(current.report);
       const table = report.snapshot.tables[0]!;
-      table.mssql = {
-        full_text: null,
-        storage_configuration: null,
-        temporal_configuration: null,
-        heap_configuration: null,
-        tracked_by_cdc: tracked,
-      };
+      table.native = { engine: "mssql", facts: { tracked_by_cdc: tracked ?? undefined } };
       setState({ report: { ...current, report } });
       openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
     }, { path: "/e2e/report-store.ts", tracked });

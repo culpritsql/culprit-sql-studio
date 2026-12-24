@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use super::{HistoryReader, HistoryWindow};
 use culprit_model::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, ResetMarker, WorkloadKind,
-    changes::iso,
+    format::iso_from_epoch as iso,
     period::epoch,
     plan::PortablePlan,
     resources::CountBaseline,
@@ -195,12 +195,7 @@ impl Counters {
     }
 
     fn baseline_reference(&self, purpose: culprit_model::BaselinePurpose) -> culprit_model::BaselineReference {
-        culprit_model::BaselineReference {
-            purpose,
-            scan: self.scan_reference(),
-            measurement: self.measurement.clone(),
-            redaction_stamps: None,
-        }
+        culprit_model::BaselineReference { purpose, scan: self.scan_reference(), measurement: self.measurement.clone() }
     }
 
     /// `None` for windowed sources (Query Store keeps its own history).
@@ -330,6 +325,12 @@ pub fn step_kind(a: &Counters, b: &Counters) -> StepKind {
     if shrank || evicted { StepKind::Unknown } else { StepKind::Growth }
 }
 
+/// Whether a statement first ran after a scan. Sources cut the time of the first run to the second, so it ran less than
+/// a second after the time they give.
+pub(super) fn first_ran_after(first_seen: f64, scan: f64) -> bool {
+    first_seen + 1.0 > scan
+}
+
 /// What query `id` ran in a step: its difference, everything for a reset or for an entry the source created afresh in
 /// between, `None` when neither scan can account for it. Never more than the whole database ran in a step whose totals
 /// grew: a statement can't outrun the database, so such a reading is a counter misread, not a run.
@@ -356,7 +357,7 @@ pub fn query_step(
     let step = match a.queries.get(id) {
         Some(&before) => entry_step(kind, before, after, ta, first_seen),
         // Not tracked by the earlier scan: known only when the query first ran after it.
-        None => first_seen.is_some_and(|f| f + 1.0 > ta).then_some(after),
+        None => first_seen.is_some_and(|first| first_ran_after(first, ta)).then_some(after),
     };
     let within = |[time, runs]: [f64; 2]| {
         kind != StepKind::Growth
@@ -386,7 +387,7 @@ fn entry_step(kind: StepKind, before: [f64; 2], after: [f64; 2], ta: f64, first_
         (time.abs() <= SUM_JITTER_MS).then_some([0.0, 0.0])
     } else {
         let created_again = match first_seen {
-            Some(first) => first + 1.0 > ta,
+            Some(first) => first_ran_after(first, ta),
             None => kind == StepKind::Growth,
         };
         created_again.then_some(after)
@@ -486,6 +487,7 @@ fn timeline_from_scans<P, C, V, W>(
         workload.queries[position].trend = Some(QueryTrend {
             time_ms: merged.iter().map(|s| s.queries[i].map(|v| round(v[0]))).collect(),
             executions: merged.iter().map(|s| s.queries[i].map(|v| v[1].round())).collect(),
+            ..Default::default()
         });
     }
 }
@@ -661,7 +663,6 @@ fn infer_window<P, C, V, W>(
             purpose: culprit_model::BaselinePurpose::WindowInference,
             scan: scan.clone(),
             measurement: Some(measurement.clone()),
-            redaction_stamps: None,
         });
     }
 }
@@ -693,27 +694,4 @@ fn started_over<P, C, V, W>(before: &Workload<P, C, V, W>, after: &Workload<P, C
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn growth_is_bounded_by_the_measured_step_and_a_known_restart() {
-        let at = |s: &str| epoch(s).unwrap();
-        let (ta, before) = (at("2026-10-10T00:00:00Z"), [5_000.0, 500.0]);
-        let step =
-            |after: [f64; 2], first_seen: Option<f64>| entry_step(StepKind::Growth, before, after, ta, first_seen);
-        // More runs: the difference, a time a hair under counting as none.
-        assert_eq!(step([5_300.0, 530.0], None), Some([300.0, 30.0]));
-        assert_eq!(step([4_999.9, 501.0], None), Some([0.0, 1.0]));
-        // More runs in less time, or the same runs in another time: a sum that lost a role's entry. Unknown.
-        assert_eq!(step([3_000.0, 600.0], None), None);
-        assert_eq!(step([4_000.0, 500.0], None), None);
-        // Fewer runs: created again since the earlier scan, counting from zero…
-        assert_eq!(step([40.0, 4.0], None), Some([40.0, 4.0]));
-        assert_eq!(step([40.0, 4.0], Some(at("2026-10-10T03:00:00Z"))), Some([40.0, 4.0]));
-        // …unless it has been counting since before it, or entries were evicted and it doesn't say: what's left of a
-        // sum, not what ran.
-        assert_eq!(step([4_000.0, 450.0], Some(at("2026-09-20T00:00:00Z"))), None);
-        assert_eq!(entry_step(StepKind::Unknown, before, [4_000.0, 450.0], ta, None), None);
-    }
-}
+mod tests;

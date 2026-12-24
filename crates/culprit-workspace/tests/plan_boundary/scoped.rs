@@ -11,6 +11,7 @@ use culprit_portable_roster::PlanView;
 use culprit_portable_roster::builtin_roster;
 use serde::Serialize;
 
+use culprit_checks::plan_catalog::mark_statistics_maintenance;
 use culprit_core::analysis::plan_catalog as insights;
 use culprit_core::analysis::plan_presentation::{self as presentation, PlanInput};
 use culprit_core::analysis::plan_runs::WorkloadPlan;
@@ -29,22 +30,12 @@ fn demos() -> [Snapshot; 6] {
         include_str!("../../../../fixtures/clickhouse-demo.json"),
     ]
     .map(|wire| serde_json::from_str(wire).unwrap());
-    // ClickHouse's demo workload has no captured plan. Use the existing ClickHouse Plans demo there.
-    let samples: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
-    let clickhouse = samples
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|group| group["plans"].as_array().unwrap())
-        .find(|plan| plan["engine"] == "clickhouse")
-        .unwrap();
-    demos[5].workload.as_mut().unwrap().queries[0].plan = Some(serde_json::from_value(clickhouse.clone()).unwrap());
+    demos[5].workload.as_mut().unwrap().queries[0].plan = Some(super::fixture::clickhouse_sample());
     demos
 }
 
-fn same_bytes(scoped: impl Serialize, legacy: impl Serialize, api: &str, engine: EngineId) {
-    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&legacy).unwrap(), "{api}: {engine}");
+fn same_bytes(scoped: impl Serialize, expected: impl Serialize, api: &str, engine: EngineId) {
+    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&expected).unwrap(), "{api}: {engine}");
 }
 
 fn hottest(found: Option<(&culprit_model::plan::PlanNode, StepShare)>) -> Option<(u32, f64, Option<f64>)> {
@@ -65,7 +56,7 @@ fn unrelated_insight(node_id: u32) -> PlanInsight {
         impact: 0.6,
         fixed_weight: false,
         nodes: vec![node_id],
-        title: String::new(),
+        title: culprit_model::i18n::ReportText::display_only(""),
         detail: culprit_model::i18n::ReportText::display_only(String::new()),
         fix: culprit_model::i18n::ReportText::display_only(String::new()),
         fix_sql: None,
@@ -231,13 +222,9 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            culprit_checks::plan_catalog::mark_query_with(
-                &mut query_mark,
-                &query.text,
-                view.policy(),
-                admitted.policies(),
-            )
-            .unwrap();
+            super::edit(&mut query_mark, |plan| {
+                mark_statistics_maintenance(plan, &query.text, view.policy(), admitted.policies())
+            });
             let projected = workload[index].as_ref().unwrap();
             assert_eq!(projected.root.facts().possible_index_columns, detached.root.facts().possible_index_columns);
             assert_eq!(projected.root.facts().index_method, detached.root.facts().index_method);
@@ -276,17 +263,15 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     assert!(scoped.root.facts().table_indexes.is_none(), "a detached plan has no catalog association");
 
     let foreign_policy = admitted.engine().plan_policy();
-    let before = serde_json::to_vec(&plan).unwrap();
-    assert!(
-        culprit_checks::plan_catalog::mark_query_with(
-            &mut plan,
-            "SELECT * FROM orders",
-            foreign_policy,
-            admitted.policies()
-        )
-        .is_err()
+    let mut marked = scoped.clone();
+    super::edit(&mut marked, |plan| {
+        mark_statistics_maintenance(plan, "SELECT * FROM orders", foreign_policy, admitted.policies())
+    });
+    assert_eq!(
+        marked.facts().statistics_maintenance,
+        scoped.facts().statistics_maintenance,
+        "another engine's rule neither sets nor clears the mark"
     );
-    assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
 fn scan_plan(engine: EngineId, object: &str, cost: f64) -> Plan {
@@ -729,17 +714,7 @@ fn catalog_number_interpretation_is_declared_for_every_owner() {
     let roster = builtin_roster();
     for owner in roster.engines() {
         let id = owner.id();
-        let facts = owner.plan_policy().catalog_numbers();
-        assert_eq!(facts.logical_table_row_estimates, id == ids::YUGABYTE, "{id}");
-        assert_eq!(
-            facts.parallel_settings.map(|names| (
-                names.cost_threshold,
-                names.server_max_degree,
-                names.database_max_degree
-            )),
-            (id == ids::MSSQL).then_some(("cost threshold for parallelism", "max degree of parallelism", "MAXDOP")),
-            "{id}"
-        );
+        assert_eq!(owner.plan_policy().logical_table_row_estimates(), id == ids::YUGABYTE, "{id}");
     }
 }
 
@@ -917,18 +892,17 @@ fn same_named_foreign_columns_keep_their_warning_when_only_the_local_type_change
 }
 
 #[test]
-fn shared_conversion_evidence_cannot_turn_a_database_qualified_fact_into_a_local_one() {
-    let (snapshot, _, _) = mixed_database_conversions();
+fn a_shared_plan_still_tells_the_changed_column_from_its_namesake_in_another_database() {
+    let (snapshot, local, foreign) = mixed_database_conversions();
     let roster = builtin_roster();
     let plans = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
     let plan = plans[0].as_ref().unwrap();
     assert_eq!(plan.facts().changed_columns.len(), 1);
     let shared = super::redact_fixture(PlanView::resolve(plan, &roster).unwrap());
-    assert!(shared.facts().changed_columns.is_empty());
-    let json = serde_json::to_string(&shared).unwrap();
-    assert!(!json.contains("private_conversion_owner_7823"));
-    assert!(!json.contains("other_conversion_owner_5278"));
-    assert_eq!(plan.facts().changed_columns.len(), 1);
+    assert_eq!(shared.facts().changed_columns, plan.facts().changed_columns);
+    for (expression, warnings) in [(&local, 0), (&foreign, 1)] {
+        assert_eq!(culprit_mssql_portable::plan::current_conversions(shared.portable(), expression).len(), warnings);
+    }
 }
 
 #[test]

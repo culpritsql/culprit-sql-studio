@@ -1,10 +1,11 @@
 //! Shared findings for families of separately recorded statements.
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
-    Wording, Words,
+    Wording, Words, WorstCases,
     evidence::severity_for_workload_time,
-    workload_family::{DECLARATION, FamilyPolicy, SampleSplit},
+    workload_family::{DECLARATION, FamilyPolicy, MOST_FAMILIES, SampleSplit, fewest_copies},
 };
 use culprit_model::finding::{
     Actionability, ApplicationAdvice, Category, Confidence, QueryRef, StatementQuote, Subject, SubjectKind,
@@ -31,7 +32,13 @@ impl Diagnosis for QueryFamilyDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        query_family_cases(scan, self.policy.sample_split).into_iter().map(decision).collect()
+        let mut cases = query_family_cases(scan, self.policy.sample_split);
+        cases.sort_by(|a, b| b.score().total_cmp(&a.score()));
+        cases.into_iter().map(decision).collect()
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(MOST_FAMILIES))
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -73,16 +80,13 @@ fn decision(case: Copies<'_>) -> Result<Decision<Copies<'_>>> {
     if matches!(case.differ, Differ::Literals) {
         facts.advice.application = ApplicationAdvice::Preferred;
     }
-    let score = culprit_check_kit::severity_score(judge(&case).severity)
-        + family.variants.log10().max(0.0) * 3.0
-        + share * 20.0;
     let queries = case.query_ids.iter().map(|id| QueryRef { id: (*id).into(), plan_node: None, note: None }).collect();
     Ok(Decision {
         subject_key: family.key.chars().take(40).collect(),
         subject: Subject { kind: SubjectKind::Query, name: family.key.clone() },
         evidence: Evidence {
             impact: ImpactEvidence {
-                score: ScoreBasis::Explicit(score),
+                score: ScoreBasis::Explicit(case.score()),
                 db_time_share: (share > 0.0).then_some(share),
                 ..Default::default()
             },
@@ -109,6 +113,14 @@ pub struct Copies<'s> {
     query_ids: Vec<&'s str>,
 }
 
+impl Copies<'_> {
+    fn score(&self) -> f64 {
+        culprit_check_kit::severity_score(judge(self).severity)
+            + self.family.variants.log10().max(0.0) * 3.0
+            + self.share.unwrap_or(0.0) * 20.0
+    }
+}
+
 /// What a family's copies differ in, which decides its fix.
 #[derive(Clone)]
 enum Differ {
@@ -125,12 +137,8 @@ fn query_family_cases<'a>(scan: &Scan<'a>, sample_split: fn(&str) -> Option<Samp
     let fields = scan.base().fields();
     let Some(grouping) = profile.query_family_grouping() else { return Vec::new() };
     let mut out = Vec::new();
-    let threshold = match grouping {
-        QueryFamilyGrouping::CachedStatements => 20.0,
-        QueryFamilyGrouping::NormalizedValueLists => 5.0,
-    };
     let total_ms = fields.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
-    for family in fields.query_families.iter().filter(|f| f.variants >= threshold) {
+    for family in fields.query_families.iter().filter(|f| f.variants >= fewest_copies(grouping)) {
         // What the copies differ in decides the fix; copies whose text is the same are split by something no
         // parameterization changes (the role that ran them, the schema a name resolved in, the module they're in).
         let Some(split) = family_split(fields.workload.as_ref(), family, sample_split) else { continue };
@@ -169,7 +177,8 @@ fn query_family_cases<'a>(scan: &Scan<'a>, sample_split: fn(&str) -> Option<Samp
 }
 fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy) -> Words {
     let Copies { family, differ, inferred, share, .. } = copies;
-    let handle = wording.statement_handle_of((policy.statement_body)(&family.sample)).words();
+    let statement = wording.statement_handle_of((policy.statement_body)(&family.sample));
+    let handle = statement.words();
     let variants = format::count(family.variants);
     let title = match differ {
         Differ::Declarations(_) => {
@@ -177,7 +186,7 @@ fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>, policy: FamilyPolicy
         }
         Differ::Literals => t!("check.query_family.title.literals", count = &variants, statement = &handle),
         Differ::ValueLists => {
-            t!("check.query_family.title.value_lists", statement = capitalize(&handle), count = &variants)
+            t!("check.query_family.title.value_lists", statement = statement.leading_words(), count = &variants)
         }
     };
     let executions = format::count(family.executions);
@@ -300,8 +309,7 @@ fn family_split(
                 declarations.push(d.to_string());
             }
         }
-        return (declarations.len() >= 2)
-            .then(|| SampleSplit::Declarations(declarations.into_iter().take(2).collect()));
+        return (declarations.len() >= 2).then(|| SampleSplit::Declarations(first_few(2, declarations)));
     }
     sample_split(&family.sample)
 }
@@ -322,11 +330,5 @@ fn normalized(text: &str) -> String {
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
+#[cfg(test)]
+mod tests;

@@ -1,7 +1,9 @@
 //! Same native readers and full caller accounting; local ownership cannot manufacture global or cross-database scope.
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::cleanup::capture::CleanupRow;
+use culprit_mssql_knowledge::operations::reads::fixture::space_row;
 
 const LOG_READ: usize = 6;
 const IO_READ: usize = 10;
@@ -23,7 +25,7 @@ fn log_row() -> Rec {
 }
 fn io_rows(edition: i64) -> Vec<Rec> {
     let row = replace(
-        &crate::storage_io::tests::row(),
+        &culprit_mssql_knowledge::resources::reads::storage_io::fixture::storage_io_row(),
         &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(edition))],
     );
     let log = replace(&row, &[("file_id", Val::Int(2)), ("native_type", Val::Text("1".into()))]);
@@ -36,15 +38,23 @@ fn version_row() -> Rec {
         ("reserved_space_kb", Val::Int(9_007_199_254_740_993)),
     ])
 }
-fn full_replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn full_replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = replies(edition, writable);
     rows[LOG_READ] = Ok(vec![log_row()]);
     rows[IO_READ] = Ok(io_rows(edition));
     rows[VERSION_READ] = Ok(vec![version_row()]);
     rows[PVS_LAYOUT] =
-        Ok(vec![crate::version_store::persistent::tests::layout(edition, if edition == 8 { 12 } else { 16 }, 1, 1)]);
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
+            edition,
+            if edition == 8 { 12 } else { 16 },
+            1,
+            1,
+        )]);
     rows.insert(PVS_ADR, Ok(vec![Rec::of(&[("adr", Val::Int(1))])]));
-    rows.insert(PVS_READ, Ok(vec![crate::version_store::persistent::tests::row()]));
+    rows.insert(
+        PVS_READ,
+        Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]),
+    );
     rows
 }
 fn full_budget() -> CollectionBudget {
@@ -92,14 +102,14 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
             Ok(vec![log_row()]),
             Ok(io_rows(edition)),
             Ok(vec![version_row()]),
-            Ok(vec![crate::version_store::persistent::tests::layout(
+            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
                 edition,
                 if edition == 8 { 12 } else { 16 },
                 1,
                 1,
             )]),
             Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
-            Ok(vec![crate::version_store::persistent::tests::row()]),
+            Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row()]),
         ]);
         let OperationalRows::Spaces(expected_log) =
             crate::operations::native::read(&mut ordinary, crate::operations::native::Kind::Log, 500).await.unwrap()
@@ -108,8 +118,13 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         };
         let expected_io =
             crate::storage_io::read(&mut ordinary, crate::storage_io::Selection::Database, 500).await.unwrap();
-        let expected_version = crate::version_store::read(&mut ordinary).await.unwrap();
-        let expected_persistent = crate::version_store::persistent::read(&mut ordinary).await.unwrap().unwrap();
+        let expected_version =
+            culprit_mssql_knowledge::operations::reads::version_store::read(&mut ordinary).await.unwrap();
+        let expected_persistent =
+            culprit_mssql_knowledge::operations::reads::version_store::persistent::read(&mut ordinary)
+                .await
+                .unwrap()
+                .unwrap();
         let log_batch = frame.batches.iter().find(|batch| batch.source == crate::sources::LOG_CAPACITY.name).unwrap();
         let OperationalPopulation::Storage(log_rows) = &log_batch.population else { panic!() };
         let OperationalRows::Spaces(actual_log) = log_rows.as_ref() else { panic!() };
@@ -151,22 +166,22 @@ async fn unknown_or_disabled_versions_remain_distinct_from_observed_zero_and_ind
     for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
         let mut replies = full_replies(3, true);
         match case {
-            "permission" => {
-                replies[VERSION_READ] =
-                    Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled version source denied")))
-            }
+            "permission" => replies[VERSION_READ] = Err(refusal(ErrorCode::PermissionDenied, 300)),
             "null" => replies[VERSION_READ] = Ok(vec![replace(&version_row(), &[("reserved_space_kb", Val::Null)])]),
             "disabled" => {
                 replies[PVS_ADR] = Ok(vec![Rec::of(&[("adr", Val::Int(0))])]);
                 let _ = replies.remove(PVS_READ);
             }
             "missing-layout" => {
-                replies[PVS_LAYOUT] = Ok(vec![crate::version_store::persistent::tests::layout(3, 16, 0, 1)]);
+                replies[PVS_LAYOUT] =
+                    Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(
+                        3, 16, 0, 1,
+                    )]);
                 replies.drain(PVS_ADR..=PVS_READ);
             }
             "pvs-null" => {
                 replies[PVS_READ] = Ok(vec![replace(
-                    &crate::version_store::persistent::tests::row(),
+                    &culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::row(),
                     &[("persistent_version_store_size_kb", Val::Null)],
                 )])
             }
@@ -337,8 +352,9 @@ fn local_operational_admits_only_its_native_families_within_the_caller_budget() 
         .map(|family| family.source().name)
         .collect::<Vec<_>>();
     assert_eq!(admitted, OPERATIONAL_SOURCES);
-    for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, 64] {
-        let mut caller = full_budget();
+    let limits = native_budget(&CollectionSubject::Database, &CollectionBudget::upper_limits());
+    for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, limits.max_queries] {
+        let mut caller = native_budget(&CollectionSubject::Database, &full_budget());
         caller.max_queries = max_queries;
         assert_eq!(
             native_budget(&CollectionSubject::Database, &caller),

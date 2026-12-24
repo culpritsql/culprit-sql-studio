@@ -129,7 +129,7 @@ async fn capture_from<R: QueryRead>(
     if let Some(current) = &point {
         if origin.is_some_and(|origin| {
             current.observation.actor != *origin.actor
-                || current.observation.statement_identity != *origin.statement_identity
+                || Some(&current.observation.statement_identity) != origin.statement_identity
         }) {
             point = None;
             running = None;

@@ -4,7 +4,7 @@ use std::{
 };
 
 use culprit_model::{
-    EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
+    EngineId, EngineOwners, Error, ErrorCode, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
     coverage::StateSourceCoverage, identity::DatabaseIdentity, time::SourceContinuity,
 };
 use serde::{Deserialize, Serialize};
@@ -328,6 +328,15 @@ fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
 }
 
 #[test]
+fn an_unconfirmed_settlement_keeps_the_diagnostic_of_the_first_failure() {
+    use culprit_model::error::DatabaseFailure;
+    let cause = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None);
+    let error = confirm_shutdown::<()>(SourceShutdown::Unconfirmed, Err(cause.clone())).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(error.diagnostic(), cause.diagnostic());
+}
+
+#[test]
 fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
@@ -410,6 +419,7 @@ fn export_protocol_declarations() {
     ReadConnectionWork::export(&config).unwrap();
     ReadQueryMetrics::export(&config).unwrap();
     ReadStopCount::export(&config).unwrap();
+    StatementTiming::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
     connection::ConnectionSecurity::export(&config).unwrap();
@@ -450,6 +460,7 @@ fn export_protocol_declarations() {
     DiagnosticRecoveryProof::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticScope::<()>::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
+    DiagnosisRefusal::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();
     DiagnosticCaptureDescription::<()>::export(&config).unwrap();
     source_read::SourceReadExecutionScope::<()>::export(&config).unwrap();
@@ -459,6 +470,7 @@ fn export_protocol_declarations() {
     EpisodeRevision::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
+    collector_fleet::MissingIdentity::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationOutcome::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationEvent::<()>::export(&config).unwrap();
     diagnostic_revision::EpisodeHistory::<(), (), (), ()>::export(&config).unwrap();
@@ -516,6 +528,7 @@ fn export_protocol_declarations() {
     DeliveryBacklog::export(&config).unwrap();
     DeliveryEntry::export(&config).unwrap();
     DeliveryPhase::export(&config).unwrap();
+    DeliveryTimes::export(&config).unwrap();
     QuarantineCounts::export(&config).unwrap();
     OutboxCaptureState::export(&config).unwrap();
     CollectionTarget::export(&config).unwrap();
@@ -574,10 +587,14 @@ fn export_protocol_declarations() {
     WarehouseFleetSharedGroup::export(&config).unwrap();
     WarehouseFleetSort::export(&config).unwrap();
     WarehouseFleetSummary::export(&config).unwrap();
+    WarehouseWindowComparison::export(&config).unwrap();
+    WarehouseWindowComparisonQuery::export(&config).unwrap();
     WarehouseWindowGap::export(&config).unwrap();
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    WindowPopulationComparison::export(&config).unwrap();
+    connection_control::AttemptPurpose::export(&config).unwrap();
     connection_control::CollectorCaptureOutcome::export(&config).unwrap();
     connection_control::CollectorConnectionDescription::export(&config).unwrap();
     connection_control::CollectorConnectionNativeLink::export(&config).unwrap();
@@ -619,6 +636,7 @@ fn export_protocol_declarations() {
     FleetGapReason::export(&config).unwrap();
     FleetSummary::export(&config).unwrap();
     FleetWork::export(&config).unwrap();
+    RefusedFollowup::export(&config).unwrap();
     MonitoringEnrollmentSummary::export(&config).unwrap();
     MonitoringGap::export(&config).unwrap();
     MonitoringGapReason::export(&config).unwrap();
@@ -651,7 +669,6 @@ fn export_protocol_declarations() {
     provider_observation::ProviderReadDisposition::export(&config).unwrap();
     provider_observation::ProviderReaderSummary::<()>::export(&config).unwrap();
     provider_observation::ProviderAcquisitionSummary::<()>::export(&config).unwrap();
-    provider_observation::RecordedProviderAcquisition::<()>::export(&config).unwrap();
     provider_observation::ProviderAcquisitionReport::<()>::export(&config).unwrap();
     provider_observation::ObservedProbeAttempt::<()>::export(&config).unwrap();
     provider_observation::ObservedScanAttempt::<(), ()>::export(&config).unwrap();
@@ -804,4 +821,72 @@ fn focused_headers_distinguish_a_missing_profile_from_an_explicit_null() {
     assert_eq!(serde_json::to_value(&header).unwrap(), wire);
     assert_eq!(serde_json::from_value::<Header>(wire).unwrap(), header);
     assert!(serde_json::from_value::<Header>(json!({ "result": "observed" })).is_err());
+}
+
+#[test]
+fn an_archive_request_names_the_field_that_breaks_it() {
+    let database = DatabaseIdentity::server(FIRST, "orders", "fixture.invalid", 1, None);
+    let resource = PublishedResourceSelector {
+        namespace_id: "c".repeat(64),
+        database: IncidentDatabaseSelector::from_route(&database).unwrap(),
+    };
+    let hour = |from: &str, until: &str| PublishedResourceWindow {
+        from: format!("2020-01-01T{from}:00:00Z"),
+        until: format!("2020-01-01T{until}:00:00Z"),
+    };
+    let named = |result: culprit_model::Result<()>| result.err().map(|error| error.message);
+    let says = |field: &'static str| Some(invalid_request_field(field).message);
+    assert!(says("as_of").unwrap().contains("as_of"));
+
+    let published = PublishedResourceRequest { as_of: "2020-01-01T12:00:00Z".into(), ..Default::default() };
+    assert_eq!(named(published.validate()), None);
+    assert_eq!(named(PublishedResourceRequest { page_rows: 0, ..published.clone() }.validate()), says("page_rows"));
+    let backwards = Some(hour("09", "08"));
+    assert_eq!(named(PublishedResourceRequest { window: backwards, ..published }.validate()), says("window"));
+
+    let comparison = WarehouseWindowComparisonQuery {
+        resource: resource.clone(),
+        baseline: hour("08", "09"),
+        recent: hour("09", "10"),
+        as_of: "2020-01-01T12:00:00Z".into(),
+    };
+    assert_eq!(named(comparison.validate()), None);
+    let recent = WarehouseWindowComparisonQuery { recent: hour("10", "09"), ..comparison.clone() };
+    assert_eq!(named(recent.validate()), says("recent"));
+    let unknown = PublishedResourceSelector { namespace_id: "orders".into(), ..resource.clone() };
+    let unknown = WarehouseWindowComparisonQuery { resource: unknown, ..comparison };
+    assert_eq!(named(unknown.validate()), says("namespace_id"));
+
+    let artifacts = WarehouseArtifactQuery {
+        resource,
+        references: Vec::new(),
+        full_payloads: false,
+        text: WarehouseArtifactTextRead::Inventory { chunk_chars: 0 },
+        expected_sql_sha256: None,
+    };
+    assert_eq!(named(artifacts.validate()), says("text"));
+    let artifacts = WarehouseArtifactQuery { text: WarehouseArtifactTextRead::Complete, ..artifacts };
+    assert_eq!(named(artifacts.validate()), says("references"));
+    let fleet = WarehouseFleetRequest { max_age_seconds: 0, ..Default::default() };
+    assert_eq!(named(fleet.validate()), says("max_age_seconds"));
+}
+
+#[test]
+fn a_recovery_label_shows_names_and_hides_only_what_can_hold_a_password() {
+    let shown = |label: &str| matches!(RecoveryLabel::from_configured(label), Some(RecoveryLabel::Named { .. }));
+    for name in ["R&D", "Orders #2", "100% sales", "reader@jump.fixture.invalid", "C:/data/shop.db", "::1", "shop?"] {
+        assert!(shown(name), "{name}");
+    }
+    for hidden in [
+        "postgres://reader:fixture-secret@db.fixture.invalid",
+        "postgres://db.fixture.invalid",
+        "reader:fixture-secret@db.fixture.invalid",
+        "Server=db;Password=fixture-secret",
+        "sqlcmd --password fixture-secret",
+        "two\nlines",
+        " ",
+    ] {
+        assert!(!shown(hidden), "{hidden}");
+    }
+    assert_eq!(RecoveryLabel::from_configured(""), None);
 }

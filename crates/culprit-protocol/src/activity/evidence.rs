@@ -1,8 +1,7 @@
 //! Bounded selection of persistent activity issues and their blocker context over a validated frame.
 use super::{
-    ActivityCondition, ActivityFrameEvidence, ActivityFrameSource, ActivityIndex, ActivityLock,
-    BlockingContextSelection, BlockingObservation, RequestPoint, RequestSession, all_observed,
-    bounded_context_for_index,
+    ActivityCondition, ActivityFrameEvidence, ActivityFrameSource, ActivityIndex, ActivityLock, BlockingObservation,
+    RequestPoint, RequestSession, all_observed,
 };
 use crate::collector_fleet::ActivityPolicy;
 use culprit_model::{ActivityKey, EngineId, NativeActivityIdentity, Result};
@@ -24,6 +23,7 @@ where
     }
 
     /// All native owner relationships in one validated frame, without applying incident-age selection policy.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn blocking_observations_for_engine(
         rows: &[RequestPoint<N, L>],
         engine: &EngineId,
@@ -44,6 +44,7 @@ where
 
     /// Validate one supplied population and return only its recorded native-generation refusals. Absence from
     /// this set supplies no source, scope, complete-population or positive generation authority.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn disqualified_session_generations_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a RequestPoint<N, L>>,
         engine: &EngineId,
@@ -70,6 +71,7 @@ where
     }
 
     /// Follow previously observed blockers when current native lock details cannot establish their status.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn context_for_engine(
         rows: &[RequestPoint<N, L>],
         roots: &BTreeSet<ActivityKey>,
@@ -81,14 +83,15 @@ where
 
     /// Select the same generation-qualified owner context under the shared focused-reader bounds.
     /// This bounds a retained frame traversal, not native server work or a complete lock population.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn bounded_context_for_engine(
         rows: &[RequestPoint<N, L>],
         roots: &BTreeSet<ActivityKey>,
         max_participants: u32,
         engine: &EngineId,
-    ) -> Result<BlockingContextSelection> {
+    ) -> Result<super::BlockingContextSelection> {
         let index = ActivityIndex::with_authority(rows, |row| Self::has_authority_for_engine(row, engine))?;
-        bounded_context_for_index(&index, roots, max_participants)
+        super::bounded_context_for_index(&index, roots, max_participants)
     }
 
     pub fn context_for_frame<Source: ActivityFrameSource<RequestPoint<N, L>>>(
@@ -98,6 +101,7 @@ where
         all_observed(&roots.iter().cloned().collect::<Vec<_>>(), frame.index())
     }
 
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn select_for_engine(rows: &[RequestPoint<N, L>], policy: &ActivityPolicy, engine: &EngineId) -> Result<Self> {
         let index = ActivityIndex::with_authority(rows, |row| Self::has_authority_for_engine(row, engine))?;
         Self::select_index(&index, policy, false)

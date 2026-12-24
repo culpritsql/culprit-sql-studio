@@ -52,8 +52,8 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
             let initial = capture(&mut captures, &target).await;
             assert!(
                 points(&initial).iter().any(|point| point.state == 3
-                    && point.total_rows.as_deref() == Some("2")
-                    && point.deleted_rows.as_deref() == Some("0")),
+                    && point.total_rows == Some(culprit_model::Counter::new(2))
+                    && point.deleted_rows == Some(culprit_model::Counter::new(0))),
                 "the real index build must supply a compressed native two-row group"
             );
             assert!(points(&initial).iter().all(|point| point.delta_store_hobt_id.is_none()));
@@ -62,8 +62,8 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
             let deleted = capture(&mut captures, &target).await;
             assert!(
                 points(&deleted).iter().any(|point| point.state == 3
-                    && point.total_rows.as_deref() == Some("2")
-                    && point.deleted_rows.as_deref() == Some("1")),
+                    && point.total_rows == Some(culprit_model::Counter::new(2))
+                    && point.deleted_rows == Some(culprit_model::Counter::new(1))),
                 "native deleted rows remain physically stored"
             );
             fixture.truncate().await;

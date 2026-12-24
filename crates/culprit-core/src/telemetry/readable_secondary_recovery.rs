@@ -3,7 +3,7 @@ use super::{
     ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result, SourceObservation,
     SourceReadFocus, SourceReadQuestion, TelemetryRecord,
 };
-use crate::facts::EngineFact;
+use crate::facts::{EngineFact, ask};
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, native_counters::NativeCounterSet,
     replication::NativeReplicationSample,
@@ -22,11 +22,7 @@ pub type ReadableSecondaryRecoveryReport =
 
 impl EngineFact {
     fn recovery_window(&self) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {
-        match self {
-            Self::Postgres(fact) => fact.recovery_window(),
-            Self::Mssql(fact) => fact.recovery_window(),
-            _ => None,
-        }
+        ask!(recovery, self, |fact| fact.recovery_window(), None)
     }
 
     pub fn recovery_reader(&self, source: &CollectionDescription) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {
@@ -80,3 +76,6 @@ pub fn recovery_source_read(
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {
     SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine).is_some()
 }
+
+#[cfg(test)]
+mod tests;

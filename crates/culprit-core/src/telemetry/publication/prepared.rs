@@ -5,7 +5,7 @@ use culprit_evidence::analytical::{
     schema::{ProjectedRow, cell, facts},
 };
 mod mssql;
-pub(crate) use mssql::MssqlPreparedFact;
+pub(crate) use mssql::prepare_publication as prepare_mssql_publication;
 mod postgres;
 use crate::telemetry::{
     CollectionDescription, MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, SourceReadExecutionScope,

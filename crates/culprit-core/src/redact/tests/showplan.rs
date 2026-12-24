@@ -11,7 +11,7 @@ fn available(payload: &DefinitionPayload) -> &str {
     text
 }
 #[test]
-fn showplan_routine_names_keep_only_admitted_schema_and_routine_components() {
+fn showplan_routine_names_stay_whole_and_anything_else_is_withheld() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let oversized = "r".repeat(1025);
@@ -19,10 +19,10 @@ fn showplan_routine_names_keep_only_admitted_schema_and_routine_components() {
         for (input, expected) in [
             ("Lookup", "Lookup"),
             ("[shop].[part_no]", "[shop].[part_no]"),
-            ("[PRIVATE_DB].[shop].[part.no]", "[shop].[part.no]"),
-            ("[PRIVATE_SERVER].[PRIVATE_DB].[shop].[part_no]", "[shop].[part_no]"),
+            ("[archive].[shop].[part.no]", "[archive].[shop].[part.no]"),
+            ("[linked].[archive].[shop].[part_no]", "[linked].[archive].[shop].[part_no]"),
             ("a.b.c.d.e", "…"),
-            ("[shop]..[part_no]", "…"),
+            ("[shop]..[part_no]", "[shop]..[part_no]"),
             ("[shop].[part_no] 'PRIVATE_LITERAL'", "…"),
             ("[shop].[bad&#x202e;name]", "…"),
             (oversized.as_str(), "…"),
@@ -45,7 +45,7 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_plan_policy =
         crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
-    let raw = r#"<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT&#xD;&#xA;&#x9;[keep&#x9;column], &quot;keep&#xA;&amp;column&quot; FROM dbo.rows WHERE secret=N&apos;PRIVATE_STATEMENT&apos; AND id=987654321 option (PLAN PER VALUE(ObjectID=12345, QueryVariantID=2))" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0000000000000001"><QueryPlan QueryVariantID="2"><RelOp NodeId="7" EstimateRows="3.5"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="9007199254740993" ActualExecutions="1"/></RunTimeInformation><ScalarOperator ScalarString="[PRIVATE_DATABASE].[dbo].[rows].[id]&#x9;=&#xA;&#xD;(987654321)"/><Object Database="[PRIVATE_DATABASE]" Schema="[dbo]" Table="[rows]"/></RelOp><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(987654321)" ParameterRuntimeValue="(987654322)"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    let raw = r#"<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT&#xD;&#xA;&#x9;[keep&#x9;column], &quot;keep&#xA;&amp;column&quot; FROM dbo.rows WHERE secret=N&apos;PRIVATE_STATEMENT&apos; AND id=987654321 option (PLAN PER VALUE(ObjectID=12345, QueryVariantID=2))" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0000000000000001"><QueryPlan QueryVariantID="2"><RelOp NodeId="7" EstimateRows="3.5"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="9007199254740993" ActualExecutions="1"/></RunTimeInformation><ScalarOperator ScalarString="[archive].[dbo].[rows].[id]&#x9;=&#xA;&#xD;(987654321)"/><Object Database="[archive]" Schema="[dbo]" Table="[rows]"/></RelOp><ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(987654321)" ParameterRuntimeValue="(987654322)"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let once = crate::telemetry::plan_in(raw, mssql_plan_policy);
     assert!(once.is_valid());
     let xml = available(&once);
@@ -53,13 +53,14 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
         attribute(xml, "StmtSimple", "StatementText"),
         "SELECT\r\n\t…, \"?\" FROM dbo.rows WHERE secret='?' AND id=? …"
     );
-    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "….[dbo].[rows].[id]\t=\n\r(?)");
+    assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "[archive].[dbo].[rows].[id]\t=\n\r(?)");
     assert_eq!(attribute(xml, "QueryPlan", "QueryVariantID"), "2");
     assert_eq!(attribute(xml, "RelOp", "NodeId"), "7");
     assert_eq!(attribute(xml, "RelOp", "EstimateRows"), "3.5");
     assert_eq!(attribute(xml, "RunTimeCountersPerThread", "ActualRows"), "9007199254740993");
     assert_eq!(attribute(xml, "StmtSimple", "QueryHash"), "0x0123456789ABCDEF");
-    for private in ["PRIVATE_STATEMENT", "PRIVATE_DATABASE", "987654321", "987654322"] {
+    assert_eq!(attribute(xml, "Object", "Database"), "[archive]");
+    for private in ["PRIVATE_STATEMENT", "987654321", "987654322"] {
         assert!(!xml.contains(private));
     }
     assert!(xml.contains("&#xD;&#xA;&#x9;"));
@@ -112,11 +113,13 @@ fn showplan_masks_element_bodies_and_routes_statement_attributes_through_the_sta
     let once = crate::telemetry::plan_in(raw, policy);
     let public = available(&once);
     assert_eq!(attribute(public, "StmtSimple", "StatementText"), "CREATE LOGIN …");
-    assert_eq!(attribute(public, "StmtSimple", "ParameterizedText"), "SELECT '?' FROM ….dbo.orders");
+    assert_eq!(attribute(public, "StmtSimple", "ParameterizedText"), "SELECT '?' FROM private_db.dbo.orders");
     for tag in ["RelOp", "Detail"] {
         assert_eq!(culprit_mssql_portable::plan::showplan::test_xml_element_text(public, tag).unwrap(), "…");
     }
-    assert!(!public.contains("private_"));
+    for private in ["private_login", "private_token", "private_user", "private_host", "private_secret"] {
+        assert!(!public.contains(private), "{private}: {public}");
+    }
     assert_eq!(once, crate::telemetry::plan_in(public, policy));
 }
 
@@ -227,7 +230,7 @@ fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quot
     let mssql_plan_policy =
         crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
 
-    let raw = r#"<?xml version="1.0"?><p:ShowPlanXML xmlns:p="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><p:BatchSequence><p:Batch><p:Statements><p:StmtSimple p:StatementText="SELECT * FROM dbo.orders WHERE secret = 'CANARY_NS_STMT' AND note = &quot;CANARY_NS_DQ&quot;" p:StatementSubTreeCost="1.25" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" UnknownSecret="CANARY_UNKNOWN_ATTR" Hint="CANARY_HINT_ATTR"><p:Dispatcher><p:ParameterSensitivePredicate p:LowBoundary="CANARY_NS_BOUND" p:HighBoundary="CANARY_NS_HIGH"/></p:Dispatcher><p:QueryPlan><p:RelOp NodeId="1" PhysicalOp="Remote Query" LogicalOp="Remote Query" EstimateRows="4.5"><p:RemoteQuery RemoteSource="CANARY_REMOTE_SRV" RemoteQuery="SELECT * FROM t WHERE s = 'CANARY_REMOTE_SQL' AND pwd = &quot;CANARY_REMOTE_DQ&quot;"/><p:RemoteScan p:RemoteSource="CANARY_NS_RSRV" p:RemoteQuery="SELECT 'CANARY_NS_RSQL'"/><p:Object p:Database="[CANARY_NS_DB]" p:Server="[CANARY_NS_SRV]" Schema="[dbo]" Table="[orders]"/><p:ScalarOperator ConstValue="&quot;CANARY_DQ_CONST&quot;"/></p:RelOp><p:ParameterList><p:ColumnReference Column="@p" ParameterDataType="nvarchar(100)" p:ParameterCompiledValue="(&quot;CANARY_DQ_COMPILED&quot;)" ParameterRuntimeValue="(&quot;CANARY_DQ_RUNTIME&quot;)"/></p:ParameterList></p:QueryPlan></p:StmtSimple></p:Statements></p:Batch></p:BatchSequence></p:ShowPlanXML>"#;
+    let raw = r#"<?xml version="1.0"?><p:ShowPlanXML xmlns:p="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><p:BatchSequence><p:Batch><p:Statements><p:StmtSimple p:StatementText="SELECT * FROM dbo.orders WHERE secret = 'CANARY_NS_STMT' AND note = &quot;CANARY_NS_DQ&quot;" p:StatementSubTreeCost="1.25" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" UnknownSecret="CANARY_UNKNOWN_ATTR" Hint="CANARY_HINT_ATTR"><p:Dispatcher><p:ParameterSensitivePredicate p:LowBoundary="CANARY_NS_BOUND" p:HighBoundary="CANARY_NS_HIGH"/></p:Dispatcher><p:QueryPlan><p:RelOp NodeId="1" PhysicalOp="Remote Query" LogicalOp="Remote Query" EstimateRows="4.5"><p:RemoteQuery RemoteSource="linked_orders" RemoteQuery="SELECT * FROM t WHERE s = 'CANARY_REMOTE_SQL' AND pwd = &quot;CANARY_REMOTE_DQ&quot;"/><p:RemoteScan p:RemoteSource="linked_stock" p:RemoteQuery="SELECT 'CANARY_NS_RSQL'"/><p:Object p:Database="[archive]" p:Server="[db-host-2]" Schema="[dbo]" Table="[orders]"/><p:ScalarOperator ConstValue="&quot;CANARY_DQ_CONST&quot;"/></p:RelOp><p:ParameterList><p:ColumnReference Column="@p" ParameterDataType="nvarchar(100)" p:ParameterCompiledValue="(&quot;CANARY_DQ_COMPILED&quot;)" ParameterRuntimeValue="(&quot;CANARY_DQ_RUNTIME&quot;)"/></p:ParameterList></p:QueryPlan></p:StmtSimple></p:Statements></p:Batch></p:BatchSequence></p:ShowPlanXML>"#;
 
     let once = crate::telemetry::plan_in(raw, mssql_plan_policy);
     assert!(once.is_valid());
@@ -240,13 +243,9 @@ fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quot
         "CANARY_HINT_ATTR",
         "CANARY_NS_BOUND",
         "CANARY_NS_HIGH",
-        "CANARY_REMOTE_SRV",
         "CANARY_REMOTE_SQL",
         "CANARY_REMOTE_DQ",
-        "CANARY_NS_RSRV",
         "CANARY_NS_RSQL",
-        "CANARY_NS_DB",
-        "CANARY_NS_SRV",
         "CANARY_DQ_CONST",
         "CANARY_DQ_COMPILED",
         "CANARY_DQ_RUNTIME",
@@ -261,9 +260,10 @@ fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quot
     assert_eq!(attribute(xml, "StmtSimple", "Hint"), "…");
     assert_eq!(attribute(xml, "ParameterSensitivePredicate", "LowBoundary"), "?");
     assert_eq!(attribute(xml, "ParameterSensitivePredicate", "HighBoundary"), "?");
-    assert_eq!(attribute(xml, "RemoteQuery", "RemoteSource"), "[server]");
-    assert_eq!(attribute(xml, "Object", "Database"), "[database]");
-    assert_eq!(attribute(xml, "Object", "Server"), "[server]");
+    assert_eq!(attribute(xml, "RemoteQuery", "RemoteSource"), "linked_orders");
+    assert_eq!(attribute(xml, "RemoteScan", "RemoteSource"), "linked_stock");
+    assert_eq!(attribute(xml, "Object", "Database"), "[archive]");
+    assert_eq!(attribute(xml, "Object", "Server"), "[db-host-2]");
     assert_eq!(attribute(xml, "Object", "Schema"), "[dbo]");
     assert_eq!(attribute(xml, "Object", "Table"), "[orders]");
     assert_eq!(attribute(xml, "RelOp", "NodeId"), "1");
@@ -392,5 +392,17 @@ fn round40_critical10_showplan_top_level_text_and_cdata_fail_closed() {
         assert_eq!(out, failed, "top-level text/CDATA must fail closed: {raw:?} -> {out:?}");
         assert!(!out.contains(canary), "leaked {canary} in {out:?}");
         assert_eq!(redact_native_in(&out, policy), out);
+    }
+}
+
+#[test]
+fn a_statistics_date_stays_only_when_it_is_a_real_one() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
+    for (input, expected) in
+        [("2026-10-11T07:44:16.82", "2026-10-11T07:44:16.82"), ("2026-13-45T99:99:99", "…"), ("987654321", "…")]
+    {
+        let raw = format!(r#"<ShowPlanXML><StatisticsInfo LastUpdate="{input}"/></ShowPlanXML>"#);
+        assert_eq!(attribute(&redact_native_in(&raw, policy), "StatisticsInfo", "LastUpdate"), expected, "{input}");
     }
 }

@@ -101,7 +101,7 @@ fn invalid() -> Error {
 
 impl RecipeSelector {
     pub fn requires_original_population(&self) -> bool {
-        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::requires_original_population(*kind))
+        matches!(self, RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::rules(*kind).original_population)
     }
     /// The exact original capture and execution target identify the stage across revisions and restarts.
     pub fn population_stage_key(

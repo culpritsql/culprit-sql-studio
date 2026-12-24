@@ -218,13 +218,34 @@ mod tests {
         assert_eq!(content["body"][2]["facts"][3]["value"], r"culprit\:regression\:4de806878f1ae576641968921a7241a3");
         assert_eq!(content["version"], "1.5");
         assert_eq!(content["actions"], json!([]));
-        assert!(!card.to_string().contains("shop-prod"));
+        assert_eq!(content["body"][2]["facts"][0]["value"], r"shop\-prod");
+        assert!(!card.to_string().contains("archives.example.com"));
         assert_eq!(super::markdown_text("shop[ops](url)"), r"shop\[ops\]\(url\)");
         assert_eq!(
             super::markdown_text(r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#),
             r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#
         );
     }
+
+    #[test]
+    fn a_name_from_outside_mentions_nobody_and_adds_no_markup() {
+        const NAME: &str = "@octocat #7 <!channel> <@U1> [x](https://evil.example) `y` *b* <at>all</at>\n# next";
+        let event: RedactedAlertEvent = serde_json::from_value(json!({
+            "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
+            "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
+            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
+        }))
+        .unwrap();
+        let event = event.sanitized_in(&culprit_portable_roster::builtin_roster());
+        let card = TeamsSink::format_adaptive_card(&event);
+        let body = &card["attachments"][0]["content"]["body"];
+        let shown = r"\@octocat \#7 \<\!channel\> \<\@U1\> \[x\]\(https\://evil\.example\) \`y\` \*b\* \<at\>all\</at\> \# next";
+        for text in [&body[0]["text"], &body[1]["text"], &body[2]["facts"][0]["value"]] {
+            assert!(text.as_str().unwrap().contains(shown), "{text}");
+        }
+    }
+
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {
         let config = json!({"origin": WORKFLOW_ORIGIN, "credential": "teams_ops"});
         let event: RedactedAlertEvent = serde_json::from_value(json!({

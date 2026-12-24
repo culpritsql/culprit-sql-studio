@@ -3,23 +3,25 @@ import { ArrowUpRight, Check, ChevronRight, Copy, Info, Layers, Rows3, Table2 } 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AdviceQuery } from "../gen/AdviceQuery";
 import type { CleanupKind } from "../gen/CleanupKind";
+import type { Finding } from "../gen/Finding";
 import type { IndexAdvice } from "../gen/IndexAdvice";
 import type { IndexCandidate } from "../gen/IndexCandidate";
 import type { IndexCleanup } from "../gen/IndexCleanup";
 import type { Report } from "../gen/Report";
 import type { TableAdvice } from "../gen/TableAdvice";
 import type { TableAdviceKind } from "../gen/TableAdviceKind";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
+import { addedWorth, freedSize, tablesShape } from "../lib/index-advice";
 import { AboutFold } from "./ui/AboutFold";
-import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
-import { catalogTableKey, tableKey } from "../lib/schema-model";
+import { t, useLanguage } from "../lib/i18n";
+import { catalogTableKey } from "../lib/schema-model";
 import { openFinding } from "../lib/navigation";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
+import { useResource } from "../lib/use-resource";
 
-type Load = { status: "loading" } | { status: "ready"; advice: IndexAdvice } | { status: "error"; error: ApiError };
 type Section = "add" | "cleanup" | "tables";
 type Item =
   | { kind: "add"; key: string; candidate: IndexCandidate; rank: number }
@@ -48,17 +50,16 @@ function sourceLabel(source: IndexCandidate["source"]): string {
   }
 }
 
-/** A cleanup's badge: its kind in words, and its tone. */
-function cleanupKind(kind: CleanupKind): { label: string; tone: string } {
+function cleanupLabel(kind: CleanupKind): string {
   switch (kind) {
     case "duplicate":
-      return { label: t("ui.index_advisor.cleanup.duplicate"), tone: "medium" };
+      return t("ui.index_advisor.cleanup.duplicate");
     case "prefix":
-      return { label: t("ui.index_advisor.cleanup.prefix"), tone: "low" };
+      return t("ui.index_advisor.cleanup.prefix");
     case "overlap":
-      return { label: t("ui.index_advisor.cleanup.overlap"), tone: "low" };
+      return t("ui.index_advisor.cleanup.overlap");
     case "unused":
-      return { label: t("ui.index_advisor.cleanup.unused"), tone: "medium" };
+      return t("ui.index_advisor.cleanup.unused");
   }
 }
 
@@ -83,11 +84,6 @@ function adviceOf(item: Item): IndexCandidate | IndexCleanup | TableAdvice {
   return item.table;
 }
 
-export function advisorTableKey(item: Item): string {
-  const { schema, table } = adviceOf(item);
-  return tableKey({ schema, name: table });
-}
-
 function advisorCatalogTableKey(tables: Report["snapshot"]["tables"] | undefined, item: Item): string | null {
   const { schema, table } = adviceOf(item);
   return catalogTableKey(tables, schema, table);
@@ -99,49 +95,53 @@ function advisorCatalogTableKey(tables: Report["snapshot"]["tables"] | undefined
  * DDL, its write cost and how to verify it. Then indexes to clean up and tables whose shape costs reads or writes.
  */
 export default function IndexAdvisor({ report, onOpenTable }: { report: Report; onOpenTable: (key: string) => void }) {
-  const id = report.snapshot.id;
   const language = useLanguage();
-  const [loaded, setLoaded] = useState<{ report: Report; language: string; value: Load }>();
   const cached = cachedAdvice(report, language);
-  const load: Load = loaded?.report === report && loaded.language === language
-    ? loaded.value : cached ? { status: "ready", advice: cached } : { status: "loading" };
+  const request = useMemo(() => cached ? null : { report, language }, [cached, report, language]);
+  const load = useResource(request, async ({ report, language }, signal) => {
+    const advice = await (await api(signal)).indexAdvice(report.snapshot.connection, report.snapshot.id);
+    signal.throwIfAborted();
+    cache.set(report, { language, advice });
+    return advice;
+  });
+  const advice = cached ?? (load.status === "ready" ? load.value : null);
+  if (advice) return <Advice key={`${report.snapshot.id} ${language}`} report={report} advice={advice} onOpenTable={onOpenTable} />;
+  if (load.status === "error") {
+    return (
+      <div className="ia">
+        <Header />
+        <div className="ia-note">
+          <Info size={14} />
+          <div>
+            <b>{load.error.message}</b>
+            {load.error.hint && <div className="muted">{load.error.hint}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ia" aria-busy="true">
+      <Header />
+      <div className="ia-tiles">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="ia-tile ia-skel" />
+        ))}
+      </div>
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="ia-skel ia-skel-row" />
+      ))}
+    </div>
+  );
+}
+
+/** One report's advice, opened on its first suggestion. */
+export function Advice({ report, advice, onOpenTable }: { report: Report; advice: IndexAdvice; onOpenTable: (key: string) => void }) {
   const [filter, setFilter] = useState<Section | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState(() => new Set(advice.candidates.length ? ["add:0"] : advice.cleanups.length ? ["cleanup:0"] : []));
   const [focus, setFocus] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const ready = (advice: IndexAdvice) => {
-      setLoaded({ report, language, value: { status: "ready", advice } });
-      const first = advice.candidates[0] ? "add:0" : advice.cleanups[0] ? "cleanup:0" : null;
-      setOpen(new Set(first ? [first] : []));
-      setFocus(0);
-      setFilter(null);
-    };
-    const cached = cachedAdvice(report, language);
-    if (cached) {
-      ready(cached);
-      return;
-    }
-    let live = true;
-    const ownsRequest = () => live && selectedLanguage() === language;
-    setLoaded({ report, language, value: { status: "loading" } });
-    api()
-      .then((client) => ownsRequest() ? client.indexAdvice(report.snapshot.connection, id) : null)
-      .then((advice) => {
-        if (!advice || !ownsRequest()) return;
-        cache.set(report, { language, advice });
-        ready(advice);
-      })
-      .catch((e) => ownsRequest() && setLoaded({ report, language, value: { status: "error", error: errorMessage(e) } }));
-    return () => {
-      live = false;
-    };
-  }, [id, report, language]);
-
-  const advice = load.status === "ready" ? load.advice : null;
   const items = useMemo<Item[]>(() => {
-    if (!advice) return [];
     const out: Item[] = [];
     if (!filter || filter === "add") advice.candidates.forEach((candidate, i) => out.push({ kind: "add", key: `add:${i}`, candidate, rank: i + 1 }));
     if (!filter || filter === "cleanup") advice.cleanups.forEach((cleanup, i) => out.push({ kind: "cleanup", key: `cleanup:${i}`, cleanup }));
@@ -181,40 +181,8 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
     listRef.current?.querySelector(".ia-item.focus")?.scrollIntoView({ block: "nearest" });
   }, [focus, filter]);
 
-  if (load.status === "loading") {
-    return (
-      <div className="ia" aria-busy="true">
-        <Header />
-        <div className="ia-tiles">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="ia-tile ia-skel" />
-          ))}
-        </div>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="ia-skel ia-skel-row" />
-        ))}
-      </div>
-    );
-  }
-  if (load.status === "error") {
-    return (
-      <div className="ia">
-        <Header />
-        <div className="ia-note">
-          <Info size={14} />
-          <div>
-            <b>{load.error.message}</b>
-            {load.error.hint && <div className="muted">{load.error.hint}</div>}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const a = load.advice;
-  const neededShare = a.candidates.reduce((sum, c) => sum + (c.db_time_share ?? 0), 0);
-  const freed = a.cleanups.reduce((sum, c) => sum + (c.size_bytes ?? 0), 0);
-  const empty = a.candidates.length + a.cleanups.length + a.tables.length === 0;
+  const empty = advice.candidates.length + advice.cleanups.length + advice.tables.length === 0;
+  const definitionsUnread = advice.unjudged.some(({ gap }) => gap === "definitions");
   const indexCount = report.snapshot.indexes.length;
   const checkedArgs = { indexCount, indexes: count(indexCount), tableCount: report.snapshot.tables.length, tables: count(report.snapshot.tables.length) };
   const requests = report.snapshot.server.capabilities.includes("missing-indexes");
@@ -223,7 +191,11 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
   return (
     <div className="ia">
       <Header />
-      {empty ? (
+      {definitionsUnread ? (
+        <div className="ia-empty">
+          <p>{advice.notes[0]}</p>
+        </div>
+      ) : empty && advice.unjudged.length === 0 ? (
         <div className="ia-empty">
           <span className="ia-empty-mark">
             <Check size={18} />
@@ -241,9 +213,9 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
         </div>
       ) : (
         <div className="ia-tiles" role="tablist" aria-label={t("ui.index_advisor.show")}>
-          <Tile on={filter === "add"} n={a.candidates.length} label={t("ui.index_advisor.tile.add")} sub={neededShare > 0 ? t("ui.index_advisor.tile.needed_by", { share: percent(Math.min(1, neededShare)) }) : a.candidates.length ? t("ui.index_advisor.tile.from_plans") : t("ui.index_advisor.tile.nothing_missing")} onClick={() => (setFilter((f) => (f === "add" ? null : "add")), setFocus(0))} />
-          <Tile on={filter === "cleanup"} n={a.cleanups.length} label={t("ui.index_advisor.tile.cleanup")} sub={freed > 0 ? t("ui.index_advisor.tile.frees", { size: bytes(freed) }) : t("ui.index_advisor.tile.nothing_idle")} onClick={() => (setFilter((f) => (f === "cleanup" ? null : "cleanup")), setFocus(0))} />
-          <Tile on={filter === "tables"} n={a.tables.length} label={t("ui.index_advisor.tile.tables", { n: a.tables.length })} sub={a.tables.length ? t("ui.index_advisor.tile.shape_costs") : t("ui.index_advisor.tile.all_in_shape")} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
+          <Tile on={filter === "add"} n={advice.candidates.length} label={t("ui.index_advisor.tile.add")} sub={addedWorth(advice)} onClick={() => (setFilter((f) => (f === "add" ? null : "add")), setFocus(0))} />
+          <Tile on={filter === "cleanup"} n={advice.cleanups.length} label={t("ui.index_advisor.tile.cleanup")} sub={freedSize(advice)} onClick={() => (setFilter((f) => (f === "cleanup" ? null : "cleanup")), setFocus(0))} />
+          <Tile on={filter === "tables"} n={advice.tables.length} label={t("ui.index_advisor.tile.tables", { n: advice.tables.length })} sub={tablesShape(advice)} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
         </div>
       )}
 
@@ -272,26 +244,26 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
                   queryLink,
                 };
                 if (item.kind === "add") return <CandidateRow key={item.key} c={item.candidate} rank={item.rank} {...props} />;
-                if (item.kind === "cleanup") return <CleanupRow key={item.key} c={item.cleanup} {...props} />;
+                if (item.kind === "cleanup") return <CleanupRow key={item.key} c={item.cleanup} findings={report.findings} {...props} />;
                 return <TableRow key={item.key} table={item.table} {...props} />;
               })}
             </section>
           );
         })}
       </div>
-      {a.rewrites && a.rewrites.length > 0 && (
+      {advice.rewrites && advice.rewrites.length > 0 && (
         <section className="ia-section ia-rewrites">
           <h3>
             {t("ui.index_advisor.section.rewrites")}
-            <span className="ia-count">{a.rewrites.length}</span>
+            <span className="ia-count">{advice.rewrites.length}</span>
           </h3>
           <p className="ia-rewrites-lead">{t("view.advisor.note.rewrites")}</p>
-          <Queries queries={a.rewrites} queryLink={queryLink} />
+          <Queries queries={advice.rewrites} queryLink={queryLink} />
         </section>
       )}
       <AboutFold>
-        <p>{a.counters ? t("ui.index_advisor.usage_counted", { counters: a.counters }) : t("ui.index_advisor.no_usage_counters")}</p>
-        {a.notes.map((note) => <p key={note}>{note}</p>)}
+        <p>{advice.counters ? t("ui.index_advisor.usage_counted", { counters: advice.counters }) : t("ui.index_advisor.no_usage_counters")}</p>
+        {!definitionsUnread && advice.notes.map((note) => <p key={note}>{note}</p>)}
         <p>{t("ui.index_advisor.suggests_only")}</p>
       </AboutFold>
       {!empty && (
@@ -502,14 +474,15 @@ function cleanupMeta(c: IndexCleanup): string {
   }
 }
 
-function CleanupRow({ c, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable }: RowProps & { c: IndexCleanup }) {
-  const kind = cleanupKind(c.kind);
+/** The badge takes its color from the finding on this index, and stays neutral when there is none. */
+export function CleanupRow({ c, findings, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable }: Omit<RowProps, "queryLink"> & { c: IndexCleanup; findings: Finding[] }) {
+  const severity = findings.find((f) => f.id === c.finding_id)?.severity;
   const shared = c.other_keys.length ? c.keys.findIndex((k, i) => c.other_keys[i]?.toLowerCase() !== k.toLowerCase()) : 0;
   const prefix = shared === -1 ? c.keys.length : shared;
   return (
     <div className={`ia-item ${focused ? "focus" : ""} ${expanded ? "expanded" : ""}`}>
       <button type="button" className="ia-row" onClick={onToggle} onFocus={onFocus} aria-expanded={expanded}>
-        <span className={`ia-pill ${kind.tone}`}>{kind.label}</span>
+        <span className={severity ? `ia-pill ${severity}` : "ia-pill"}>{cleanupLabel(c.kind)}</span>
         <span className="ia-main">
           <span className="ia-title">
             <span className="ia-index">{c.index}</span>

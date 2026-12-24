@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 fn reference() -> NativeRow {
@@ -62,39 +62,4 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     assert!(sql[13].contains("v.query_variant_query_id=ids.id"));
     assert!(!sql[13].contains("query_store_runtime_stats"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn unsupported_and_unverified_visibility_remain_distinct_and_do_not_query_the_relationship_view() {
-    for (availability, property) in [(0, "unsupported_native_version"), (2, "visibility_unverified")] {
-        let (mut source, description, trace) = referenced_source(definition_row("SELECT 1"), availability).await;
-        assert_eq!(description.query_history().unwrap().native_properties["variant_families"], property);
-        let CollectionRead::Page { records, .. } =
-            source.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap()
-        else {
-            panic!("dictionary without unavailable optional metadata")
-        };
-        assert!(matches!(&records[0], TelemetryRecord::QueryDefinition(query) if query.variant_family.is_none()));
-        assert!(!trace_sql(&trace)[13].contains("sys.query_store_query_variant"));
-        assert_eq!(source.query_count(), 14);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn recycled_or_incomplete_native_family_stops_before_publishing_a_dictionary_page() {
-    for changes in [
-        vec![("query_initial_compile_at", Val::Text("2020-01-01T06:00:01Z".into()))],
-        vec![("family_variant_id", Val::Int(99))],
-        vec![("dispatcher_query_id", Val::Int(99))],
-        vec![("dispatcher_definition_plan_id", Val::Null)],
-        vec![("parent_query_initial_compile_at", Val::Null)],
-    ] {
-        let (mut source, _, _) = referenced_source(replace(&variant_definition_row("SELECT 1"), &changes), 1).await;
-        let result = source.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap();
-        assert!(matches!(result, CollectionRead::Stopped(CollectionStop::SourceChanged)));
-        assert!(source.read_page(TelemetryStream::PlanDefinitions, None).await.is_err());
-        assert_eq!(source.query_count(), 14);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
 }

@@ -4,16 +4,9 @@
 use super::*;
 use culprit_model::{
     NotInWorkKind, PlanNotInWork,
-    i18n::{Arg, CatalogKey},
-};
-use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, MessageValue, recipe},
     message,
 };
-
-fn word(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
-    culprit_model::i18n::t(key, args)
-}
 
 pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
@@ -25,9 +18,9 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new(PortablePlanRule::NonSargable.id(), InsightArea::Query, impact, vec![n.id]);
         let cast = func.starts_with("::") || func == "CAST" || func == "CONVERT";
         d.title = if cast {
-            t!("insight.non_sargable.title_cast", column = &col, table = &leaf)
+            recipe(|| t!("insight.non_sargable.title_cast", column = &col, table = &leaf))
         } else {
-            t!("insight.non_sargable.title", function = &func, column = &col, table = &leaf)
+            recipe(|| t!("insight.non_sargable.title", function = &func, column = &col, table = &leaf))
         };
         let read = rows_read(n);
         let mut detail = vec![message!(
@@ -90,7 +83,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let raw_leaf = node_table_leaf_raw(cx.input.policy().plan, n).unwrap_or_else(|| n.op.clone());
         let impact = cx.share(n).max(cx.subtree(n) * 0.5);
         let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
-        d.title = t!("insight.leading_wildcard.title", named = named, column = col, table = &leaf);
+        d.title = recipe(|| t!("insight.leading_wildcard.title", named = named, column = col, table = &leaf));
         let read = rows_read(n);
         d.detail = message!(
             "insight.leading_wildcard.detail",
@@ -142,8 +135,13 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
                 !conditions(n).is_empty() || n.facts().join_filter.is_some() || n.children.iter().any(conditioned)
             }
             let no_condition = !conditioned(inner) && !n.facts().join_filter.is_some();
-            let product = n.children[0].est_rows * inner.est_rows.max(1.0);
-            if no_condition && n.est_rows >= 0.5 * product && product >= 100.0 {
+            let (Some(joined), Some(outer), Some(each)) =
+                (n.stated_rows(), n.children[0].stated_rows(), inner.stated_rows())
+            else {
+                continue;
+            };
+            let product = outer * each.max(1.0);
+            if no_condition && joined >= 0.5 * product && product >= 100.0 {
                 ids.push(n.id);
             }
         }
@@ -193,7 +191,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
-        d.title = word(rule.title, &[]);
+        d.title = (rule.title)();
         d.detail = (rule.detail)(&n.op);
         d.fix = message!("insight.not_in.fix");
         d.verify = message!("insight.not_in.verify");
@@ -273,8 +271,9 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let inner_name = first_object_label(grammar, inner).unwrap_or_else(|| inner.op.clone());
         // The optimizer's choice stands unless the plan shows it was made on wrong numbers, or is forced, or each run
         // rereads much of a table: an accurate outer estimate means a loop was costed against a hash join and won.
-        let expected = outer.est_rows_for_runs();
-        let misjudged = outer.act_rows.is_some_and(|a| a >= MISESTIMATE_FACTOR * expected.max(1.0));
+        let misjudged = outer
+            .stated_rows_for_runs()
+            .filter(|expected| outer.act_rows.is_some_and(|a| a >= MISESTIMATE_FACTOR * expected.max(1.0)));
         let leaf = inner_nodes.iter().find(|x| x.object.is_some() && x.kind != NodeKind::Other).copied();
         let per_read = leaf.map(|l| rows_read(l) / l.runs().max(1.0));
         let table = leaf.and_then(|l| l.table_rows).filter(|t| *t > 0.0);
@@ -288,7 +287,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         // Each outer row meets every row the cache replays, and the join tests its condition on every pair.
         let per_replay = rows_out(inner) / asked.max(1.0);
         let pairs = cache && n.predicate.is_some() && asked >= MANY_LOOPS && per_replay >= 100.0;
-        let repeated = reads >= MANY_LOOPS && (hinted || misjudged || rereads);
+        let repeated = reads >= MANY_LOOPS && (hinted || misjudged.is_some() || rereads);
         if !repeated && !pairs {
             continue;
         }
@@ -298,28 +297,32 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let loop_wording = cx.input.policy().query_work().buffered_loop.as_ref();
         let inner_op = &inner.op;
         d.title = if repeated {
-            t!(
-                "insight.nested_loops.title.repeats",
-                inner = &inner_name,
-                n = reads,
-                times = format::count(reads),
-                outer = &outer_name
-            )
+            recipe(|| {
+                t!(
+                    "insight.nested_loops.title.repeats",
+                    inner = &inner_name,
+                    n = reads,
+                    times = format::count(reads),
+                    outer = &outer_name
+                )
+            })
         } else {
-            t!(
-                "insight.nested_loops.title.pairs",
-                n = asked,
-                rows = format::count(asked),
-                outer = &outer_name,
-                replayed = format::count(per_replay),
-                op = inner_op,
-                pairs = format::count(asked * per_replay)
-            )
+            recipe(|| {
+                t!(
+                    "insight.nested_loops.title.pairs",
+                    n = asked,
+                    rows = format::count(asked),
+                    outer = &outer_name,
+                    replayed = format::count(per_replay),
+                    op = inner_op,
+                    pairs = format::count(asked * per_replay)
+                )
+            })
         };
         let work = cx.work_sentence(impact, &[n.id, inner.id]);
         d.detail = if hinted && repeated {
             message!("insight.nested_loops.forced")
-        } else if misjudged && repeated {
+        } else if let Some(expected) = misjudged.filter(|_| repeated) {
             Message::paragraph(vec![
                 message!(
                     "insight.nested_loops.detail.misjudged",
@@ -369,7 +372,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         };
         d.fix = if hinted {
             message!("insight.nested_loops.fix.hint")
-        } else if misjudged && repeated {
+        } else if misjudged.is_some() && repeated {
             if let Some(wording) = loop_wording {
                 (wording.estimate_fix)(&outer_name)
             } else {
@@ -430,9 +433,9 @@ pub(super) fn no_join_predicate(cx: &Cx) -> Vec<Draft> {
             let impact = cx.subtree(n);
             let mut d = Draft::new(PortablePlanRule::NoJoinPredicate.id(), InsightArea::Query, impact, vec![n.id]);
             d.title = if sides.len() >= 2 {
-                t!("insight.no_join_predicate.title_sides", first = &sides[0], second = &sides[1])
+                recipe(|| t!("insight.no_join_predicate.title_sides", first = &sides[0], second = &sides[1]))
             } else {
-                t!("insight.no_join_predicate.title")
+                recipe(|| t!("insight.no_join_predicate.title"))
             };
             let rows = rows_out(n);
             d.detail =
@@ -467,12 +470,14 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
         d.cap = Severity::Low;
     }
     d.title = match running {
-        Some(r) if slower_than_running => t!(
-            "insight.slow_compile.title_slower",
-            planning = format::duration(planning),
-            running = format::duration(r)
-        ),
-        _ => t!("insight.slow_compile.title", planning = format::duration(planning)),
+        Some(r) if slower_than_running => recipe(|| {
+            t!(
+                "insight.slow_compile.title_slower",
+                planning = format::duration(planning),
+                running = format::duration(r)
+            )
+        }),
+        _ => recipe(|| t!("insight.slow_compile.title", planning = format::duration(planning))),
     };
     let mut detail = vec![message!("insight.slow_compile.detail")];
     if cold {
@@ -555,7 +560,8 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                     rows_read(parent)
                 } else {
                     // In the select list: run for each row the query block returns.
-                    parent.est_rows
+                    let Some(rows) = parent.stated_rows() else { continue };
+                    rows
                 };
                 let outer = if parent.names.relation.is_some() || parent.object.is_some() {
                     node_table_label(cx.input.policy(), parent)
@@ -578,11 +584,26 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         }
         let mut d = Draft::new(PortablePlanRule::CorrelatedSubquery.id(), InsightArea::Query, impact, vec![n.id]);
         let (named, outer_name) = (known(outer.is_some()), outer.unwrap_or_default());
-        let count = format::count(runs);
         d.title = if at_most {
-            t!("insight.correlated_subquery.title_at_most", n = runs, count = count, named = named, outer = &outer_name)
+            recipe(|| {
+                t!(
+                    "insight.correlated_subquery.title_at_most",
+                    n = runs,
+                    count = format::count(runs),
+                    named = named,
+                    outer = &outer_name
+                )
+            })
         } else {
-            t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
+            recipe(|| {
+                t!(
+                    "insight.correlated_subquery.title",
+                    n = runs,
+                    count = format::count(runs),
+                    named = named,
+                    outer = &outer_name
+                )
+            })
         };
         let table = first_object_label(cx.input.policy().grammar(), n);
         d.detail = (rule.detail)(table.as_deref());

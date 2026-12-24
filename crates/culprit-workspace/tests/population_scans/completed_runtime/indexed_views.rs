@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
-use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
 #[tokio::test]
@@ -63,7 +62,7 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
     }
 }
 #[tokio::test]
-async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_current_table_catalog() {
+async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = indexed_views_evidence(IndexedViewsCase::Present);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
@@ -84,31 +83,12 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
     })
     .await
     .unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let snapshot = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&snapshot).as_slice(),
-        [RecordedOperationalRead::Unavailable { .. }]
-    ));
-    let replay = culprit_core::analysis::analyze_admitted(
-        serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
-        &[],
-        roster,
-        owner,
-    )
-    .unwrap();
-    let [withdrawn] = replay.sections.indexed_views().unwrap() else { panic!() };
-    assert!(withdrawn.entries.is_empty() && withdrawn.context.is_none());
-    assert_eq!(withdrawn.native_index_rows, None);
-    assert_eq!(withdrawn.source.state, SourceState::Unavailable);
-    let raw = serde_json::to_string(&culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&snapshot)).unwrap();
-    for private in ["manifest_sha256", "source_sha256", "parent_object", "observation_key", "epoch"] {
-        assert!(!raw.contains(private), "{private}");
-    }
+    let shared = shared_replay(&workspace, &report);
+    assert_same_section(shared.sections.indexed_views(), report.sections.indexed_views());
+    assert_eq!(
+        culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&shared.snapshot),
+        culprit_core::facts::mssql::INDEXED_VIEW_ORIGINALS.copies(&report.snapshot)
+    );
 }
 #[tokio::test]
 async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_measurement() {

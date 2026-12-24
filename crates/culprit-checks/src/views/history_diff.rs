@@ -3,17 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::comparison::{
-    Catalog, ForeignKeyDefinition, Table, changed_settings, trigger_event_label, trigger_events_changed,
+    Catalog, CatalogTables, Compared, ForeignKeyDefinition, Gaps, List, Side, Trigger, changed_settings, keyed,
+    trigger_event_label, trigger_events_changed,
 };
 use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    Profile, SourceOutcome, SourceState, UtcInstant,
+    Profile, UtcInstant,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
-    i18n::Message,
+    i18n::{Message, MessageValue},
     message,
     period::epoch,
     reports::jobs::NativeJobIdentity,
@@ -38,26 +39,9 @@ pub struct HistorySnapshot<'a> {
     pub started_at: Option<&'a str>,
     pub has_index_usage: bool,
     pub uptime_hours: Option<f64>,
-    pub sources: &'a [SourceOutcome],
     pub catalog: Catalog<'a>,
-    pub columns: &'a [ColumnInfo],
-    pub foreign_keys: &'a [ForeignKey],
-    pub constraints: &'a [ConstraintIssue],
-    pub settings: &'a [Setting],
     pub statistics: &'a [StatisticsInfo],
     pub workload_start: Option<&'a str>,
-}
-
-type CatalogTables<'a> = BTreeMap<TableKey, &'a Table<'a>>;
-
-impl HistorySnapshot<'_> {
-    fn catalog_tables(&self) -> CatalogTables<'_> {
-        self.catalog.keyed_tables().collect()
-    }
-
-    fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
-        self.sources.iter().find(|s| s.source == name)
-    }
 }
 
 pub struct HistoryDiffInput<'a> {
@@ -68,8 +52,6 @@ pub struct HistoryDiffInput<'a> {
     pub grammar: &'static GrammarProfile,
     /// Measurement settings excluded from configuration diffs, supplied by the engine policy.
     pub non_config_settings: &'a [&'a str],
-    pub foreign_key_sources: &'a [&'a str],
-    pub constraint_sources: &'a [&'a str],
 }
 
 /// A real baseline keeps its full precision. Only the first scan falls back to a day-based lookback.
@@ -103,8 +85,12 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
     let mut out = Vec::new();
     if let Some(p) = previous {
         let at = (p.taken_at, current.taken_at);
-        schema(p, current, at, &mut out, input.profile.grammar(), input.foreign_key_sources, input.constraint_sources);
-        out.extend(setting_changes(p.settings, current.settings, at, input.non_config_settings));
+        let mut gaps = Gaps::default();
+        schema(&p.catalog, &current.catalog, at, &mut out, input.profile.grammar(), &mut gaps);
+        if let Some(settings) = gaps.compare(&p.catalog.settings, &current.catalog.settings) {
+            out.extend(setting_changes(settings.before, settings.after, at, input.non_config_settings));
+        }
+        out.extend(gaps.news().map(|(list, side)| not_compared(list, side, at)));
         version(p, current, at, &mut out);
         usage_reset(p, current, at, &mut out);
     }
@@ -114,7 +100,13 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
         statistics(previous, current, workload, since, &mut out, input.grammar);
     }
     let mut retained = Vec::new();
-    for event in recorded {
+    for mut event in recorded {
+        // A read that failed has no date of its own: what it would have told lies between the two scans.
+        if event.kind == EventKind::NotCompared {
+            event.redate(previous.map(|p| p.taken_at), current.taken_at);
+            retained.push(event);
+            continue;
+        }
         let start = event.start();
         // A history row can arrive after a later scan. Its original UTC window
         // belongs in retained history even if collection happened much later.
@@ -138,6 +130,17 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
     events
 }
 
+fn not_compared<Identity>(list: List, side: Side, (after, at): (&str, &str)) -> ChangeEvent<Identity> {
+    let title = message!("engine.history.not_compared", list = list.name());
+    ChangeEvent::new(EventKind::NotCompared, EventSource::Scans, list.id(), at, title)
+        .object(list.id())
+        .detail(match side {
+            Side::Before => message!("engine.history.not_compared.scan_before"),
+            Side::After => message!("engine.history.not_compared.this_scan"),
+        })
+        .between(after)
+}
+
 fn date_scan_events<Identity>(
     recorded: &ChangeEvent<Identity>,
     start: f64,
@@ -152,9 +155,7 @@ fn date_scan_events<Identity>(
         return true;
     }
     for event in std::iter::once(first).chain(matches) {
-        event.id = format!("{}{}", event.id.strip_suffix(event.at.as_str()).unwrap_or(&event.id), recorded.at);
-        event.at.clone_from(&recorded.at);
-        event.after = None;
+        event.redate(None, &recorded.at);
         event.source = EventSource::Database;
     }
     true
@@ -204,111 +205,115 @@ fn object_change<Identity>(
 }
 
 fn schema<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
-    (after, at): (&str, &str),
+    p: &Catalog<'_>,
+    c: &Catalog<'_>,
+    interval: (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &GrammarProfile,
-    foreign_key_sources: &[&str],
-    constraint_sources: &[&str],
+    gaps: &mut Gaps,
 ) {
-    if p.catalog.tables.is_empty() || c.catalog.tables.is_empty() {
+    let Some(tables) = gaps.compare(&p.tables, &c.tables) else { return };
+    if tables.before.is_empty() {
         return;
     }
-    let (ta, mut tb) = (p.catalog_tables(), c.catalog_tables());
+    let (ta, mut tb) = (keyed(tables.before), keyed(tables.after));
     let gone = ta.keys().filter(|k| !tb.contains_key(*k)).count();
-    if ta.len() > 20 && gone * 2 > ta.len() {
+    // A login that lost its rights reads fewer tables without an error.
+    if tb.is_empty() || (ta.len() > 20 && gone * 2 > ta.len()) {
+        gaps.tell(List::Tables, Side::After);
         return;
     }
-    for (key, table) in &tb {
-        if !ta.contains_key(key) {
+    if tables.came {
+        for (_, table) in tb.iter().filter(|(key, _)| !ta.contains_key(*key)) {
             let table = EventTable::new(table.schema, table.name);
-            let name = table.qualified();
-            out.push(
-                ChangeEvent::new(
-                    EventKind::Table,
-                    EventSource::Scans,
-                    &name,
-                    at,
-                    message!("engine.history.table_created", table = &name),
-                )
-                .action(EventAction::Created)
-                .table(table)
-                .between(after),
-            );
+            let title = message!("engine.history.table_created", table = table.qualified());
+            out.push(table_change(interval, table, title, EventAction::Created));
         }
     }
-    for (key, table) in &ta {
-        if !tb.contains_key(key) {
+    if tables.went {
+        for (_, table) in ta.iter().filter(|(key, _)| !tb.contains_key(*key)) {
             let table = EventTable::new(table.schema, table.name);
-            let name = table.qualified();
-            out.push(
-                ChangeEvent::new(
-                    EventKind::Table,
-                    EventSource::Scans,
-                    &name,
-                    at,
-                    message!("engine.history.table_dropped", table = &name),
-                )
-                .action(EventAction::Dropped)
-                .table(table)
-                .between(after),
-            );
+            let title = message!("engine.history.table_dropped", table = table.qualified());
+            out.push(table_change(interval, table, title, EventAction::Dropped));
         }
     }
     tb.retain(|key, _| ta.contains_key(key));
     let common = tb;
-    if !p.columns.is_empty() && !c.columns.is_empty() {
-        columns(p, c, &common, (after, at), out);
+    if let Some(lists) = gaps.compare(&p.columns, &c.columns) {
+        columns(&lists, &common, interval, out);
     }
-    if !p.catalog.indexes.is_empty() || !c.catalog.indexes.is_empty() {
-        indexes(p, c, &common, (after, at), out, grammar);
+    if let Some(lists) = gaps.compare(&p.indexes, &c.indexes) {
+        indexes(&lists, &common, interval, out, grammar);
     }
-    if !p.foreign_keys.is_empty() || !c.foreign_keys.is_empty() {
-        foreign_keys(p, c, &common, (after, at), foreign_key_sources, out);
+    if let Some(lists) = gaps.compare(&p.foreign_keys, &c.foreign_keys) {
+        foreign_keys(&lists, &common, interval, out);
     }
-    if !p.constraints.is_empty() || !c.constraints.is_empty() {
-        constraints(p, c, &common, (after, at), constraint_sources, out);
+    if let Some(lists) = gaps.compare(&p.constraints, &c.constraints) {
+        constraints(&lists, &common, interval, out);
     }
-    triggers(p, c, &common, (after, at), out);
+    if let Some(lists) = gaps.compare(&p.triggers, &c.triggers) {
+        triggers(&lists, &common, interval, out);
+    }
+}
+
+fn table_change<Identity>(
+    (after, at): (&str, &str),
+    table: EventTable,
+    title: Message,
+    action: EventAction,
+) -> ChangeEvent<Identity> {
+    ChangeEvent::new(EventKind::Table, EventSource::Scans, &table.qualified(), at, title)
+        .action(action)
+        .table(table)
+        .between(after)
+}
+
+/// A type, a rule or anything else of the schema. It holds no value of a row, so a shared copy shows it whole.
+fn schema_word(text: &str) -> Message {
+    message!("engine.history.schema_word", word = MessageValue::name(text))
+}
+
+fn before_after(before: impl Into<MessageValue>, after: impl Into<MessageValue>) -> Message {
+    message!("engine.history.before_after", before = before.into(), after = after.into())
 }
 
 fn columns<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+    lists: &Compared<'_, ColumnInfo>,
     common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    let by_table = |s: &HistorySnapshot<'_>| {
+    let by_table = |rows: &[ColumnInfo]| {
         let mut map: BTreeMap<TableKey, BTreeMap<String, (String, String, bool)>> = BTreeMap::new();
-        for col in s.columns {
+        for col in rows {
             map.entry(key(&col.schema, &col.table))
                 .or_default()
                 .insert(col.name.to_ascii_lowercase(), (col.name.clone(), col.data_type.clone(), col.nullable));
         }
         map
     };
-    let (ca, cb) = (by_table(p), by_table(c));
+    let (ca, cb) = (by_table(lists.before), by_table(lists.after));
     for (k, table) in common {
         let (Some(a), Some(b)) = (ca.get(k), cb.get(k)) else { continue };
         let shape = |t: &str, nullable: bool| format!("{t}{}", if nullable { "" } else { " NOT NULL" });
         let mut changes = Vec::new();
         for (name, (display, ty, nullable)) in b {
             match a.get(name) {
+                None if !lists.came => {}
                 None => changes.push(message!(
                     "engine.history.column.added",
                     column = display,
-                    shape = shape(ty, *nullable)
+                    shape = MessageValue::name(&shape(ty, *nullable))
                 )),
                 Some((_, old, old_null)) if !old.eq_ignore_ascii_case(ty) || old_null != nullable => {
-                    changes.push(format!("{display} {} → {}", shape(old, *old_null), shape(ty, *nullable)).into())
+                    let before = format!("{display} {}", shape(old, *old_null));
+                    changes.push(before_after(MessageValue::name(&before), MessageValue::name(&shape(ty, *nullable))));
                 }
                 Some(_) => {}
             }
         }
         for (name, (display, _, _)) in a {
-            if !b.contains_key(name) {
+            if lists.went && !b.contains_key(name) {
                 changes.push(message!("engine.history.column.dropped", column = display));
             }
         }
@@ -322,7 +327,7 @@ fn columns<Identity>(
             message!(
                 "engine.history.columns.many",
                 n = changes.len(),
-                count = changes.len().to_string(),
+                count = culprit_model::i18n::MessageValue::Digits(changes.len().to_string()),
                 table = table.qualified()
             )
         };
@@ -333,6 +338,16 @@ fn columns<Identity>(
                 .detail(Message::sequence(changes, "; "))
                 .between(after),
         );
+    }
+}
+
+/// The definition of an index. A shared copy shows it without the values in its filter, as a comparison of two databases
+/// does. Some engines give the whole statement that creates it, which only the masking of a statement can read.
+fn definition(i: &IndexStat) -> Message {
+    let text = describe(i);
+    match text.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("CREATE ")) {
+        true => message!("engine.history.index.statement", statement = text),
+        false => message!("engine.history.index.definition", expression = text),
     }
 }
 
@@ -354,12 +369,10 @@ fn describe(i: &IndexStat) -> String {
 }
 
 fn index_map<'a>(
-    s: &'a HistorySnapshot<'a>,
+    rows: &'a [SearchIndex<'a>],
     common: &CatalogTables<'_>,
 ) -> BTreeMap<(TableKey, String), &'a SearchIndex<'a>> {
-    s.catalog
-        .indexes
-        .iter()
+    rows.iter()
         .filter_map(|row| {
             let index = row.index;
             let table = key(&index.schema, &index.table);
@@ -369,14 +382,13 @@ fn index_map<'a>(
 }
 
 fn indexes<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+    lists: &Compared<'_, SearchIndex<'_>>,
     common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &GrammarProfile,
 ) {
-    let (ia, ib) = (index_map(p, common), index_map(c, common));
+    let (ia, ib) = (index_map(lists.before, common), index_map(lists.after, common));
     let mut dropped: BTreeMap<&TableKey, Vec<&SearchIndex<'_>>> = BTreeMap::new();
     for (identity, &index) in &ia {
         if !ib.contains_key(identity) {
@@ -391,8 +403,12 @@ fn indexes<Identity>(
         let i = current.index;
         let owner = EventTable::new(&i.schema, &i.table);
         let table = owner.qualified();
+        if !lists.came {
+            continue;
+        }
         // Renames consume one unmatched definition on the same table.
-        if let Some(candidates) = dropped.get_mut(&identity.0)
+        if lists.went
+            && let Some(candidates) = dropped.get_mut(&identity.0)
             && let Some(pos) = candidates.iter().position(|old| {
                 old.compare_definition(current, grammar, RedactedFilterComparison::History)
                     == IndexDefinitionMatch::Same
@@ -421,10 +437,10 @@ fn indexes<Identity>(
                 message!("engine.history.index.created", index = &i.name, table = &table),
                 EventAction::Created,
             )
-            .detail(describe(i)),
+            .detail(definition(i)),
         );
     }
-    for i in dropped.into_values().flatten().map(|old| old.index) {
+    for i in dropped.into_values().flatten().filter(|_| lists.went).map(|old| old.index) {
         let owner = EventTable::new(&i.schema, &i.table);
         let table = owner.qualified();
         out.push(
@@ -436,7 +452,7 @@ fn indexes<Identity>(
                 message!("engine.history.index.dropped", index = &i.name, table = &table),
                 EventAction::Dropped,
             )
-            .detail(describe(i)),
+            .detail(definition(i)),
         );
     }
     for (identity, &current) in &ib {
@@ -459,16 +475,10 @@ fn indexes<Identity>(
             let title = message!("engine.history.index.redefined", index = &b.name, table = &table);
             out.push(
                 object_change(EventKind::Index, (after, at), owner, &b.name, title, EventAction::Changed)
-                    .detail(format!("{} → {}", describe(a), describe(b))),
+                    .detail(before_after(definition(a), definition(b))),
             );
         }
     }
-}
-
-fn source_recorded(s: &HistorySnapshot<'_>, names: &[&str]) -> bool {
-    names.iter().any(|name| {
-        s.source_outcome(name).is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-    })
 }
 
 fn describe_fk(fk: &ForeignKey) -> String {
@@ -484,31 +494,24 @@ fn describe_fk(fk: &ForeignKey) -> String {
     text
 }
 
-fn fk_map<'a>(
-    s: &'a HistorySnapshot<'a>,
-    common: &CatalogTables<'_>,
-) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
-    s.foreign_keys
-        .iter()
+fn delete_rule(rule: &str) -> MessageValue {
+    MessageValue::name(&format!("ON DELETE {}", rule.to_ascii_uppercase()))
+}
+
+fn fk_map<'a>(rows: &'a [ForeignKey], common: &CatalogTables<'_>) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
+    rows.iter()
         .filter(|fk| common.contains_key(&key(&fk.schema, &fk.table)))
         .map(|fk| (ForeignKeyDefinition::from(fk), fk))
         .collect()
 }
 
 fn foreign_keys<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+    lists: &Compared<'_, ForeignKey>,
     common: &CatalogTables<'_>,
     (after, at): (&str, &str),
-    sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    if (p.foreign_keys.is_empty() && !source_recorded(p, sources))
-        || (c.foreign_keys.is_empty() && !source_recorded(c, sources))
-    {
-        return;
-    }
-    let (fa, fb) = (fk_map(p, common), fk_map(c, common));
+    let (fa, fb) = (fk_map(lists.before, common), fk_map(lists.after, common));
 
     for (key, current) in &fb {
         let previous = fa.get(key);
@@ -516,7 +519,7 @@ fn foreign_keys<Identity>(
             .and_then(|fk| fk.delete_rule.as_deref())
             .zip(current.delete_rule.as_deref())
             .filter(|(a, b)| !a.eq_ignore_ascii_case(b));
-        if previous.is_some() && rule_change.is_none() {
+        if rule_change.is_none() && (previous.is_some() || !lists.came) {
             continue;
         }
         let owner = EventTable::new(&current.schema, &current.table);
@@ -525,18 +528,18 @@ fn foreign_keys<Identity>(
             Some((old, new)) => (
                 message!("engine.history.fk.delete_rule", name = &current.name, table = &table),
                 EventAction::Changed,
-                format!("ON DELETE {} → ON DELETE {}", old.to_ascii_uppercase(), new.to_ascii_uppercase()),
+                before_after(delete_rule(old), delete_rule(new)),
             ),
             None => (
                 message!("engine.history.fk.added", name = &current.name, table = &table),
                 EventAction::Created,
-                describe_fk(current),
+                schema_word(&describe_fk(current)),
             ),
         };
         out.push(object_change(EventKind::Table, (after, at), owner, &current.name, title, action).detail(detail));
     }
     for (k, a) in &fa {
-        if !fb.contains_key(k) {
+        if lists.went && !fb.contains_key(k) {
             let owner = EventTable::new(&a.schema, &a.table);
             let table = owner.qualified();
             out.push(
@@ -548,37 +551,29 @@ fn foreign_keys<Identity>(
                     message!("engine.history.fk.dropped", name = &a.name, table = &table),
                     EventAction::Dropped,
                 )
-                .detail(describe_fk(a)),
+                .detail(schema_word(&describe_fk(a))),
             );
         }
     }
 }
 
 fn con_map<'a>(
-    s: &'a HistorySnapshot<'a>,
+    rows: &'a [ConstraintIssue],
     common: &CatalogTables<'_>,
 ) -> BTreeMap<(TableKey, String), &'a ConstraintIssue> {
-    s.constraints
-        .iter()
+    rows.iter()
         .filter(|con| common.contains_key(&key(&con.schema, &con.table)))
         .map(|con| ((key(&con.schema, &con.table), con.name.to_ascii_lowercase()), con))
         .collect()
 }
 
 fn constraints<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+    lists: &Compared<'_, ConstraintIssue>,
     common: &CatalogTables<'_>,
     (after, at): (&str, &str),
-    sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    if (p.constraints.is_empty() && !source_recorded(p, sources))
-        || (c.constraints.is_empty() && !source_recorded(c, sources))
-    {
-        return;
-    }
-    let (ca, cb) = (con_map(p, common), con_map(c, common));
+    let (ca, cb) = (con_map(lists.before, common), con_map(lists.after, common));
     let state = |con: &ConstraintIssue| {
         if con.disabled {
             message!("engine.history.constraint.state.disabled")
@@ -589,7 +584,7 @@ fn constraints<Identity>(
 
     for (key, current) in &cb {
         let previous = ca.get(key);
-        if previous.is_some_and(|issue| issue.disabled == current.disabled) {
+        if previous.map_or(!lists.came, |issue| issue.disabled == current.disabled) {
             continue;
         }
         let owner = EventTable::new(&current.schema, &current.table);
@@ -605,7 +600,7 @@ fn constraints<Identity>(
             } else {
                 message!("engine.history.constraint.is_untrusted", name = &current.name, table = &table)
             };
-            (title, format!("{:?}", current.kind).to_ascii_uppercase().into())
+            (title, schema_word(&format!("{:?}", current.kind).to_ascii_uppercase()))
         };
         out.push(
             object_change(EventKind::Table, (after, at), owner, &current.name, title, EventAction::Changed)
@@ -613,7 +608,7 @@ fn constraints<Identity>(
         );
     }
     for (k, a) in &ca {
-        if !cb.contains_key(k) {
+        if lists.went && !cb.contains_key(k) {
             let owner = EventTable::new(&a.schema, &a.table);
             let table = owner.qualified();
             let was = if a.disabled {
@@ -652,65 +647,55 @@ fn describe_trigger_events(events: &str) -> String {
     parts.join(" OR ")
 }
 
-struct Trigger<'a> {
-    table: &'a Table<'a>,
-    name: &'a str,
-    events: &'a str,
-}
-
 fn trigger_map<'a>(
-    snapshot: &'a HistorySnapshot<'a>,
+    rows: &'a [Trigger<'a>],
     common: &CatalogTables<'_>,
-) -> BTreeMap<(TableKey, String), Trigger<'a>> {
-    let mut triggers = BTreeMap::new();
-    for table in &snapshot.catalog.tables {
-        for (name, events) in table.options.triggers() {
-            let owner = key(table.schema, table.name);
-            if common.contains_key(&owner) {
-                triggers.insert((owner, name.to_ascii_lowercase()), Trigger { table, name, events });
-            }
-        }
-    }
-    triggers
+) -> BTreeMap<(TableKey, String), &'a Trigger<'a>> {
+    rows.iter()
+        .map(|trigger| ((key(trigger.schema, trigger.table), trigger.name.to_ascii_lowercase()), trigger))
+        .filter(|((table, _), _)| common.contains_key(table))
+        .collect()
 }
 
 fn triggers<Identity>(
-    p: &HistorySnapshot<'_>,
-    c: &HistorySnapshot<'_>,
+    lists: &Compared<'_, Trigger<'_>>,
     common: &CatalogTables<'_>,
     interval: (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    let (before, after) = (trigger_map(p, common), trigger_map(c, common));
+    let (before, after) = (trigger_map(lists.before, common), trigger_map(lists.after, common));
     for (key, current) in &after {
         let previous = before.get(key);
-        if previous.is_some_and(|trigger| !trigger_events_changed(trigger.events, current.events)) {
+        if previous.map_or(!lists.came, |trigger| !trigger_events_changed(trigger.events, current.events)) {
             continue;
         }
-        let table = EventTable::new(current.table.schema, current.table.name);
+        let table = EventTable::new(current.schema, current.table);
         let events = describe_trigger_events(current.events);
         let (title, action, detail) = if let Some(previous) = previous {
             (
                 message!("engine.history.trigger.redefined", name = current.name, table = table.qualified()),
                 EventAction::Changed,
-                format!("{} → {events}", describe_trigger_events(previous.events)),
+                before_after(
+                    MessageValue::name(&describe_trigger_events(previous.events)),
+                    MessageValue::name(&events),
+                ),
             )
         } else {
             (
                 message!("engine.history.trigger.created", name = current.name, table = table.qualified()),
                 EventAction::Created,
-                events,
+                schema_word(&events),
             )
         };
         out.push(object_change(EventKind::Code, interval, table, current.name, title, action).detail(detail));
     }
     for (key, previous) in &before {
-        if !after.contains_key(key) {
-            let table = EventTable::new(previous.table.schema, previous.table.name);
+        if lists.went && !after.contains_key(key) {
+            let table = EventTable::new(previous.schema, previous.table);
             let title = message!("engine.history.trigger.dropped", name = previous.name, table = table.qualified());
             out.push(
                 object_change(EventKind::Code, interval, table, previous.name, title, EventAction::Dropped)
-                    .detail(describe_trigger_events(previous.events)),
+                    .detail(schema_word(&describe_trigger_events(previous.events))),
             );
         }
     }
@@ -742,32 +727,34 @@ pub fn setting_changes<'a, Identity>(
 ) -> Vec<ChangeEvent<Identity>> {
     let changed = changed_settings(current, previous, non_config_settings).collect::<Vec<_>>();
     if changed.len() > MAX_SETTINGS {
-        let detail: Vec<String> = changed
-            .iter()
-            .take(8)
-            .map(|(setting, old)| {
-                format!("{}: {} → {}", setting.name, setting_text(&old.value), setting_text(&setting.value))
-            })
-            .collect();
+        let first = changed.iter().take(8).map(|(setting, old)| {
+            let before = format!("{}: {}", setting.name, setting_text(&old.value));
+            before_after(MessageValue::name(&before), MessageValue::name(&setting_text(&setting.value)))
+        });
+        let first = Message::sequence(first.collect(), "; ");
         return vec![
             ChangeEvent::settings_change(
                 None,
                 (after, at),
-                message!("engine.history.settings_changed", n = changed.len(), count = changed.len().to_string()),
+                message!(
+                    "engine.history.settings_changed",
+                    n = changed.len(),
+                    count = culprit_model::i18n::MessageValue::Digits(changed.len().to_string())
+                ),
             )
-            .detail(format!("{}; …", detail.join("; "))),
+            .detail(message!("engine.history.settings_more", settings = first)),
         ];
     }
     changed
         .into_iter()
         .map(|(setting, old)| {
             let name = &setting.name;
-            let from = setting_text(&old.value);
-            let to = setting_text(&setting.value);
+            let from = MessageValue::name(&setting_text(&old.value));
+            let to = MessageValue::name(&setting_text(&setting.value));
             ChangeEvent::settings_change(
                 Some(name),
                 (after, at),
-                message!("engine.history.setting_changed", name = name, from = &from, to = &to),
+                message!("engine.history.setting_changed", name = name, from = from, to = to),
             )
         })
         .collect()
@@ -788,7 +775,7 @@ fn version<Identity>(
         EventSource::Scans,
         c.version,
         at,
-        message!("engine.history.version", from = a, to = b),
+        message!("engine.history.version", from = MessageValue::name(&a), to = MessageValue::name(&b)),
     )
     .action(EventAction::Changed);
     // Upgrades restart the server, which dates them.
@@ -847,17 +834,19 @@ fn usage_reset<Identity>(
     {
         return;
     }
+    let every_counter_read = c.catalog.indexes.is_full();
     let fell = |pairs: &[(Option<f64>, Option<f64>)]| {
         pairs.iter().any(|(before, now)| match (before, now) {
             (Some(b), Some(n)) => *n < *b - 0.5,
             // Counted before, nothing now: the row went with the counters.
-            (Some(b), None) => *b > 0.0,
+            (Some(b), None) => every_counter_read && *b > 0.0,
             _ => false,
         })
     };
     let before: BTreeMap<_, _> = p
         .catalog
         .indexes
+        .read()
         .iter()
         .map(|row| {
             let i = row.index;
@@ -866,7 +855,7 @@ fn usage_reset<Identity>(
         .collect();
     let (mut counted, mut started_over) = (0usize, 0usize);
     let mut tables = BTreeMap::new();
-    for i in c.catalog.indexes.iter().map(|row| row.index) {
+    for i in c.catalog.indexes.read().iter().map(|row| row.index) {
         let Some(b) = before.get(&(key(&i.schema, &i.table), i.name.to_ascii_lowercase())) else { continue };
         let pairs =
             [(b.reads, i.reads), (b.writes, i.writes), (b.seeks, i.seeks), (b.scans, i.scans), (b.lookups, i.lookups)];
@@ -880,10 +869,10 @@ fn usage_reset<Identity>(
         }
     }
     let mut earlier = BTreeMap::new();
-    for table in &p.catalog.tables {
+    for table in p.catalog.tables.read() {
         earlier.entry(key(table.schema, table.name)).or_insert(table);
     }
-    for t in &c.catalog.tables {
+    for t in c.catalog.tables.read() {
         let Some(b) = earlier.get(&key(t.schema, t.name)) else { continue };
         let pairs = [
             (b.seq_scans, t.seq_scans),
@@ -1006,11 +995,11 @@ fn latest_statistics(snapshot: &HistorySnapshot<'_>, used: &BTreeMap<String, BTr
             return;
         }
         let Ok(at) = UtcInstant::parse(at) else { return };
-        if latest.get(&key).is_none_or(|(_, previous)| previous.datetime() < at.datetime()) {
+        if latest.get(&key).is_none_or(|(_, previous)| *previous < at) {
             latest.insert(key, (table, at));
         }
     };
-    for table in &snapshot.catalog.tables {
+    for table in snapshot.catalog.tables.read() {
         if let Some(at) = table.last_analyze {
             keep(table.schema, table.name, at);
         }
@@ -1057,121 +1046,4 @@ fn statistics_changes<Identity>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const START: &str = "2026-03-04T10:00:00Z";
-    const CHANGED: &str = "2026-03-04T10:05:00Z";
-    const END: &str = "2026-03-04T10:10:00Z";
-
-    fn statistics_time(name: &str, at: &str) -> (TableKey, (EventTable, UtcInstant)) {
-        (key("shop", name), (EventTable::new("shop", name), UtcInstant::parse(at).unwrap()))
-    }
-
-    #[test]
-    fn statistics_limit_keeps_the_newest_instants_before_formatting_the_timeline() {
-        let fraction = "2026-03-04T10:00:00.000000001Z";
-        let mut current = StatisticsTimes::from([statistics_time("first", START), statistics_time("later", fraction)]);
-        current.extend((1..MAX_STATISTICS).map(|i| statistics_time(&format!("t{i}"), CHANGED)));
-        let retained = statistics_changes::<()>(current, &StatisticsTimes::new(), HistoryStart::Lookback(0.0));
-        assert_eq!(retained.len(), MAX_STATISTICS);
-        assert_eq!(retained.last().unwrap().at, fraction);
-        assert!(!retained.iter().any(|event| event.at == START));
-    }
-
-    #[test]
-    fn statistics_require_an_advance_beyond_the_previous_read_and_observation() {
-        let previous = StatisticsTimes::from([statistics_time("unchanged", CHANGED)]);
-        let later = "2026-03-04T12:00:00.000000001+02:00";
-        let current = StatisticsTimes::from([
-            statistics_time("at_scan", START),
-            statistics_time("updated", later),
-            statistics_time("unchanged", "2026-03-04T12:05:00+02:00"),
-        ]);
-        let retained = statistics_changes::<()>(current, &previous, HistoryStart::PreviousScan(START));
-        assert_eq!(retained.len(), 1);
-        assert_eq!(retained[0].at, later);
-    }
-
-    #[test]
-    fn one_table_clock_cannot_assign_the_same_instant_to_two_possible_changes() {
-        let recorded = ChangeEvent::<()>::new(EventKind::Table, EventSource::Database, "orders", CHANGED, "altered")
-            .table(EventTable::new("shop", "orders"))
-            .action(EventAction::Changed);
-        let inferred = |name| {
-            ChangeEvent::<()>::new(EventKind::Index, EventSource::Scans, name, END, "created")
-                .between(START)
-                .table(EventTable::new("shop", "orders"))
-                .object(name)
-                .action(EventAction::Created)
-        };
-        let mut both = [inferred("orders_pk"), inferred("orders_search")];
-        let before = both.clone();
-        assert!(date_scan_events(&recorded, recorded.start(), &mut both));
-        assert_eq!(both, before);
-        assert!(date_scan_events(&recorded, recorded.start(), &mut both[..1]));
-        let dated = &both[0];
-        assert_eq!(dated.source, EventSource::Database);
-        assert_eq!(dated.at, CHANGED);
-        assert!(dated.after.is_none());
-        assert_eq!(dated.id, before[0].id.replace(END, CHANGED));
-        assert_eq!(both[1], before[1]);
-    }
-
-    #[test]
-    fn a_trigger_clock_does_not_match_another_raw_name_with_the_same_suffix() {
-        let table = EventTable::new("shop", "orders");
-        let recorded = ChangeEvent::<()>::new(EventKind::Code, EventSource::Database, "shop.audit", CHANGED, "created")
-            .table(table.clone())
-            .object("audit")
-            .action(EventAction::Created);
-        let mut inferred = [object_change(
-            EventKind::Code,
-            (START, END),
-            table,
-            "other.audit",
-            "created".into(),
-            EventAction::Created,
-        )];
-        let before = inferred.clone();
-        assert!(!date_scan_events(&recorded, recorded.start(), &mut inferred));
-        assert_eq!(inferred, before);
-    }
-
-    #[test]
-    fn one_settings_reload_dates_all_matching_settings_and_keeps_each_identity() {
-        let reload = ChangeEvent::<()>::new(EventKind::Setting, EventSource::Database, "reload", CHANGED, "reload");
-        let inferred = |name| {
-            ChangeEvent::<()>::new(EventKind::Setting, EventSource::Scans, name, END, "setting")
-                .between(START)
-                .object(name)
-        };
-        let mut settings = [inferred("pool_size"), inferred("cache_size")];
-        assert!(date_scan_events(&reload, reload.start(), &mut settings));
-        for change in &settings {
-            assert_eq!(change.source, EventSource::Database);
-            assert_eq!(change.at, CHANGED);
-            assert!(change.after.is_none());
-            assert!(change.id.ends_with(CHANGED));
-        }
-        assert_ne!(settings[0].id, settings[1].id);
-    }
-
-    #[test]
-    fn setting_text_trims_redundant_trailing_zeros() {
-        assert_eq!(setting_text("10.000000"), "10");
-        assert_eq!(setting_text("0.5000"), "0.5");
-        assert_eq!(setting_text("-2.00"), "-2");
-        assert_eq!(setting_text("1.2.3"), "1.2.3");
-        assert_eq!(setting_text(" on "), "on");
-    }
-
-    #[test]
-    fn describe_trigger_events_expands_dml_codes() {
-        assert_eq!(describe_trigger_events("IUD"), "INSERT OR UPDATE OR DELETE");
-        assert_eq!(describe_trigger_events("iu"), "INSERT OR UPDATE");
-        assert_eq!(describe_trigger_events("custom"), "custom");
-        assert_eq!(describe_trigger_events("TRUNCATE"), "TRUNCATE");
-        assert_eq!(describe_trigger_events("ALTER"), "ALTER");
-    }
-}
+mod tests;

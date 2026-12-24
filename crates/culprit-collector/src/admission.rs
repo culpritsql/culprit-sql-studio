@@ -1,10 +1,17 @@
 //! Capture authority and its absolute start, work and settlement windows.
-use culprit_model::{Error, Result, error::ErrorDiagnostic, error_detail::CollectionStop, locate_error};
+use culprit_model::{
+    Error, Result, error::ErrorDiagnostic, error_detail::CollectionStop, limits::STOP_CONFIRMATION_TIMEOUT,
+    locate_error,
+};
 use culprit_protocol::CollectionBudget;
 use std::time::Duration;
 use tokio::time::Instant;
 
+/// How long a source may take to close once the collector shuts down.
 pub const SOURCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long it may take otherwise: the provider's wait for its server, and a second for the rows still arriving. A stop
+/// that nobody confirmed holds the whole server, which costs far more than these seconds.
+pub const SOURCE_SETTLEMENT_TIMEOUT: Duration = STOP_CONFIRMATION_TIMEOUT.saturating_add(Duration::from_secs(1));
 pub const SOURCE_ADMISSION_START_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
@@ -53,7 +60,7 @@ impl CollectionAdmissionWindow {
             .checked_add(Duration::from_millis(budget.total_timeout_ms.into()))
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let settle_before = finish_before
-            .checked_add(SOURCE_SHUTDOWN_TIMEOUT)
+            .checked_add(SOURCE_SETTLEMENT_TIMEOUT)
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         Ok(Self { start_before, finish_before, settle_before })
     }

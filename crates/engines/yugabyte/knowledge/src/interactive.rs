@@ -1,13 +1,19 @@
 //! Settled interactive reads from native YSQL sessions.
 use crate::{maintenance_progress::decode_index_work, plan_capture::YugabytePlan, probe::timestamp};
-use culprit_model::{Engine, format, t};
-use culprit_protocol::{NativeRow, Session, activity::LockWait};
+use culprit_model::{
+    Engine, format,
+    i18n::{Message, ReportText},
+    message, t,
+};
+use culprit_protocol::{ActivityWaitOwner, NativeRow, Session, activity::LockWait};
 use std::convert::Infallible;
 pub struct YsqlSessions {
     pub taken_at: String,
     pub sessions: Vec<Session>,
     pub locks: Vec<LockWait<Infallible>>,
-    pub notes: Vec<String>,
+    /// Transactions that block somebody and that no session here says it runs.
+    pub unresolved_owners: Vec<ActivityWaitOwner>,
+    pub notes: Vec<ReportText>,
     pub session_actions: Vec<culprit_model::SessionAction>,
     pub session_actions_note: Option<String>,
 }
@@ -21,14 +27,20 @@ pub struct YsqlProgress {
     pub elapsed_ms: Option<f64>,
     pub statement: Option<String>,
     pub phase: Option<String>,
-    pub note: Option<String>,
+    pub note: Option<ReportText>,
     pub plan: Option<YugabytePlan>,
 }
 
 /// Append the YugabyteDB unplanned-progress wording when an estimated plan cannot be attached.
-pub fn append_unplanned_note(existing: Option<&str>) -> String {
-    let unplanned = t!("provider.yugabyte.progress.unplanned");
-    format!("{} {unplanned}", existing.unwrap_or_default())
+pub fn append_unplanned_note(existing: Option<ReportText>) -> ReportText {
+    append_note(existing, message!("provider.yugabyte.progress.unplanned"))
+}
+
+pub fn append_note(existing: Option<ReportText>, note: Message) -> ReportText {
+    match existing {
+        Some(existing) => Message::append_paragraph(existing.into_message(), note).into(),
+        None => note.into(),
+    }
 }
 
 impl YsqlProgress {
@@ -52,7 +64,7 @@ impl YsqlProgress {
             match bind_plan(plan) {
                 Ok(plan) => progress.plan = Some(plan),
                 Err(_) => {
-                    progress.note = Some(append_unplanned_note(progress.note.as_deref()));
+                    progress.note = Some(append_unplanned_note(progress.note.take()));
                 }
             }
         }
@@ -99,7 +111,7 @@ impl ProgressCommand {
         }
     }
 
-    pub fn describe(self, row: &impl NativeRow) -> Option<(String, String)> {
+    pub fn describe(self, row: &impl NativeRow) -> Option<(String, Message)> {
         let text = |key| row.value(key).flatten().map(str::to_owned);
         let count = |key| {
             row.value(key)
@@ -113,11 +125,8 @@ impl ProgressCommand {
                 Some(index_step(
                     text("command")?,
                     text("phase")?,
-                    work.tuples_done.as_deref().and_then(|value| value.parse().ok()),
-                    work.tuples_total_estimate
-                        .as_deref()
-                        .and_then(|value| value.parse().ok())
-                        .filter(|n: &f64| *n > 0.0),
+                    work.tuples_done.map(|value| value.get() as f64),
+                    work.tuples_total_estimate.map(|value| value.get() as f64).filter(|n| *n > 0.0),
                 ))
             }
             Self::Analyze => Some(analyze_step(text("phase")?)),
@@ -139,7 +148,7 @@ impl ProgressCommand {
 }
 
 /// An index build's phase, with the table rows its backfill has processed and expects, and what those counts are.
-pub fn index_step(command: String, phase: String, done: Option<f64>, total: Option<f64>) -> (String, String) {
+pub fn index_step(command: String, phase: String, done: Option<f64>, total: Option<f64>) -> (String, Message) {
     let mut text = format!("{command}: {phase}");
     if phase == "backfilling" {
         if let Some(done) = done {
@@ -151,12 +160,12 @@ pub fn index_step(command: String, phase: String, done: Option<f64>, total: Opti
             text.push_str(&format!(" · {estimated}"));
         }
     }
-    (text, t!("provider.yugabyte.progress.index_note"))
+    (text, message!("provider.yugabyte.progress.index_note"))
 }
 
 /// ANALYZE's phase, and what it doesn't measure.
-pub fn analyze_step(phase: String) -> (String, String) {
-    (format!("ANALYZE: {phase}"), t!("provider.yugabyte.progress.analyze_note"))
+pub fn analyze_step(phase: String) -> (String, Message) {
+    (format!("ANALYZE: {phase}"), message!("provider.yugabyte.progress.analyze_note"))
 }
 
 /// A COPY in progress: the rows and bytes it reports processed, its source file's size, and what those counts are.
@@ -166,7 +175,7 @@ pub fn copy_step(
     rows: Option<f64>,
     bytes: Option<f64>,
     total: Option<f64>,
-) -> (String, String) {
+) -> (String, Message) {
     let mut text = format!("{command} {kind}: IN PROGRESS");
     if let Some(rows) = rows {
         let processed = t!("provider.yugabyte.progress.copy_rows", n = rows, count = format::count(rows));
@@ -180,7 +189,7 @@ pub fn copy_step(
         let file = t!("provider.yugabyte.progress.copy_file", bytes = format::bytes(total));
         text.push_str(&format!(" · {file}"));
     }
-    (text, t!("provider.yugabyte.progress.copy_note"))
+    (text, message!("provider.yugabyte.progress.copy_note"))
 }
 
 fn activity_relation(global: bool) -> &'static str {
@@ -240,17 +249,16 @@ mod tests {
 
     #[test]
     fn append_unplanned_note_preserves_existing_note_and_adds_yugabyte_wording() {
-        let bare = append_unplanned_note(None);
-        assert!(bare.starts_with(' '));
-        assert!(bare.trim().len() > 1);
-        let combined = append_unplanned_note(Some("Existing note."));
+        assert_eq!(append_unplanned_note(None), t!("provider.yugabyte.progress.unplanned"));
+        let combined = append_unplanned_note(Some("Existing note.".into()));
         assert!(combined.starts_with("Existing note. "));
     }
 
     #[test]
     fn progress_steps_in_english() {
+        let words = |(step, note): (String, Message)| (step, note.render());
         assert_eq!(
-            index_step("CREATE INDEX".into(), "backfilling".into(), Some(1500.0), Some(2_400_000.0)),
+            words(index_step("CREATE INDEX".into(), "backfilling".into(), Some(1500.0), Some(2_400_000.0))),
             (
                 "CREATE INDEX: backfilling · 1.5K table rows processed · about 2.4M table rows estimated".to_string(),
                 "Index backfill counts describe table rows, including for partial indexes. The total comes from an \
@@ -263,7 +271,7 @@ mod tests {
             "CREATE INDEX: initializing"
         );
         assert_eq!(
-            analyze_step("acquiring sample rows".into()),
+            words(analyze_step("acquiring sample rows".into())),
             (
                 "ANALYZE: acquiring sample rows".to_string(),
                 "ANALYZE reports its current native phase. PostgreSQL heap-block counters do not measure DocDB progress."
@@ -271,7 +279,7 @@ mod tests {
             )
         );
         assert_eq!(
-            copy_step("COPY FROM".into(), "FILE".into(), Some(20.0), Some(2048.0), Some(1_048_576.0)),
+            words(copy_step("COPY FROM".into(), "FILE".into(), Some(20.0), Some(2048.0), Some(1_048_576.0))),
             (
                 "COPY FROM FILE: IN PROGRESS · 20 rows reported processed · 2.0 KB processed · 1.0 MB source file"
                     .to_string(),

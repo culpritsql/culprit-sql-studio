@@ -1,33 +1,35 @@
 //! Desktop activity capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::LiveState;
 use culprit_model::error::Result;
+use culprit_model::waits::{WaitSample, WaitSampleCategory};
 use culprit_protocol::SessionActionOutcome;
 use culprit_protocol::SessionActionRequest;
+use culprit_workspace::presentation::waits::wire::LiveSample;
 
 #[tauri::command]
 pub(crate) async fn live(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
-    lang.current().run_async(read_live(&ws, &name, asked_for)).await
+    lang.current().run_async(read_live(&ws, &target, asked_for)).await
 }
 
 pub(super) async fn read_live(
     ws: &culprit_workspace::Workspace,
-    name: &str,
+    target: &SavedConnectionTarget,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
-    ws.execution()
-        .live(name)
-        .await
-        .map(culprit_workspace::PreparedLive::into_live)
-        .map_err(DesktopError::for_call(asked_for))
+    let reject = DesktopError::for_call(asked_for);
+    let connections = ws.connections();
+    let connection = target.select(&connections).map_err(reject)?;
+    ws.execution().live(&connection).await.map(culprit_workspace::PreparedLive::into_live).map_err(reject)
 }
 #[tauri::command]
 pub(crate) async fn dashboard_live(
@@ -70,16 +72,18 @@ pub(crate) async fn waits(
 pub(crate) async fn wait_sample(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     seconds: u32,
     asked_for: Option<bool>,
-) -> DesktopResult<culprit_core::WaitSample> {
+) -> DesktopResult<WaitSample<WaitSampleCategory>> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let sample = ws.execution().wait_sample(&name, seconds).await.map_err(reject)?;
-            ws.roster().require(&sample.engine).map_err(reject)?;
-            Ok(sample)
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let sample = ws.execution().wait_sample(&connection, seconds).await.map_err(reject)?;
+            let engine = ws.roster().require(&sample.engine).map_err(reject)?;
+            Ok(LiveSample::new(&sample, engine).map_err(reject)?.as_read())
         })
         .await
 }
@@ -100,7 +104,7 @@ pub(crate) async fn interrupt_session(
 pub(crate) async fn deadlocks(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     since_hours: f64,
     asked_for: Option<bool>,
 ) -> DesktopResult<culprit_model::PresentedJson> {
@@ -109,7 +113,9 @@ pub(crate) async fn deadlocks(
     let reject = DesktopError::for_call(asked_for);
     lang.current()
         .run_async(async {
-            let report = ws.execution().deadlocks(&name, since_hours).await.map_err(reject)?;
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let report = ws.execution().deadlocks(&connection, since_hours).await.map_err(reject)?;
             granted(ws.roster(), &report).map_err(reject)
         })
         .await
@@ -150,7 +156,7 @@ mod tests {
         )))
         .unwrap();
         let live = LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             activity_census: Some(Box::new(census)),
             session_census: None,
             notes: vec![],
@@ -188,8 +194,10 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
+        let connections = ws.connections();
+        let shop = connections.displayed("shop", &connections.get("shop").unwrap().preference_scope).unwrap();
         for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
-            let err = ws.execution().deadlocks("shop", bad).await.unwrap_err();
+            let err = ws.execution().deadlocks(&shop, bad).await.unwrap_err();
             assert_eq!(
                 err.code,
                 culprit_model::error::ErrorCode::InvalidInput,

@@ -1,4 +1,5 @@
 use super::PostgresTransactionMetadata;
+use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope,
     coverage::SourceState,
@@ -23,7 +24,7 @@ fn holder() -> RetentionObservation {
             protects: vec![CleanupHorizon::Data],
             native_name: "backend_xmin".into(),
             native_value: "1234".into(),
-            transactions_behind: Some("100".into()),
+            transactions_behind: Some(Counter::new(100)),
         }],
         session: Some(NativeActivityIdentity { id: "77".into(), generation: "2020-01-01T11:00:00Z".into() }),
         unresolved_session_id: None,

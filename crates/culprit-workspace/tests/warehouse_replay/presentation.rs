@@ -2,9 +2,11 @@
 use super::*;
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_model::{ErrorDetail, Result, Roster, error_detail::DeliveryProblem};
+use culprit_mssql::labelled::{Archive, labelled};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_workspace::{
     evidence::{
-        Analysis,
+        Analysis, archive_analyses,
         capture::{CompanionReadPlan, ReadCaptures},
     },
     presentation::archive::{EvidencePresenter, present_captures, present_source_overhead},
@@ -53,6 +55,13 @@ fn assert_representations(analysis: Analysis, range: &str, render: impl Fn(&mut 
     if let Some(summary) = report["summary"].as_str() {
         assert!(text.contains(summary), "{analysis:?} omitted the structured summary");
     }
+    if let Analysis::Section(section) = analysis {
+        let owner = LabelledSection::ALL.iter().map(|&section| labelled(section));
+        let archive = owner.map(|owner| owner.archive).find(|archive| archive.name() == Some(section.name));
+        // A masked section must not carry the rows that it hides something of.
+        let rows = value.pointer("/context/records").is_some_and(|rows| !rows.as_array().unwrap().is_empty());
+        assert_eq!(rows, matches!(archive, Some(Archive::Original(_))), "{analysis:?}");
+    }
     if matches!(analysis, Analysis::ChangeFeed | Analysis::Cdc) {
         let bounds = &report["original_read_bounds"];
         for field in [&report["title"], &report["summary"], &bounds["from"], &bounds["until"]] {
@@ -74,7 +83,7 @@ fn reader(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
 
 #[tokio::test]
 async fn every_archive_route_qualifies_its_originals_before_choosing_an_output() {
-    for &analysis in Analysis::ALL {
+    for &analysis in archive_analyses() {
         let ((source, rows), blocking) = originals::originals(analysis);
         let fixture =
             ReadOnlyFixture::capture_at(source, rows, 801, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;

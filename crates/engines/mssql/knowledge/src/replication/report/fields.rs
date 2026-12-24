@@ -47,32 +47,24 @@ pub(super) fn database_fields(sample: &MssqlReplicaDatabaseProgress, is_local: O
 
 pub(super) fn movement_fields(sample: &MssqlReplicaDatabaseProgress) -> Vec<ReplicationField> {
     vec![
-        number("log_send_queue_kb", t!("view.replication.mssql.field.send_queue"), sample.log_send_queue_kb.as_deref()),
-        number("redo_queue_kb", t!("view.replication.mssql.field.redo_queue"), sample.redo_queue_kb.as_deref()),
+        number("log_send_queue_kb", t!("view.replication.mssql.field.send_queue"), sample.log_send_queue_kb),
+        number("redo_queue_kb", t!("view.replication.mssql.field.redo_queue"), sample.redo_queue_kb),
         number(
             "log_send_rate_kb_per_second",
             t!("view.replication.mssql.field.send_rate"),
-            sample.log_send_rate_kb_per_second.as_deref(),
+            sample.log_send_rate_kb_per_second,
         ),
-        number(
-            "redo_rate_kb_per_second",
-            t!("view.replication.mssql.field.redo_rate"),
-            sample.redo_rate_kb_per_second.as_deref(),
-        ),
+        number("redo_rate_kb_per_second", t!("view.replication.mssql.field.redo_rate"), sample.redo_rate_kb_per_second),
         number(
             "filestream_send_rate_kb_per_second",
             t!("view.replication.mssql.field.filestream_rate"),
-            sample.filestream_send_rate_kb_per_second.as_deref(),
+            sample.filestream_send_rate_kb_per_second,
         ),
-        number(
-            "secondary_lag_seconds",
-            t!("view.replication.mssql.field.lag"),
-            sample.secondary_lag_seconds.as_deref(),
-        ),
+        number("secondary_lag_seconds", t!("view.replication.mssql.field.lag"), sample.secondary_lag_seconds),
         native(
             "low_water_mark_for_ghosts",
             t!("view.replication.mssql.field.ghost_watermark"),
-            sample.low_water_mark_for_ghosts.as_deref(),
+            sample.low_water_mark_for_ghosts,
         ),
     ]
 }
@@ -191,7 +183,7 @@ pub(super) fn group_fields(sample: Option<&AvailabilityGroupContext>) -> Vec<Rep
             number(
                 "group.health_check_timeout_ms",
                 t!("view.replication.mssql.field.health_timeout"),
-                sample.health_check_timeout_ms.as_deref(),
+                sample.health_check_timeout_ms,
             ),
             native(
                 "group.automated_backup_preference_code",
@@ -228,12 +220,12 @@ pub(super) fn group_fields(sample: Option<&AvailabilityGroupContext>) -> Vec<Rep
             number(
                 "group.required_synchronized_secondaries_to_commit",
                 t!("view.replication.mssql.field.required_secondaries"),
-                sample.required_synchronized_secondaries_to_commit.as_deref(),
+                sample.required_synchronized_secondaries_to_commit,
             ),
             native(
                 "group.configuration_sequence",
                 t!("view.replication.mssql.field.configuration_sequence"),
-                sample.configuration_sequence.as_deref(),
+                sample.configuration_sequence,
             ),
         ]);
     }
@@ -320,7 +312,7 @@ pub(super) fn replica_fields(sample: Option<&AvailabilityReplicaContext>) -> Vec
             number(
                 "replica.session_timeout_seconds",
                 t!("view.replication.mssql.field.session_timeout"),
-                sample.session_timeout_seconds.as_deref(),
+                sample.session_timeout_seconds,
             ),
             native(
                 "replica.primary_role_allow_connections_code",

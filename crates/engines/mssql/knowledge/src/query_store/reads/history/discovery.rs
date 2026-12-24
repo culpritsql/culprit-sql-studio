@@ -22,9 +22,9 @@ impl Cursor {
         let Some(token) = request.cursor.as_deref() else { return Ok(None) };
         let cursor: Self = serde_json::from_str(token).map_err(|_| invalid_data())?;
         let (from, until) = request.bounds()?;
-        let observed = chrono::DateTime::parse_from_rfc3339(&cursor.observed_at).map_err(|_| invalid_data())?;
-        let now = chrono::DateTime::parse_from_rfc3339(now).map_err(|_| invalid_data())?;
-        let end = chrono::DateTime::parse_from_rfc3339(&cursor.after.end).map_err(|_| invalid_data())?;
+        let observed = culprit_model::parse_utc_instant(&cursor.observed_at).map_err(|_| invalid_data())?;
+        let now = culprit_model::parse_utc_instant(now).map_err(|_| invalid_data())?;
+        let end = culprit_model::parse_utc_instant(&cursor.after.end).map_err(|_| invalid_data())?;
         if !owner.matches_earlier_scope(&cursor.acquisition_owner) {
             return Err(CollectionStop::SourceChanged.error());
         }

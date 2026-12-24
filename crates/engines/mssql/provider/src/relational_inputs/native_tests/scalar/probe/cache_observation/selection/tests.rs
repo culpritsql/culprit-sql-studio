@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    cached_statements,
-    read::{Parameter, ReadError, ReadResult},
-    relational_inputs::tests::binding_row,
-    resources::test_support::{FakeRead, replace},
-    test_support::owned_case,
-    value::{Rec, Val},
-};
+use crate::cached_statements;
+use crate::read::{Parameter, ReadError, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::test_support::owned_case;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use tokio_util::sync::CancellationToken;

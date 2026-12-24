@@ -1,4 +1,4 @@
-import { queryLookup, uniqueByQueryId, type QueryStat, type Workload } from "./report-workload";
+import type { QueryStat, Workload } from "./report-workload";
 import type { Capability } from "../gen/Capability";
 import { firstAvailable } from "./engine-adapters";
 import * as readNotes from "./providers/workload";
@@ -65,14 +65,17 @@ export function honest(report: Report): Honest {
 /** A statement's share of database time, runs and average run as every surface states them. */
 export type Figures = {
   share: number;
-  shareBand: StatementAssessment["share_band"] | null;
+  shareBand: StatementAssessment["share_band"];
   /** Runs a day where `perDay`, otherwise the runs counted (see `Honest`, `said`). */
   runs: number;
   perDay: boolean;
-  /** How its runs are said where a rate a day would misstate them (`Summary::runs_said`): "750 runs on Oct 11,
+  /** How its runs are said where a rate a day would misstate them (`runs_in_words`): "750 runs on Oct 11,
    * 15:51–15:55 UTC". `runs` is then that count, never a rate. */
   said: string | null;
   mean: number;
+  /** An average run's rows and reads; null where the source doesn't measure them. */
+  rowsPerRun: number | null;
+  readsPerRun: number | null;
   /** "89 hours of Culprit's scans" where the figures are what those scans measured; null: the workload's window. */
   over: string | null;
   /** The totals since the source began counting, where they differ twofold from the scans': "about 214 runs a day over
@@ -81,63 +84,37 @@ export type Figures = {
   activity: StatementActivity | null;
 };
 
-type Summary = Report["summary"];
-const figureIndexes = new WeakMap<Summary, ReturnType<typeof indexFigures>>();
-
-function indexFigures(summary: Summary, queries: Workload["queries"]) {
-  return {
-    queries,
-    scansSource: summary.over_scans,
-    saidSource: summary.runs_said,
-    query: queryLookup(queries),
-    scans: uniqueByQueryId(summary.over_scans, (row) => row.query),
-    said: uniqueByQueryId(summary.runs_said, (row) => row.query),
-  };
-}
-
-function figureIndex(summary: Summary, queries: Workload["queries"]) {
-  const cached = figureIndexes.get(summary);
-  if (cached && cached.queries === queries && cached.scansSource === summary.over_scans && cached.saidSource === summary.runs_said) return cached;
-  const index = indexFigures(summary, queries);
-  figureIndexes.set(summary, index);
-  return index;
-}
-
 const positions = new WeakMap<QueryStat[], WeakMap<QueryStat, number>>();
 
-/** Statement positions refer to the original workload order, independent of filtering and sorting.
- * Never attach a position from a different workload. */
-export function assessmentFor(report: Report, query: QueryStat): StatementAssessment | undefined {
-  const statements = report.summary.workload_assessment?.statements;
-  const queries = report.snapshot.workload?.queries;
-  if (!queries || !statements || statements.length !== queries.length) return undefined;
+/** The report's own words on one of its statements. They go by position, because two statements can share an id: never
+ * attach one from a different workload. A report without one for each statement is refused before it gets here. */
+export function assessmentFor(report: Report, query: QueryStat): StatementAssessment {
+  const queries = report.snapshot.workload!.queries;
   let index = positions.get(queries);
   if (!index) {
     index = new WeakMap(queries.map((entry, position) => [entry, position]));
     positions.set(queries, index);
   }
-  const position = index.get(query);
-  return position == null ? undefined : statements[position];
+  const assessment = report.summary.workload_assessment?.statements[index.get(query) ?? -1];
+  if (!assessment) throw new Error("This statement isn't one of the report's own");
+  return assessment;
 }
 
-/** Statement rates, shares and bursts come from the same assessment the checks use.
- * Without a measured rate, preserve the original count. */
+/** A statement's cost as the report states it. Where a rate a day would misstate its runs they are counted, and `said`. */
 export function figures(report: Report, q: QueryStat): Figures {
-  const w = report.snapshot.workload!;
-  const assessment = assessmentFor(report, q);
-  const index = figureIndex(report.summary, w.queries);
-  const identified = index.query(q.id) === q;
-  const scans = identified ? index.scans(q.id) : undefined;
-  const figures = {
-    share: assessment?.share ?? scans?.share ?? (w.total_time_ms > 0 ? q.total_time_ms / w.total_time_ms : 0),
-    shareBand: assessment?.share_band ?? null,
-    mean: scans?.mean_ms ?? q.mean_time_ms,
-    over: scans?.over ?? null,
-    totals: scans?.totals ?? null,
-    activity: scans?.activity ?? null,
+  const { cost, share_band, runs_in_words } = assessmentFor(report, q);
+  const rate = runs_in_words ? null : cost.runs_per_day;
+  return {
+    share: cost.share,
+    shareBand: share_band,
+    runs: rate ?? cost.counted,
+    perDay: rate != null,
+    said: runs_in_words ? cost.runs : null,
+    mean: cost.mean_ms,
+    rowsPerRun: cost.rows_per_run,
+    readsPerRun: cost.reads_per_run,
+    over: cost.over,
+    totals: cost.totals,
+    activity: cost.activity ?? null,
   };
-  if (scans?.activity) return { ...figures, runs: scans.activity.runs, perDay: false, said: scans.runs };
-  const said = identified ? index.said(q.id)?.runs ?? null : null;
-  const rate = said == null ? assessment?.runs_per_day ?? scans?.runs_per_day : null;
-  return { ...figures, runs: rate ?? scans?.counted ?? q.executions, perDay: rate != null, said };
 }

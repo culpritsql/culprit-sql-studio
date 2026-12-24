@@ -36,9 +36,6 @@ pub fn diff_with_policies(
     let curr_snap = build_snapshot(current);
 
     let non_config_settings = policies.non_config_settings_for(engine.resolved());
-    let foreign_key_sources =
-        &[culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::coverage::sources::CATALOG];
-    let constraint_sources = &[crate::source_id::CONSTRAINTS, culprit_model::coverage::sources::CATALOG];
     culprit_checks::views::history_diff::diff(
         HistoryDiffInput {
             previous: prev_snap.as_ref(),
@@ -47,8 +44,6 @@ pub fn diff_with_policies(
             profile: engine.profile(),
             grammar: engine.grammar(),
             non_config_settings,
-            foreign_key_sources,
-            constraint_sources,
         },
         recorded,
         current.workload.as_ref(),
@@ -63,12 +58,7 @@ fn build_snapshot(s: &Snapshot) -> HistorySnapshot<'_> {
         started_at: s.server.started_at.as_deref(),
         has_index_usage: s.server.has(Capability::IndexUsage),
         uptime_hours: s.pressure.as_ref().and_then(|p| p.uptime_hours),
-        sources: &s.sources,
-        catalog: IndexCatalogRows::from_snapshot(s).comparison(),
-        columns: &s.columns,
-        foreign_keys: &s.foreign_keys,
-        constraints: &s.constraints,
-        settings: &s.settings,
+        catalog: IndexCatalogRows::compared(s),
         statistics: &s.statistics,
         workload_start: s.workload.as_ref().and_then(|w| w.window_start.as_deref()),
     }

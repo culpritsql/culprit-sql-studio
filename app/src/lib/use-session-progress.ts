@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage, type ApiError } from "./api";
 import { t } from "./i18n";
 import { ProgressPlanCache, type QueryProgress } from "./query-progress";
+import { shownConnection } from "./store";
 import { usePollClock } from "./use-poll-clock";
 import { pollResource } from "./use-resource";
 
@@ -24,9 +25,10 @@ export function useSessionProgress(connection: string, session: string) {
     return pollResource({
       intervalMs: REFRESH_MS,
       load: async (_, signal) => {
+        const target = shownConnection(connection);
         const client = await api(signal);
         const read = plans.beginRead();
-        const next = await client.queryProgress(connection, session, read.withPlan);
+        const next = await client.queryProgress(target, session, read.withPlan);
         if (next.session !== session) throw { code: "integrity", message: t("ui.query_progress.unavailable"), hint: null };
         return { next, read };
       },

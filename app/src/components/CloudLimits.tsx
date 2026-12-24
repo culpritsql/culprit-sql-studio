@@ -5,7 +5,7 @@ import type { CloudSeries } from "../gen/CloudSeries";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { ThrottleEpisode } from "../gen/ThrottleEpisode";
 import { bytes, count, dateFormat, decimal, duration, percentValue } from "../lib/format";
-import { svgPoint } from "../lib/svg";
+import { svgSeries, usualStep } from "../lib/svg";
 import { stamp, useCloud } from "../lib/events";
 import { t } from "../lib/i18n";
 import { TimeChart, VH, type Bucket, type ChartEvent } from "./TimeChart";
@@ -115,7 +115,7 @@ function Signals({ signals, onCompare }: { signals: CloudSignals; onCompare?: (f
   );
 }
 
-function CloudChart({ series, signals }: { series: CloudSeries; signals: CloudSignals }) {
+export function CloudChart({ series, signals }: { series: CloudSeries; signals: CloudSignals }) {
   const step = signals.period_seconds * 1000;
   const buckets: Bucket[] = useMemo(() => series.points.map((p) => ({ start: Date.parse(p.at), end: Date.parse(p.at) + step })), [series, step]);
   const values = series.points.map((p) => p.value);
@@ -153,16 +153,13 @@ function CloudChart({ series, signals }: { series: CloudSeries; signals: CloudSi
         readout={(i) => <b>{values[i] != null ? cloudValue(series, values[i]!) : "—"}</b>}
       >
         {({ x, y }) => {
-          let line = "";
-          series.points.forEach((p, i) => {
-            const b = buckets[i]!;
-            line += `${i === 0 ? "M" : "L"}${svgPoint(x((b.start + b.end) / 2), y(p.value))}`;
-          });
-          const first = buckets[0]!;
-          const last = buckets[buckets.length - 1]!;
+          // The provider leaves out a period that it has no measurement for. Some metrics have one only every few periods.
+          const longest = 1.5 * Math.max(step, usualStep(buckets.map((bucket) => bucket.start)));
+          const points = series.points.map((p, i) => ({ at: buckets[i]!.start + step / 2, value: p.value }));
+          const { line, area } = svgSeries(points, { x, y, floor: VH, longest });
           return (
             <>
-              <path className="cloud-area" d={`${line}L${x((last.start + last.end) / 2)},${VH}L${x((first.start + first.end) / 2)},${VH}Z`} />
+              <path className="cloud-area" d={area} />
               <path className="cloud-line" d={line} />
               {limit != null && <line className={`cloud-limit ${series.limit_kind === "baseline" ? "baseline" : ""}`} x1={0} x2={1000} y1={y(limit)} y2={y(limit)} />}
             </>

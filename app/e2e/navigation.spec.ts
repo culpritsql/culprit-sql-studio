@@ -108,6 +108,8 @@ test("Escape closes only the active palette, picker or report panel", async ({ p
   await page.keyboard.press("v");
   const changes = page.getByRole("heading", { name: "What changed", exact: true });
   await expect(changes).toBeVisible();
+  // The comparison says once, in its own words, how much of the baseline its source covers.
+  await expect(page.locator(".wc")).toContainText(/Query Store has data for \d+% of the baseline period/);
   await page.keyboard.press("Escape");
   await expect(changes).toBeHidden();
 });

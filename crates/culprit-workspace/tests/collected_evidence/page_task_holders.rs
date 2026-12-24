@@ -53,7 +53,7 @@ async fn every_holder_case_replays_the_same_point_explanation_with_exact_origina
             assert_eq!(entry.statement.as_ref(), native.holder.request.as_ref().map(|request| &request.statement));
         }
         assert_ne!(point.before.observed_at, point.after.observed_at);
-        assert_eq!(focus.task.wait_duration_ms.as_deref(), Some("9007199254740993"));
+        assert_eq!(focus.task.wait_duration_ms, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(focus.participant.original.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
         assert_eq!(focus.task.wait_type, "PAGELATCH_EX");
         if case == PageTaskHolderCase::DifferentHolders {

@@ -1,0 +1,526 @@
+//! Offline analysis runs on sealed evidence. This module has no provider, credential or native query dependency.
+use culprit_protocol::recipes::recipe_catalog_is_valid;
+mod original_history;
+mod planning;
+pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
+mod pages;
+mod source_reads;
+pub(crate) mod store;
+use store::HistoryStep;
+mod transition;
+#[cfg(test)]
+pub(crate) use transition::set_analysis;
+pub(crate) use transition::{defer_question, record_investigation, set_source_read_issue};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support;
+use crate::collector::delivery::diagnostic_recovery;
+use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
+use crate::collector::outbox::DiagnosticInput;
+use crate::collector::outbox::DiagnosticUpdate;
+use crate::collector::outbox::Outbox;
+use crate::collector::outbox::SelectedInput;
+use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
+// Concrete receipt and policy types supplied by the existing Outbox and fleet.
+use culprit_core::telemetry::{
+    ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
+    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
+    DiagnosticOriginalEvidence, DiagnosticReport, DiagnosticRevision, DiagnosticSignal, DiagnosticSourceKind,
+    ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor,
+    RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
+    plan_page_task_holder_focus,
+};
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
+use culprit_model::locate_error;
+use culprit_model::{Error, ErrorDetail, Result};
+use culprit_protocol::collector_diagnostics::RetainedRoute;
+use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    DiagnosisRefusal, DiagnosticCheckpoint, DiagnosticEvidenceRef, TelemetryStream, capture_digest,
+};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+const RECOVERY_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The archive worker tries again within five minutes, and its answer counts for everybody. Collection asks for itself
+/// only if nobody else did, because no database is read while it waits.
+const ASK_SILENT_ARCHIVE_AFTER: Duration = Duration::from_secs(6 * 60);
+
+pub struct DiagnosticPolicies {
+    assignments: Vec<DiagnosticAssignment>,
+}
+struct DiagnosticAssignment {
+    connection: String,
+    subject: CollectionSubject,
+    policy: ActivityPolicy,
+    recipes: Option<Vec<RecipeDescriptor>>,
+    /// The fleet's polls leave no gap that a follow-up fits into.
+    crowded: bool,
+}
+impl DiagnosticPolicies {
+    pub fn for_activity(connection: &str, subject: CollectionSubject, policy: ActivityPolicy) -> Result<Self> {
+        subject.validate()?;
+        policy.validate()?;
+        if connection.is_empty() || connection.len() > 256 || connection.chars().any(char::is_control) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(Self {
+            assignments: vec![DiagnosticAssignment {
+                connection: connection.into(),
+                subject,
+                policy,
+                recipes: None,
+                crowded: false,
+            }],
+        })
+    }
+    pub fn from_inventory(inventory: &FleetInventory, shard: &str) -> Result<Self> {
+        inventory.validate_assignments(shard)?;
+        let assignments = inventory
+            .targets
+            .iter()
+            .filter(|target| target.shard == shard)
+            .filter_map(|target| {
+                let activity = target.schedules.iter().find_map(|schedule| match &schedule.collection {
+                    ScheduledCollection::Activity { policy } => Some(policy.clone()),
+                    _ => None,
+                });
+                let observes_originals = target
+                    .schedules
+                    .iter()
+                    .any(|schedule| DiagnosticSourceKind::supports_collection(schedule.collection.collection()));
+                if activity.is_none() && !observes_originals {
+                    return None;
+                }
+                Some(DiagnosticAssignment {
+                    connection: target.connection.clone(),
+                    subject: target.subject.clone(),
+                    // This policy is consumed only for Activity. Source-native conditions keep their own evidence rules.
+                    policy: activity.unwrap_or_default(),
+                    recipes: None,
+                    crowded: false,
+                })
+            })
+            .collect();
+        Ok(Self { assignments })
+    }
+    /// Bind declarations from the selected provider without constructing it or resolving source credentials.
+    /// No declaration authorizes native work or identifies the resource behind a saved route.
+    pub fn with_recipes(mut self, connection: &str, recipes: Vec<RecipeDescriptor>) -> Result<Self> {
+        if !recipe_catalog_is_valid(&recipes) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let recipes = planning::canonical_catalog(recipes)?;
+        let mut matched = false;
+        for assignment in self.assignments.iter_mut().filter(|assignment| assignment.connection == connection) {
+            assignment.recipes = Some(recipes.clone());
+            matched = true;
+        }
+        if !matched {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(self)
+    }
+    pub(crate) fn set_crowded(&mut self, connections: &std::collections::BTreeSet<String>) {
+        for assignment in &mut self.assignments {
+            assignment.crowded = connections.contains(&assignment.connection);
+        }
+    }
+    pub(crate) fn connections(&self) -> std::collections::BTreeSet<&str> {
+        self.assignments.iter().map(|assignment| assignment.connection.as_str()).collect()
+    }
+    fn assignment(&self, input: &DiagnosticInput) -> Result<Option<&DiagnosticAssignment>> {
+        let target = input.controller_target()?;
+        Ok(self
+            .assignments
+            .iter()
+            .find(|assignment| assignment.connection == input.connection && assignment.subject.accepts(target)))
+    }
+    fn for_input(&self, input: &DiagnosticInput) -> Result<ActivityPolicy> {
+        Ok(self.assignment(input)?.map(|assignment| assignment.policy.clone()).unwrap_or_default())
+        // Recovered evidence can have no current saved route. Its analysis explicitly stores this policy;
+        // a policy match never supplies native identity or authorizes a new connection.
+    }
+}
+
+use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_pending_in, drain_pending_in};
+
+struct NativeQueue<'a> {
+    outbox: &'a mut Outbox,
+    policies: &'a DiagnosticPolicies,
+    recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &'a CancellationToken,
+    selected: Option<SelectedInput>,
+    /// Up to here, every pending input belongs to a target that was set aside.
+    passed: i64,
+}
+
+impl<'a> NativeQueue<'a> {
+    fn new(
+        outbox: &'a mut Outbox,
+        policies: &'a DiagnosticPolicies,
+        recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self { outbox, policies, recovery, cancellation, selected: None, passed: 0 }
+    }
+}
+
+impl DiagnosticQueue for NativeQueue<'_> {
+    const MAX_INPUTS: u32 = MAX_DIAGNOSTIC_INPUTS as u32;
+    type Input = Box<DiagnosticInput>;
+
+    async fn next(&mut self) -> Result<Option<Self::Input>> {
+        let waiting = self.outbox.set_aside.iter().map(|(input, _)| input.target.clone()).collect();
+        let next =
+            self.outbox.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, waiting, self.passed).await?;
+        let Some((passed, input)) = next else { return Ok(None) };
+        self.passed = passed;
+        self.selected = Some(SelectedInput {
+            observation: input.parent.capture.observation_id.clone(),
+            target: input.controller_target()?.telemetry_id()?,
+        });
+        Ok(Some(input))
+    }
+
+    async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
+        if self.outbox.queue_room().await?.admit_diagnosis().is_err() {
+            // One that was stopped or that lost a race may already hold a part of the room it needs.
+            self.outbox.release_original_histories().await?;
+            self.outbox.queue_room().await?.admit_diagnosis()?;
+        }
+        match Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await {
+            // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
+            Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
+                self.outbox.release_original_histories().await?;
+                Ok(DiagnosticTurn::Blocked(error))
+            }
+            turn => turn,
+        }
+    }
+
+    fn set_aside(&mut self, error: Error) {
+        self.outbox.set_aside.extend(self.selected.take().map(|input| (input, error)));
+    }
+
+    fn turn_ended(&mut self) {
+        self.passed = 0;
+        // The service reports a silent archive for all databases at once.
+        let oldest = std::mem::take(&mut self.outbox.set_aside).into_iter().find(|(_, error)| !unreachable(error));
+        self.outbox.left_stale(oldest.map(|(input, moved)| (input.observation, moved)));
+    }
+}
+
+pub async fn analyze_pending(
+    outbox: &mut Outbox,
+    policies: &DiagnosticPolicies,
+    cancellation: &CancellationToken,
+    limit: u32,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+) -> Result<u32> {
+    let mut queue = NativeQueue::new(outbox, policies, recovery, cancellation);
+    analyze_pending_in(&mut queue, cancellation, limit).await
+}
+
+pub async fn drain_pending(
+    outbox: &mut Outbox,
+    policies: &DiagnosticPolicies,
+    cancellation: &CancellationToken,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+) -> Result<()> {
+    let mut queue = NativeQueue::new(outbox, policies, recovery, cancellation);
+    drain_pending_in(&mut queue, cancellation).await
+}
+
+/// One selected input retains its original evidence and commits before the bounded queue advances.
+/// Heap storage keeps all-family recovery branches out of the caller's suspended queue frame; it creates no
+/// task, parallel reader, renewed deadline or independent cancellation/commit owner.
+async fn analyze_input(
+    outbox: &mut Outbox,
+    input: Box<DiagnosticInput>,
+    policies: &DiagnosticPolicies,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<DiagnosticTurn> {
+    let groups = match original_history::groups(&input) {
+        Ok(groups) => groups,
+        Err(error) => return save(outbox, input, Err(error)).await,
+    };
+    let input = match Box::pin(original_history::reconcile(outbox, input, groups, recovery, cancellation)).await? {
+        Some(HistoryStep::Saved(input)) => input,
+        Some(HistoryStep::Stale(moved)) => return Ok(DiagnosticTurn::Stale(moved)),
+        None => return Ok(DiagnosticTurn::Waiting),
+    };
+    let analyzed = match Box::pin(analyze_known(outbox, &input, policies, recovery, cancellation)).await {
+        Ok(Some(analyzed)) => analyzed,
+        Ok(None) => return Ok(DiagnosticTurn::Waiting),
+        Err(error) if recovery.is_some() && is_unusable(&error) => {
+            Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
+        }
+        Err(error) => return Err(error),
+    };
+    save(outbox, input, analyzed).await
+}
+
+/// The outer error is about what the input builds on, the inner one about its own content. None after a cancellation.
+async fn analyze_known(
+    outbox: &mut Outbox,
+    input: &DiagnosticInput,
+    policies: &DiagnosticPolicies,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<Option<Result<Diagnosis>>> {
+    let now = || culprit_collector::clock::now().to_rfc3339();
+    if input.source.observation.is_source_read_result() {
+        let Some(original) = source_reads::parents(outbox, input, recovery, cancellation).await? else {
+            return Ok(None);
+        };
+        let at = now();
+        return Ok(Some(match source_reads::analyze(input, &original, &at) {
+            Ok(Some(update)) => Ok(update.into()),
+            // The incident or its question was in a diagnosis that never reached the archive.
+            Ok(None) => refuse(input, DiagnosisRefusal::HistoryMissing, &at),
+            Err(error) => Err(error),
+        }));
+    }
+    if let Some(focus) = input.source.focus()
+        && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
+    {
+        return Ok(None);
+    }
+    if let Some(intent) = input.investigation_intent()?
+        && let Some(owner) = &intent.shared_owner
+    {
+        let Some((source, row)) = resolve_evidence(outbox, &input.connection, owner, recovery, cancellation).await?
+        else {
+            return Ok(None);
+        };
+        if !intent.matches_shared_owner(&source, &row) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+    }
+    let analyzed = match native_follow_up(outbox, input, policies, recovery, cancellation).await? {
+        FollowUp::WaitingForParent => return Ok(None),
+        FollowUp::Analyzed(analyzed) => *analyzed,
+        FollowUp::Standard => analyze(input, &policies.for_input(input)?, &now(), None),
+    };
+    let assignment = policies.assignment(input)?;
+    Ok(Some(analyzed.and_then(|mut diagnosis| {
+        planning::qualify_questions(input, assignment, &mut diagnosis.update)?;
+        planning::settle_original_observations(input, &mut diagnosis.update)?;
+        Ok(diagnosis)
+    })))
+}
+
+/// Analysis can wait on recovery reads, so it holds no lock and its input may be out of date by now. It reads nothing
+/// itself, so its error is about the content of this input. That must not stop the diagnosis of other databases.
+async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result<Diagnosis>) -> Result<DiagnosticTurn> {
+    let diagnosis = match analyzed {
+        Ok(diagnosis) => diagnosis,
+        Err(error) => refuse(&input, broken_rule(&error), &culprit_collector::clock::now().to_rfc3339())?,
+    };
+    Ok(match outbox.commit_or_refuse(input, diagnosis).await? {
+        HistoryStep::Saved(()) => DiagnosticTurn::Committed,
+        HistoryStep::Stale(moved) => DiagnosticTurn::Stale(moved),
+    })
+}
+
+fn broken_rule(error: &Error) -> DiagnosisRefusal {
+    let rule = error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned);
+    DiagnosisRefusal::Content { rule }
+}
+
+/// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer
+/// ends without an answer.
+fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Result<Diagnosis> {
+    let mut checkpoint = DiagnosticCheckpoint {
+        controller_version: input.controller_version,
+        target: input.controller_target()?.clone(),
+        input: input.parent.clone(),
+        episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
+    };
+    let mut revisions = Vec::new();
+    if let Some(intent) = input.investigation_intent()?
+        && let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == intent.episode_id)
+        && let Some(revision) = match refusal {
+            DiagnosisRefusal::HistoryMissing => episode.lose_history(intent, at)?,
+            _ => episode.leave_unanswered(intent, &input.parent, at)?,
+        }
+    {
+        *episode = revision.episode.clone();
+        revisions.push(revision);
+    }
+    checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
+    let update = DiagnosticUpdate {
+        step_id: capture_digest(&("diagnosis-refused-v1", &input.parent, &refusal, &input.checkpoint))?,
+        analyzed_at: culprit_model::UtcInstant::parse(at)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
+        revisions,
+        historical_episodes: Vec::new(),
+        checkpoint,
+    };
+    Ok(Diagnosis { update, refusal: Some(refusal) })
+}
+
+enum FollowUp {
+    Standard,
+    WaitingForParent,
+    Analyzed(Box<Result<Diagnosis>>),
+}
+
+struct FollowUpContext<'a> {
+    outbox: &'a mut Outbox,
+    input: &'a DiagnosticInput,
+    policies: &'a DiagnosticPolicies,
+    recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &'a CancellationToken,
+}
+
+async fn native_follow_up(
+    outbox: &mut Outbox,
+    input: &DiagnosticInput,
+    policies: &DiagnosticPolicies,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<FollowUp> {
+    let Some(route) = input.source.retained_diagnostic_route() else {
+        return Ok(FollowUp::Standard);
+    };
+    let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
+    pages::follow_up(route, context).await
+}
+
+async fn verify_focus_parent(
+    outbox: &mut Outbox,
+    connection: &str,
+    focus: &ActivityRequestFocus,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<bool> {
+    let Some((source, row)) = resolve_evidence(outbox, connection, &focus.parent, recovery, cancellation).await? else {
+        return Ok(false);
+    };
+    let TelemetryRecord::Activity(original) = &row.record else {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    if !focus.matches_parent(&source, original, &focus.parent) {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(true)
+}
+
+/// Authenticate exact local evidence first. Only a genuinely absent capture permits bounded archive recovery.
+/// Activity parents are cached as evidence only, so a later native reservation can pin the same original row.
+/// Other artifacts remain transient. Neither path installs or acknowledges native work.
+pub(crate) async fn resolve_evidence(
+    outbox: &mut Outbox,
+    connection: &str,
+    reference: &DiagnosticEvidenceRef,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+    cancellation: &CancellationToken,
+) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    let evidence = match outbox.diagnostic_evidence(reference).await {
+        Ok(evidence) => evidence,
+        Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
+            let Some(recovery) = recovery else {
+                return Err(error);
+            };
+            if outbox.recovery_store_id() != Some(recovery.id()) {
+                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+            }
+            check_archive_answers(recovery)?;
+            if reference.stream == TelemetryStream::ActivityObservations {
+                let Some(recovered) =
+                    read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
+                else {
+                    return Ok(None);
+                };
+                // Cache mutation owns its transaction even if cancellation arrives after the read has settled.
+                outbox.cache_diagnostic_evidence(connection, recovered).await?;
+                outbox.diagnostic_evidence(reference).await?
+            } else {
+                let Some(recovered) =
+                    read_recovery(diagnostic_recovery::load_diagnostic_evidence(recovery, reference), cancellation)
+                        .await?
+                else {
+                    return Ok(None);
+                };
+                if recovered.can_cache() {
+                    // Shared owner evidence uses the same bounded cache and pin inventory as original activity.
+                    // It remains acknowledged evidence only, never a native input or an admission authority.
+                    outbox.cache_diagnostic_evidence(connection, recovered.into_cached_input()?).await?;
+                    outbox.diagnostic_evidence(reference).await?
+                } else {
+                    recovered.into_parts()
+                }
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Some(evidence))
+}
+
+async fn recover_activity_evidence(
+    recovery: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
+    reference: &DiagnosticEvidenceRef,
+) -> Result<diagnostic_recovery::RecoveredDiagnosticInput> {
+    let advertised = recovery.capture_manifest(&reference.capture).await?;
+    diagnostic_recovery::verify_reference(&advertised, reference)?;
+    let advertised_digest = advertised.digest()?;
+    let recovered = diagnostic_recovery::load_diagnostic_input(recovery, &advertised.range_id).await?;
+    if recovered.range().manifest_digest() != advertised_digest {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    diagnostic_recovery::verify_reference(recovered.range().manifest(), reference)?;
+    Ok(recovered)
+}
+
+/// Several databases must not wait one after the other for the same silent archive.
+pub(crate) fn check_archive_answers(store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>) -> Result<()> {
+    match store.silence() {
+        Some(silence) if silence.last_asked.elapsed() < ASK_SILENT_ARCHIVE_AFTER => {
+            Err(locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.silent"))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) async fn read_recovery<T>(
+    read: impl std::future::Future<Output = Result<T>>,
+    cancellation: &CancellationToken,
+) -> Result<Option<T>> {
+    // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
+    tokio::select! { biased;
+        _ = cancellation.cancelled() => Ok(None),
+        result = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read) =>
+            result.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?.map(Some),
+    }
+}
+
+fn analyze(
+    input: &DiagnosticInput,
+    policy: &ActivityPolicy,
+    analyzed_at: &str,
+    original_activity: Option<&ActivityFrameEvidence<'_>>,
+) -> Result<Diagnosis> {
+    let rows = input.original_rows();
+    DiagnosticAnalysisInput {
+        original_activity,
+        source: &input.source,
+        parent: &input.parent,
+        controller_version: input.controller_version,
+        investigation: input.investigation.as_ref(),
+        rows: &rows,
+        checkpoint: input.checkpoint.as_ref(),
+        original_history: input.original_history.as_ref(),
+        historical_episodes: &input.historical_episodes,
+        counter_predecessors: &input.counter_predecessors,
+        replication_predecessors: &input.replication_predecessors,
+    }
+    .analyze(policy, analyzed_at)
+}

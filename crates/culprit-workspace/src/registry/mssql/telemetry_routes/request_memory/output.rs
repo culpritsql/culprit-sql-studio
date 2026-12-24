@@ -1,7 +1,10 @@
 use super::*;
+use culprit_core::facts::mssql::CaptureBinding;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::Counter;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_provider::GrantRequest;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn output_row() -> NativeRow {
@@ -27,10 +30,17 @@ async fn output_request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: culprit_mssql_provider::capture_budgets::request_memory(&CollectionBudget::default()),
+        budget: culprit_mssql_provider::capture_budgets::bounded(
+            "mssql.focused-request-memory",
+            &CollectionBudget::default(),
+        ),
     };
     request.validate().unwrap();
     request
+}
+
+pub(in crate::registry::mssql::telemetry_routes) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.current-request-memory", output_request().await, grant_replies(vec![output_row()], true))
 }
 
 #[tokio::test]
@@ -63,7 +73,7 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
         panic!("expected execution grant")
     };
     assert_eq!(grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(), Some("ASYNC_NETWORK_IO"));
-    assert_eq!(grant.granted_kibibytes.as_deref(), Some("65536"));
+    assert_eq!(grant.granted_kibibytes, Some(Counter::new(65_536)));
     assert!(grant.request.as_ref().unwrap().client.is_some());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);
@@ -80,7 +90,7 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
     };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!("expected local execution scope") };
     scope.database_writable = false;
-    assert!(culprit_core::facts::mssql::grant_request(&request).is_err());
+    assert!(GrantRequest::prepare(&request).is_err());
 
     let request = output_request().await;
     let mut replies = grant_replies(vec![output_row()], true);
@@ -110,40 +120,6 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
 }
 
 #[tokio::test]
-async fn every_failed_native_phase_stops_followups_and_preserves_unconfirmed_retirement_without_a_reconnect() {
-    let request = output_request().await;
-    for index in 0..6 {
-        for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
-            let mut native = grant_replies(vec![output_row()], true);
-            native[index] = Err(ScriptError::Stopped(stop));
-            let (mut source, trace) = source(native, &request, None);
-            if stop == CollectionStop::CancellationUnconfirmed {
-                trace.unconfirmed_shutdown();
-            }
-            let result = source.describe().await;
-            if index == 5 {
-                result.unwrap();
-                source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-                assert!(source.finish().await.is_err());
-            } else {
-                assert!(result.is_err());
-            }
-            assert_eq!(source.query_count(), index as u32 + 1, "phase {index} {stop:?}");
-            assert_eq!(
-                source.close().await,
-                if stop == CollectionStop::CancellationUnconfirmed {
-                    SourceShutdown::Unconfirmed
-                } else {
-                    SourceShutdown::Quiescent
-                }
-            );
-            assert!(source.describe().await.is_err());
-            assert_eq!(source.query_count(), index as u32 + 1);
-        }
-    }
-}
-
-#[tokio::test]
 async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long_running_cannot_construct_the_question()
 {
     let request = output_request().await;
@@ -168,7 +144,7 @@ async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long
         panic!("expected output wait prerequisite")
     };
     request.original.wait = None;
-    request.original.elapsed_ms = Some("999999999".into());
+    request.original.elapsed_ms = Some(Counter::new(999_999_999));
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&scalar)).is_err());
 }

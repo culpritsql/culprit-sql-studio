@@ -138,24 +138,6 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
-    pub fn engine_scope_mut(&mut self) -> Option<&mut Fact> {
-        match self {
-            Self::Snapshot { scope, .. }
-            | Self::PagedSnapshot { scope, .. }
-            | Self::Activity { scope, .. }
-            | Self::SampleHistory { scope, .. }
-            | Self::EventHistory { scope, .. } => scope.as_mut(),
-            _ => None,
-        }
-    }
-
-    pub fn snapshot_header(&self) -> Option<&SnapshotCaptureHeader<Settings, Profile, Request>> {
-        match self {
-            Self::Snapshot { header, .. } => header.as_ref(),
-            _ => None,
-        }
-    }
-
     pub fn activity_header(&self) -> Option<&ActivityCaptureHeader<Blocking>> {
         match self {
             Self::Activity { header, .. } => header.as_ref(),
@@ -230,13 +212,6 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     pub fn sample_history(&self) -> Option<&SampleHistoryDescription> {
         match self {
             Self::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } => Some(history),
-            _ => None,
-        }
-    }
-
-    pub fn sample_header(&self) -> Option<&SampleHistoryHeader> {
-        match self {
-            Self::SampleHistory { header, .. } => Some(header),
             _ => None,
         }
     }

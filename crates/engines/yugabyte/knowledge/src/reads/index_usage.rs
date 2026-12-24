@@ -1,5 +1,5 @@
 use crate::reads::{global, probe::Probe};
-use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat, t};
+use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat};
 use culprit_protocol::text_query::NoticeRead;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -46,7 +46,7 @@ pub async fn read(
         coverage.lacking(
             Capability::IndexUsage,
             culprit_model::message!("provider.yugabyte.capability.index_usage.local"),
-            Some(t!("provider.yugabyte.capability.index_usage.global_views")),
+            Some(culprit_model::message!("provider.yugabyte.capability.index_usage.global_views")),
         );
         return (IndexPopulation::LocalMember, None);
     }

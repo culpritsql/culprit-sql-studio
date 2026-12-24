@@ -10,80 +10,59 @@ mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
 mod backup_history;
-pub use backup_history::{bind_backup_history, prepare_backup_history_capture};
+pub use backup_history::bind_backup_history;
 mod blocking;
-pub use blocking::{blocking_lookup, blocking_request, prepare_blocking_capture};
+pub use blocking::blocking_lookup;
 mod cleanup_capture;
-pub use cleanup_capture::{
-    bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store, prepare_cleanup_capture,
-    require_cleanup_selection,
-};
+pub use cleanup_capture::{bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store};
 mod agent_capture;
-pub use agent_capture::{bind_agent_inventory, prepare_agent_capture, require_agent_selection};
+pub use agent_capture::bind_agent_inventory;
 mod page_capture;
-pub use page_capture::{
-    bind_page_wait, bind_page_wait_snapshot, holder_request, holder_wire_size, page_population_request,
-    prepare_holder_capture, prepare_page_population_capture, prepare_writer_capture, writer_request, writer_wire_size,
-};
+pub use page_capture::{bind_page_wait, bind_page_wait_snapshot};
 mod task_capture;
-pub use task_capture::{bind_task_space_snapshot, prepare_task_space_capture, task_space_request};
+pub use task_capture::bind_task_space_snapshot;
+mod capture_binding;
+pub use capture_binding::CaptureBinding;
 mod compiler_capture;
 mod current_work_capture;
 mod execution_capture;
 mod recovery_capture;
-pub use compiler_capture::{compiler_request, prepare_compiler_capture};
-pub use current_work_capture::{bind_current_work, current_work_request, prepare_current_work_capture};
-pub use execution_capture::{execution_profile_request, prepare_execution_capture};
-pub use recovery_capture::{prepare_recovery_capture, recovery_request};
+pub use current_work_capture::bind_current_work;
 mod grant_capture;
-mod worker_capture;
-pub use grant_capture::{grant_request, prepare_grant_capture};
-pub use worker_capture::{prepare_worker_capture, worker_request};
 mod query_store_history;
 mod query_store_source;
 #[cfg(test)]
 mod reader_work;
+mod worker_capture;
 pub use query_store_source::QueryStoreHistoryBinding;
 const STATE_RECORD_ENVELOPE_BYTES: usize = culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 mod counter_capture;
-pub use counter_capture::prepare_counter_capture;
 mod operational_capture;
-pub use operational_capture::prepare_operational_capture;
 mod processor_capture;
-pub use processor_capture::prepare_processor_capture;
 mod resource_observations;
 pub use resource_observations::{bind_file_io, bind_operational_batch, bind_processor_topology, bind_queue};
 mod local_point;
-pub use local_point::prepare_local_point;
-mod settings_capture;
-pub use settings_capture::prepare_settings_capture;
-mod pool_settings_capture;
-pub use pool_settings_capture::prepare_pool_settings_capture;
 mod missing_index_capture;
-pub use missing_index_capture::prepare_missing_index_capture;
+mod pool_settings_capture;
 mod qualification;
+mod settings_capture;
 pub use qualification::assess_recipe_qualification;
 mod query_plan_capture;
 mod query_store_definitions;
-pub use query_plan_capture::prepare_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
-mod columnstore_capture;
-mod selected_snapshot;
-pub use columnstore_capture::{columnstore_target, prepare_columnstore_capture};
-mod full_text_capture;
-pub use full_text_capture::{full_text_target, prepare_full_text_capture};
-mod table_memory_capture;
-pub use table_memory_capture::{prepare_table_memory_capture, table_memory_target};
-mod cache_entry_capture;
-pub use cache_entry_capture::{cache_entry_focus, prepare_cache_entry_capture};
 mod cache_capture;
+mod cache_entry_capture;
+mod columnstore_capture;
+mod full_text_capture;
+mod selected_snapshot;
+mod table_memory_capture;
 pub use cache_capture::{CacheBinding, bind_cache_summary, cache_dataset};
 mod catalog_capture;
 pub use catalog_capture::{CatalogBinding, catalog_dataset, prepare_catalog_capture};
 mod census;
 mod investigations;
-pub use census::{activity_read_approval, bind_census, prepare_census_capture, require_census_selection};
+pub use census::{activity_read_approval, bind_census};
 mod live;
 pub use live::bind_live;
 mod replication;
@@ -92,11 +71,10 @@ mod populations;
 mod retained_history_source;
 pub use retained_history_source::{DeadlockHistoryBinding, ResourceHistoryBinding, deadlock_record_size};
 mod change_capture;
-pub use change_capture::prepare_change_capture;
 mod replication_capture;
-pub use replication_capture::{bind_replication_frame, prepare_replication_capture};
+pub use replication_capture::bind_replication_frame;
 mod extended_events_capture;
-pub use extended_events_capture::{bind_extended_events, prepare_extended_events_capture};
+pub use extended_events_capture::bind_extended_events;
 mod managed_instance_capture;
 pub use managed_instance_capture::prepare_managed_instance_capture;
 mod resource_history;
@@ -109,24 +87,84 @@ pub use scan::{
 mod snapshot;
 mod storage;
 mod telemetry;
-pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
     FULL_TEXT_POPULATIONS, INDEX_CONFIGURATIONS, INDEXED_VIEW_ORIGINALS, NUMA_NODES, PROCESS_CPU_ORIGINALS,
-    TABLE_MEMORY, agent_jobs, append_change_capture, append_memory_clerks, cached_runtime, cached_runtime_mut,
-    cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups, compiler_admission,
-    compiler_admission_mut, database_performance_counters, database_performance_counters_mut, database_properties,
-    extended_events, extended_events_mut, has_instance_resource_inputs, hyperscale_log_components,
-    hyperscale_log_components_mut, indexed_views, indexed_views_mut, managed_instance_resources, memory_clerks,
-    memory_failures, memory_failures_mut, page_waits, page_waits_mut, pool_settings, push_cleanup, query_compilation,
-    query_compilation_mut, query_wait_fragments, runtime_fragments, set_agent_jobs, set_cached_runtime,
-    set_change_capture, set_cleanups, set_compiler_admission, set_database_performance_counters,
-    set_database_properties, set_extended_events, set_hyperscale_log_components, set_indexed_views,
-    set_managed_instance_resources, set_memory_clerks, set_memory_failures, set_page_waits, set_pool_settings,
-    set_query_compilation, set_query_wait_fragments, set_runtime_fragments, set_storage_read, set_task_space,
-    set_tempdb_metadata_memory, storage_read, storage_read_mut, take_agent_jobs, take_cached_runtime,
-    take_database_properties, take_hyperscale_log_components, take_memory_clerks, take_storage_read,
-    take_tempdb_metadata_memory, task_space, task_space_mut, tempdb_metadata_memory,
+    TABLE_MEMORY, agent_jobs, append_change_capture, attach_section, attached_section, cached_runtime,
+    cached_runtime_mut, cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups,
+    compiler_admission, compiler_admission_mut, database_performance_counters, database_performance_counters_mut,
+    database_properties, extended_events, extended_events_mut, has_instance_resource_inputs, indexed_views,
+    indexed_views_mut, managed_instance_resources, memory_failures, memory_failures_mut, page_waits, page_waits_mut,
+    pool_settings, push_cleanup, query_compilation, query_compilation_mut, saved_section, saved_section_mut,
+    set_agent_jobs, set_cached_runtime, set_change_capture, set_cleanups, set_compiler_admission,
+    set_database_performance_counters, set_database_properties, set_extended_events, set_indexed_views,
+    set_managed_instance_resources, set_memory_failures, set_page_waits, set_pool_settings, set_query_compilation,
+    set_saved_section, set_storage_read, set_task_space, storage_read, storage_read_mut, take_cached_runtime,
+    take_database_properties, take_storage_read, task_space, task_space_mut,
 };
+
+impl From<MssqlFact> for EngineFact {
+    fn from(fact: MssqlFact) -> Self {
+        Self::Mssql(fact)
+    }
+}
+
+impl EngineFact {
+    pub(crate) fn original_resource_condition(
+        &self,
+        source: crate::telemetry::DiagnosticSourceKind,
+        owner: &culprit_model::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        let Self::Mssql(fact) = self else { return None };
+        if &self.engine() != owner {
+            return None;
+        }
+        let condition = fact.original_resource_condition()?;
+        (source == crate::telemetry::DiagnosticSourceKind::from(condition.resource_family()?))
+            .then_some(crate::telemetry::DiagnosticOriginalCondition::Mssql(condition))
+    }
+
+    /// The physical stream alone cannot distinguish tables from indexes or columns from keys.
+    pub(crate) fn require_catalog_dataset(
+        &self,
+        observed: Option<crate::telemetry::SnapshotDataset>,
+    ) -> culprit_model::Result<()> {
+        if let Self::Mssql(fact) = self
+            && let Some(required) = fact.catalog_dataset()
+            && observed.and_then(|dataset| dataset.try_map_native(crate::telemetry::NativeDataset::mssql))
+                != Some(required)
+        {
+            return Err(culprit_model::locate_error!(
+                culprit_model::error_detail::CollectionStop::InvalidPage.error(),
+                "telemetry.replay.catalog_dataset_matches"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql)
+    }
+
+    pub(crate) fn selection_diagnostic_focus(
+        &self,
+        dataset: crate::telemetry::SnapshotDataset,
+    ) -> Option<crate::telemetry::DiagnosticFocus> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.selection_diagnostic_focus(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
+            .map(crate::telemetry::DiagnosticFocus::Mssql)
+    }
+
+    pub(crate) fn tuning_evidence(&self) -> Option<culprit_mssql::workload_advice::capture::TuningEvidence<'_>> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.tuning_evidence()
+    }
+
+    pub(super) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
+        let Self::Mssql(fact) = self else { return None };
+        fact.log_file_reset()
+    }
+}
 
 /// Attach an owner-finished SQL Server plan to the native plan union.
 pub fn bind_plan(
@@ -145,12 +183,7 @@ pub fn bind_plan(
 use super::EngineFact;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
-pub type MssqlFact = culprit_mssql::facts::MssqlFact<
-    ActivityObservation,
-    CollectionDescription,
-    crate::Observation,
-    NativeSessionReadWork,
->;
+pub type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, crate::Observation>;
 
 impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
     type NativeFact = MssqlFact;
@@ -309,12 +342,10 @@ impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact 
     }
 }
 
-#[cfg(feature = "native-plan-codecs")]
 pub type DecodedImportedMssqlEvents =
     culprit_mssql::native_failures::extended_events::DecodedImportedEvents<crate::JobExecutionIdentity>;
 
 /// Decode an offline SQL Server Extended Events XML or binary `.xel` buffer without claiming a native feed (`Issue 6`).
-#[cfg(feature = "native-plan-codecs")]
 pub fn decode_imported_extended_events(
     input: &[u8],
     limits: culprit_model::plan::NativeLogLimits,

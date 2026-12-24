@@ -1,21 +1,21 @@
 //! Interpret heap update counters where index maintenance is measured.
 
+use crate::PostgresCheck;
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words, WorstCases,
     severity_score as base_score, workload_finding::number,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
 use culprit_model::finding::{Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("hot-updates").expect("declared check ID");
     let mut declaration = CheckDecl::new(
-        id,
+        PostgresCheck::HotUpdates,
         Category::Maintenance,
         &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::HotUpdates)],
         || culprit_check_kit::CheckText {
@@ -34,6 +34,10 @@ impl Diagnosis for HotUpdatesDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -109,8 +113,7 @@ fn cold_updates_from<'s>(
             // The counts run from the database's last statistics reset, which PostgreSQL 15+ leaves empty until the first
             // one: then their age is unknown (the counters outlive restarts), and so is any rate. A one-time backfill
             // keeps the share low long after it ran, so only a measured rate raises it.
-            let per_day = culprit_check_kit::settings::counter_rate_per_day(s.counter_hours, cold)
-                .filter(|rate| rate.is_finite());
+            let per_day = culprit_check_kit::settings::counter_rate_per_day(s.counter_hours, cold);
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
@@ -134,7 +137,6 @@ fn cold_updates_from<'s>(
         .collect();
     // Ranked by severity alone (they carry no statement), keeping their order within one.
     cases.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
-    cases.truncate(5);
     cases
 }
 
@@ -177,7 +179,7 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
     let t = cold.table;
     let mut words = Words::default();
     let ratio = format::percent(cold.ratio);
-    let fillfactor = format!("{:.0}", cold.fillfactor);
+    let fillfactor = format::digits(format!("{:.0}", cold.fillfactor));
     words.title = if cold.hot < 1.0 {
         t!("check.hot_updates.title.none", table = &t.name)
     } else {

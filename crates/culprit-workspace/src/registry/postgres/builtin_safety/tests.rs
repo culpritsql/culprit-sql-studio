@@ -1,5 +1,11 @@
 use super::*;
 use culprit_model::plan::digest;
+use culprit_postgres_provider::recipes::REGISTRATIONS;
+
+fn guarded() -> Vec<&'static str> {
+    REGISTRATIONS.iter().filter(|read| read.guarded).map(|read| read.id).collect()
+}
+
 #[test]
 fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured() {
     let recipes = crate::registry::postgres::recipes::declarations();
@@ -10,11 +16,11 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(policies.len(), BUILTIN_SAFETY_IDS.len());
+    assert_eq!(policies.len(), guarded().len());
     for (recipe, policy) in policies {
         assert!(recipe.is_valid());
         assert!(verify(policy).unwrap());
-        assert!(BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()), "{}", recipe.id);
+        assert!(guarded().contains(&recipe.id.as_str()), "{}", recipe.id);
         assert!(verify_native(policy, 180006).is_ok());
         for version in [170009, 190000] {
             assert!(verify_native(policy, version).is_err());
@@ -40,7 +46,7 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
     assert!(
         recipes
             .iter()
-            .filter(|recipe| !BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()))
+            .filter(|recipe| !guarded().contains(&recipe.id.as_str()))
             .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
     );
 }
@@ -55,7 +61,7 @@ fn no_pair_of_postgres_readers_can_borrow_each_others_approval() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(policies.len(), BUILTIN_SAFETY_IDS.len());
+    assert_eq!(policies.len(), guarded().len());
     for first in &policies {
         assert_eq!(first.version, 2);
         for second in &policies {

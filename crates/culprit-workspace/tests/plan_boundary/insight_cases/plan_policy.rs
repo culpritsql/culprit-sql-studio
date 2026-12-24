@@ -236,7 +236,7 @@ fn plan_policy_coverage_matrix() {
                 for locale in ["en", "fr"] {
                     i18n::scope(locale, || {
                         assert_eq!(
-                            coverage_note_in(input),
+                            coverage_note_in(input).map(|note| note.to_string()),
                             key.map(|key| i18n::t(key, &[])),
                             "{engine} case {case} {locale}"
                         )
@@ -252,8 +252,7 @@ fn plan_policy_coverage_precedence_matrix() {
     for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let mut plan = plan(engine.clone(), node(0, "Sort", NodeKind::Sort));
         if engine == ids::MSSQL {
-            let policy = crate::fixture_admission::admit_plan(&plan).policy();
-            mark_query_with(&mut plan, "UPDATE STATISTICS app.orders", policy, builtin_analysis_policies()).unwrap();
+            mark_statement(&mut plan, "UPDATE STATISTICS app.orders");
             assert!(plan.facts().statistics_maintenance.is_some());
         }
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
@@ -266,25 +265,30 @@ fn plan_policy_coverage_precedence_matrix() {
                 builtin_analysis_policies(),
             )
             .unwrap()
+            .render()
         } else {
             t!("insight.note.changes_schema")
         };
         let generic =
             if engine == ids::SQLITE { t!("insight.note.generic_sqlite") } else { t!("insight.note.generic") };
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic);
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&generic), "{engine}"));
+        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_deref(), Some(generic.as_str()), "{engine}"));
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated);
         plan.facts_mut().generic_plan_reason = Some("recorded reason".into());
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(1.0));
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&generic), "{engine}"));
+        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_deref(), Some(generic.as_str()), "{engine}"));
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.kind = PlanKind::Actual;
             plan.root.act_rows = None;
         });
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&after_generic), "{engine}"));
+        with_inputs(&plan, |input| {
+            assert_eq!(coverage_note_in(input).as_deref(), Some(after_generic.as_str()), "{engine}")
+        });
         crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated);
         plan.facts_mut().generic_plan_reason = None;
-        with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&after_generic), "{engine}"));
+        with_inputs(&plan, |input| {
+            assert_eq!(coverage_note_in(input).as_deref(), Some(after_generic.as_str()), "{engine}")
+        });
     }
 }
 
@@ -427,7 +431,9 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             impact: 1.0,
             fixed_weight: false,
             nodes: vec![0],
-            title: "SQL Server builds a temporary index on orders every time this runs".into(),
+            title: culprit_model::i18n::ReportText::display_only(
+                "SQL Server builds a temporary index on orders every time this runs",
+            ),
             detail: culprit_model::i18n::ReportText::display_only(concat!(
                 "The Index Spool copies 100 rows of orders into a temporary index in tempdb on each run ",
                 "and drops it afterwards, because no index fits the lookup on customer_id."
@@ -527,7 +533,7 @@ fn fixture_policy(
     let base = crate::fixture_admission::admit_plan(plan).policy();
     let plan = Box::leak(Box::new(culprit_model::PlanProfile {
         system_relation: base.plan.system_relation,
-        catalog_numbers: base.plan.catalog_numbers,
+        logical_table_row_estimates: base.plan.logical_table_row_estimates,
         plan_work_threshold: base.plan.plan_work_threshold,
         infer_unqualified_catalog_objects: base.plan.infer_unqualified_catalog_objects,
         date_cast_index_use: date_cast.unwrap_or(base.plan.date_cast_index_use),
@@ -541,8 +547,6 @@ fn fixture_policy(
         query_work: base.plan.query_work,
         unsupported_format: base.plan.unsupported_format,
         deadlock_retry_detail: base.plan.deadlock_retry_detail,
-        deadlock_limitation: base.plan.deadlock_limitation,
-        keeps_deadlock_collection_sentence: base.plan.keeps_deadlock_collection_sentence,
         dialect: base.plan.dialect,
         parent_advice_kinds: base.plan.parent_advice_kinds,
         table_dialects: base.plan.table_dialects,
@@ -562,9 +566,7 @@ fn fixture_policy(
         nested_loop_conditions_support_cross_join_inference: base
             .plan
             .nested_loop_conditions_support_cross_join_inference,
-        redact_database_qualifiers: base.plan.redact_database_qualifiers,
         preserve_subplan_references: base.plan.preserve_subplan_references,
-        redact_function_to_two_parts: base.plan.redact_function_to_two_parts,
         redact_parameter_type: base.plan.redact_parameter_type,
         xml_plan_redaction: base.plan.xml_plan_redaction,
         plan_operators: base.plan.plan_operators,
@@ -577,7 +579,6 @@ fn fixture_policy(
         plan_prop_enums: base.plan.plan_prop_enums,
         plan_fact_enums: base.plan.plan_fact_enums,
         plan_fact_catalog_keys: base.plan.plan_fact_catalog_keys,
-        plan_ident_keep_parts: base.plan.plan_ident_keep_parts,
         plan_text_syntax: base.plan.plan_text_syntax,
         plan_sensitive_operators: base.plan.plan_sensitive_operators,
         plan_synthetic_targets: base.plan.plan_synthetic_targets,

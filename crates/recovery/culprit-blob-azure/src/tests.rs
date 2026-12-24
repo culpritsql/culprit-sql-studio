@@ -3,6 +3,7 @@ use culprit_evidence::delivery::object_store::{
     bridge::DOWNLOAD_CHUNK_BYTES,
     transport::{ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
 };
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error_detail::DeliveryProblem;
 use std::{
     io::{Read, Write},
@@ -52,6 +53,26 @@ fn production_endpoint_cannot_redirect_credentials_to_an_arbitrary_host_or_path(
         let mut value = config.clone();
         value.container = container.into();
         assert!(value.endpoint().is_err());
+    }
+}
+
+struct SignedOut;
+#[async_trait::async_trait]
+impl culprit_auth::BearerTokenProvider for SignedOut {
+    async fn bearer_token(&self, _: &str) -> culprit_model::Result<culprit_model::Secret> {
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::AuthFailed, "no token"))
+    }
+}
+#[tokio::test]
+async fn a_failed_sign_in_is_an_outage_that_names_its_reason_for_reads_and_writes() {
+    let config =
+        AzureBlobConfig { account: "myaccount".into(), container: "private-recovery".into(), prefix: "one".into() };
+    let transport = super::AzureBlobTransport::new(config, Arc::new(SignedOut)).unwrap();
+    let read = transport.get("state.json").await.err().unwrap();
+    let written = transport.put("state.json", b"{}".to_vec(), WriteCondition::Absent).await.err().unwrap();
+    for error in [read, written] {
+        assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Archive), "no token"));
+        assert_eq!(typed(error), DeliveryProblem::Transport);
     }
 }
 
@@ -147,9 +168,9 @@ async fn conditional_writes_do_not_turn_ambiguous_failures_into_acknowledgements
         (412, WriteCondition::Matches("\"old\""), "if-match: \"old\""),
     ] {
         let (port, task) =
-            server(format!("HTTP/1.1 {status} Test\r\nx-ms-error-code: ConditionNotMet\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
+            server(format!("HTTP/1.1 {status} Test\r\nETag: \"new\"\r\nx-ms-error-code: ConditionNotMet\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
         let reply = fixture_transport(port, "/test").put("recovery.json", b"{}".to_vec(), condition).await.unwrap();
-        assert_eq!(matches!(reply, ObjectWrite::Written), status == 201);
+        assert_eq!(matches!(reply, ObjectWrite::Written(Some(etag)) if etag == "\"new\""), status == 201);
         assert!(task.join().unwrap().to_ascii_lowercase().contains(expected_header));
     }
     let (port, task) =
@@ -197,5 +218,32 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
             assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));
             worker.join().unwrap();
         }
+    }
+}
+
+/// A proxy can answer 200 without the headers that every answer of the archive has. Nothing is known about the object then.
+#[tokio::test]
+async fn an_answer_without_an_etag_or_a_length_is_an_outage_and_says_nothing_about_the_object() {
+    for headers in ["Content-Length: 2", "ETag: \"one\""] {
+        let (port, task) =
+            server(format!("HTTP/1.1 200 OK\r\n{headers}\r\nConnection: close\r\n\r\n{{}}").into_bytes());
+        let error = fixture_transport(port, "/test").get("state.json").await.err().expect(headers);
+        assert_eq!(error.detail, DeliveryProblem::Transport.error().detail, "{headers}");
+        task.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_missing_container_is_an_outage_and_says_nothing_about_the_object() {
+    for (code, missing_object) in [("BlobNotFound", true), ("ContainerNotFound", false)] {
+        let answer = format!(
+            "HTTP/1.1 404 Not Found\r\nx-ms-error-code: {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let (port, task) = server(answer.into_bytes());
+        match fixture_transport(port, "/test").get("missing").await {
+            Ok(object) => assert!(object.is_none() && missing_object, "{code}"),
+            Err(error) => assert!(typed(error) == DeliveryProblem::Transport && !missing_object, "{code}"),
+        }
+        task.join().unwrap();
     }
 }

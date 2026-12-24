@@ -1,7 +1,9 @@
 use super::*;
+use crate::presentation::records;
 use crate::reports::fixtures::ReportFixture;
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
-use culprit_model::{format, resources::Signal};
+use culprit_model::resources::Signal;
 use culprit_model::{resources::SignalUnit, waits::SignalScope};
 
 #[test]
@@ -13,13 +15,13 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         engine,
         taken_at: "2026-03-01T10:00:00Z".into(),
         seconds: 1.0,
-        method: "fixture".into(),
+        method: ReportText::display_only("fixture"),
         total_ms: 20.0,
-        categories: [None, Some(0.0), Some(20.0)]
+        categories: [("IO", None), ("Lock", Some(0.0)), ("Latch", Some(20.0))]
             .into_iter()
-            .map(|wait_ms| culprit_core::WaitStat {
+            .map(|(category, wait_ms)| culprit_core::WaitStat {
                 mechanism: None,
-                category: "IO".into(),
+                category: category.into(),
                 wait_type: None,
                 wait_ms,
                 tasks: Some(1.0),
@@ -30,26 +32,20 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         notes: vec![],
     };
     let live = LiveSample::new(&sample, owner).unwrap();
-    let reply = live.compact_json();
-    let local = live.local_json("sampled");
-    assert_eq!(local["sample"]["taken_at"], reply["taken_at"]);
-    assert!(local["sample"]["categories"][0]["wait_ms"].is_null());
-    assert_eq!(local["sample"]["categories"][1]["wait_ms"], 0.0);
+    let reply = records::wait_sample(&live.shared()).unwrap();
     let foreign = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     assert!(LiveSample::new(&sample, foreign).is_err());
     assert_eq!(reply["taken_at"], sample.taken_at);
     let categories = reply["categories"].as_array().unwrap();
     assert_eq!(categories.len(), 3);
-    assert_eq!(categories[0].get("time"), Some(&Value::Null));
-    assert_eq!(categories[0].get("share"), Some(&Value::Null));
-    assert_eq!(categories[1]["time"], json!(format::duration(0.0)));
-    assert_eq!(categories[1]["share"], json!(format::percent(0.0)));
-    assert_eq!(categories[2]["time"], json!(format::duration(20.0)));
-    assert_eq!(categories[2]["share"], json!(format::percent(1.0)));
+    assert_eq!((&categories[0]["wait_ms"], &categories[0]["share"]), (&json!(20.0), &json!(1.0)));
+    assert_eq!((&categories[1]["wait_ms"], &categories[1]["share"]), (&json!(0.0), &json!(0.0)));
+    assert_eq!(categories[2].get("wait_ms"), Some(&Value::Null));
+    assert_eq!(categories[2].get("share"), Some(&Value::Null));
 }
 
 #[test]
-fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signals_on_redacted_policy() {
+fn a_shared_live_sample_shows_our_sentences_and_withholds_texts_without_a_recipe() {
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
@@ -57,7 +53,7 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
         engine,
         taken_at: "2026-03-01T10:00:00Z".into(),
         seconds: 5.0,
-        method: "raw-method-canary".into(),
+        method: ReportText::display_only("raw-method-canary"),
         total_ms: 20.0,
         categories: vec![
             culprit_core::WaitStat {
@@ -81,45 +77,39 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
             value: 42.0,
             unit: SignalUnit::Percent,
             scope: SignalScope::Sampled,
-            healthy: Some("raw-healthy-canary".into()),
+            healthy: Some(culprit_model::LocalizedText::engine("raw-healthy-canary")),
             status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
-            healthy_message: Some(culprit_model::i18n::Message::from("raw-signal-healthy-canary")),
+            limit: None,
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
-        notes: vec!["raw-note-canary".into()],
+        notes: vec![
+            ReportText::display_only("raw-note-canary"),
+            culprit_model::message!("provider.mssql.sample.instance_wide").into(),
+        ],
     };
     let live = LiveSample::new(&sample, owner).unwrap();
-    let granted = live.compact_json_with(granted_policy_for(owner));
+    let published = |policy| records::wait_sample(&live.published(policy)).unwrap();
+    let granted = published(granted_policy_for(owner));
+    assert_eq!(live.published(granted_policy_for(owner)).categories, live.as_read().categories);
     assert_eq!(granted["method"], "raw-method-canary");
     assert_eq!(granted["categories"][0]["top_wait"], "raw-wait-canary");
-    let local = live.local_json("saved");
-    assert!(!local.to_string().contains("canary"), "{local}");
-    assert_eq!(local["sample"]["categories"][0]["wait_ms"], 11.25);
-    assert_eq!(local["sample"]["categories"][0]["tasks"], 5.0);
-    assert_eq!(local["sample"]["categories"][1]["wait_type"], "ASYNC_NETWORK_IO");
     assert_eq!(granted["notes"][0], "raw-note-canary");
     assert_eq!(granted["signals"][0]["key"], "raw-signal-key-canary");
     assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
     assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
-    let redacted = live.compact_json_with(SqlDisclosure::redacted(owner));
-    for canary in [
-        "raw-method-canary",
-        "raw-note-canary",
-        "raw-signal-label-canary",
-        "raw-healthy-canary",
-        "raw-signal-healthy-canary",
-    ] {
+    let redacted = published(SqlDisclosure::redacted(owner));
+    for canary in ["raw-method-canary", "raw-note-canary", "raw-signal-label-canary", "raw-healthy-canary"] {
         assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
     }
     assert_eq!(redacted["method"], "…");
-    assert_eq!(live.compact_json(), redacted);
-    assert!(!redacted.to_string().contains("canary"));
+    assert_eq!(redacted["categories"][0]["wait_ms"], 11.25);
     assert_eq!(redacted["categories"][1]["top_wait"], "ASYNC_NETWORK_IO");
     assert_eq!(redacted["notes"][0], "…");
-    assert_eq!(redacted["signals"][0]["key"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(redacted["notes"][1], culprit_model::t!("provider.mssql.sample.instance_wide"));
+    assert_eq!(redacted["signals"][0]["key"], "raw-signal-key-canary");
     assert_eq!(redacted["signals"][0]["label"], "…");
     assert_eq!(redacted["signals"][0]["healthy"], "…");
     assert_eq!(redacted["signals"][0]["value"], 42.0);
@@ -175,11 +165,11 @@ fn assert_saved_wait_ranking(highest_wait_sql: &str, include_highest: bool) {
         let rows = with_retained(&admitted, policy, |view| Ok(view.rows(200).unwrap())).unwrap();
         assert_eq!(ranking(&rows), expected);
         let compact = report_in(&admitted, policy).unwrap();
-        let actual = compact["categories"][0]["queries"]
+        let actual = compact["waits"]["categories"][0]["queries"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|q| (q["id"].as_str().unwrap().to_owned(), q["recorded_ms"].as_f64().unwrap()))
+            .map(|q| (q["id"].as_str().unwrap().to_owned(), q["wait_ms"].as_f64().unwrap()))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
         for body in [json!(rows), compact] {
@@ -204,8 +194,8 @@ fn admitted_waits_keep_the_saved_connection_and_source() {
     let source = waits.source.clone();
     let reply = report_in(&admitted, SqlDisclosure::redacted(snapshot.engine())).unwrap();
     assert_eq!(reply["connection"], "mssql-demo");
-    assert_eq!(reply["source"], source);
-    assert!(reply["categories"].is_array());
+    assert_eq!(reply["waits"]["source"], source);
+    assert!(reply["waits"]["categories"].is_array());
 }
 
 #[test]
@@ -222,17 +212,17 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         value: 73.5,
         unit: SignalUnit::Percent,
         scope: SignalScope::Sampled,
-        healthy: Some("raw-saved-healthy-canary".into()),
+        healthy: Some(culprit_model::LocalizedText::engine("raw-saved-healthy-canary")),
         status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
-        healthy_message: Some(culprit_model::i18n::Message::from("raw-saved-signal-healthy-canary")),
+        limit: None,
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_report(&saved, &roster).unwrap();
     let owner = admitted.snapshot().engine();
     let granted = report_in(&admitted, granted_policy_for(owner)).unwrap();
-    let granted_sig = granted["signals"]
+    let granted_sig = granted["pressure"]["signals"]
         .as_array()
         .unwrap()
         .iter()
@@ -242,16 +232,14 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
     assert_eq!(granted_sig["healthy"], "raw-saved-healthy-canary");
 
     let redacted = report_in(&admitted, SqlDisclosure::redacted(owner)).unwrap();
-    let redacted_sig = redacted["signals"]
+    let redacted_sig = redacted["pressure"]["signals"]
         .as_array()
         .unwrap()
         .iter()
         .find(|s| s["value"] == 73.5)
         .expect("redacted saved waits includes the original measurement");
-    assert_eq!(redacted_sig["key"], culprit_model::REDACTED_PLACEHOLDER);
-    assert!(!redacted.to_string().contains("custom-canary"));
+    assert_eq!(redacted_sig["key"], "custom-canary");
     assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
-    assert!(!redacted.to_string().contains("raw-saved-signal-healthy-canary"));
     assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
     assert_eq!(redacted_sig["label"], "…");
     assert_eq!(redacted_sig["healthy"], "…");
@@ -261,7 +249,8 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
 #[test]
 fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     use culprit_model::resources::{OpenTransaction, Replica, ReplicaRole};
-    let marker = "private-pressure-marker";
+    let marker = "private-pressure-marker 7";
+    let name = "shown-pressure-name";
     let mut saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -269,21 +258,21 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     .unwrap();
     let pressure = saved.snapshot.pressure.as_mut().unwrap();
     pressure.oldest_transaction = Some(OpenTransaction {
-        session: marker.into(),
+        session: name.into(),
         state: Some(marker.into()),
-        database: Some(marker.into()),
-        program: Some(marker.into()),
+        database: Some(name.into()),
+        program: Some(name.into()),
         seconds: 45.0,
         ..Default::default()
     });
     let private = Replica {
         state: Some(marker.into()),
-        database: Some(marker.into()),
+        database: Some(name.into()),
         sync: Some(marker.into()),
         wal_status: Some(marker.into()),
         error: Some(marker.into()),
         lag_bytes: Some(128.0),
-        ..Replica::new(marker, ReplicaRole::Replica)
+        ..Replica::new(name, ReplicaRole::Replica)
     };
     let public = Replica {
         state: Some("SYNCHRONIZED".into()),
@@ -293,16 +282,18 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     };
     pressure.replicas = vec![private, public];
     let granted = render_granted_fixture_report(&saved).unwrap();
-    assert_eq!(granted["oldest_open_transaction"]["state"], marker);
-    assert_eq!(granted["replication"][0]["sync"], marker);
-    assert_eq!(granted["replication"][0]["error"], marker);
+    assert_eq!(granted["pressure"]["oldest_transaction"]["state"], marker);
+    assert_eq!(granted["pressure"]["replicas"][0]["sync"], marker);
+    assert_eq!(granted["pressure"]["replicas"][0]["error"], marker);
     let redacted = render_redacted_fixture_report(&saved).unwrap();
     assert!(!redacted.to_string().contains(marker));
-    assert_eq!(redacted["oldest_open_transaction"]["open_for"], format::duration(45_000.0));
-    assert_eq!(redacted["replication"][0]["lag_bytes"], 128.0);
-    assert_eq!(redacted["replication"][1]["state"], "SYNCHRONIZED");
-    assert_eq!(redacted["replication"][1]["sync"], "SYNCHRONOUS_COMMIT");
-    assert_eq!(redacted["replication"][1]["lag_seconds"], 17.0);
+    assert!(redacted["pressure"]["oldest_transaction"].to_string().contains(name), "{redacted}");
+    assert!(redacted["pressure"]["replicas"][0].to_string().contains(name), "{redacted}");
+    assert_eq!(redacted["pressure"]["oldest_transaction"]["seconds"], 45.0);
+    assert_eq!(redacted["pressure"]["replicas"][0]["lag_bytes"], 128.0);
+    assert_eq!(redacted["pressure"]["replicas"][1]["state"], "SYNCHRONIZED");
+    assert_eq!(redacted["pressure"]["replicas"][1]["sync"], "SYNCHRONOUS_COMMIT");
+    assert_eq!(redacted["pressure"]["replicas"][1]["lag_seconds"], 17.0);
 }
 
 #[test]
@@ -350,7 +341,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
                     native: NativeIdentity::new("5:1:42"),
                 },
                 title: "Observed task wait".into(),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 explanation: ReportText::display_only("Coordinator context is separate."),
                 investigation: ReportText::display_only("Inspect qualified participants."),
                 verify: ReportText::display_only("Compare representative load."),
@@ -497,7 +488,7 @@ fn compilation_report_data(entries: usize) -> Report {
                     ]
                     .into(),
                 },
-                compilations: "9007199254740993".into(),
+                compilations: Counter::new(9_007_199_254_740_993),
                 last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
                 average_duration_us: 1500.5,
                 timings: Default::default(),
@@ -532,10 +523,13 @@ fn compilation_report_data(entries: usize) -> Report {
                 observation_key: row.key.clone(),
                 identity: native.identity.clone(),
                 title: t!("view.compilation.entry.title", query = &native.identity.query_id),
-                explanation: culprit_model::message!("view.compilation.entry.multiple", count = &native.compilations)
-                    .into(),
+                explanation: culprit_model::message!(
+                    "view.compilation.entry.multiple",
+                    count = String::from(native.compilations)
+                )
+                .into(),
                 metrics: vec![
-                    Metric::said_text(key!("view.compilation.metric.count"), native.compilations.clone()),
+                    Metric::said_text(key!("view.compilation.metric.count"), native.compilations),
                     Metric::said_text(key!("common.metric.compile_memory_last"), "0 KiB"),
                     Metric::said_text(key!("common.metric.compile_memory_maximum"), "16384 KiB"),
                 ],
@@ -639,28 +633,25 @@ fn native_compilation_preview_requires_its_query_grant() {
                 preview_truncated: true,
                 unavailable: None,
                 unavailable_explanation: None,
-                explanation: "Recorded definition".into(),
+                explanation: culprit_model::i18n::ReportText::display_only("Recorded definition"),
             }));
         },
     );
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(&data, &roster).unwrap();
     let engine = report.snapshot().engine();
-    let stats = report_in(&report, SqlDisclosure::redacted(engine)).unwrap();
+    let stats = redacted_sections(&data);
     let query = report_in(&report, SqlDisclosure::at_publication(engine, &QueryGrant)).unwrap();
     let stats = &stats["query_compilation"]["entries"][0];
     let mut query = query["query_compilation"]["entries"][0].clone();
     assert_eq!(query["statement"]["preview"], sql_prefix);
     assert!(stats["statement"]["preview"].is_null());
-    assert_ne!(stats["observation_key"], query["observation_key"]);
-    assert_ne!(stats["identity"]["qualifiers"], query["identity"]["qualifiers"]);
-    assert_eq!(stats["identity"]["query_id"], query["identity"]["query_id"]);
+    assert_eq!(stats["observation_key"], query["observation_key"]);
+    assert_eq!(stats["identity"], query["identity"]);
     assert_eq!(stats["statement"]["explanation"], "…");
     assert_eq!(query["statement"]["explanation"], "Recorded definition");
     query["statement"]["preview"] = Value::Null;
     query["statement"]["explanation"] = stats["statement"]["explanation"].clone();
-    query["observation_key"] = stats["observation_key"].clone();
-    query["identity"]["qualifiers"] = stats["identity"]["qualifiers"].clone();
     assert_eq!(query, *stats);
 }
 
@@ -809,7 +800,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         sources: vec![SourceOutcome {
             source: culprit_model::SourceId::parse("native-retainer-source").expect("a valid source identifier"),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("Native visibility remains partial.")),
+            reason: Some(culprit_model::LocalizedText::engine("Native visibility remains partial.")),
         }],
         title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = entries.len(), count = entries.len().to_string()),
@@ -845,10 +836,10 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
                                 generation: "2026-11-13T09:00:00.003".into(),
                             },
                             observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
-                            age_seconds: Some("3600".into()),
+                            age_seconds: Some(Counter::new(3600)),
                             program: Some("private-cleanup-program-canary".into()),
                             native_status: None,
-                            log_record_count: Some("1".into()),
+                            log_record_count: Some(Counter::new(1)),
                             log_bytes_used: None,
                             begin_lsn: None,
                             row_version_participant: false,
@@ -918,7 +909,7 @@ fn compact_cleanup_preserves_empty_partial_and_unavailable_source_qualifications
                 source: culprit_model::SourceId::parse("explicit-native-cleanup-source")
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("Native source qualification.")),
+                reason: Some(culprit_model::LocalizedText::engine("Native source qualification.")),
             }],
             title: culprit_model::message!("view.cleanup.title").into(),
             summary: t!("view.cleanup.summary.empty"),
@@ -959,41 +950,30 @@ fn accumulated_parallel_waits_keep_native_totals_without_an_elapsed_share() {
         tasks: None,
     }];
     let rendered = render_granted_fixture_report(&data).unwrap();
-    let category = rendered["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
+    let category = rendered["waits"]["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
     let query = &category["queries"][0];
-    assert_eq!(query["recorded_ms"], 4000.0);
+    assert_eq!(query["wait_ms"], 4000.0);
     assert_eq!(query["mean_recorded_ms"], 2000.0);
     assert!(query.get("share_of_query_time").is_none());
     assert!(query.get("share_of_category").is_none(), "independently captured category totals are not a denominator");
 }
 
 #[test]
-fn file_averages_share_storage_precision_and_leave_untimed_operations_unknown() {
+fn a_file_without_timings_says_so() {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
     let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
-    source.name = "private-storage-name".into();
     source.reads = 100.0;
     source.read_ms = Some(50.0);
-    source.writes = 100.0;
-    source.write_ms = Some(0.0);
-    let rendered = file(source);
-    assert_eq!(rendered["avg_read"], "500 µs");
-    assert_eq!(rendered["avg_write"], "0 ms");
-    assert_eq!(rendered["file"], "private-storage-name");
-    let redacted = &render_redacted_fixture_report(&report).unwrap()["storage"][0];
-    assert_eq!(redacted["avg_read"], "500 µs");
-    assert_eq!(redacted["avg_write"], "0 ms");
-    assert_eq!(redacted["file"], culprit_model::REDACTED_PLACEHOLDER);
-    let source = &mut report.snapshot.pressure.as_mut().unwrap().files[0];
-    source.read_ms = None;
-    source.writes = 0.0;
-    let rendered = file(source);
-    assert!(rendered["avg_read"].is_null());
-    assert!(rendered["avg_write"].is_null());
+    source.write_ms = None;
+    for answer in [render_granted_fixture_report(&report).unwrap(), render_redacted_fixture_report(&report).unwrap()] {
+        let file = &answer["pressure"]["files"][0];
+        assert_eq!((&file["reads"], &file["read_ms"]), (&json!(100.0), &json!(50.0)));
+        assert_eq!(file.get("write_ms"), Some(&Value::Null));
+    }
 }
 
 #[test]
@@ -1006,12 +986,12 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
     culprit_core::facts::yugabyte::set_node_resources(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::NodeResources {
-            source: culprit_model::LocalizedText::raw("shared native nodes"),
+            source: culprit_model::LocalizedText::engine("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(10_001),
             partial: true,
-            notes: vec![culprit_model::LocalizedText::raw("Not database pressure")],
+            notes: vec![culprit_model::LocalizedText::engine("Not database pressure")],
             nodes: (0..10_000)
                 .map(|i| culprit_yugabyte_portable::reports::NodeResource {
                     node: format!("{i:032x}"),
@@ -1055,14 +1035,14 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
     culprit_core::facts::yugabyte::set_termination_history(
         &mut data.snapshot,
         Some(culprit_yugabyte_portable::reports::TerminationHistory {
-            source: culprit_model::LocalizedText::raw("native termination buffer"),
+            source: culprit_model::LocalizedText::engine("native termination buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
             scope: culprit_model::workload::CounterScope::Node,
             nodes: vec!["sample-node".into()],
-            visibility: culprit_model::LocalizedText::raw("native login visibility"),
+            visibility: culprit_model::LocalizedText::engine("native login visibility"),
             partial: true,
-            notes: vec![culprit_model::LocalizedText::raw("No failure-rate denominator")],
+            notes: vec![culprit_model::LocalizedText::engine("No failure-rate denominator")],
             events: vec![
                 culprit_yugabyte_portable::reports::QueryTermination {
                     query_id: None,
@@ -1103,7 +1083,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
         &mut data.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {
-                source: culprit_model::LocalizedText::raw("native test samples"),
+                source: culprit_model::LocalizedText::engine("native test samples"),
                 requested_start: "2026-10-01T00:00:00Z".into(),
                 requested_end: "2026-10-08T00:00:00Z".into(),
                 first_sample: None,
@@ -1113,7 +1093,7 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
                 observations: 20_000.0,
                 weighted_observations: 40_000.0,
                 partial: false,
-                notes: vec![culprit_model::LocalizedText::raw("Task weights are not elapsed time")],
+                notes: vec![culprit_model::LocalizedText::engine("Task weights are not elapsed time")],
             },
             events: (0..20_000)
                 .map(|i| culprit_model::waits::ActivityEvent {
@@ -1130,8 +1110,8 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
     )
     .unwrap();
     let result = render_granted_fixture_report(&data).unwrap();
-    assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
-    let category = &result["activity"]["categories"][0];
+    assert!(result["waits"]["activity"]["period"]["partial"].as_bool().unwrap());
+    let category = &result["waits"]["activity"]["categories"][0];
     assert_eq!(category["events"].as_array().unwrap().len(), 8);
     assert_eq!(category["queries"].as_array().unwrap().len(), 5);
     assert_eq!(category["weighted_observations"], 20_000.0);
@@ -1159,7 +1139,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
             engine: culprit_portable_roster::engine_ids::MSSQL,
             taken_at: report_data.snapshot.taken_at.clone(),
             seconds: 30.0,
-            method: "Two counter readings".into(),
+            method: ReportText::display_only("Two counter readings"),
             total_ms: 0.0,
             categories: vec![],
             signals: vec![measured],
@@ -1168,8 +1148,8 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
         };
         let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
         for response in [
-            render_granted_fixture_report(&report_data).unwrap(),
-            LiveSample::new(&sampled, engine).unwrap().compact_json(),
+            render_granted_fixture_report(&report_data).unwrap()["pressure"].take(),
+            records::wait_sample(&LiveSample::new(&sampled, engine).unwrap().shared()).unwrap(),
         ] {
             assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
             assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());
@@ -1195,25 +1175,6 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     };
     use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data = compilation_report_data(2);
-    let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(
-        crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
-    );
-    let pool_rows = pool_ev
-        .1
-        .iter()
-        .map(|r| {
-            let TelemetryRecord::Setting(row) = r else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    data.put_native_fixture(culprit_core::NativeDetail::PoolSettings(Box::new(
-        culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {
-            source: &pool_ev.0,
-            observations: &pool_rows,
-            read_complete: true,
-        })
-        .unwrap(),
-    )));
     let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
@@ -1268,7 +1229,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
                 native: NativeIdentity::new("5:1:4242"),
             },
             title: "Observed task wait".into(),
-            blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+            blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
             explanation: ReportText::display_only("Coordinator context."),
             investigation: ReportText::display_only("Inspect."),
             verify: ReportText::display_only("Compare."),
@@ -1304,7 +1265,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         sources: vec![SourceOutcome {
             source: culprit_model::SourceId::parse("native-retainer-source").unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
+            reason: Some(culprit_model::LocalizedText::engine("CANARY_CLEANUP_RAW_REASON")),
         }],
         title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),
@@ -1327,13 +1288,9 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         }],
     })));
 
-    let roster = culprit_portable_roster::builtin_roster();
-    let admitted = crate::resolve_report(&data, &roster).unwrap();
-    let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-    let response = report_in(&admitted, policy).unwrap();
+    let response = redacted_sections(&data);
 
     // Exact measurements survive redaction.
-    assert_eq!(response["pool_settings"]["fields"][0]["native_value"], "0");
     assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
     assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
     assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
@@ -1345,15 +1302,10 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     assert!(response["index_configuration"][0]["source_reason"].is_null());
 
     let encoded = serde_json::to_string(&response).unwrap();
-    for canary in [
-        "recorded-member",
-        "pool-logical-server",
+    for name in [
         "canary_idx_schema",
         "canary_idx_table",
         "canary_idx_name",
-        "CANARY_IDX_SOURCE_REASON",
-        "CANARY_PAGE_SOURCE_REASON",
-        "CANARY_TASK_SOURCE_REASON",
         "canary-login-gen",
         "canary-req-gen",
         "canary-page-obs-key",
@@ -1363,6 +1315,13 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         "canary-cleanup-obs-key",
         "canary-cleanup-holder",
         "canary-cleanup-gen",
+    ] {
+        assert!(encoded.contains(name), "redacted waits wire output hides `{name}`");
+    }
+    for canary in [
+        "CANARY_IDX_SOURCE_REASON",
+        "CANARY_PAGE_SOURCE_REASON",
+        "CANARY_TASK_SOURCE_REASON",
         "CANARY_CLEANUP_RAW_REASON",
         "native visibility was not qualified",
     ] {

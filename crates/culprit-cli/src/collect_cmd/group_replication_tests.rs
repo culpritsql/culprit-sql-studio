@@ -5,13 +5,8 @@ use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedReso
 use culprit_protocol::CollectionSubject;
 #[test]
 fn group_replication_collection_requires_explicit_native_instance_and_keeps_bounded_point_selection() {
-    let directory = std::env::temp_dir().join(format!(
-        "culprit-gr-selection-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("resource.json");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("resource.json");
     let resource = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
@@ -42,5 +37,4 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     .unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     assert!(args.request(test_recipes()).is_err());
-    std::fs::remove_dir_all(directory).unwrap();
 }

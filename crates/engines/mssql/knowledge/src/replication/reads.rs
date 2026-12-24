@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 pub mod authority;
 pub mod azure_state;
 mod fields;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod hyperscale;
 pub mod native;
 pub mod selection;
@@ -120,9 +122,6 @@ fn native_code(row: &NativeRow, name: &str) -> Result<Option<u8>> {
     optional_integer(row, name)?.map(crate::row::narrow).transpose()
 }
 
-fn counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(optional_integer(row, name)?.map(|value| value.to_string()))
-}
 /// Same layout/projection/decoder; this selected route observes only the current local AG database row.
 pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
@@ -157,3 +156,6 @@ pub async fn local_secondary<R: SqlServerSession>(
     }
     Ok((*row, at.ok_or_else(invalid_data)?))
 }
+
+#[cfg(test)]
+mod tests;

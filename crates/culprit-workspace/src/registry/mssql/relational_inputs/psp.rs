@@ -8,16 +8,16 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 use super::*;
-use crate::collector::analytical::test_support::{
-    fixture_capture_route,
-    native_capture::{Captured, OwnedCaptures},
-};
 use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{Environment, ServerInfo};
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
+};
+use culprit_native_collector::collector::analytical::test_support::{
+    fixture_capture_route,
+    native_capture::{Captured, OwnedCaptures},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -233,9 +233,7 @@ fn psp_host_retains_the_archive_without_inlining_native_row_data() {
 fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload) -> Box<Snapshot> {
     let snapshot = Snapshot {
         observations: Vec::new(),
-        suspect_pages: None,
         format: culprit_core::SNAPSHOT_FORMAT,
-        redaction_stamps: None,
         id: "owned-psp-native".into(),
         connection: "owned-psp-native".into(),
         environment: Environment::Development,
@@ -257,14 +255,10 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
         pressure: None,
         options: None,
         query_families: vec![],
-        plan_cache: None,
-        tuning: None,
+        native: None,
         deadlocks: None,
         constraints: vec![],
         histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
         evictions_before: None,
         sizes_before: None,
         sources: vec![],

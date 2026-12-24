@@ -37,6 +37,7 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
         let outcome = outcomes.iter().find(|outcome| outcome.source == source).unwrap();
         assert!(matches!(outcome.state, SourceState::Collected | SourceState::Empty), "{outcome:?}");
     }
+    verify_index_usage_start(&acquisition);
     verify_column_definitions_and_restricted_statistics(fixture.port(), fixture.database(), fixture.password()).await;
     // Discovery reads native interval metadata without executing an application statement or inventing a cadence.
     verify_closed_interval_discovery(fixture.pool()).await;
@@ -48,6 +49,16 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     drop(provider);
     fixture.drop_database().await;
+}
+
+fn verify_index_usage_start(acquisition: &MssqlAcquisition) {
+    let indexes = acquisition.originals.catalog.indexes.iter().map(|index| &index.row);
+    let counted: Vec<_> = indexes.filter(|index| index.reads.is_some()).collect();
+    let since = counted[0].counters_since.as_deref().expect("a start for the counted indexes");
+    assert!(chrono::DateTime::parse_from_rfc3339(since).unwrap() < chrono::Utc::now());
+    assert!(counted.iter().all(|index| index.counters_since.as_deref() == Some(since)));
+    let mut notes = acquisition.base.notes.iter().filter(|note| note.collector == crate::sources::INDEXES.name);
+    assert!(notes.next().is_none(), "the start was read, not assumed");
 }
 
 async fn verify_statistics_catalog_change(pool: &Arc<Pool>) {
@@ -76,12 +87,19 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
                 let rows = reader
                     .query(
                         &partitions::select_sql(partitions::Selection::AllIndexes, MAX_CATALOG_EXPRESSION_BYTES),
-                        vec![Parameter::Integer(101)],
+                        [101, i64::from(i32::MIN), 0, 0].map(Parameter::Integer).to_vec(),
                         101,
                     )
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
-                rows.iter().map(|row| partitions::decode(row, MAX_CATALOG_EXPRESSION_BYTES)).collect::<Result<Vec<_>>>()
+                rows.iter()
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::reads::partitions::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()
             })
         })
         .await
@@ -89,7 +107,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
     assert!(native.iter().any(|bound| bound.definition.index_id > 1));
     let null = native.iter().find(|bound| bound.definition.value_is_null == Some(true)).unwrap();
     assert!(null.definition.boundary_id.is_some());
-    assert!(null.definition.native_value_sha256.is_none());
+    assert!(null.definition.native_value_type.is_none());
     let date = native
         .iter()
         .find(|bound| {
@@ -97,7 +115,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
         })
         .unwrap();
     assert!(date.definition.boundary_on_right);
-    assert!(date.definition.native_value_sha256.is_some());
+    assert_eq!(date.definition.native_value_type.as_deref(), Some("datetime2"));
     assert_eq!(date.definition.parameter_type, "datetime2");
     assert!(date.raw_display_value.as_deref().unwrap().contains("2026-11-10"));
     let empty = native.iter().find(|bound| bound.definition.table_name == "partition_empty_fixture").unwrap();
@@ -111,7 +129,11 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>) {
         .observe(|reader| {
             Box::pin(async move {
                 let rows = reader
-                    .query(&triggers::select_sql(triggers::Selection::AllDml), vec![Parameter::Integer(101)], 101)
+                    .query(
+                        &triggers::select_sql(triggers::Selection::AllDml),
+                        [101, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        101,
+                    )
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
                 rows.iter()
@@ -146,7 +168,12 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                     .map_err(crate::read::ReadError::into_error)?;
                 let column = rows
                     .iter()
-                    .map(|row| crate::columns::decode(row, MAX_CATALOG_EXPRESSION_BYTES))
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::reads::columns::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
                     .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .find(|column| {
@@ -157,14 +184,19 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                 let checks = reader
                     .query(
                         &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES),
-                        vec![Parameter::Integer(1000)],
+                        [1000, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
                         1000,
                     )
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
                 let checks = checks
                     .iter()
-                    .map(|row| crate::check_constraints::decode(row, MAX_CATALOG_EXPRESSION_BYTES))
+                    .map(|row| {
+                        culprit_mssql_knowledge::catalog::check_constraints::fixture::decode(
+                            row,
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        )
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 let check = checks.iter().find(|check| check.name == "ck_amount_fixture").unwrap();
                 assert!(check.disabled && !check.trusted);
@@ -281,7 +313,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     let rows = reader
         .query(
             &culprit_mssql_knowledge::catalog::sql::objects(false),
-            vec![crate::read::Parameter::Integer(10_001)],
+            [10_001, i64::from(i32::MIN)].map(crate::read::Parameter::Integer).to_vec(),
             10_001,
         )
         .await
@@ -331,15 +363,26 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     let layout = retained_definitions::layout(&mut reader, &CollectionBudget::default()).await.unwrap().unwrap();
     assert_eq!(layout.database_setting, Some(true));
     let rows = reader
-        .query(&retained_definitions::select_sql(&layout), vec![Parameter::Integer(501)], 501)
+        .query(
+            &culprit_mssql_knowledge::plan_cache::reads::retained_definitions::retained_definitions_fixture::select_sql(
+                &layout,
+            ),
+            vec![Parameter::Integer(501)],
+            501,
+        )
         .await
         .map_err(ReadError::into_error)
         .unwrap();
     let retained = rows
         .iter()
         .map(|row| {
-            retained_definitions::original(row, &layout, None, crate::conn::standalone_owner())
-                .map(|read| read.definition)
+            culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::original(
+                row,
+                &layout,
+                None,
+                crate::conn::standalone_owner(),
+            )
+            .map(|read| read.definition)
         })
         .collect::<Result<Vec<_>>>()
         .unwrap();

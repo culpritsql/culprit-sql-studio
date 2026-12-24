@@ -9,9 +9,7 @@ fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
     let wire = snapshot.wire();
     let tables = wire.tables.iter().map(|table| {
         let chunks = table
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.hypertable.as_ref())
+            .hypertable()
             .and_then(|parent| parent.chunk_details.as_ref())
             .into_iter()
             .flatten()

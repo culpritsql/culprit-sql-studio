@@ -1,5 +1,6 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
 use culprit_check_kit::maintenance::RetentionSlotProof;
+use culprit_model::{ClientName, Counter};
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
     ids::valid_evidence_key as valid_key,
@@ -25,13 +26,9 @@ pub struct RetentionHorizon {
     pub protects: Vec<CleanupHorizon>,
     pub native_name: String,
     pub native_value: String,
-    pub transactions_behind: Option<String>,
+    pub transactions_behind: Option<Counter>,
 }
 impl RetentionHorizon {
-    fn distance(&self) -> Option<u64> {
-        Some(culprit_model::Counter::parse(self.transactions_behind.as_deref()?).ok()?.get())
-    }
-
     fn is_valid(&self) -> bool {
         let mut protections = BTreeSet::new();
         !self.protects.is_empty()
@@ -39,7 +36,6 @@ impl RetentionHorizon {
             && self.protects.iter().all(|horizon| protections.insert(*horizon))
             && valid_key(&self.native_name)
             && valid_key(&self.native_value)
-            && (self.transactions_behind.is_none() || self.distance().is_some())
     }
 }
 
@@ -159,7 +155,7 @@ impl RetentionObservation {
     /// The built-in reader measures age(xid) as a signed 32-bit distance.
     /// Embedded sources can report the full range of their exact counters.
     fn qualified_distance(&self, horizon: &RetentionHorizon) -> Option<u64> {
-        let age = horizon.distance()?;
+        let age = horizon.transactions_behind.map(Counter::get)?;
         (read::Kind::declared(&self.source).is_none() || i32::try_from(age).is_ok()).then_some(age)
     }
 
@@ -167,16 +163,22 @@ impl RetentionObservation {
         self.horizons
             .iter()
             .filter(|horizon| horizon.protects.contains(&kind))
-            .filter_map(RetentionHorizon::distance)
+            .filter_map(|horizon| horizon.transactions_behind.map(Counter::get))
             .max()
     }
+    /// What holds the rows back, as its client names itself, or its login when it doesn't.
+    fn program(&self) -> Option<ClientName> {
+        let client = self.client.as_ref()?;
+        client.application.as_ref().or(client.user.as_ref()).map(ClientName::shown)
+    }
+
     /// Existing presentation vocabulary, projected from a selected native horizon; never used as a fallback read.
     pub fn display(&self, kind: CleanupHorizon) -> OpenTransaction {
         OpenTransaction {
             catalog_only: kind != CleanupHorizon::Data,
             session: self.name.clone(),
             seconds: self.age_seconds.unwrap_or(0.0),
-            program: self.client.as_ref().and_then(|client| client.application.clone().or_else(|| client.user.clone())),
+            program: self.program(),
             activity: self.activity,
             state: self.native_state.clone(),
             holder: self.holder,
@@ -184,9 +186,6 @@ impl RetentionObservation {
             database: self.database.clone(),
             ..Default::default()
         }
-    }
-    pub fn redact_context(&mut self) {
-        self.client = None;
     }
 }
 
@@ -384,16 +383,6 @@ pub(crate) fn declares_cleanup_row(name: &str) -> bool {
     name == RetentionCoverage::SOURCE || read::Kind::declared(name).is_some()
 }
 
-/// Exact source identifiers produced by the native cleanup and transaction readers.
-pub fn declares_source(name: &str) -> bool {
-    declares_cleanup_row(name)
-        || matches!(
-            name,
-            crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE
-                | crate::paged_capture::POSTGRES_CLEANUP_SOURCE
-        )
-}
-
 /// The holders eligible to be diagnosed, tied to the native horizon and original row key.
 pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::maintenance::RetainedCleanup> {
     use culprit_check_kit::maintenance::RetainedCleanup;
@@ -421,11 +410,7 @@ pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::mai
                 horizon,
                 complete,
                 tied,
-                program: row
-                    .client
-                    .as_ref()
-                    .and_then(|client| client.application.as_deref().or(client.user.as_deref()))
-                    .map(str::to_owned),
+                program: row.program(),
             });
         }
     }

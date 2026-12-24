@@ -11,13 +11,9 @@ pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
-/// Rust callers use portable storage unless an engine has bound its native detail.
-/// Keeping the default on the alias lets a flattened export follow only the selected storage type.
-pub type TableStat<Storage = TableStorage> = TableMeasurements<Storage>;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct TableMeasurements<Storage> {
+pub struct TableStat {
     pub schema: String,
     pub name: String,
     pub rows: Option<f64>,
@@ -42,7 +38,7 @@ pub struct TableMeasurements<Storage> {
     /// (SQL Server).
     pub forwarded_fetches: Option<f64>,
     /// How updates land on its pages and how much is empty space (PostgreSQL).
-    pub storage: Option<Storage>,
+    pub storage: Option<TableStorage>,
     /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
     /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
     /// the engine doesn't say.
@@ -135,50 +131,15 @@ pub fn select_tables_by<'a, T>(
 
 /// Resolve a user-supplied table selector against [`TableStat`] measurements.
 #[cfg(not(culprit_browser_catalog))]
-pub fn selected_tables<'a, Storage>(
-    tables: &'a [TableStat<Storage>],
+pub fn selected_tables<'a>(
+    tables: &'a [TableStat],
     wanted: &str,
     grammar: &crate::GrammarProfile,
-) -> Vec<&'a TableStat<Storage>> {
+) -> Vec<&'a TableStat> {
     select_tables_by(tables, wanted, grammar, |table| (&table.schema, &table.name))
 }
 
-impl<Storage> TableMeasurements<Storage> {
-    /// Rebind only the storage detail while keeping the observed columns and their original values.
-    pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {
-        TableStat {
-            schema: self.schema,
-            name: self.name,
-            rows: self.rows,
-            total_bytes: self.total_bytes,
-            data_bytes: self.data_bytes,
-            index_bytes: self.index_bytes,
-            has_primary_key: self.has_primary_key,
-            is_heap: self.is_heap,
-            seq_scans: self.seq_scans,
-            seq_rows_read: self.seq_rows_read,
-            index_scans: self.index_scans,
-            inserts: self.inserts,
-            updates: self.updates,
-            deletes: self.deletes,
-            dead_rows: self.dead_rows,
-            modifications_since_analyze: self.modifications_since_analyze,
-            last_vacuum: self.last_vacuum,
-            last_analyze: self.last_analyze,
-            forwarded_records: self.forwarded_records,
-            xid_age: self.xid_age,
-            forwarded_fetches: self.forwarded_fetches,
-            storage: self.storage.map(project),
-            in_row_bytes: self.in_row_bytes,
-            lob_bytes: self.lob_bytes,
-            overflow_bytes: self.overflow_bytes,
-            partition_of: self.partition_of,
-            counters_since: self.counters_since,
-            kind: self.kind,
-            definition: self.definition,
-        }
-    }
-
+impl TableStat {
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.schema, self.name)
     }
@@ -234,6 +195,10 @@ pub struct IndexStat {
     pub filter: Option<String>,
     pub is_unique: bool,
     pub is_primary_key: bool,
+    /// Whether it enforces an exclusion constraint (PostgreSQL), which needs it whether or not anything reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_exclusion: bool,
     pub is_clustered: bool,
     /// The provider observed that the optimizer cannot use this index.
     pub is_disabled: bool,
@@ -253,22 +218,24 @@ pub struct IndexStat {
     pub definition: Option<String>,
     /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
     /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
-    /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
+    /// see, or its usage counters started since (`counters_since`), or the scans since then couldn't list the indexes.
+    /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,
-    /// Per key column, what the index compares it by when that isn't the column type's default: an operator class
-    /// (`text_pattern_ops`, `jsonb_path_ops`) and/or a collation (`COLLATE "C"`), empty for a key that uses the
-    /// defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
-    /// the other. `None` when every key uses the defaults, or the engine has no such thing.
+    /// Per key column, what the index compares and orders it by when that isn't the default: an operator class
+    /// (`text_pattern_ops`, `jsonb_path_ops`), a collation (`COLLATE "C"`) and the place of NULLs (`NULLS LAST`), empty
+    /// for a key that uses the defaults. Two indexes on the same columns with different ones serve different queries,
+    /// so neither duplicates the other. `None` when every key uses the defaults, or the engine has no such thing.
     pub opclasses: Option<Vec<String>>,
-    /// The latest its usage counters may have started over (UTC), when a scan saw them shrink or vanish since the scan
-    /// before without the server restarting: a database taken offline, restored or failed over (SQL Server keeps index
-    /// usage per database), an ALTER or OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about
-    /// the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
-    /// counters as well. `None`: as old as the server's counters, as far as anyone knows.
+    /// The latest its usage counters may have started (UTC): what the read of the counters proves (PostgreSQL, SQL
+    /// Server), or when a scan saw them shrink or vanish since the scan before without the server restarting: a
+    /// database taken offline, restored or failed over (SQL Server keeps index usage per database), an ALTER or
+    /// OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about the time before it;
+    /// `created_at_latest` moves to it too, so a check that waits for a young index waits for these counters as well.
+    /// `None`: as old as the server's counters, as far as anyone knows.
     pub counters_since: Option<String>,
     // Predicate relationships retained before shared-copy literal redaction; absent on ordinary collected indexes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,7 +469,6 @@ fn is_iso_date(value: &str) -> bool {
 /// Normalized table storage and update statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-#[ts(rename = "PortableTableStorage")]
 pub struct TableStorage {
     /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
     pub hot_updates: Option<f64>,
@@ -721,6 +687,8 @@ pub enum CatalogEventKind {
     Table,
     Code,
     Setting,
+    /// A list that the database dates, and that couldn't be read.
+    NotCompared,
 }
 
 #[cfg(not(culprit_browser_catalog))]
@@ -735,11 +703,28 @@ pub enum CatalogEventAction {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogChangeEvent {
     pub kind: CatalogEventKind,
-    pub action: CatalogEventAction,
+    pub action: Option<CatalogEventAction>,
     pub subject: String,
     pub at: String,
     pub title: Message,
     pub detail: Option<Message>,
     pub table: Option<crate::events::EventTable>,
     pub object: Option<String>,
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl CatalogChangeEvent {
+    /// `list` couldn't be read, so what changed in it since `since` is unknown.
+    pub fn unread(list: &str, since: String, title: Message, reason: Message) -> Self {
+        Self {
+            kind: CatalogEventKind::NotCompared,
+            action: None,
+            subject: list.into(),
+            at: since,
+            title,
+            detail: Some(reason),
+            table: None,
+            object: Some(list.into()),
+        }
+    }
 }

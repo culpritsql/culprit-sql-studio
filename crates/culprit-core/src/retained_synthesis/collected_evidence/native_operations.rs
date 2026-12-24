@@ -13,7 +13,6 @@ use culprit_model::{Engine, Result, Roster, SourceId};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::derived_diagnosis::DerivedQuery;
 use culprit_protocol::settings::SettingObservation;
-use std::sync::Arc;
 
 use culprit_protocol::MeaningKey;
 
@@ -249,32 +248,4 @@ pub(crate) fn project_declared_setting(
     let ReadProjection::Catalog { setting: project, .. } = read.registration.meaning else { return Ok(None) };
     read.check_description()?;
     project(setting, for_checks).map(Some)
-}
-
-/// The host can register additional operational meanings. Built-ins own their exact keys.
-#[derive(Default)]
-pub struct NativeMeaning {
-    entries: Vec<(MeaningKey, Arc<dyn OperationalProjection>)>,
-}
-
-impl NativeMeaning {
-    pub fn register(&mut self, key: MeaningKey, meaning: Arc<dyn OperationalProjection>) -> Result<()> {
-        if builtin_registration(&key)?.is_some() || self.entries.iter().any(|(registered, _)| *registered == key) {
-            return Err(DeliveryProblem::Conflict.error());
-        }
-        self.entries.push((key, meaning));
-        Ok(())
-    }
-
-    pub(crate) fn for_original(&self, source: &CollectionDescription) -> Result<Option<&dyn OperationalProjection>> {
-        let Some(key) = meaning_key(source)? else { return Ok(None) };
-        self.for_key(&key)
-    }
-
-    fn for_key(&self, key: &MeaningKey) -> Result<Option<&dyn OperationalProjection>> {
-        if let Some(projection) = builtin_projection(key)? {
-            return Ok(Some(projection));
-        }
-        Ok(self.entries.iter().find(|(registered, _)| registered == key).map(|(_, meaning)| meaning.as_ref()))
-    }
 }

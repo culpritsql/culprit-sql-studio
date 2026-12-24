@@ -1,11 +1,12 @@
 //! One complete catalog capture per dataset. Partial reads cannot replace a known table list.
 use super::{BuiltinWarehouseProjection, EvidenceCapture, SnapshotDataset, WindowNativeClock, clock_sort_key};
 use crate::WindowSchemaCatalog;
+use culprit_model::UtcInstant;
 use culprit_protocol::WarehouseProjection;
 
 struct Head<'a> {
     dataset: SnapshotDataset,
-    bounds: (String, String),
+    bounds: Option<(UtcInstant, UtcInstant)>,
     capture: &'a EvidenceCapture,
 }
 
@@ -28,8 +29,8 @@ impl<'a> SchemaHeads<'a> {
         ) {
             return;
         }
-        let (from, until) = clock_sort_key(clock);
-        let candidate = Head { dataset, bounds: (from.to_owned(), until.to_owned()), capture };
+        let bounds = clock_sort_key(clock).map(|(from, until)| (from.clone(), until.clone()));
+        let candidate = Head { dataset, bounds, capture };
         match self.0.iter_mut().find(|head| head.dataset == dataset) {
             Some(head) if head.bounds <= candidate.bounds => *head = candidate,
             Some(_) => (),
@@ -39,10 +40,8 @@ impl<'a> SchemaHeads<'a> {
 
     pub(super) fn catalog(self, projection: &BuiltinWarehouseProjection) -> Option<WindowSchemaCatalog> {
         let mut catalog = WindowSchemaCatalog::default();
-        for Head { dataset, bounds: (_, until), capture } in self.0 {
-            if !until.is_empty() && catalog.observed_at.as_deref().is_none_or(|prev| until.as_str() > prev) {
-                catalog.observed_at = Some(until);
-            }
+        for Head { dataset, bounds, capture } in self.0 {
+            catalog.observed_at = catalog.observed_at.max(bounds.map(|(_, until)| until));
             for record in capture.records() {
                 projection.append_schema(&mut catalog, dataset, &record.row().record);
             }

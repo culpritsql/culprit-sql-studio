@@ -286,6 +286,8 @@ impl NativeProfileApproval for MatchingApproval {
 struct ScriptedFrozen {
     calls: Arc<Mutex<Vec<&'static str>>>,
     frame: (TestDescription, Vec<TestRow>),
+    /// The context this reader binds itself, before it reads its rows.
+    binds: Option<(NativeProfileGuard, NativeReadContext)>,
     alive: Arc<AtomicBool>,
     expire_during_verify: bool,
     unchanged: bool,
@@ -297,6 +299,7 @@ impl ScriptedFrozen {
         Self {
             calls: Arc::default(),
             frame: (description_for("sample"), rows),
+            binds: None,
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_verify: false,
             unchanged: true,
@@ -316,6 +319,9 @@ impl NativeFrozenCapture for ScriptedFrozen {
 
     async fn observe(&mut self) -> Result<Self::Frame> {
         self.calls.lock().unwrap().push("observe");
+        if let Some((guard, context)) = &self.binds {
+            guard.bind_native(context, Some(1))?;
+        }
         Ok(self.frame.clone())
     }
 
@@ -838,6 +844,50 @@ async fn mismatched_native_authority_blocks_initial_binding_and_final_verificati
     assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
     assert!(guard.checked_binding().is_err());
     assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_reader_that_binds_its_own_approval_must_describe_the_context_it_bound() {
+    let other_start = NativeReadContext { observed_from: UNTIL.into(), ..context_for("sample", true, UNTIL) };
+    for (bound, agrees) in [(context_for("sample", true, FROM), true), (other_start, false)] {
+        let guard = NativeProfileGuard::new(Arc::new(MatchingApproval {
+            active: Arc::new(AtomicBool::new(true)),
+            expected_database: "sample",
+        }));
+        let mut reader = ScriptedFrozen::new(vec![TestRow::sample("k1", "v1")]);
+        reader.binds = Some((guard.clone(), bound));
+        let inner =
+            FrozenSource::from_binding(Box::new(reader), FrozenBinding::new(TestRequest::default(), bind_frozen_pair))
+                .unwrap();
+        let mut profiled = bind_profiled_source(inner, Some(guard.clone()));
+        let described = profiled.describe().await;
+        if agrees {
+            described.unwrap();
+            profiled.read_page(STREAM_A, None).await.unwrap();
+            profiled.finish().await.unwrap();
+        } else {
+            assert_eq!(CollectionStop::from_error(&described.unwrap_err()), CollectionStop::SourceChanged);
+            assert!(guard.ensure_active().is_err());
+        }
+        assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn an_approval_bound_by_an_earlier_read_opens_no_second_one() {
+    let guard = NativeProfileGuard::new(Arc::new(MatchingApproval {
+        active: Arc::new(AtomicBool::new(true)),
+        expected_database: "sample",
+    }));
+    guard.bind_native(&context_for("sample", true, FROM), Some(1)).unwrap();
+    let reader = ScriptedFrozen::new(vec![TestRow::sample("k1", "v1")]);
+    let calls = reader.calls.clone();
+    let inner =
+        FrozenSource::from_binding(Box::new(reader), FrozenBinding::new(TestRequest::default(), bind_frozen_pair))
+            .unwrap();
+    let error = bind_profiled_source(inner, Some(guard)).describe().await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(calls.lock().unwrap().is_empty(), "the second read must not start");
 }
 
 #[tokio::test]

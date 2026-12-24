@@ -18,6 +18,7 @@ use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 struct PopulationCase {
     source: CollectionDescription,
@@ -39,7 +40,7 @@ impl PopulationCase {
         first.key.request.as_mut().unwrap().generation = "2020-01-01T00:00:01".into();
         first.statement_identity = known.then(native_statement);
         first.wait = None;
-        first.elapsed_ms = Some("120000".into());
+        first.elapsed_ms = Some(culprit_model::Counter::new(120_000));
         let mut second = first.clone();
         second.key.session.id = "52".into();
         let (mut source, parent, _) = frame(1, vec![first.clone(), second.clone()], true);
@@ -321,7 +322,10 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
             assert!(later_plan.is_err());
         } else {
             assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-            assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            assert_eq!(
+                episode.issue,
+                Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+            );
             assert_eq!(later_plan.unwrap(), DiagnosticFocusPlan::NotRequired);
         }
         let original_plan = episode.plan_page_wait_tasks_focus(&population_evidence(&case.source, &case.rows)).unwrap();

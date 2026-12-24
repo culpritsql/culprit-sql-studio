@@ -1,6 +1,7 @@
 //! A native representation difference describes this plan's parameter context, not harmful plan reuse.
 use super::relational_inputs::{AccessComparison, exact_count, serial_executions};
 use super::*;
+use culprit_model::i18n::recipe;
 use culprit_model::plan::{PlanParameter, PlanParameterComparison, PlanParameterContext};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -56,7 +57,7 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
         Draft::new(PortablePlanRule::ParameterContext.id(), InsightArea::Query, 0.0, vec![cx.plan.root.id]);
     concern.fixed_weight = true;
     concern.cap = Severity::Low;
-    concern.title = t!("insight.parameter_context.title");
+    concern.title = recipe(|| t!("insight.parameter_context.title"));
     let mut detail = vec![message!(
         "insight.parameter_context.detail",
         count = MessageValue::Count(differences.len() as f64),

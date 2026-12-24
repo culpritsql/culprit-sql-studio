@@ -1,43 +1,44 @@
 use super::super::*;
-use crate::telemetry::local_point::{LocalPointCapture, fixtures::capture};
-use crate::{
-    backup_history::tests as backup_fixtures,
-    instance::test_support::{epoch, metadata},
-    operations::native,
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::operations::native;
+use crate::read::ReadResult;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::local_point::{LocalPoint, LocalPointSample};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use std::sync::atomic::Ordering;
 
 fn budget() -> CollectionBudget {
     CollectionBudget::default()
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+fn capture(io: FakeRead, caller: &CollectionBudget) -> Scripted<LocalPoint> {
+    scripted("mssql.suspect-pages", io, LocalPoint::SuspectPages, &CollectionSubject::Database, caller, None).unwrap()
+}
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(3))])]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![backup_fixtures::local(3, "2020-01-01T06:00:00Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:00Z")]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure_row()]),
         Ok(vec![replace(
-            &crate::operations::native::suspect_pages::tests::row(0, 3),
+            &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 3),
             &[("database_name", Val::Text("shop".into()))],
         )]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:01Z")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
-        Ok(vec![backup_fixtures::local(3, "2020-01-01T06:00:02Z")]),
+        Ok(vec![culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:02Z")]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>) -> LocalPointCapture {
-    capture(FakeRead::new(rows).with_generation(1), LocalPoint::SuspectPages, &budget()).0
+fn source(rows: Vec<ReadResult<Vec<Rec>>>) -> Scripted<LocalPoint> {
+    capture(FakeRead::new(rows).with_generation(1), &budget())
 }
 #[tokio::test]
 async fn selected_history_uses_existing_one_native_aggregate_and_original_final_owner() {
-    let (mut source, trace) = capture(FakeRead::new(replies()).with_generation(1), LocalPoint::SuspectPages, &budget());
+    let mut source = capture(FakeRead::new(replies()).with_generation(1), &budget());
     let frame = source.observe().await.unwrap();
     assert!(frame.context.has_qualified_local_owner());
     assert_eq!(frame.context.database_writable, Some(true));
@@ -49,9 +50,16 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
     assert_eq!(
-        trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("FROM msdb.dbo.suspect_pages")).count(),
+        source
+            .trace
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.sql.contains("FROM msdb.dbo.suspect_pages"))
+            .count(),
         1
     );
 }
@@ -59,7 +67,7 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
 async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispatch() {
     let mut rows = replies();
     rows[6] = Ok(vec![replace(
-        &crate::operations::native::suspect_pages::tests::row(0, 0),
+        &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 0),
         &[("native_error", Val::Int(229))],
     )]);
     let mut source = source(rows);
@@ -75,7 +83,7 @@ async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispat
 async fn suspect_pages_native_scan_and_selected_capture_agree_on_positive_zero_and_denial() {
     for (native_error, active, total) in [(0, 2, 4), (0, 0, 0), (229, 0, 0)] {
         let batch = replace(
-            &crate::operations::native::suspect_pages::tests::row(active, total),
+            &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(active, total),
             &[("database_name", Val::Text("shop".into())), ("native_error", Val::Int(native_error))],
         );
         let mut rows = replies();
@@ -107,8 +115,8 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
         let mut rows = replies();
         if change == "final-generation" {
             rows[10] = Ok(vec![replace(
-                &backup_fixtures::local(3, "2020-01-01T06:00:02Z"),
-                &[("database_guid", Val::Text(backup_fixtures::PHYSICAL.into()))],
+                &culprit_mssql_knowledge::backup_history::fixture::local(3, "2020-01-01T06:00:02Z"),
+                &[("database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into()))],
             )]);
         } else if change != "socket" {
             let (name, value) = match change {
@@ -117,7 +125,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
                 _ => ("observed_at", Val::Text("2019-01-01T00:00:00Z".into())),
             };
             let point = replace(
-                &crate::operations::native::suspect_pages::tests::row(0, 3),
+                &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 3),
                 &[("database_name", Val::Text("shop".into())), (name, value)],
             );
             rows[6] = Ok(vec![point]);
@@ -126,7 +134,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
         if change == "socket" {
             io = io.change_generation_at(7);
         }
-        let (mut source, trace) = capture(io, LocalPoint::SuspectPages, &budget());
+        let mut source = capture(io, &budget());
         if change == "final-generation" {
             let frame = source.observe().await.unwrap_or_else(|error| {
                 panic!("{change}: original observation must precede the later change: {:?}", error.code)
@@ -146,6 +154,6 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             assert_eq!(source.query_count(), 7, "{change}: refusal must not dispatch a later clock or recheck");
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent, "{change}: the original reader must settle");
-        assert_eq!(trace.closed.load(Ordering::SeqCst), 1, "{change}: the same source must close exactly once");
+        assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1, "{change}: the same source must close exactly once");
     }
 }

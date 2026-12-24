@@ -1,12 +1,13 @@
 //! Local file-census refusals retain their native premises while independent Operational readers report unavailable.
 use super::super::*;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    operations::native::test_support::{file_row, space_row},
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata_of};
+use crate::read::ReadResult;
+use crate::resources::test_support::refusal;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
+use culprit_model::Counter;
+use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{operations::storage::OperationalRows, resources::files::StorageFileSizeBasis};
 use std::future::Future;
 
@@ -27,7 +28,7 @@ fn budget() -> CollectionBudget {
 }
 fn authority(edition: i64, at: &str, writable: bool) -> Rec {
     replace(
-        &crate::activity::database_context::tests::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("observed_at", Val::Text(at.into())),
             ("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into())),
@@ -35,7 +36,7 @@ fn authority(edition: i64, at: &str, writable: bool) -> Rec {
     )
 }
 fn platform(edition: i64) -> Rec {
-    replace(&metadata(), &[("edition", Val::Int(edition))])
+    metadata_of(edition)
 }
 fn file_rows() -> Vec<Rec> {
     let group = replace(&space_row(), &[("database_name", Val::Text("shop".into()))]);
@@ -78,18 +79,14 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority(edition, FINAL, writable)]),
     ]
 }
+pub(in crate::telemetry) fn replies_of_every_family() -> Vec<ReadResult<Vec<Rec>>> {
+    families::full_replies(3, true)
+}
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
-    Err(ReadError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")))
+    Err(refusal(ErrorCode::Unsupported, 40515))
 }
 fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> NativeOperational {
-    NativeOperational::with_io(
-        FakeRead::new(rows).with_generation(1).with_query_limit(budget.max_queries.saturating_sub(1)),
-        &CollectionSubject::Database,
-        budget,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+    operational(FakeRead::new(rows).with_generation(1), &CollectionSubject::Database, budget).unwrap()
 }
 fn coverage(frame: &OperationalFrame) -> &StateSourceCoverage {
     frame.sources.iter().find(|source| source.source == crate::sources::FILE_CAPACITY.name).unwrap()
@@ -112,7 +109,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
             |source| source.state == SourceState::Unavailable && source.error_code == Some(ErrorCode::Unsupported)
         ));
         let mut baseline = FakeRead::new(vec![Ok(file_rows())]);
-        let OperationalRows::Files { spaces: expected_spaces, files: expected_files } =
+        let OperationalRows::Files { spaces: expected_spaces, files: expected_files, .. } =
             crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
                 .await
                 .unwrap()
@@ -121,7 +118,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         };
         assert_eq!(frame.batches.len(), 1);
         let OperationalPopulation::Storage(actual_rows) = &frame.batches[0].population else { panic!() };
-        let OperationalRows::Files { spaces: actual_spaces, files: actual_files } = actual_rows.as_ref() else {
+        let OperationalRows::Files { spaces: actual_spaces, files: actual_files, .. } = actual_rows.as_ref() else {
             panic!()
         };
         assert_eq!(actual_files, &expected_files, "qualification must not replace the normal file decoder");
@@ -242,7 +239,7 @@ async fn changed_database_recovery_member_process_role_or_final_clock_refuses_co
 #[tokio::test]
 async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_capacity() {
     let mut rows = replies(3, true);
-    rows[FILE_READ] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture file permission denied")));
+    rows[FILE_READ] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = file_source(rows, &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!(
@@ -266,7 +263,7 @@ async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_c
     assert_eq!(files[0].size_basis, StorageFileSizeBasis::Unknown, "unknown snapshot basis stays unknown");
     assert_eq!(files[0].used_pages, None, "native FILEPROPERTY NULL stays unknown");
     assert_eq!(files[1].kind, FileKind::Log);
-    assert_eq!(files[1].size_pages, "32");
+    assert_eq!(files[1].size_pages, Counter::new(32));
     assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -372,13 +369,13 @@ async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_
             native: NativeIdentity::new("foreign-instance"),
         },
     };
-    let result = NativeOperational::with_io(FakeRead::new(vec![]), &foreign, &budget(), "fixture.invalid".into(), 1433);
+    let result = operational(FakeRead::new(vec![]), &foreign, &budget());
     assert!(result.is_err(), "foreign-engine ownership is refused before any native dispatch");
 }
 
 #[test]
 fn the_existing_caller_budget_still_pays_setup_before_file_acquisition() {
-    let mut caller = budget();
+    let mut caller = native_budget(&CollectionSubject::Database, &budget());
     caller.max_queries = 10;
     let native = native_budget(&CollectionSubject::Database, &caller);
     assert_eq!(native, caller, "Operational keeps its existing caller ceilings");

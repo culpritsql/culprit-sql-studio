@@ -56,7 +56,7 @@ pub fn replace_checkpoint<E: CheckpointEpisode + serde::Serialize>(
                 head.checksum()?.as_str()
             ],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -69,12 +69,8 @@ pub(super) struct VerifiedHead<'a> {
 
 impl<'a> VerifiedHead<'a> {
     fn read(row: &'a rusqlite::Row<'_>) -> Result<Self> {
-        let text = |index: usize| {
-            row.get_ref(index)
-                .map_err(|error| journal_failure(locate_error!(storage()), &error))?
-                .as_str()
-                .map_err(|_| locate_error!(integrity()))
-        };
+        let text =
+            |index: usize| row.get_ref(index).map_err(failed_here!())?.as_str().map_err(|_| locate_error!(integrity()));
         let head = Head {
             scope: text(0)?,
             version: row.get(1).map_err(|_| locate_error!(integrity()))?,
@@ -108,12 +104,9 @@ pub(super) fn visit_heads(
     parameters: impl rusqlite::Params,
     mut visit: impl FnMut(VerifiedHead<'_>) -> Result<()>,
 ) -> Result<()> {
-    let mut statement = conn
-        .db()
-        .prepare(&format!("{HEADS} {clause}"))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    let mut rows = statement.query(parameters).map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    while let Some(row) = rows.next().map_err(|error| journal_failure(locate_error!(storage()), &error))? {
+    let mut statement = conn.db().prepare(&format!("{HEADS} {clause}")).map_err(failed_here!())?;
+    let mut rows = statement.query(parameters).map_err(failed_here!())?;
+    while let Some(row) = rows.next().map_err(failed_here!())? {
         visit(VerifiedHead::read(row)?)?;
     }
     Ok(())

@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use writer::ObservationWriter;
 
 #[doc(hidden)]
-pub use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
+pub use crate::admission::{CaptureStop, SOURCE_SETTLEMENT_TIMEOUT, SOURCE_SHUTDOWN_TIMEOUT};
 pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
 
 pub type CaptureResult<D> = CaptureArtifact<CaptureFileManifest<D>>;
@@ -160,8 +160,16 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
             result=observation::observe(source.as_mut(),&files,&request)=>result,
         },
     };
-    let mut shutdown =
-        tokio::time::timeout(SOURCE_SHUTDOWN_TIMEOUT, source.close()).await.unwrap_or(SourceShutdown::Unconfirmed);
+    let collector_stops = async {
+        cancellation.cancelled().await;
+        tokio::time::sleep(SOURCE_SHUTDOWN_TIMEOUT).await;
+    };
+    let mut shutdown = tokio::select! {
+        biased;
+        shutdown=source.close()=>shutdown,
+        _=tokio::time::sleep(SOURCE_SETTLEMENT_TIMEOUT)=>SourceShutdown::Unconfirmed,
+        _=collector_stops=>SourceShutdown::Unconfirmed,
+    };
     let metrics = source.read_metrics();
     if metrics.as_ref().is_some_and(D::has_unconfirmed_work) {
         shutdown = SourceShutdown::Unconfirmed;
@@ -173,7 +181,12 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     let queries = source.query_count();
     // Native shutdown precedes waiting for any outstanding storage operation. A slow disk must not delay Attention.
     if shutdown == SourceShutdown::Unconfirmed {
-        let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.shutdown.unconfirmed");
+        let error = CollectionStop::CancellationUnconfirmed.error();
+        let first = result.as_ref().map_or_else(Some, Option::as_ref);
+        let error = match first {
+            Some(first) => error.with_diagnostic_from(first),
+            None => locate_error!(error, "capture.shutdown.unconfirmed"),
+        };
         return files.finish(queries, metrics, Some(CaptureStop::from_error(error))).await;
     }
     match result {

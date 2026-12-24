@@ -13,13 +13,33 @@ impl NativeHistory for Mssql {
         if crate::facts::mssql::query_compilation(current).is_none() {
             return;
         }
+        let Some(facts) = current.mssql_mut() else { return };
         // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
         for prior in previous {
             if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
-                current.compilations_before = Some(baseline);
+                facts.compilations_before = Some(baseline);
                 return;
             }
         }
+    }
+
+    fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
+        use culprit_model::{BaselinePurpose, BaselineReference};
+        let Some(facts) = snapshot.mssql() else { return Vec::new() };
+        let escalations = facts
+            .escalations_before
+            .as_ref()
+            .map(|b| BaselineReference::new(BaselinePurpose::Escalations, &b.taken_at, b.reference.as_ref()));
+        let compilations = facts
+            .compilations_before
+            .as_ref()
+            .and_then(|b| b.reference.as_ref())
+            .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
+        let contention = facts
+            .contention_before
+            .as_ref()
+            .map(|b| BaselineReference::new(BaselinePurpose::Contention, &b.taken_at, b.reference.as_ref()));
+        escalations.into_iter().chain(compilations).chain(contention).collect()
     }
 
     fn plan_recovery(
@@ -77,14 +97,6 @@ impl NativeQueryHistory for Mssql {
 }
 
 impl NativeCachedPlans for Mssql {
-    fn matches_request(
-        &self,
-        provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
-        request: &culprit_protocol::RetainedActualPlanRequest,
-    ) -> bool {
-        provenance.matches_request(request)
-    }
-
     fn accepts_dataset(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
         matches!(
             dataset,
@@ -112,15 +124,10 @@ impl NativeCachedPlans for Mssql {
             &statement.payload,
             native.plan(),
             || {
-                #[cfg(any(test, feature = "native-plan-codecs"))]
-                {
-                    view.scope
-                        .require_codec(engine_id, culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
-                        .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
-                    native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
-                }
-                #[cfg(not(any(test, feature = "native-plan-codecs")))]
-                Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine_id.clone() }.into())
+                view.scope
+                    .require_codec(engine_id, culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
+                    .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
+                native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
             },
         )
     }

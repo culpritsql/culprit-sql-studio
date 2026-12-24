@@ -49,7 +49,7 @@ export function LookToggle({
   const { t } = useViewer();
   const visibleLooks = hasRaw ? LOOKS : LOOKS.filter((item) => item.look !== "raw");
   return (
-    <span className="seg look-toggle" role="tablist" aria-label={t("ui.plan_surface.label")} onKeyDown={tabListKeys}>
+    <span className="culprit-pv seg look-toggle" role="tablist" aria-label={t("ui.plan_surface.label")} onKeyDown={tabListKeys}>
       {visibleLooks.map((l) => {
         const Icon = l.icon;
         return (

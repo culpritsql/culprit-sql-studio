@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::capture_fixtures::collector_connections::{CollectorConnectionCase, collector_connection_evidence};
-use culprit_core::evidence::NativeCaptureRows;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionStatus, CollectorConnectionOutcome, TelemetryStream};
 
@@ -28,7 +27,7 @@ pub async fn configured_connection_history_keeps_original_failure_unknown_and_se
             capture.records()[0].row(),
             &ExportedRecord::new(&source, capture.capture(), records[0].clone()).unwrap()
         );
-        let row = capture.collector_connections().next().unwrap();
+        let TelemetryRecord::CollectorConnection(row) = &capture.records()[0].row().record else { panic!() };
         let expected = match case {
             CollectorConnectionCase::Failure | CollectorConnectionCase::QueryDenied => {
                 CollectorConnectionOutcome::Failure

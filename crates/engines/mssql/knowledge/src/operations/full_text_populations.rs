@@ -146,3 +146,6 @@ impl MssqlFullTextPopulation {
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

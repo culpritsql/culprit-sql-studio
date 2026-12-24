@@ -42,7 +42,7 @@ pub fn published_section(source: ResolvedSnapshot<'_>) -> Result<Option<JobsSect
     Ok(Some(section))
 }
 
-fn project_snapshot(
+pub(crate) fn project_snapshot(
     source: ResolvedSnapshot<'_>,
     report: Option<&JobsReport>,
 ) -> Result<Option<JobsSection<JobEntryRow>>> {

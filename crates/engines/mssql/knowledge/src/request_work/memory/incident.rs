@@ -119,3 +119,6 @@ fn append_peers<N: NativeSessionDetails + Clone, L: ActivityLock, Cached: Cached
     // Each admitted row can contribute once in each role, and carries its own receipt.
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

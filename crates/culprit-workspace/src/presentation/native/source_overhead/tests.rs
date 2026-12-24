@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::SourceOverheadEvidence;
 use culprit_model::t;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
-use culprit_protocol::CollectionStatus;
+use culprit_protocol::{CollectionStatus, StatementTiming};
 
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
@@ -50,6 +50,21 @@ fn text_shows_only_top_five_template_ids_with_exact_counts_and_all_limits() {
             .iter()
             .all(|metric| metric["statement"]["text"].is_null())
     );
+}
+
+#[test]
+fn the_slowest_statement_says_how_long_it_took_to_its_first_row_and_whether_it_finished() {
+    let text = |first_row_ms, last_row_ms| {
+        let mut input = evidence();
+        for metric in &mut input.read_metrics.as_mut().unwrap().templates {
+            metric.slowest = Some(StatementTiming { first_row_ms, last_row_ms, round_trip_ms: None });
+        }
+        source_overhead(&culprit_core::analysis::source_overhead::explain(&input).unwrap())
+    };
+    assert!(text(Some(900.0), Some(950.0)).contains("Slowest statement: 900 ms to its first row, 950 ms to its last."));
+    assert!(text(Some(900.0), None).contains("Slowest statement: 900 ms to its first row. It didn’t finish."));
+    assert!(text(None, None).contains("Slowest statement: it didn’t finish and returned no row."));
+    assert!(!text(None, Some(950.0)).contains("Slowest statement"));
 }
 
 #[test]
@@ -125,12 +140,13 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
         manifest_sha256: "private-archive-digest".into(),
         report: Box::new(view),
     };
-    let withheld =
-        culprit_core::HistoricalSourceOverhead::Unavailable { reason: t!("view.source_overhead.sharing_withheld") };
+    let withheld = culprit_core::HistoricalSourceOverhead::Unavailable {
+        reason: culprit_model::message!("view.source_overhead.invalid_saved").into(),
+    };
     let text = historical_source_overhead(&[first.clone(), withheld.clone(), withheld.clone(), first]);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.source_overhead.limit.historical")));
-    assert!(text.contains(&t!("view.source_overhead.sharing_withheld")));
+    assert!(text.contains(&t!("view.source_overhead.invalid_saved")));
     assert!(text.contains(&t!("view.source_overhead.history_overflow", shown = "3", recorded = "4")));
     assert!(!text.contains("private-archive-digest"));
     assert!(!text.contains("overhead_preview_canary"));
@@ -138,9 +154,9 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
 #[test]
 fn withdrawn_saved_metadata_has_no_borrowed_total_clock_or_current_identity() {
     let text = historical_source_overhead(&[culprit_core::HistoricalSourceOverhead::Unavailable {
-        reason: t!("view.source_overhead.sharing_withheld"),
+        reason: culprit_model::message!("view.source_overhead.invalid_saved").into(),
     }]);
-    assert!(text.contains(&t!("view.source_overhead.sharing_withheld")));
+    assert!(text.contains(&t!("view.source_overhead.invalid_saved")));
     assert!(!text.contains("2026-11-17"));
     assert!(!text.contains("9007199254740993"));
 }

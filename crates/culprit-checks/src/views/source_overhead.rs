@@ -147,3 +147,6 @@ fn explain_work<Summary: ExplainNativeWork>(
         limitations,
     })
 }
+
+#[cfg(test)]
+mod tests;

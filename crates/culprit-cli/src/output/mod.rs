@@ -9,21 +9,28 @@ mod section_tests;
 mod tests;
 mod views;
 
+use std::hash::{BuildHasher, RandomState};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use clap::ValueEnum;
-use culprit_core::{Finding, QueryStat, Report};
+use culprit_core::{Finding, Report};
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
-    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
+    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, PressureReading, StorageCode},
     finding::{CheckInfo, LockedCheck},
     format, t,
 };
 use culprit_protocol::SessionActionOutcome;
 use culprit_workspace::{
-    ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport, presentation::sections::ReportSections,
+    ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport,
+    presentation::{
+        records::{self, QueryDetail},
+        sections::ReportSections,
+    },
 };
 use serde_json::{Value, json};
 
@@ -62,10 +69,38 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
                 }
             }
         }),
+        diagnostic
+            .and_then(ErrorDiagnostic::native_code)
+            .map(|code| t!("cli.error.database_code", code = code.to_string())),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
+        diagnostic.and_then(|diagnostic| diagnostic.pressure.as_ref()).map(pressure_line),
     ]
     .into_iter()
     .flatten()
+}
+
+/// The load that put off a read. A number that the server didn't give is named as missing.
+fn pressure_line(reading: &PressureReading) -> String {
+    use culprit_model::MeasurementScope;
+    let scope = match reading.scope {
+        MeasurementScope::Database => "database",
+        MeasurementScope::Pool => "pool",
+        _ => "server",
+    };
+    let age = reading.sample_age_seconds.map(|age| format::duration(f64::from(age) * 1_000.0));
+    match (&reading.metric, reading.value.zip(reading.limit), age) {
+        (Some(metric), Some((value, limit)), Some(age)) => t!(
+            "cli.error.pressure",
+            metric = metric.as_str(),
+            value = format::count(value),
+            limit = format::count(limit),
+            scope = scope,
+            age = age
+        ),
+        (Some(metric), None, _) => t!("cli.error.pressure.no_value", metric = metric.as_str(), scope = scope),
+        (_, _, Some(age)) => t!("cli.error.pressure.old_sample", scope = scope, age = age),
+        (_, _, None) => t!("cli.error.pressure.no_sample", scope = scope),
+    }
 }
 
 /// "just now", "7 min ago", "2 h 5 min ago": how long ago a scan was taken, as the app says it.
@@ -143,12 +178,39 @@ pub struct Out {
 
 pub(super) struct Style(&'static str);
 
+/// Starts a mark. Unicode reserves this character for use inside a program, but a database name can still contain it.
+const MARK_START: char = '\u{fdef}';
+
+/// Marks a colour that [`Out::paint`] chose. Only [`screen`] turns it into an escape sequence. Its number is new in each
+/// process, so no name in a database can forge a mark.
+static COLOR_MARK: LazyLock<String> = LazyLock::new(|| {
+    let number = RandomState::new().hash_one(MARK_START);
+    format!("{MARK_START}{number:016x}")
+});
+
+/// Text as a terminal may get it. A control character that came with a name or a statement is written out, so only
+/// [`Out::paint`] can colour a line or move the cursor.
+pub(crate) fn screen(text: &str) -> String {
+    let mut shown = format::terminal_text(text).into_owned();
+    for style in [RESET, BOLD, DIM, RED, YELLOW, BLUE, GREEN, CYAN] {
+        shown = shown.replace(&painted(&COLOR_MARK, &style), &painted("\x1b", &style));
+    }
+    // What is left came with the text.
+    shown.replace(MARK_START, &MARK_START.escape_unicode().to_string())
+}
+
+fn painted(mark: &str, style: &Style) -> String {
+    format!("{mark}[{}m", style.0)
+}
+
+const RESET: Style = Style("0");
 pub(super) const BOLD: Style = Style("1");
 pub(super) const DIM: Style = Style("2");
 pub(super) const RED: Style = Style("31");
 pub(super) const YELLOW: Style = Style("33");
 pub(super) const BLUE: Style = Style("34");
 pub(super) const GREEN: Style = Style("32");
+pub(super) const CYAN: Style = Style("36");
 
 impl Out {
     pub fn new(format: Format) -> Out {
@@ -158,32 +220,45 @@ impl Out {
 
     #[cfg(test)]
     pub(super) fn plain(format: Format, capture: Option<std::fs::File>) -> Self {
+        let capture = capture.map(std::io::LineWriter::new);
         let delivery = capture.map_or_else(delivery::Delivery::stdout, delivery::Delivery::capture);
         Self { format, color: false, delivery }
     }
 
     pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) {
         // Non-streaming commands report the first failed document at their common flush.
-        let _ = self.delivery.write(render);
+        let _ = self.write(render);
+    }
+
+    fn write(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) -> culprit_model::Result<()> {
+        self.deliver(|writer| render(writer).map_err(|_| delivery::output_failed()))
     }
 
     pub(super) fn bytes(&self, bytes: &[u8]) -> culprit_model::Result<()> {
-        self.delivery.write(|writer| writer.write_all(bytes))
+        self.write(|writer| writer.write_all(bytes))
     }
 
     /// A long-running collector must observe a failed consumer before it starts more work.
     pub(super) fn event(&self, line: impl std::fmt::Display) -> culprit_model::Result<()> {
-        self.delivery.write(|writer| {
-            writeln!(writer, "{line}")?;
-            writer.flush()
-        })
+        self.write(|writer| writeln!(writer, "{line}"))?;
+        self.flush()
     }
 
+    /// Everything a command prints as text goes through here on its way to the terminal.
     pub(super) fn deliver<T>(
         &self,
         render: impl FnOnce(&mut dyn Write) -> culprit_model::Result<T>,
     ) -> culprit_model::Result<T> {
-        self.delivery.deliver(render)
+        self.delivery.deliver(|writer| match self.format {
+            Format::Json | Format::Sarif => render(writer),
+            Format::Text | Format::Md => {
+                let mut text = Vec::new();
+                let result = render(&mut text)?;
+                let text = screen(&String::from_utf8_lossy(&text));
+                writer.write_all(text.as_bytes()).map_err(|_| delivery::output_failed())?;
+                Ok(result)
+            }
+        })
     }
 
     pub(super) fn line(&self, text: impl std::fmt::Display) {
@@ -202,7 +277,7 @@ impl Out {
         if !self.color {
             return text.to_string();
         }
-        format!("\x1b[{}m{text}\x1b[0m", style.0)
+        format!("{}{text}{}", painted(&COLOR_MARK, &style), painted(&COLOR_MARK, &RESET))
     }
 
     pub fn format(&self) -> Format {
@@ -248,8 +323,12 @@ impl Out {
         self.paint(BLUE, text)
     }
 
+    pub fn cyan(&self, text: &str) -> String {
+        self.paint(CYAN, text)
+    }
+
     pub(super) fn json(&self, value: &impl serde::Serialize) {
-        self.document(|writer| {
+        let _ = self.delivery.write(|writer| {
             serde_json::to_writer_pretty(&mut *writer, value)?;
             writeln!(writer)
         });
@@ -257,7 +336,7 @@ impl Out {
 
     pub fn progress(&self, message: &str) {
         if self.format == Format::Text && std::io::stderr().is_terminal() {
-            eprintln!("{}", self.paint(DIM, message));
+            self.note(&self.paint(DIM, message));
         }
     }
 
@@ -267,8 +346,13 @@ impl Out {
 
     pub fn warning(&self, message: &str) {
         if matches!(self.format, Format::Text | Format::Md) {
-            let _ = writeln!(std::io::stderr(), "{message}");
+            self.note(message);
         }
+    }
+
+    /// A line beside the answer, on standard error.
+    pub fn note(&self, message: &str) {
+        let _ = writeln!(std::io::stderr(), "{}", screen(message));
     }
 
     pub fn done_with_warnings(&self, message: &str, warnings: &[String]) {
@@ -301,17 +385,13 @@ impl Out {
             }
             return;
         }
-        let _ = writeln!(stderr, "{} {}", self.paint(RED, &t!("cli.error")), error.message);
-        if let Some(hint) = &error.hint {
-            let _ = writeln!(stderr, "{} {hint}", self.paint(DIM, &t!("cli.hint")));
+        let mut lines = vec![format!("{} {}", self.paint(RED, &t!("cli.error")), error.message)];
+        lines.extend(error.hint.as_ref().map(|hint| format!("{} {hint}", self.paint(DIM, &t!("cli.hint")))));
+        lines.extend(diagnostic_lines(error.diagnostic()));
+        if immediate_operation {
+            lines.extend(culprit_model::error::local_operation_error_detail(error));
         }
-        for line in diagnostic_lines(error.diagnostic()) {
-            let _ = writeln!(stderr, "{line}");
-        }
-        if immediate_operation && let Some(detail) = culprit_model::error::local_operation_error_detail(error) {
-            let detail: String = detail.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).collect();
-            let _ = writeln!(stderr, "{detail}");
-        }
+        let _ = writeln!(stderr, "{}", screen(&lines.join("\n")));
     }
 
     pub(super) fn severity_mark(&self, s: Severity) -> String {
@@ -796,6 +876,9 @@ impl Out {
             }
         }
         let list: Vec<&Finding> = active.iter().chain(stopped.iter()).copied().collect();
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            self.line(format_args!("\n{more}"));
+        }
         if !report.assessments.is_empty() {
             let counts = culprit_model::check_evidence::assessment_counts(&report.assessments);
             let coverage = format!(
@@ -822,37 +905,27 @@ impl Out {
         }
     }
 
+    /// The finding at `index`, as the report publishes it.
     pub fn show_in(
         &self,
         admitted: &culprit_core::ResolvedReport<'_>,
-        finding: &Finding,
+        index: usize,
     ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-        let report = admitted.wire();
-        let mut finding = finding.clone();
-        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(report);
-        culprit_workspace::presentation::findings::project_with(
-            &mut finding,
-            policy,
-            culprit_workspace::presentation::findings::FixSql::ReportGrammar,
-            &masker,
-        )?;
-        let brief = format!(
-            "{} · {}
-{}",
-            finding.id,
-            finding.actionability.label(),
-            finding.summary
-        );
+        let published = records::published(admitted, policy)?;
+        let finding = &published.findings[index];
+        let brief = records::brief(&published, finding)?;
         if self.format == Format::Json {
+            let workload = published.snapshot.workload.as_ref();
             let queries = finding
                 .queries
                 .iter()
-                .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
-                .map(|q| query_json_in(admitted, q))
+                .filter_map(|named| workload?.query(&named.id))
+                .map(|query| records::query(&published, query, QueryDetail::Whole))
                 .collect::<culprit_model::error::Result<Vec<_>>>()?;
-            let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
-            self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
+            let workload = records::workload(&published);
+            let finding = culprit_model::present_json_value(finding, policy.advice_presentation())?;
+            self.json(&json!({ "finding": finding, "workload": workload, "queries": queries, "brief": brief }));
         } else {
             self.text(format_args!("{brief}"));
         }
@@ -865,23 +938,18 @@ impl Out {
         by: QueryOrder,
         limit: usize,
     ) -> culprit_model::error::Result<()> {
+        if self.format == Format::Json {
+            let published = records::published(admitted, SqlDisclosure::redacted(admitted.snapshot().engine()))?;
+            self.json(&records::top_queries(&published, by, limit, QueryDetail::Whole)?);
+            return Ok(());
+        }
         let report = admitted.wire();
         let Some(w) = &report.snapshot.workload else {
             let why = report.summary.no_workload.clone().unwrap_or_else(|| t!("cli.top.no_history"));
-            if self.format == Format::Json {
-                self.json(&json!({ "queries": [], "note": why }));
-                return Ok(());
-            }
             self.line(format_args!("{why}"));
             return Ok(());
         };
         let queries = by.ranked(w, limit);
-        if self.format == Format::Json {
-            let list =
-                queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_model::error::Result<Vec<_>>>()?;
-            self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
-            return Ok(());
-        }
         let daily_hours = w.measurement_hours().filter(|hours| *hours >= culprit_model::workload::PER_DAY_MIN_HOURS);
         // On a source of running totals, what Culprit's scans measured of the statements they did, as every surface
         // states it; the source's totals for the rest.
@@ -971,98 +1039,6 @@ impl Out {
     }
 }
 
-#[derive(serde::Serialize)]
-struct QueryOperator<'a> {
-    op: &'static str,
-    object: Option<String>,
-    index: Option<String>,
-    predicate: Option<std::borrow::Cow<'a, str>>,
-    cost_share: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    time_share: Option<f64>,
-    warnings: &'a [culprit_model::plan::PlanWarning],
-}
-
-fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_model::error::Result<Value> {
-    let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-    let report = admitted.wire();
-    let w = report.snapshot.workload.as_ref();
-    let view = q
-        .plan
-        .as_ref()
-        .map(|plan| culprit_portable_roster::PlanView::resolve(plan, admitted.snapshot().roster()))
-        .transpose()?;
-    let hot = view.and_then(|view| {
-        use culprit_plans::view::{StepShare, hottest_step_in};
-        let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
-        let (node, share) = hottest_step_in(input.portable())?;
-        let plan_policy = policy.for_owner(view.policy());
-        let (object, index) = plan_policy.plan_labels(node);
-        let (cost_share, time_share) = match share {
-            StepShare::EstimatedCost(cost) => (Some(cost), None),
-            StepShare::MeasuredTime { share, .. } => (input.step_share(node), Some(share)),
-        };
-        Some(QueryOperator {
-            op: node.kind.public_operator(),
-            object,
-            index,
-            predicate: node.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
-            cost_share,
-            time_share,
-            warnings: &node.warnings,
-        })
-    });
-    Ok(json!({
-        "id": q.id,
-        "text": policy.sql(&q.text),
-        "object_name": q.object_name.as_deref().and_then(|name| policy.object_name(name)),
-        // Share, runs a day and average as every surface states them: over Culprit's scans where they measured it
-        // (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
-        "db_time_share": w.map(|w| w.statement_share(q)),
-        // Per day only from a day's worth of history (20 hours); `runs` and `window_hours` are what was measured.
-        // Null for a burst or fewer runs than days, said in `how_often` by when it ran.
-        "runs_per_day": w.and_then(|w| w.cost_of(q).runs_per_day),
-        "how_often": w.map(|w| w.cost_of(q).runs),
-        "window_hours": w.and_then(|w| w.measurement_hours()),
-        "measured_over": w.and_then(|w| w.scans_of(q)).map(|s| s.phrase()),
-        "totals": w.and_then(|w| w.cost_of(q).totals),
-        "mean_time_ms": w.map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)),
-        "max_time_ms": q.max_time_ms,
-        "cpu_time_ms": q.cpu_time_ms,
-        "rows_per_run": q.rows_per_execution(),
-        "reads_per_run": q.reads_per_execution(),
-        "runs": q.executions,
-        "plans": q.plans.len(),
-        // Fastest run and, where the engine keeps them, percentiles and a run-time histogram.
-        "spread": q.spread,
-        // Failed and cancelled runs, planning and JIT time, log bytes, estimated row width: null where not kept.
-        "costs": q.costs,
-        "variant_family": q.variant_family,
-        // Per plan, when there are several: how each one's run times spread and what values it was compiled for.
-        "plan_spread": (q.plans.len() > 1).then(|| {
-            q.plans
-                .iter()
-                .map(|p| {
-                    json!({
-                        "plan_id": p.id,
-                        "runs": p.executions,
-                        "mean_ms": p.mean_time_ms,
-                        "min_ms": p.min_time_ms,
-                        "max_ms": p.max_time_ms,
-                        "stddev_ms": p.stddev_time_ms,
-                        "compiled": Option::<String>::None,
-                    })
-                })
-                .collect::<Vec<_>>()
-        }),
-        "hottest_operator": hot,
-        // Average duration per run in each timeline bucket (null where it didn't run or the source can't tell).
-        "trend_mean_ms": q.trend.as_ref().map(|t| {
-            (0..t.time_ms.len()).map(|i| t.mean_ms(i).map(|m| (m * 100.0).round() / 100.0)).collect::<Vec<_>>()
-        }),
-    }))
-}
-
 pub(super) fn markdown_report(report: &Report) -> String {
     markdown_report_with(report, &report.findings.iter().collect::<Vec<_>>())
 }
@@ -1104,6 +1080,9 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
     if !stopped.is_empty() {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
+    }
+    if let Some(more) = unlisted_findings(&report.assessments) {
+        out.push_str(&format!("\n{more}\n"));
     }
     out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.sections));
     for section in ReportSections::prepared(&report.sections).iter() {

@@ -118,6 +118,20 @@ pub enum DiagnosticOriginalCondition {
     Mssql(MssqlOriginalCondition),
 }
 impl DiagnosticOriginalCondition {
+    /// Only a provider's incident is explained by its own report. Any other event is complete once it is recorded.
+    pub(super) fn settled_analysis(
+        &self,
+        reported: bool,
+    ) -> (DiagnosticAnalysisStatus, Option<DiagnosticAnalysisIssue>) {
+        match (self, reported) {
+            (Self::Provider { .. }, true) => (DiagnosticAnalysisStatus::Analyzed, None),
+            (Self::Provider { .. }, false) => {
+                (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::Unsupported))
+            }
+            _ => (DiagnosticAnalysisStatus::Recorded, None),
+        }
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
@@ -301,20 +315,11 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut settled = self.clone();
-        if matches!(settled.signal, DiagnosticSignal::OriginalObservation { .. })
+        if let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal
             && settled.analysis == DiagnosticAnalysisStatus::Pending
         {
-            if matches!(
-                settled.signal,
-                DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { .. }, .. }
-            ) && matches!(settled.report, Some(DiagnosticReport::OriginalObservation { .. }))
-            {
-                settled.analysis = DiagnosticAnalysisStatus::Analyzed;
-                settled.issue = None;
-            } else {
-                settled.analysis = DiagnosticAnalysisStatus::Unresolved;
-                settled.issue = Some(DiagnosticAnalysisIssue::Unsupported);
-            }
+            let reported = matches!(self.report, Some(DiagnosticReport::OriginalObservation { .. }));
+            (settled.analysis, settled.issue) = condition.settled_analysis(reported);
         }
         if !settled.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));

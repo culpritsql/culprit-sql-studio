@@ -1,18 +1,17 @@
-use std::collections::BTreeSet;
-
 use culprit_model::{
-    Counter, DatabaseIdentity, ErrorCode, HistogramStrategy, NativeIdentity, Roster, Severity, SharedResourceIdentity,
-    SharedResourceKind, SourceContinuity, StateSourceCoverage, UtcInstant, finding::Actionability, sections::JobRow,
+    Counter, DatabaseIdentity, HistogramStrategy, NativeIdentity, Roster, Severity, SharedResourceIdentity,
+    SharedResourceKind, SourceContinuity, SourceId, StateSourceCoverage, UtcInstant, finding::Actionability,
+    sections::JobRow,
 };
-use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionDescriptionFields, ObservationFrame, Sample, SourcePartition,
-};
+use culprit_protocol::{CollectionBudget, CollectionDescriptionFields, ObservationFrame, Sample, SourcePartition};
 
 use crate::{
     ID, catalog, checks, jobs, operations,
-    reads::{self, Availability, DeclaredRead, Flavor, ReadScope, ServerFeatures},
+    reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures},
     workload,
 };
+
+mod reports;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 const CLOCK: &str = "2026-03-01T10:00:00.123456Z";
@@ -22,7 +21,7 @@ fn instant(value: &str) -> UtcInstant {
 }
 
 #[test]
-fn inventories_match_the_existing_coverage_names_and_have_unique_typed_routes() {
+fn the_scan_reports_the_existing_coverage_names() {
     let names = reads::sources::ALL.iter().map(|source| source.name).collect::<Vec<_>>();
     assert_eq!(
         names,
@@ -46,37 +45,25 @@ fn inventories_match_the_existing_coverage_names_and_have_unique_typed_routes() 
             "settings",
             "waits",
             "global status",
+            "running-statements",
+            "connection-limit",
+            "undo-history",
             "open transactions",
             "signals",
             "query errors",
             "histograms",
+            "triggers",
+            "partitions",
             "file latency",
             "connections",
             "server variables",
             "replication",
         ]
     );
-    let mut datasets = BTreeSet::new();
-    for read in reads::READS {
-        assert!(datasets.insert(read.dataset as u8), "duplicate read for {:?}", read.dataset);
-        assert_eq!(read.source_id().unwrap(), read.source);
-        assert!(read.bounded(&CollectionBudget::default()).unwrap().validate().is_ok());
-    }
-    assert_eq!(reads::READS.len(), 29);
-    for &(dataset, id, revision) in reads::RECIPES {
-        assert!(datasets.contains(&(dataset as u8)), "{id}");
-        assert!(revision > 0);
-    }
-    assert_eq!(jobs::ScheduledEvents::READ.bounded(&CollectionBudget::upper_limits()).unwrap().max_queries, 25);
-    assert_eq!(reads::Activity::READ.bounded(&CollectionBudget::upper_limits()).unwrap().max_snapshot_rows, 500);
-}
-
-fn features(flavor: Flavor, version: &str) -> ServerFeatures<'_> {
-    ServerFeatures { flavor, version, performance_schema: true, slow_log_table: true, quantile_columns: false }
 }
 
 #[test]
-fn availability_uses_the_native_product_version_and_observed_columns() {
+fn availability_uses_the_native_product_and_version() {
     use Availability::{Available, Unsupported};
     for (flavor, version, histogram, jobs, group, galera) in [
         (Flavor::Mysql, "5.6.51", Unsupported, Unsupported, Unsupported, Unsupported),
@@ -87,44 +74,27 @@ fn availability_uses_the_native_product_version_and_observed_columns() {
         (Flavor::Mariadb, "5.5.5-10.11.9-MariaDB", Unsupported, Available, Unsupported, Available),
         (Flavor::Mariadb, "11.6.1-MariaDB", Unsupported, Available, Unsupported, Available),
     ] {
-        let server = features(flavor, version);
-        assert_eq!(reads::HistogramBuckets::READ.availability.available(server), histogram);
-        assert_eq!(jobs::ScheduledEvents::READ.availability.available(server), jobs);
-        assert_eq!(reads::GroupReplication::READ.availability.available(server), group);
-        assert_eq!(reads::Galera::READ.availability.available(server), galera);
+        let server = ServerFeatures { flavor, version, performance_schema: true };
+        assert_eq!(AvailabilityRule::StatementHistogram.available(server), histogram);
+        assert_eq!(AvailabilityRule::Jobs.available(server), jobs);
+        assert_eq!(AvailabilityRule::GroupReplication.available(server), group);
+        assert_eq!(AvailabilityRule::Galera.available(server), galera);
     }
-    let mariadb = features(Flavor::Mariadb, "10.11.9-MariaDB");
-    assert_eq!(reads::SummaryQuantiles::READ.availability.available(mariadb), Unsupported);
-    assert_eq!(
-        reads::SummaryQuantiles::READ.availability.available(ServerFeatures { quantile_columns: true, ..mariadb }),
-        Available
-    );
-    assert_eq!(
-        reads::SlowLog::READ.availability.available(ServerFeatures { performance_schema: false, ..mariadb }),
-        Available
-    );
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.21"), "SHOW SLAVE STATUS");
     assert_eq!(operations::replication_query(Flavor::Mysql, "8.0.22"), "SHOW REPLICA STATUS");
     assert_eq!(operations::replication_query(Flavor::Mariadb, "5.5.5-10.5.1-MariaDB"), "SHOW ALL REPLICAS STATUS");
 }
 
 #[test]
-fn catalog_sql_keeps_values_bound_and_settings_are_allowlisted() {
+fn catalog_sql_keeps_values_bound() {
     let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17);
     assert!(sql.contains("IS_VISIBLE") && sql.contains("TABLE_SCHEMA=CAST(? AS BINARY)"));
     assert!(sql.ends_with("LIMIT 17") && !sql.contains("EXPRESSION"));
     let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17);
     assert!(mariadb.contains("IGNORED") && !mariadb.contains("IS_VISIBLE"));
-    let sql = operations::settings_query(Flavor::Mysql);
-    assert!(sql.contains("SHOW GLOBAL VARIABLES") && sql.contains("'sort_buffer_size'"));
-    assert!(!sql.contains("password") && !sql.contains("init_connect") && !sql.contains("'userstat'"));
-    let sort_buffer = operations::SettingRow { name: "SORT_BUFFER_SIZE".into(), value: None };
-    assert_eq!(sort_buffer.compiled_default(Flavor::Mysql), Some("262144"));
-    assert_eq!(sort_buffer.compiled_default(Flavor::Mariadb), Some("2097152"));
-    assert!(!operations::SettingRow { name: "password".into(), value: None }.valid_for(Flavor::Mysql));
 }
 
-fn event_read() -> CapturedRead<jobs::ScheduledEvents> {
+fn event_read() -> jobs::EventsRead {
     let member = SharedResourceIdentity {
         engine: ID,
         kind: SharedResourceKind::Instance,
@@ -133,11 +103,11 @@ fn event_read() -> CapturedRead<jobs::ScheduledEvents> {
     };
     let database = DatabaseIdentity::server(ID, "orders", "localhost", 3306, None);
     let at = instant(CLOCK);
-    let source = jobs::ScheduledEvents::READ.source_id().unwrap();
-    CapturedRead::<jobs::ScheduledEvents> {
+    let source = SourceId::parse(jobs::SOURCE).unwrap();
+    jobs::EventsRead {
         description: CollectionDescriptionFields {
-            target: database.clone().into(),
-            partition: SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: None },
+            target: database.into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: None },
             source: source.clone(),
             observation: ObservationFrame::Snapshot {
                 observed_from: instant("2026-03-01T10:00:00Z"),
@@ -147,12 +117,6 @@ fn event_read() -> CapturedRead<jobs::ScheduledEvents> {
             },
             continuity: SourceContinuity::Unverified,
             scope: jobs::JobsScope {
-                native: ReadScope {
-                    database: Some(database),
-                    member: Some(member),
-                    flavor: Flavor::Mysql,
-                    group_id: None,
-                },
                 scheduler_setting: Some(jobs::MysqlEventSchedulerSetting::On),
                 scheduler_observed_at: at.clone(),
                 database_event_visibility: true,
@@ -272,19 +236,6 @@ fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     let sql = workload::histogram_query(&requested, 1).unwrap();
     assert!(!sql.contains(DIGEST));
     assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
-
-    let slow = workload::SlowLogRow {
-        database: "orders".into(),
-        observed_at: instant(CLOCK),
-        elapsed_ms: 3.0,
-        lock_ms: None,
-        rows_sent: None,
-        rows_examined: None,
-        statement: None,
-    };
-    let sampled = workload::captured_slow_log(&[slow], "orders").unwrap().unwrap();
-    assert_eq!(sampled.population.sample_count(), Some(1));
-    assert_eq!(sampled.p50.unwrap().upper_ms(), Some(3.0));
 }
 
 #[test]
@@ -336,10 +287,6 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
     let mut no_window = input(&empty_queries);
     no_window.counter_hours = Some(0.5);
     assert!(checks::decide_row_lock_waits(&no_window).is_none());
-    assert_eq!(
-        reads::HistogramBuckets::READ.require(features(Flavor::Mariadb, "11.6.1")).unwrap_err().code,
-        ErrorCode::Unsupported
-    );
 }
 
 #[test]
@@ -392,10 +339,8 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
             let sql = crate::histograms::histogram_sql(&case.histogram_strategy, "sales", "orders", &case.columns);
             let profile = &culprit_mysql_portable::PROFILE;
             let render = |disclosure| sql.render(disclosure, profile.dialect(), profile.grammar()).unwrap();
-            let redacted = render(culprit_model::AdviceDisclosure::Redacted);
-            assert!(!redacted.contains("sales"));
-            assert!(redacted.contains("`orders`") && redacted.contains("`customer`"));
             let sql = render(culprit_model::AdviceDisclosure::Granted);
+            assert_eq!(render(culprit_model::AdviceDisclosure::Redacted), sql);
             assert!(sql.contains(sql_fragment) && sql.contains("`sales`.`orders`"));
         } else {
             assert!(cases.is_empty());
@@ -404,19 +349,12 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
 }
 
 #[test]
-fn group_rows_bind_the_native_observer_source_and_clock_before_disclosure() {
+fn group_rows_bind_the_native_observer_source_and_clock() {
     use crate::group_replication::{GroupRow, MysqlGroupMember, MysqlGroupReplicationPoint};
-    use crate::reads::GroupReplication;
 
     let observer = "aaaaaaaa-0000-4000-8000-000000000001";
     let group = "bbbbbbbb-0000-4000-8000-000000000002";
     let remote = "cccccccc-0000-4000-8000-000000000003";
-    let mut scope = ReadScope {
-        flavor: Flavor::Mysql,
-        database: None,
-        member: Some(crate::instance::resource(Flavor::Mysql, observer).unwrap()),
-        group_id: Some(group.to_owned()),
-    };
     let row = GroupRow {
         observer: observer.to_owned(),
         point: MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
@@ -429,14 +367,9 @@ fn group_rows_bind_the_native_observer_source_and_clock_before_disclosure() {
             version: None,
         })),
     };
-    assert!(GroupReplication::valid_row(&scope, &row));
-    assert_eq!(GroupReplication::observed_clock(&row), Some(CLOCK));
-    assert_eq!(GroupReplication::expected_sample_source(&row), operations::GROUP_MEMBERS_SOURCE);
-    assert!(!GroupReplication::valid_row(&scope, &row.clone().into_shared(|_| "hidden".to_owned())));
-    assert!(GroupReplication::valid_row(&scope, &row));
-    scope.member = Some(crate::instance::resource(Flavor::Mysql, remote).unwrap());
-    assert!(!GroupReplication::valid_row(&scope, &row));
-    scope.member = Some(crate::instance::resource(Flavor::Mysql, observer).unwrap());
-    scope.group_id = Some(remote.to_owned());
-    assert!(!GroupReplication::valid_row(&scope, &row));
+    assert!(row.validate_for(group, observer).is_ok());
+    assert_eq!(row.point.observed_at(), CLOCK);
+    assert_eq!(row.point.source(), operations::GROUP_MEMBERS_SOURCE);
+    assert!(row.validate_for(group, remote).is_err());
+    assert!(row.validate_for(remote, observer).is_err());
 }

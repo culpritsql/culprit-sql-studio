@@ -6,6 +6,7 @@ pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
 mod dialect;
+mod parameter_list;
 pub mod plan;
 mod profile;
 pub mod query_store_advice;

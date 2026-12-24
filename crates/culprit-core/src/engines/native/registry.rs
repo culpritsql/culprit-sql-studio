@@ -3,19 +3,19 @@
 
 use super::NativeEngineSpec;
 use crate::engines::{clickhouse, mssql, mysql, postgres, sqlite, yugabyte};
-use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicyProvider};
+use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy};
 use culprit_model::{EngineId, RosterBuildError};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
 pub(super) struct Registration {
     pub(super) spec: &'static dyn NativeEngineSpec,
-    policy: &'static dyn EngineAnalysisPolicyProvider,
+    policy: &'static EngineAnalysisPolicy,
 }
 
 impl Registration {
     pub(super) fn id(&self) -> &'static EngineId {
-        self.policy.engine_id()
+        self.policy.id
     }
 }
 

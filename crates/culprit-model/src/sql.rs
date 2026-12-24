@@ -9,9 +9,11 @@ pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query,
 
 mod statement;
 pub use statement::{
-    leading_keyword, main_statement, statement_body, statement_body_for_grammar, without_parameter_list,
+    leading_keyword, main_statement, statement_body_for_grammar, statement_words, without_parameter_list,
 };
 
+mod code;
+pub use code::{SqlCode, code_for_grammar, search_code};
 pub mod fingerprint;
 mod inspect;
 pub mod lexer;
@@ -25,7 +27,7 @@ pub mod scanner;
 #[cfg(not(culprit_browser_catalog))]
 pub(crate) use inspect::table_refs_for_grammar;
 pub use inspect::{
-    StatementRelation, StatementTableRef, StatementTableRefs, creates_index_for_grammar,
+    StatementRelation, StatementTableRef, StatementTableRefs, bare_relation_name, creates_index_for_grammar,
     creates_unfiltered_index_for_grammar, identifier_without_escapes, references_table_for_grammar,
     statement_table_refs_for_grammar, table_aliases_for_grammar, table_aliases_for_reading, tables_in_for_grammar,
 };
@@ -218,7 +220,6 @@ mod maintenance;
 mod predicate;
 mod preview;
 pub use preview::{ColumnSort, EditorPreview, SortDirection, TablePreviewOptions, unfiltered_editor_preview};
-#[cfg(not(culprit_browser_catalog))]
 mod session;
 
 #[cfg(not(culprit_browser_catalog))]
@@ -233,7 +234,6 @@ pub use maintenance::maintenance_statement_for_grammar;
 pub use predicate::same_predicate;
 #[cfg(not(culprit_browser_catalog))]
 pub use preview::{TablePreview, table_preview_sql_for_grammar};
-#[cfg(not(culprit_browser_catalog))]
 pub use session::is_session_statement;
 
 #[cfg(test)]
@@ -295,7 +295,7 @@ mod provenance_tests {
         maintenance: None,
         redact_template_leads: &["SELECT"],
         redact_ddl_modifiers: &[],
-        redact_parameter_header: false,
+        declares_parameters: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],
@@ -306,8 +306,6 @@ mod provenance_tests {
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
         redact_pattern_operators: &[],
-        two_part_relation_leads_with_database: false,
-        redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     };
 

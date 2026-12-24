@@ -3,6 +3,4 @@
 mod mssql;
 #[cfg(test)]
 mod ratios;
-#[cfg(test)]
-mod schedulers;
 pub use mssql::{cpu_profile_header_is_valid, numa_node_header_is_valid};

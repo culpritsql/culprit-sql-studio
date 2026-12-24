@@ -22,7 +22,7 @@ pub fn enroll(
         let removed = tx
             .db()
             .execute("DELETE FROM synthesized_outputs WHERE observation_id=?1 AND result_json IS NULL", [id])
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if removed != 1 {
             return Err(locate_error!(integrity()));
         }
@@ -32,7 +32,7 @@ pub fn enroll(
          VALUES(?1,?2,?3,?4,NULL)",
         params![analysis_id, primary_id, identity.observation_id, output_digest],
     )
-    .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -43,7 +43,7 @@ pub fn started(conn: &JournalRead<'_>, primary: &str) -> Result<bool> {
             [primary],
             |row| row.get(0),
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 pub fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option<StoredOutput>> {
     conn.db()
@@ -53,18 +53,18 @@ pub fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option<Stored
             |row| Ok(StoredOutput { observation_id: row.get(0)?, output_digest: row.get(1)?, receipt: row.get(2)? }),
         )
         .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 pub fn receipt(conn: &JournalRead<'_>, analysis_id: &str) -> Result<String> {
     conn.db()
         .query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [analysis_id], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        .map_err(failed_here!())
 }
 pub fn complete(tx: &CaptureTx<'_>, analysis_id: &str, receipt: &DiagnosticCaptureRef) -> Result<()> {
     let updated = tx.db().execute(
         "UPDATE synthesized_outputs SET result_json=?1 WHERE analysis_id=?2 AND observation_id=?3 AND result_json IS NULL",
         params![capture_journal::encode(receipt)?, analysis_id, receipt.capture.observation_id],
-    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    ).map_err(failed_here!())?;
     if updated != 1 {
         return Err(locate_error!(integrity()));
     }
@@ -79,7 +79,7 @@ pub fn retire_primary(tx: &CaptureTx<'_>, primary_id: &str) -> Result<()> {
             "DELETE FROM synthesized_outputs WHERE primary_observation_id=?1 AND observation_id IS NOT ?2",
             params![primary_id, unfinished],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     Ok(())
 }
 
@@ -91,13 +91,11 @@ pub fn primary_for_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<Option<
             |row| row.get(0),
         )
         .optional()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn retire_output(tx: &CaptureTx<'_>, output_id: &str) -> Result<()> {
-    tx.db()
-        .execute("DELETE FROM synthesized_outputs WHERE observation_id=?1", [output_id])
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    tx.db().execute("DELETE FROM synthesized_outputs WHERE observation_id=?1", [output_id]).map_err(failed_here!())?;
     Ok(())
 }
 
@@ -109,7 +107,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn.db().query_row(
         "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
         [], |row| row.get(0),
-    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    ).map_err(failed_here!())?;
     capture_journal::bytes_from_sql(bytes)
 }
 

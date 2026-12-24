@@ -1,0 +1,348 @@
+use super::{
+    admission::AdmittedBackend,
+    admission_state::state_failed,
+    schedule::{Job, Work},
+    *,
+};
+use chrono::Timelike;
+use culprit_core::telemetry::BuiltinCaptureFiles;
+use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, OutboxProblem},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
+    FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
+    SourceWorkState,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
+use std::sync::Mutex;
+
+pub(super) struct Backend {
+    pub(super) requests: Mutex<Vec<CollectionRequest>>,
+    pub(super) discoveries: Mutex<u32>,
+    pub(super) failure: Mutex<Option<CollectionStop>>,
+    pub(super) database: Mutex<DatabaseIdentity>,
+    /// This connection leads to a database of its own.
+    pub(super) elsewhere: Mutex<Option<(String, DatabaseIdentity)>>,
+    pub(super) target_override: Mutex<Option<CollectionTarget>>,
+    pub(super) resource_bounds: Mutex<Option<(String, String)>>,
+    pub(super) observed_at: Mutex<String>,
+    pub(super) status: Mutex<CollectionStatus>,
+    pub(super) state_sources: Mutex<Option<Vec<StateSourceCoverage>>>,
+    pub(super) reference_coverage: Mutex<ReferenceCoverage>,
+    pub(super) description_override: Mutex<Option<CollectionDescription>>,
+    /// The connection of every read, in order.
+    pub(super) reads: Mutex<Vec<String>>,
+    /// The next read of this connection is lost, and nobody knows whether it still runs.
+    pub(super) loses: Mutex<Option<String>>,
+    pub(super) unsettled: Mutex<Vec<UnsettledRead>>,
+    /// The queue refuses this connection, because it remembers a lost read.
+    pub(super) refused: Mutex<Option<String>>,
+    /// What the server says about the lost read, one answer for each question. Nothing more to say means no answer.
+    pub(super) answers: Mutex<std::collections::VecDeque<ReadEnd>>,
+    pub(super) questions: Mutex<Vec<tokio::time::Instant>>,
+}
+impl Backend {
+    fn database_of(&self, connection: &str) -> DatabaseIdentity {
+        let elsewhere = self.elsewhere.lock().unwrap().clone().filter(|(other, _)| other == connection);
+        elsewhere.map_or_else(|| self.database.lock().unwrap().clone(), |(_, database)| database)
+    }
+    fn start(&self, connection: &str) -> Result<()> {
+        self.reads.lock().unwrap().push(connection.into());
+        if self.loses.lock().unwrap().take_if(|lost| lost == connection).is_none() {
+            return Ok(());
+        }
+        self.unsettled.lock().unwrap().push(UnsettledRead {
+            connection: connection.into(),
+            observation_id: "a".repeat(32),
+            started_unix_seconds: None,
+            // The lost read may still have its owner when the runner looks for the first time.
+            owned: true,
+            unreadable: None,
+        });
+        Err(CollectionStop::CancellationUnconfirmed.error())
+    }
+    pub(super) fn new() -> Self {
+        Self {
+            requests: Mutex::new(vec![]),
+            discoveries: Mutex::new(0),
+            failure: Mutex::new(None),
+            database: Mutex::new(DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("mssql"),
+                "fixture",
+                "loopback.invalid",
+                1433,
+                None,
+            )),
+            elsewhere: Mutex::default(),
+            target_override: Mutex::new(None),
+            resource_bounds: Mutex::new(None),
+            observed_at: Mutex::new("2026-11-10T12:00:00Z".into()),
+            status: Mutex::new(CollectionStatus::Complete),
+            state_sources: Mutex::new(None),
+            reference_coverage: Mutex::new(
+                culprit_core::telemetry::ObservationReferences::default().coverage(true, None),
+            ),
+            description_override: Mutex::new(None),
+            reads: Mutex::default(),
+            loses: Mutex::default(),
+            unsettled: Mutex::default(),
+            refused: Mutex::default(),
+            answers: Mutex::default(),
+            questions: Mutex::default(),
+        }
+    }
+}
+#[async_trait]
+impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    fn validate_target(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads { reads: self.unsettled.lock().unwrap().clone(), unreadable: vec![] })
+    }
+    async fn check_lost_read(&self, observation_id: &str) -> ReadEnd {
+        self.questions.lock().unwrap().push(tokio::time::Instant::now());
+        let next = self.answers.lock().unwrap().pop_front();
+        if next == Some(ReadEnd::Ended) {
+            self.unsettled.lock().unwrap().retain(|read| read.observation_id != observation_id);
+        }
+        next.unwrap_or(ReadEnd::Unknown(EndUnknown::NoAnswer))
+    }
+    async fn discover(
+        &self,
+        connection: &str,
+        request: &IntervalDiscoveryRequest,
+        admission: FleetSourceAdmission,
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        admission.window.check_start()?;
+        self.start(connection)?;
+        *self.discoveries.lock().unwrap() += 1;
+        // A run on the real clock is long after the day of these two hours, so it finds none.
+        let same_day = request.bounds()?.1 < now() + chrono::TimeDelta::days(1);
+        let page = IntervalDiscoveryPage {
+            partition: culprit_protocol::SourcePartition::Target,
+            database: self.database_of(connection),
+            source: "query_store".into(),
+            observed_at: "2026-11-10T12:00:00Z".into(),
+            metadata_from: Some(request.from.clone()),
+            intervals: if same_day { vec![interval(10), interval(11)] } else { vec![] },
+            next_cursor: None,
+        };
+        assert!(page.matches_request(request));
+        Ok(page)
+    }
+    async fn capture(
+        &self,
+        connection: &str,
+        request: CollectionRequest,
+        _: &mut Outbox,
+        _: &CancellationToken,
+        admission: FleetSourceAdmission,
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        let result = async {
+            admission.window.check_start()?;
+            self.start(connection)?;
+            self.requests.lock().unwrap().push(request.clone());
+            if self.refused.lock().unwrap().as_deref() == Some(connection) {
+                return Err(OutboxProblem::SourceUnconfirmed.error());
+            }
+            if let Some(failure) = self.failure.lock().unwrap().take() {
+                return Err(failure.error());
+            }
+            let observation = match &request.selection {
+                CollectionSelection::QueryHistory { from, .. } => {
+                    SourceObservation::QueryHistory(QueryHistoryDescription {
+                        acquisition_owner: None,
+                        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
+                        population_catalog: None,
+                        waits: None,
+                        interval: if work::parse_time(from).unwrap().hour() == 10 {
+                            interval(10)
+                        } else {
+                            interval(11)
+                        },
+                        dimensions: [("replica_group_id".into(), vec!["0".into()])].into(),
+                        native_properties: [
+                            ("capture_mode".into(), "ALL".into()),
+                            ("waits_capture_enabled".into(), (true).to_string()),
+                        ]
+                        .into(),
+                    })
+                }
+                CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) } => {
+                    let sources = self
+                        .state_sources
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .unwrap_or_else(|| vec![StateSourceCoverage::collected("fixture".into(), 0)]);
+                    SourceObservation::plain_snapshot(StateSnapshotDescription {
+                        dataset: *dataset,
+                        observed_from: "2026-11-10T12:00:00Z".into(),
+                        observed_until: "2026-11-10T12:00:01Z".into(),
+                        records: sources.iter().map(|source| source.records).sum(),
+                        sources,
+                    })
+                }
+                CollectionSelection::ResourceHistory { from, until } => {
+                    let (available_from, available_until) =
+                        self.resource_bounds.lock().unwrap().clone().unwrap_or_else(|| (from.clone(), until.clone()));
+                    SourceObservation::retained_samples(SampleHistoryDescription {
+                        from: from.clone(),
+                        until: until.clone(),
+                        observed_at: self.observed_at.lock().unwrap().clone(),
+                        available_from: Some(available_from),
+                        available_until: Some(available_until),
+                        expected_samples: 0,
+                        nominal_period_ms: Some(15_000),
+                    })
+                }
+                _ => match &*self.description_override.lock().unwrap() {
+                    Some(source) => source.observation.clone(),
+                    None => return Err(state_failed()),
+                },
+            };
+            let target = self.target_override.lock().unwrap().clone().unwrap_or_else(|| match &request.subject {
+                CollectionSubject::Database => self.database_of(connection).into(),
+                CollectionSubject::ConfiguredConnection { .. } => {
+                    panic!("native fleet cannot schedule collector control")
+                }
+                CollectionSubject::Shared { resource } => CollectionTarget::Shared(resource.clone()),
+            });
+            Ok(CollectionManifest {
+                investigation: None,
+                format_version: EXPORT_FORMAT_VERSION,
+                capture: CaptureIdentity {
+                    observation_id: format!("test-{}", self.requests.lock().unwrap().len()),
+                    revision: None,
+                },
+                started_at: "2026-11-10T12:00:00Z".into(),
+                finished_at: Some("2026-11-10T12:00:01Z".into()),
+                request,
+                description: Some(self.description_override.lock().unwrap().clone().unwrap_or(CollectionDescription {
+                    partition: culprit_protocol::SourcePartition::Target,
+                    target,
+                    source: "query_store".into(),
+                    continuity: SourceContinuity::Unverified,
+                    observation,
+                })),
+                status: self.status.lock().unwrap().clone(),
+                source_queries: 1,
+                read_metrics: None,
+                directory_synced: true,
+                files: vec![],
+                references: self.reference_coverage.lock().unwrap().clone(),
+            })
+        }
+        .await;
+        FleetCaptureOutcome { result, diagnostic: None, source_work: SourceWorkState::Quiescent, attempt: None }
+    }
+}
+pub(super) fn interval(hour: u32) -> TelemetryInterval {
+    TelemetryInterval {
+        native_id: hour.to_string(),
+        from: format!("2026-11-10T{hour:02}:00:00Z"),
+        until: format!("2026-11-10T{:02}:00:00Z", hour + 1),
+    }
+}
+pub(super) fn inventory(collection: ScheduledCollection) -> FleetInventory {
+    FleetInventory {
+        targets: vec![FleetTarget {
+            id: "fixture".into(),
+            subject: culprit_protocol::CollectionSubject::Database,
+            connection: "fixture".into(),
+            shard: "one".into(),
+            admission_group: "pool".into(),
+            schedules: vec![FleetSchedule {
+                id: "test".into(),
+                every_seconds: 60,
+                jitter_seconds: 0,
+                collection,
+                budget: CollectionBudget::default(),
+            }],
+        }],
+    }
+}
+pub(super) fn periodic_job(work: Work) -> Job {
+    let Work::Scheduled(job) = work else { panic!("expected a configured periodic job") };
+    job
+}
+pub(super) fn admitted(backend: &dyn FleetBackend<BuiltinCaptureFiles>) -> AdmittedBackend<'_> {
+    AdmittedBackend::new(backend, tokio::time::Instant::now())
+}
+#[cfg(test)]
+pub(super) fn job(inventory: &FleetInventory) -> Job {
+    periodic_job(Scheduler::new(inventory, "one").unwrap().take(Duration::ZERO).unwrap().unwrap())
+}
+pub(super) fn now() -> chrono::DateTime<chrono::Utc> {
+    work::parse_time("2026-11-10T12:00:00Z").unwrap()
+}
+pub(super) async fn outbox(path: &std::path::Path) -> Outbox {
+    let mut value =
+        Outbox::create(crate::collector::capture::test_capture_admission(), path, OutboxLimits::default()).unwrap();
+    value.recover().await.unwrap();
+    value
+}
+
+pub(super) fn database_and_pool_inventory() -> FleetInventory {
+    let mut inventory = inventory(ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 });
+    let mut pool = inventory.targets[0].clone();
+    pool.id = "pool-owner".into();
+    pool.subject = CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_model::EngineId::from_static("mssql"),
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        },
+    };
+    inventory.targets.push(pool);
+    inventory
+}
+
+pub(super) fn subject_jobs(inventory: &FleetInventory) -> [Job; 2] {
+    let mut scheduler = Scheduler::new(inventory, "one").unwrap();
+    let database = periodic_job(scheduler.take_allowed(Duration::ZERO, |_| true).unwrap().unwrap());
+    scheduler.finish(Duration::ZERO, scheduler::Outcome::Complete).unwrap();
+    let pool = periodic_job(scheduler.take_allowed(Duration::from_secs(60), |_| true).unwrap().unwrap());
+    [database, pool]
+}
+
+/// Exercises the actual collector guard against a provider that returns evidence for another pool.
+pub async fn rejected_pool_capture() -> (FleetInventory, FleetCollectionEvent) {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = database_and_pool_inventory();
+    let [_, job] = subject_jobs(&inventory);
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    let CollectionSubject::Shared { mut resource } = job.subject.clone() else { unreachable!() };
+    resource.native = NativeIdentity::new("unrelated-pool");
+    *backend.target_override.lock().unwrap() = Some(CollectionTarget::Shared(resource));
+    let result = work::execute(
+        &admitted(&backend),
+        &journal,
+        &mut CaptureStorage::local(&mut outbox),
+        &job,
+        &CancellationToken::new(),
+        now(),
+    )
+    .await
+    .unwrap();
+    let checkpoint = journal.load(&job.key).await.unwrap();
+    assert!(checkpoint.target.is_none());
+    assert!(checkpoint.last_until.is_none());
+    assert_eq!(checkpoint.pending.unwrap().subject, job.subject);
+    (inventory, result.event)
+}
+
+#[path = "fixture/incomplete_capture.rs"]
+mod incomplete_capture;
+pub use incomplete_capture::incomplete_capture_events;

@@ -4,7 +4,7 @@
 use super::{PageWaitBlockingParticipation, PageWaitObservation, PageWaitRecordedIncident, PageWaitRecordedRequest};
 use crate::{page_wait_blocking::participation, request_work::participant::RequestObservation};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, Result, dialect::GrammarProfile,
+    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, Result, dialect::GrammarProfile, plan::ActivityClient,
     wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
@@ -97,7 +97,10 @@ impl<N: NativeSessionDetails, L: ActivityLock, Source> PageActivity<'_, RequestP
             observed_at: self.frame.native().at.clone(),
             request: row.key.clone(),
             sql: row.statement.clone_redacted_for_grammar(self.grammar),
-            client: row.client.clone(),
+            client: row.client.as_ref().map(ActivityClient::shown),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

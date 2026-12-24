@@ -27,6 +27,14 @@ impl OperationalTiles {
     }
 }
 
+/// What looks healthy can end with a period of its own.
+fn one_period(mut words: String) -> String {
+    if words.ends_with("..") {
+        words.pop();
+    }
+    words
+}
+
 impl DashboardReadings<'_> {
     pub fn replica_lag(
         &self,
@@ -87,18 +95,25 @@ impl DashboardReadings<'_> {
         };
         let mut takeaway = match signals.first().filter(|s| matches!(s.status, SignalStatus::Bad | SignalStatus::Watch))
         {
-            Some(worst) => match &worst.healthy {
-                Some(healthy) => t!(
-                    "view.dashboard.health.worst_healthy",
-                    signal = &worst.label,
-                    value = signal_value(worst),
-                    healthy = healthy.trim_end_matches('.')
-                ),
-                None => t!("view.dashboard.health.worst", signal = &worst.label, value = signal_value(worst)),
-            },
+            Some(worst) => {
+                let (signal, value) = (worst.recorded_label(), signal_value(worst));
+                match &worst.healthy {
+                    Some(healthy) => one_period(t!(
+                        "view.dashboard.health.worst_healthy",
+                        signal = signal,
+                        value = value,
+                        healthy = healthy
+                    )),
+                    None => t!("view.dashboard.health.worst", signal = signal, value = value),
+                }
+            }
             None if graded == 1 => t!("view.dashboard.health.one_healthy"),
-            None if graded > 0 => t!("view.dashboard.health.all_healthy", count = graded.to_string()),
-            None => t!("view.dashboard.health.ungraded", n = signals.len(), count = signals.len().to_string()),
+            None if graded > 0 => t!("view.dashboard.health.all_healthy", count = format::digits(graded.to_string())),
+            None => t!(
+                "view.dashboard.health.ungraded",
+                n = signals.len(),
+                count = format::digits(signals.len().to_string())
+            ),
         };
         let mut items: Vec<TileItem> = Vec::new();
         // An old open transaction holds back cleanup on every engine; it earns a row of its own.
@@ -121,7 +136,7 @@ impl DashboardReadings<'_> {
                 && status < tx_status
             {
                 status = tx_status;
-                takeaway = format!("{}.", assessed.title.trim_end_matches('.'));
+                takeaway = assessed.sentence();
             }
             items.push(item);
         }
@@ -130,7 +145,8 @@ impl DashboardReadings<'_> {
         let mut tile = Tile::new(TileKey::Health, status, takeaway);
         tile.scope = scope;
         let more = (bad + watch).saturating_sub(1);
-        tile.detail = (more > 0).then(|| t!("view.dashboard.health.more", n = more, count = more.to_string()));
+        tile.detail =
+            (more > 0).then(|| t!("view.dashboard.health.more", n = more, count = format::digits(more.to_string())));
         let healthy = graded - bad - watch;
         tile.metrics = vec![
             TileMetric::measured(
@@ -165,10 +181,13 @@ pub fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> T
             tile.status = status;
             tile.takeaway = f.title.to_string();
         }
-        let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
+        let mut item = TileItem::new(ItemKind::Finding, f.id, f.title.to_string());
         item.finding_id = Some(f.id.to_string());
         item.status = Some(status);
         tile.items.push(item);
     }
     tile
 }
+
+#[cfg(test)]
+mod tests;

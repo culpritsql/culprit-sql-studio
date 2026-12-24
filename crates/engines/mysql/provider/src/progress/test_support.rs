@@ -54,7 +54,7 @@ pub(super) fn original_focus_in(partition: SourcePartition) -> NativeRequestOrig
         database_writable: context.database_writable,
         actor: &point.key,
         observed_at: POINT,
-        statement_identity: point.statement_identity.as_ref().unwrap(),
+        statement_identity: point.statement_identity.as_ref(),
     }
     .into_owned()
 }

@@ -1,13 +1,27 @@
 //! Bind the owner's section preparation to the concrete retained report.
 
 use crate::NativeDetail;
-use crate::analysis::pipeline::operational_reports::{ReportPreparation, Step};
+use crate::analysis::labelled::{explain_scan, labelled};
+use crate::analysis::pipeline::operational_reports::{Contribute, ReportPreparation, Step};
+use culprit_check_kit::preparation::PreparationStep;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 use culprit_mssql::operational_sections as slot;
+use culprit_mssql_portable::capture::LabelledSection;
+use std::sync::{Arc, LazyLock};
+
+/// One step for each section of labels and values.
+pub(in crate::analysis::pipeline) static LABELLED: LazyLock<Vec<PreparationStep<Contribute>>> = LazyLock::new(|| {
+    let step = |&section: &LabelledSection| {
+        let row = labelled(section);
+        row.slot.bind(Arc::new(move |report: &mut ReportPreparation<'_>| {
+            report.labelled(row.decl, |snapshot| explain_scan(section, snapshot));
+        }) as Contribute)
+    };
+    LabelledSection::ALL.iter().map(step).collect()
+});
 
 pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
-    slot::SUSPECT_PAGES.bind(suspect_pages),
     slot::MEMORY_FAILURES.bind(|report| {
         report.project(|snapshot, _| super::explained_memory_failures(snapshot), NativeDetail::MemoryFailures)
     }),
@@ -22,22 +36,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         .bind(|report| report.group(super::performance_counters::explain, NativeDetail::PerformanceCounters)),
     slot::COUNTER_RATIOS.bind(|report| {
         report.project(|snapshot, _| super::counter_ratios::explain(snapshot), NativeDetail::CounterRatios)
-    }),
-    slot::CONFIGURED_LOG_RATES.bind(|report| {
-        report.project(|snapshot, _| super::configured_log_rates::explain(snapshot), NativeDetail::ConfiguredLogRates)
-    }),
-    slot::HYPERSCALE_LOG_COMPONENTS.bind(|report| {
-        report.project(
-            |snapshot, _| super::hyperscale_log_components::explain(snapshot),
-            NativeDetail::HyperscaleLogComponents,
-        )
-    }),
-    slot::MEMORY_CLERKS.bind(|report| {
-        report.project(|snapshot, _| super::memory_clerks::explain(snapshot), NativeDetail::MemoryClerks)
-    }),
-    slot::TEMPDB_METADATA_MEMORY.bind(|report| {
-        report
-            .project(|snapshot, _| super::tempdb_metadata_memory::explain(snapshot), NativeDetail::TempdbMetadataMemory)
     }),
     slot::MANAGED_INSTANCE_RESOURCES.bind(|report| {
         report.project(
@@ -56,9 +54,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     }),
     slot::DATABASE_PROPERTIES
         .bind(|report| report.project(super::database_properties::explain, NativeDetail::DatabaseProperties)),
-    slot::POOL_SETTINGS.bind(|report| {
-        report.project(|snapshot, _| super::pool_settings::explain(snapshot), NativeDetail::PoolSettings)
-    }),
     slot::TABLE_FULL_TEXT.bind(|report| {
         report.project(|snapshot, _| super::table_full_text::explain(snapshot), NativeDetail::TableFullText)
     }),
@@ -79,32 +74,10 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PAGE_SERVER_READS.bind(|report| {
         report.project(|snapshot, _| super::page_server_reads::explain(snapshot), NativeDetail::PageServerReads)
     }),
-    slot::QUERY_WAIT_FRAGMENTS.bind(|report| {
-        report.project(|snapshot, _| super::query_wait_fragments::explain(snapshot), NativeDetail::QueryWaitFragments)
-    }),
-    slot::RUNTIME_FRAGMENTS.bind(|report| {
-        report.project(|snapshot, _| super::query_runtime_fragments::explain(snapshot), NativeDetail::RuntimeFragments)
-    }),
     slot::COMPLETED_SPILLS.bind(|report| {
         report.project(|snapshot, _| super::completed_spills::explain(snapshot), NativeDetail::CompletedSpills)
     }),
 ];
-
-fn suspect_pages(report: &mut ReportPreparation<'_>) {
-    if report.engine == culprit_portable_roster::engine_ids::MSSQL {
-        let result = crate::analysis::suspect_pages::explain_snapshot(report.snapshot);
-        if let Some(section) = super::super::admit_explanation(
-            report.snapshot,
-            culprit_mssql::suspect_pages::SOURCE.into(),
-            culprit_model::message!("view.suspect_pages.invalid"),
-            result,
-        )
-        .flatten()
-        {
-            report.generic(section);
-        }
-    }
-}
 
 fn explained_request_memory(
     snapshot: &mut super::Snapshot,

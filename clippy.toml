@@ -20,4 +20,8 @@ disallowed-methods = [
     { path = "libc::fexecve", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
     { path = "libc::system", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
     { path = "libc::popen", reason = "Spawn child processes through culprit-process instead of raw libc process APIs." },
+    { path = "std::fs::File::lock", reason = "Take file locks through durable_fs::FileLock. A plain File keeps its lock while a starting child process holds a copy." },
+    { path = "std::fs::File::lock_shared", reason = "Take file locks through durable_fs::FileLock. A plain File keeps its lock while a starting child process holds a copy." },
+    { path = "std::fs::File::try_lock", reason = "Take file locks through durable_fs::FileLock. A plain File keeps its lock while a starting child process holds a copy." },
+    { path = "std::fs::File::try_lock_shared", reason = "Take file locks through durable_fs::FileLock. A plain File keeps its lock while a starting child process holds a copy." },
 ]

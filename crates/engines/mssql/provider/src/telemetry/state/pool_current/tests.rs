@@ -1,17 +1,15 @@
 use super::super::*;
-use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
+use crate::read::{Parameter, ReadResult};
+use crate::resources::test_support::refusal;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::telemetry::state::tests::clock;
-use crate::{
-    read::{Parameter, ReadResult},
-    resources::{
-        pool::test_support::settings_member,
-        test_support::{FakeRead, replace},
-    },
-    value::{Rec, Val},
-};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::resources::counter_capture::{
-    CounterRead::Waits, CounterRows, wait_budget as bounded_budget,
+    CounterRead::{self, Waits},
+    CounterRows, wait_budget as bounded_budget,
 };
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::settings_member;
 use std::sync::atomic::Ordering;
 
 const BEFORE: &str = "2020-01-01T06:00:00Z";
@@ -36,7 +34,7 @@ fn member(at: &str) -> Rec {
             .collect::<Vec<_>>(),
     )
 }
-fn wait() -> Rec {
+pub(in crate::telemetry) fn wait() -> Rec {
     Rec::of(&[
         ("wait_type", Val::Text("WRITELOG".into())),
         ("waiting_tasks_count", Val::Int(2)),
@@ -45,7 +43,7 @@ fn wait() -> Rec {
         ("max_wait_time_ms", Val::Int(3)),
     ])
 }
-fn subject() -> CollectionSubject {
+pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -58,7 +56,7 @@ fn subject() -> CollectionSubject {
 fn budget(total: u32) -> CollectionBudget {
     CollectionBudget { max_queries: total, ..Default::default() }
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![member(BEFORE)]),
@@ -69,8 +67,16 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![member(FINAL)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeCounter {
-    capture(FakeRead::new(rows).with_generation(1), Waits, &subject(), &budget(total), None).unwrap()
+fn capture(
+    io: FakeRead,
+    subject: &CollectionSubject,
+    caller: &CollectionBudget,
+    approval: Option<crate::ActivityApproval>,
+) -> Result<Scripted<CounterRead>> {
+    scripted("mssql.pool-wait-counters", io, Waits, subject, caller, approval)
+}
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<CounterRead> {
+    capture(FakeRead::new(rows).with_generation(1), &subject(), &budget(total), None).unwrap()
 }
 #[tokio::test]
 async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_reads_plus_one_set() {
@@ -208,11 +214,7 @@ async fn changed_closing_membership_prevents_publication_and_permission_failure_
     assert_eq!(stopped.close().await, SourceShutdown::Quiescent);
     for denied in [false, true] {
         let mut rows = replies();
-        rows[4] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
-        } else {
-            Ok(vec![])
-        };
+        rows[4] = if denied { Err(refusal(ErrorCode::PermissionDenied, 300)) } else { Ok(vec![]) };
         let mut source = source(rows, 8);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Empty });
@@ -232,7 +234,7 @@ async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut io = FakeRead::new(rows).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
+    let mut source = capture(io, &subject(), &budget(8), None).unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
@@ -271,8 +273,8 @@ async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_
 #[tokio::test]
 async fn failed_effective_server_permission_witness_never_falls_back_to_database_visibility() {
     for (error, shutdown) in [
-        (ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")), SourceShutdown::Quiescent),
-        (ReadError::Source(Error::new(ErrorCode::QueryFailed, "fixture query failure")), SourceShutdown::Quiescent),
+        (refusal(ErrorCode::PermissionDenied, 300), SourceShutdown::Quiescent),
+        (refusal(ErrorCode::QueryFailed, 208), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::TimedOut), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::CancellationUnconfirmed), SourceShutdown::Unconfirmed),
     ] {
@@ -284,7 +286,7 @@ async fn failed_effective_server_permission_witness_never_falls_back_to_database
         rows[1] = Err(error);
         let mut io = FakeRead::new(rows).with_generation(1);
         io.shutdown = shutdown;
-        let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
+        let mut source = capture(io, &subject(), &budget(8), None).unwrap();
         assert_eq!(source.observe().await.err().unwrap().code, expected);
         assert_eq!(source.query_count(), 2);
         assert!(source.verify().await.is_err());

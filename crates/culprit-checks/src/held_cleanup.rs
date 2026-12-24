@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan,
-    SignalGradeKind, Verdict, Wording, Words,
+    SharedCheck, SignalGradeKind, Verdict, Wording, Words,
     evidence::requirements::Requirement,
     maintenance::{CleanupWords, RetainedCleanup},
     workload_finding::number,
@@ -15,7 +15,8 @@ use culprit_model::resources::{
     Pressure as PortablePressure, TransactionActivity,
 };
 use culprit_model::{
-    CheckId, CleanupEvidence, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t,
+    CleanupEvidence, ClientName, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format,
+    key, t,
 };
 use std::sync::LazyLock;
 
@@ -26,7 +27,7 @@ const BEHIND: &str = key!("check.held_cleanup.metric.behind");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("held-cleanup").expect("declared check ID"),
+        SharedCheck::HeldCleanup,
         Category::Maintenance,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
@@ -34,7 +35,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.held_cleanup.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn;
     // A selected holder does not establish that the holder population was fully measured.
     declaration.dashboard_slot = Some(DashboardSignalSlot::HeldCleanup);
     declaration.refine_role = Some(FindingRole::HeldCleanup);
@@ -56,7 +57,7 @@ pub struct HeldCleanup {
     /// Transactions started since its snapshot (PostgreSQL), or how far behind a slot holds the horizon.
     behind: f64,
     /// The program it comes from, when the server says.
-    program: Option<String>,
+    program: Option<ClientName>,
     severity: Severity,
     confidence: Confidence,
     retention: Option<NativeRetention>,
@@ -221,7 +222,7 @@ fn decide_holder(
         held: t,
         holding,
         behind,
-        program: program.filter(|p| !p.is_empty()).map(str::to_owned),
+        program: program.filter(|p| !p.is_empty()).map(ClientName::from),
         severity,
         confidence: if semantics == CleanupEvidence::SharedUndoReadViews
             || retention.as_ref().is_some_and(|native| !native.complete)
@@ -297,7 +298,7 @@ fn cleanup_sql(h: &HeldCleanup) -> Option<culprit_model::SuggestedSql> {
             let mut statement = AdviceSql::builder();
             statement
                 .fragment(syntax.rollback_prepared?)
-                .value(session, AdviceLiteralStyle::String)
+                .shown_value(session, AdviceLiteralStyle::String)
                 .fragment(syntax.semicolon);
             statement.build()
         }
@@ -426,3 +427,6 @@ fn words(h: &HeldCleanup, wording: Option<CleanupWords>) -> Words {
     words.verify = vec![if slot { t!("check.held_cleanup.verify.slot") } else { t!("check.held_cleanup.verify.open") }];
     words
 }
+
+#[cfg(test)]
+mod tests;

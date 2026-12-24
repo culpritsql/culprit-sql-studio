@@ -148,8 +148,8 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
                     options = options,
                     left_handle = &left.plan_handle,
                     right_handle = &right.plan_handle,
-                    left_bytes = &left.size_bytes,
-                    right_bytes = &right.size_bytes
+                    left_bytes = left.size_bytes.to_string(),
+                    right_bytes = right.size_bytes.to_string()
                 )
             );
             assert_eq!(difference.investigation, t!("view.cache_entry_memory.context.set_options_investigation"));
@@ -174,7 +174,7 @@ async fn authenticated_set_options_keep_native_pair_roles_exact_bytes_and_safe_v
                         .unwrap()
                         .text
                         .as_deref(),
-                    Some(entry.size_bytes.as_str())
+                    Some(entry.size_bytes.to_string().as_str())
                 );
             }
         } else {

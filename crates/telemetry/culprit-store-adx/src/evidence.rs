@@ -60,6 +60,14 @@ impl AnalyticalReadStore for AdxReadStore {
     ) -> Result<AnalyticalReadPage> {
         resources::read(self, contract, request, byte_limit).await
     }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        resources::unanalyzed(self, contract, request, byte_limit).await
+    }
     async fn incident_candidates(
         &self,
         contract: &Contract,
@@ -98,6 +106,8 @@ mod cursor;
 mod fleet;
 mod incidents;
 mod resources;
+#[cfg(feature = "write")]
+pub(crate) mod tables;
 
 #[cfg(test)]
 mod tests {

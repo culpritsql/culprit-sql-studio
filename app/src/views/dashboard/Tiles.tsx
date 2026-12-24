@@ -8,9 +8,8 @@ import type { Tile } from "../../gen/Tile";
 import type { TileItem } from "../../gen/TileItem";
 import type { TileKey } from "../../gen/TileKey";
 import type { TileMetric } from "../../gen/TileMetric";
-import type { TileStatus } from "../../gen/TileStatus";
 import { copyAndTell } from "../../lib/clipboard";
-import { STATUS_LABEL } from "../../lib/dashboard";
+import { severityOf, STATUS_LABEL } from "../../lib/dashboard";
 import { OpenFixInEditor } from "../../components/OpenFixInEditor";
 import { moment, percent, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -125,10 +124,6 @@ export function Fix({ sql }: { sql: string }) {
       </button>
     </div>
   );
-}
-
-export function severityOf(status: TileStatus | null): "high" | "medium" | "low" {
-  return status === "bad" ? "high" : status === "watch" ? "medium" : "low";
 }
 
 export function queryLabel(item: TileItem, q: QueryStat | undefined): ReactNode {
@@ -260,7 +255,7 @@ export function DeadlocksTile({ tile, report }: { tile: Tile; report: Report }) 
   const d = report.snapshot.deadlocks;
   const limited = emptyRetainedWindow(d);
   if (databaseDeadlockGraphCount(d) === null || limited) {
-    const summary = limited ?? { takeaway: t("ui.dashboard.deadlocks.not_counted"), detail: d?.note ?? null };
+    const summary = limited ?? { takeaway: t("ui.dashboard.deadlocks.not_counted"), detail: d?.note?.text ?? null };
     return <Frame tile={{ ...tile, ...summary, status: limited ? "info" : "unavailable", metrics: [], items: [], fix_sql: null }} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs} />;
   }
   if (tile.status === "unavailable" || !d) return <Frame tile={tile} />;

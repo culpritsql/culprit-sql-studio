@@ -1,8 +1,8 @@
 //! Bind a verified native read and its admitted engine to the common blocking graph.
 use super::Blocking;
 use crate::telemetry::ActivityFrameEvidence;
+use culprit_checks::blocking::from_activity;
 use culprit_model::{Engine, engine_access::EngineAccess, error::Result};
-use culprit_protocol::blocking::from_activity;
 
 pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
@@ -32,7 +32,7 @@ mod tests {
             identified_resources: vec![],
             resources: None,
             native_type: Some("LCK_M_X".into()),
-            elapsed_ms: Some("3000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(3000)),
             owners: vec![ActivityWaitOwner::Session {
                 id: head.key.session.id.clone(),
                 generation: Some(head.key.session.generation.clone()),
@@ -48,7 +48,7 @@ mod tests {
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
         assert_eq!(
             culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()),
-            "38282cce3ed7e723c50381653c76b7681bc946d0bce111b92d324d0b7181c0a2"
+            "15a42e961acf2cd05f9d9de2c33542767ba53056ff7c10ede41e0b5ca806b3a2"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
         let other_words = from_activity(frame.index(), frame.context(), declining.spec()).unwrap().unwrap();

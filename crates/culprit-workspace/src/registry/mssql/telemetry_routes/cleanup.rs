@@ -5,9 +5,10 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_model::Counter;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     time::SourceContinuity,
 };
@@ -124,9 +125,9 @@ async fn cleanup_horizon_positive_and_unattributed_compose_valid_observations_th
     assert_eq!(confirmed.transaction.id, "9007199254740993");
     assert_eq!(confirmed.session.generation, "2020-01-01T07:00:00.1533333");
     assert_eq!(confirmed.transaction.generation, "2020-01-01T07:58:30.1533333");
-    assert_eq!(confirmed.age_seconds.as_deref(), Some("90"));
-    assert_eq!(confirmed.versioning_age_seconds.as_deref(), Some("30"));
-    assert_eq!(confirmed.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(confirmed.age_seconds, Some(Counter::new(90)));
+    assert_eq!(confirmed.versioning_age_seconds, Some(Counter::new(30)));
+    assert_eq!(confirmed.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     assert!(horizon.oldest_unattributed_versioning.is_none());
     export_roundtrip(&description, "cleanup-horizon-positive", record.clone());
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
@@ -156,7 +157,7 @@ async fn cleanup_horizon_positive_and_unattributed_compose_valid_observations_th
     let unowned = horizon.oldest_unattributed_versioning.as_ref().unwrap();
     assert_eq!(unowned.session.id, "43");
     assert_eq!(unowned.transaction.id, "9007199254740994");
-    assert_eq!(unowned.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(unowned.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(unowned.observed_time_without_offset, "2020-01-01T08:00:00.1533333");
     export_roundtrip(&description, "cleanup-horizon-unattributed", record.clone());
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
@@ -205,7 +206,7 @@ async fn cleanup_horizon_permission_denial_and_stops_never_fabricate_empty_or_ru
     let request = cleanup_request();
 
     // 1. Permission denial marks OPEN_TRANSACTIONS unavailable while keeping independent version-store facts.
-    let denied = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "denied open transactions")));
+    let denied = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut src, _) = source(cleanup_replies(denied), &request, Some(1));
     let description = src.describe().await.unwrap();
     let coverage = horizon_coverage(&description);
@@ -395,12 +396,9 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(src.close().await, SourceShutdown::Quiescent);
 
-    let platform = replace(
-        &instance_metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    );
+    let platform = culprit_mssql_provider::native_test_support::scripted::azure_metadata();
     let mut bounded = cleanup_request();
-    bounded.budget = culprit_mssql_provider::capture_budgets::cleanup(&bounded.budget);
+    bounded.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.cleanup", &bounded.budget);
     for hyperscale in [true, false] {
         let azure_primary =
             if hyperscale { database_context(5) } else { replace(&database_context(5), &[("replica_id", Val::Null)]) };
@@ -409,14 +407,14 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
             Ok(vec![platform.clone()]),
             Ok(vec![azure_primary]),
             Ok(vec![open_transaction_row()]),
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "tempdb version store unavailable"))),
+            Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
             Ok(vec![pvs_layout_row(5, 12, 1, 1)]),
             Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
             Ok(vec![pvs_row()]),
             Ok(vec![cleanup_clock("2020-01-01T06:00:01Z")]),
             Ok(vec![azure_final]),
         ];
-        let admission = builtin_baseline_admission(&bounded, || true);
+        let admission = builtin_admission(&bounded, || true);
         let (mut src, _) = safety_source(rows, &bounded, &admission, Some(1));
         let description = src.describe().await.unwrap();
         assert_eq!(description.partition == SourcePartition::Target, !hyperscale);

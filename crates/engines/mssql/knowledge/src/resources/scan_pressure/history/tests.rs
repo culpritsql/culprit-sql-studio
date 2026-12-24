@@ -33,8 +33,8 @@ fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
         assert!(bound.read_complete);
         assert_eq!(bound.sources[0].records, 4);
         assert_eq!(bound.observations.len(), 4);
-        assert_eq!(bound.observations[0].wait_time_ms, "9007199254740993");
-        assert_eq!(bound.observations[0].waiting_tasks_count, "9007199254740993");
+        assert_eq!(bound.observations[0].wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
+        assert_eq!(bound.observations[0].waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
         assert!(bound.observations.iter().all(|row| row.scope == scope && row.reset == ResetMarker::Unknown));
         assert!(bound.observations.iter().any(|row| row.wait_type == "LOGBUFFER"));
     }
@@ -67,8 +67,8 @@ fn wait_snapshot_preserves_scope_unknown_reset_and_inconsistent_wait_totals() {
     // Signal wait exceeding total wait is retained as raw input with resource_wait_time_ms() == None.
     let inconsistent = wait_snapshot(Ok(vec![sample("WRITELOG", MeasurementScope::Server, 1, 1, 2)]), None);
     assert!(inconsistent.checked_for(&crate::ID, &waits::RULES).is_some());
-    assert_eq!(inconsistent.observations[0].wait_time_ms, "1");
-    assert_eq!(inconsistent.observations[0].signal_wait_time_ms, "2");
+    assert_eq!(inconsistent.observations[0].wait_time_ms, culprit_model::Counter::new(1));
+    assert_eq!(inconsistent.observations[0].signal_wait_time_ms, culprit_model::Counter::new(2));
     assert_eq!(inconsistent.observations[0].resource_wait_time_ms(), None);
     assert_eq!(inconsistent.observations[0].reset, ResetMarker::Unknown);
 }

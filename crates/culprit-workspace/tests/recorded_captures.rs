@@ -362,14 +362,6 @@ fn single_inputs(inputs: &mut Corpus) {
     inputs.add("page_wait_evidence_cases", native::page_waits::page_wait_evidence_cases());
     inputs.add("runtime_fragment_with_missing_mean", native::queries::query_runtime_fragment_evidence(true));
     inputs.add("query_wait_fragment_evidence", native::queries::query_wait_fragment_evidence());
-    let owner = culprit_portable_roster::engine_ids::MSSQL;
-    inputs.add(
-        "saved_query_fragments",
-        (
-            native::queries::query_runtime_fragments_for(owner.clone(), true),
-            native::queries::query_wait_fragments_for(owner),
-        ),
-    );
     inputs.add("query_compilation_evidence", native::query_compilation_evidence());
     inputs.add("replication_original", native::replication::replication_evidence_cases().remove(0));
     inputs.add("request_memory_evidence_cases", native::request_memory::request_memory_evidence_cases());

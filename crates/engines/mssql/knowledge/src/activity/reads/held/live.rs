@@ -1,7 +1,7 @@
 //! Build the interactive census while retaining any qualified native action context.
 use crate::activity::live::{LiveParticipant, LiveReading};
 use crate::session::SqlServerSession;
-use culprit_model::{DatabaseIdentity, Result};
+use culprit_model::{DatabaseIdentity, Result, i18n::ReportText, message};
 use culprit_protocol::activity::ActivityFrame;
 pub async fn read<R: SqlServerSession>(
     reader: &mut super::ActivityReader<R>,
@@ -21,13 +21,13 @@ pub async fn read<R: SqlServerSession>(
     let completed = pending.finish(reader).await?;
     let context = completed.action_context;
     let frame = completed.frame;
-    let mut notes = if matches!(details, ActivityDetailStatus::Unavailable { .. }) {
-        vec![culprit_model::t!("provider.mssql.activity.details_unavailable")]
+    let mut notes: Vec<ReportText> = if matches!(details, ActivityDetailStatus::Unavailable { .. }) {
+        vec![message!("provider.mssql.activity.details_unavailable").into()]
     } else {
         Vec::new()
     };
     if qualify_actions && context.is_none() {
-        notes.push(culprit_model::t!("model.session_action.unavailable"));
+        notes.push(message!("model.session_action.unavailable").into());
     }
     let database = completed
         .context

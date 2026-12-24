@@ -1,8 +1,10 @@
 //! Allow-list, fail-closed redaction of portable JSON and text plan formats.
 
 mod qualifiers;
-use self::qualifiers::compute_qualifier_edits;
-use crate::sql::qualifiers::apply_qualifier_edits;
+mod roles;
+use self::qualifiers::invalid_name_parts;
+pub use self::roles::{JsonKeyRole, PlanMetric, PropKeyRole, TextMeasure};
+use crate::sql::qualifiers::mask_parts;
 use crate::{
     GrammarProfile, PlanPolicy, PlanProfile,
     dialect::{HashLineComment, SqlMode, is_forbidden_identifier_char},
@@ -14,66 +16,16 @@ use crate::{
 
 pub use crate::dialect::{MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content};
 
-/// Primitive grammar and role codes shared between engine-declared [`PlanProfile`] vocabularies
-/// and the portable plan redactors without adding new types to the profile boundary surface.
-pub mod plan_redaction_codes {
-    // EXPLAIN text measure value grammars.
-    pub const MEASURE_COUNT: u8 = 1;
-    pub const MEASURE_SIGNED_INT: u8 = 2;
-    pub const MEASURE_NUMBER: u8 = 3;
-    pub const MEASURE_TIME_MS: u8 = 4;
-    pub const MEASURE_SIZE: u8 = 5;
-    pub const MEASURE_BUFFERS: u8 = 6;
-    pub const MEASURE_SORT_METHOD: u8 = 7;
-    pub const MEASURE_HEAP_BLOCKS: u8 = 8;
-    pub const MEASURE_BATCHES: u8 = 9;
-    pub const MEASURE_IO_TIMINGS: u8 = 10;
-    pub const MEASURE_JIT_OPTIONS: u8 = 11;
-    pub const MEASURE_JIT_TIMING: u8 = 12;
-    pub const MEASURE_CACHE_STATS: u8 = 13;
-    pub const MEASURE_WAL: u8 = 14;
-    pub const MEASURE_STORAGE_TIME: u8 = 15;
-    pub const MEASURE_EMPTY: u8 = 16;
-
-    // JSON and display properties use the same value grammars. Codes are distinct from
-    // both tables' structural roles so a key cannot change type by changing its carrier.
-    pub const METRIC_UINT: u8 = 17;
-    pub const METRIC_DECIMAL: u8 = 18;
-    pub const METRIC_SIZE: u8 = 19;
-    pub const METRIC_PERCENT: u8 = 20;
-    pub const METRIC_DURATION: u8 = 21;
-
-    // EXPLAIN JSON key roles.
-    pub const JSON_CONTAINER: u8 = 1;
-    pub const JSON_IDENT: u8 = 3;
-    pub const JSON_PRODUCT_ID: u8 = 4;
-    pub const JSON_EXPR: u8 = 5;
-    pub const JSON_ENUM_OP: u8 = 6;
-    pub const JSON_BOOL: u8 = 7;
-    pub const JSON_DESCRIPTION: u8 = 8;
-    pub const JSON_PRODUCT_IDS: u8 = 9;
-    pub const JSON_STATEMENT: u8 = 10;
-
-    // Plan / PlanNode display property key roles.
-    pub const PROP_IDENT: u8 = 2;
-    pub const PROP_TIMESTAMP: u8 = 3;
-    pub const PROP_EXPR: u8 = 4;
-    pub const PROP_BOOL: u8 = 5;
-    pub const PROP_PRUNING_RATIO: u8 = 6;
-    pub const PROP_SIGNED_INT: u8 = 7;
-    pub const PROP_HEX_HASH: u8 = 8;
-    pub const PROP_VERSION: u8 = 9;
-    pub const PROP_JSON: u8 = 10;
-
-    // EXPLAIN text operator-line syntax families.
-    pub const TEXT_SYNTAX_NONE: u8 = 0;
-    pub const TEXT_SYNTAX_COSTED_TREE: u8 = 1;
-    pub const TEXT_SYNTAX_ARROW_TREE: u8 = 2;
-    pub const TEXT_SYNTAX_BAR_TREE: u8 = 3;
-    pub const TEXT_SYNTAX_PARENTHESIZED: u8 = 4;
+/// How an engine writes an operator's line in a text plan. Any other line is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanTextSyntax {
+    /// The engine has no text plan.
+    None,
+    CostedTree,
+    ArrowTree,
+    BarTree,
+    Parenthesized,
 }
-
-use plan_redaction_codes as codes;
 
 use super::buffer::MAX_JSON_PLAN_DEPTH;
 
@@ -88,12 +40,11 @@ const SORT_METHODS: &[&str] = &["quicksort", "top-N heapsort", "external sort", 
 struct PlanVocab<'a> {
     operators: &'a [&'a str],
     text_labels: &'a [&'a str],
-    text_measures: &'a [(&'a str, u8)],
+    text_measures: &'a [(&'a str, TextMeasure)],
     trailing_metric_keys: &'a [&'a str],
-    json_keys: &'a [(&'a str, u8)],
+    json_keys: &'a [(&'a str, JsonKeyRole)],
     json_enums: &'a [(&'a str, &'a [&'a str])],
-    ident_keep_parts: usize,
-    text_syntax: u8,
+    text_syntax: PlanTextSyntax,
     sensitive_operators: &'a [&'a str],
     synthetic_targets: &'a [&'a str],
     table_operators: &'a [&'a str],
@@ -110,7 +61,6 @@ impl<'a> PlanVocab<'a> {
             trailing_metric_keys: profile.plan_trailing_metric_keys,
             json_keys: profile.plan_json_keys,
             json_enums: profile.plan_json_enums,
-            ident_keep_parts: usize::from(profile.plan_ident_keep_parts.max(1)),
             text_syntax: profile.plan_text_syntax,
             sensitive_operators: profile.plan_sensitive_operators,
             synthetic_targets: profile.plan_synthetic_targets,
@@ -121,32 +71,24 @@ impl<'a> PlanVocab<'a> {
     }
 }
 
-/// Recognition for existing consumers. An individual plan field must also match its role.
-pub fn is_measurement(value: &str) -> bool {
-    [codes::METRIC_SIZE, codes::METRIC_PERCENT, codes::METRIC_DURATION]
-        .into_iter()
-        .any(|role| matches_plan_metric(role, value))
-}
-
 /// Apply the grammar declared by the producing engine to a plan display value.
-pub fn matches_plan_metric(role: u8, value: &str) -> bool {
-    match role {
-        codes::METRIC_UINT => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
-        codes::METRIC_DECIMAL => is_plain_decimal(value),
-        codes::METRIC_SIZE => is_size_value(value),
-        codes::METRIC_PERCENT => {
+pub fn matches_plan_metric(metric: PlanMetric, value: &str) -> bool {
+    match metric {
+        PlanMetric::Uint => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
+        PlanMetric::Decimal => is_plain_decimal(value),
+        PlanMetric::Size => is_size_value(value),
+        PlanMetric::Percent => {
             let percent = value.strip_suffix('%').map_or(value, |n| n.strip_suffix(' ').unwrap_or(n));
             is_plain_decimal(percent) && percent.parse::<f64>().is_ok_and(|n| n <= 100.0)
         }
-        codes::METRIC_DURATION => is_decimal_with_unit(value, &["ms", "us", "s"]),
-        _ => false,
+        PlanMetric::Duration => is_decimal_with_unit(value, &["ms", "us", "s"]),
     }
 }
 
-fn matches_json_metric(role: u8, value: &serde_json::Value) -> bool {
+fn matches_json_metric(metric: PlanMetric, value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::Number(n) => matches_plan_metric(role, &n.to_string()),
-        serde_json::Value::String(s) => matches_plan_metric(role, s),
+        serde_json::Value::Number(n) => matches_plan_metric(metric, &n.to_string()),
+        serde_json::Value::String(s) => matches_plan_metric(metric, s),
         serde_json::Value::Null => true,
         _ => false,
     }
@@ -397,7 +339,7 @@ fn fixed_subplan_sentinel(text: &str) -> String {
 /// Validate a SQL column/parameter type name (e.g. `nvarchar(200)`, `numeric(10, 2)`,
 /// `timestamp with time zone`, `integer[]`) via the canonical scanner. Rejects strings, comments,
 /// statements, and arbitrary expressions.
-pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema: bool) -> Option<String> {
+pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(is_forbidden_identifier_char) {
         return None;
@@ -411,11 +353,6 @@ pub fn sanitize_sql_type_name(text: &str, grammar: &GrammarProfile, strip_schema
         if first != second {
             return None;
         }
-    }
-    let keep = if strip_schema { 1 } else { crate::sql::qualifiers::relation_parts(grammar) };
-    if first.dots.len() >= keep {
-        let start = first.dots[first.dots.len() - keep] + 1;
-        return Some(trimmed[start..].trim().to_owned());
     }
     Some(trimmed.to_owned())
 }
@@ -552,38 +489,13 @@ pub fn redact_text_plan_for_profile(raw: &str, plan: &PlanProfile, grammar: &Gra
 /// Keeps only 1..=`max_parts` identifier tokens separated by `.` (plus optional parameter marker
 /// when `allow_marker` is set, and optional leading `#`/`##` temp prefix on grammars where `#`
 /// does not start a comment). Rejects strings, numbers, comments, paths, and multi-token SQL.
-/// When `strip_third_part` is true and there are 3 or more parts (`db.schema.table`), keeps the last 2 parts.
 pub fn sanitize_scanner_identifier(
     text: &str,
     grammar: &GrammarProfile,
     max_parts: usize,
-    strip_third_part: bool,
     allow_marker: bool,
 ) -> Option<String> {
-    let keep_parts = if strip_third_part { 2 } else { max_parts };
-    sanitize_scanner_identifier_keep(text, grammar, max_parts, keep_parts, allow_marker)
-}
-
-/// Validate a dotted SQL identifier via the canonical scanner for a closed plan name slot
-/// (relation, index, or alias position) and retain at most the trailing `keep_parts` segments,
-/// stripping leading server/database qualifiers cleanly.
-pub fn sanitize_scanner_identifier_keep(
-    text: &str,
-    grammar: &GrammarProfile,
-    max_parts: usize,
-    keep_parts: usize,
-    allow_marker: bool,
-) -> Option<String> {
-    if keep_parts == 0 {
-        return None;
-    }
-    let first = validated_identifier_parts(text, grammar, max_parts, allow_marker)?;
-    if first.len() > keep_parts {
-        let keep_from = first[first.len() - keep_parts].0;
-        Some(text[keep_from..].to_owned())
-    } else {
-        Some(text.to_owned())
-    }
+    is_scanner_identifier(text, grammar, max_parts, allow_marker).then(|| text.to_owned())
 }
 
 fn validated_identifier_parts(
@@ -617,37 +529,34 @@ fn validated_identifier_parts(
     Some(first)
 }
 
-/// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`
-/// and collapse leading server/database qualifiers to one `….` placeholder while preserving
-/// unprefixed two-part built-in qualifiers (such as `main`/`temp`) when `keep_parts == 1`.
-/// Idempotent on already-prefixed `….` names; returns `None` for empty, malformed,
-/// empty-component, double-prefixed, control/BiDi/line-separator, path-like, or multi-token inputs.
-pub(crate) fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
-    if keep_parts == 0 || text.is_empty() {
-        return None;
-    }
-    let (had_prefix, rest) = match text.strip_prefix("….") {
-        Some(rest) => (true, rest),
-        None => (false, text),
+/// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`. A name that was
+/// shared before can lead with `….`, and one can leave out its schema. Returns `None` for empty, malformed,
+/// control/BiDi/line-separator or path-like inputs, for SQL, and when another component is empty.
+pub fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
+    let name = text.strip_prefix("….").unwrap_or(text);
+    let empty = |&(start, end): &(usize, usize)| {
+        start < end && crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty()
     };
-    let first = validated_identifier_parts(rest, grammar, 4, false)?;
-    if first.iter().any(|&(start, end)| crate::dialect::lexical::clean_identifier(&rest[start..end]).is_empty()) {
-        return None;
-    }
-    if !had_prefix && keep_parts == 1 && first.len() == 2 {
-        let lead = crate::dialect::lexical::clean_identifier(&rest[first[0].0..first[0].1]);
-        if grammar.redact_two_part_builtin_qualifiers.iter().any(|b| b.eq_ignore_ascii_case(&lead)) {
-            return Some(rest.to_owned());
-        }
-    }
-    if first.len() > keep_parts {
-        let keep_from = first[first.len() - keep_parts].0;
-        Some(format!("….{}", &rest[keep_from..]))
-    } else if had_prefix {
-        Some(format!("….{rest}"))
-    } else {
-        Some(rest.to_owned())
-    }
+    let scanned = || validated_identifier_parts(name, grammar, 4, false).is_some_and(|parts| !parts.iter().any(empty));
+    (scanned() || is_unquoted_graph_name(name)).then(|| text.to_owned())
+}
+
+/// A graph prints a name without its quotes, so one with a hyphen or a space (`sales-eu.dbo.Order Details`) is no
+/// identifier in SQL. Neither is a table of SAP, whose name starts with its namespace (`/BIC/FSALES`).
+fn is_unquoted_graph_name(name: &str) -> bool {
+    let after_namespace = |part: &str| {
+        let (namespace, table) = part.strip_prefix('/')?.split_once('/')?;
+        namespace.chars().all(char::is_alphanumeric).then_some(part.len() - table.len())
+    };
+    let is_part = |part: &str| {
+        let part = &part[after_namespace(part).unwrap_or(0)..];
+        part.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
+            && part.starts_with(|first: char| first.is_alphabetic() || first == '_')
+            && part.ends_with(|last: char| last.is_alphanumeric() || last == '_')
+            && part.chars().all(|c| c.is_alphanumeric() || "_- $#@".contains(c))
+            && !part.contains("--")
+    };
+    name.split('.').count() <= 4 && name.split('.').all(is_part)
 }
 
 /// Validate a single format-delimited (Class-1) SQL identifier component (`SqlIdent`, JSON
@@ -690,18 +599,15 @@ impl PlanProfile {
 }
 
 impl super::PlanNode {
-    /// Display names are SQL tokens. Validate them as a whole before removing
-    /// leading private qualifiers, keeping their original quoting intact.
+    /// Display names are SQL tokens. Validate them as a whole and keep their original quoting.
     pub(crate) fn projected_labels(
         &self,
         grammar: &GrammarProfile,
         plan: &PlanProfile,
     ) -> (Option<String>, Option<String>) {
-        let keep = usize::from(plan.plan_ident_keep_parts.max(1));
-        let object = self.object.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, grammar, 4, keep, true));
+        let object = self.object.as_deref().and_then(|v| sanitize_scanner_identifier(v, grammar, 4, true));
         let index = self.index.as_deref().and_then(|v| {
-            sanitize_scanner_identifier_keep(v, grammar, 2, keep.min(2), false)
-                .or_else(|| plan.declared_fact("synthetic_index", v))
+            sanitize_scanner_identifier(v, grammar, 2, false).or_else(|| plan.declared_fact("synthetic_index", v))
         });
         (object, index)
     }
@@ -711,34 +617,26 @@ impl super::PlanNode {
     pub fn redact_names(&mut self, grammar: &GrammarProfile, plan: &PlanProfile) {
         (self.object, self.index) = self.projected_labels(grammar, plan);
         let names = &mut self.names;
-        names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, plan));
-        names.partition_parent = names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, plan));
+        names.relation = names.relation.as_ref().and_then(sanitize_plan_relation_name);
+        names.partition_parent = names.partition_parent.as_ref().and_then(sanitize_plan_relation_name);
         names.index = names.index.take().filter(|i| is_valid_decoded_plan_ident(i.as_str()));
         names.alias = names.alias.take().filter(|a| is_valid_decoded_plan_ident(a.as_str()));
     }
 }
 
-/// Sanitize a typed [`crate::PlanRelationName`] under `plan`'s identifier-keeping rule:
-/// always strips `catalog`, strips `schema` on single-part engines (`plan_ident_keep_parts <= 1`),
-/// and validates surviving decoded `SqlIdent` components.
-pub fn sanitize_plan_relation_name(
-    relation: &crate::PlanRelationName,
-    plan: &PlanProfile,
-) -> Option<crate::PlanRelationName> {
-    if !is_valid_decoded_plan_ident(relation.relation.as_str()) {
-        return None;
-    }
-    let schema = if plan.plan_ident_keep_parts >= 2 {
-        relation.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str())).cloned()
-    } else {
-        None
-    };
-    Some(crate::PlanRelationName { catalog: None, schema, relation: relation.relation.clone() })
+/// Validate the decoded parts of a [`crate::PlanRelationName`]. A part that can't be a name is left out.
+pub fn sanitize_plan_relation_name(relation: &crate::PlanRelationName) -> Option<crate::PlanRelationName> {
+    let valid = |part: &Option<crate::SqlIdent>| part.clone().filter(|part| is_valid_decoded_plan_ident(part.as_str()));
+    is_valid_decoded_plan_ident(relation.relation.as_str()).then(|| crate::PlanRelationName {
+        catalog: valid(&relation.catalog),
+        schema: valid(&relation.schema),
+        relation: relation.relation.clone(),
+    })
 }
 
 /// Sanitize a [`super::PlanIndexHint`] in place using the shared decoded identifier rules.
-pub fn sanitize_plan_index_hint(hint: &mut super::PlanIndexHint, plan: &PlanProfile) {
-    hint.target = hint.target.as_ref().and_then(|target| sanitize_plan_relation_name(target, plan));
+pub fn sanitize_plan_index_hint(hint: &mut super::PlanIndexHint) {
+    hint.target = hint.target.as_ref().and_then(sanitize_plan_relation_name);
     hint.equality.retain(|c| is_valid_decoded_plan_ident(c.as_str()));
     hint.inequality.retain(|c| is_valid_decoded_plan_ident(c.as_str()));
     hint.include.retain(|c| is_valid_decoded_plan_ident(c.as_str()));
@@ -791,9 +689,8 @@ fn take_scanner_identifier_prefix<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
     max_parts: usize,
-    keep_parts: usize,
-) -> Option<(String, &'a str)> {
-    if text.is_empty() || max_parts == 0 || keep_parts == 0 {
+) -> Option<(&'a str, &'a str)> {
+    if text.is_empty() || max_parts == 0 {
         return None;
     }
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
@@ -815,13 +712,7 @@ fn take_scanner_identifier_prefix<'a>(
     if raw.len() > MAX_IDENTIFIER_BYTES || raw.contains(['/', '\\']) || raw.chars().any(is_forbidden_identifier_char) {
         return None;
     }
-    let stripped = if parts.len() > keep_parts {
-        let keep_from = parts[parts.len() - keep_parts].0;
-        text[keep_from..consumed_end].to_owned()
-    } else {
-        raw.to_owned()
-    };
-    Some((stripped, &text[consumed_end..]))
+    Some((raw, &text[consumed_end..]))
 }
 
 fn scan_identifier_prefix_in_mode(
@@ -983,7 +874,7 @@ fn scan_balanced_parens_in_mode(text: &str, grammar: &GrammarProfile, mode: SqlM
 
 /// True iff `text` is a valid SQL identifier (up to `max_parts` dot-separated parts) under `grammar`.
 pub fn is_scanner_identifier(text: &str, grammar: &GrammarProfile, max_parts: usize, allow_marker: bool) -> bool {
-    sanitize_scanner_identifier(text, grammar, max_parts, false, allow_marker).is_some()
+    validated_identifier_parts(text, grammar, max_parts, allow_marker).is_some()
 }
 
 fn scan_identifier_parts(
@@ -995,6 +886,7 @@ fn scan_identifier_parts(
 ) -> Option<Vec<(usize, usize)>> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
+    let mut after_name = false;
     let mut pending_hashes = 0usize;
     let mut pending_hash_start = 0usize;
     let mut valid = true;
@@ -1003,6 +895,8 @@ fn scan_identifier_parts(
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
+                // `sales..orders` leaves its schema out.
+                RawSpan::Punct(".") if after_name => parts.push((start, start)),
                 RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
                     if pending_hashes == 0 {
                         pending_hash_start = start;
@@ -1042,6 +936,7 @@ fn scan_identifier_parts(
                     return false;
                 }
             }
+            after_name = !matches!(span, RawSpan::Punct(_) | RawSpan::Marker(_));
             if parts.len() > max_parts {
                 valid = false;
                 return false;
@@ -1065,7 +960,15 @@ fn scan_identifier_parts(
         true
     });
 
-    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
+    let only_the_schema_is_missing =
+        parts.iter().position(|(start, end)| start == end).is_none_or(|missing| missing + 2 == parts.len());
+    if valid
+        && only_the_schema_is_missing
+        && !expect_ident
+        && pending_hashes == 0
+        && !parts.is_empty()
+        && parts.len() <= max_parts
+    {
         Some(parts)
     } else {
         None
@@ -1128,45 +1031,6 @@ pub fn is_hex_hash(s: &str) -> bool {
         .is_some_and(|hex| (8..=128).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-pub fn is_iso_timestamp(s: &str) -> bool {
-    // Accepts canonical UTC timestamps and ISO-8601 date-times like `2026-10-11T07:44:16.82`.
-    if crate::time::is_canonical_utc_instant(s) {
-        return true;
-    }
-    let bytes = s.as_bytes();
-    if bytes.len() < 19 || bytes.len() > 35 {
-        return false;
-    }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4)
-        && bytes[4] == b'-'
-        && digits(5..7)
-        && bytes[7] == b'-'
-        && digits(8..10)
-        && matches!(bytes[10], b'T' | b' ')
-        && digits(11..13)
-        && bytes[13] == b':'
-        && digits(14..16)
-        && bytes[16] == b':'
-        && digits(17..19))
-    {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 || frac > 9 {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    match rest {
-        b"" | b"Z" => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => [h1, h2, m1, m2].into_iter().all(u8::is_ascii_digit),
-        _ => false,
-    }
-}
-
 pub fn is_server_version(s: &str, allowed_suffixes: &[&str]) -> bool {
     if s.is_empty() || s.len() > 48 {
         return false;
@@ -1206,13 +1070,20 @@ fn is_product_generated_id(value: &serde_json::Value, operators: &[&str]) -> boo
         })
 }
 
+/// The name of a plan's step as its engine declares it, in any case. A table or a condition that follows the name isn't
+/// part of it.
+pub fn declared_operator<'a>(op: &'a str, operators: &[&str]) -> Option<&'a str> {
+    let op = op.trim();
+    let starts_with = |at: usize, name: &str| op.get(at..at + name.len()).is_some_and(|s| s.eq_ignore_ascii_case(name));
+    let mode = ["Parallel ", "Async "].into_iter().find(|mode| starts_with(0, mode)).map_or(0, str::len);
+    let ends_a_word = |end: usize| !op[end..].starts_with(|c: char| c.is_alphanumeric() || c == '_');
+    let ends = operators.iter().filter(|name| starts_with(mode, name)).map(|name| mode + name.len());
+    ends.filter(|end| ends_a_word(*end)).max().map(|end| &op[..end])
+}
+
+/// Whether the engine's profile lists this step of a plan, in any case.
 fn is_known_operator(op: &str, operators: &[&str]) -> bool {
-    let trimmed = op.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let candidate = trimmed.strip_prefix("Parallel ").or_else(|| trimmed.strip_prefix("Async ")).unwrap_or(trimmed);
-    operators.iter().any(|known| known.eq_ignore_ascii_case(candidate))
+    declared_operator(op, operators) == Some(op.trim())
 }
 
 fn redact_json_root(value: &mut serde_json::Value, grammar: &GrammarProfile, vocab: &PlanVocab<'_>, depth: usize) {
@@ -1249,7 +1120,7 @@ fn redact_json_object(
     // Undeclared key names can carry the same private data as their values.
     map.retain(|key, val| {
         if let Some((_, role)) = vocab.json_keys.iter().find(|(k, _)| *k == key.as_str()) {
-            if *role == codes::JSON_DESCRIPTION {
+            if *role == JsonKeyRole::Description {
                 let public = op.zip(val.as_str()).and_then(|(op, text)| operator_description(op, text, grammar, vocab));
                 *val = serde_json::Value::String(public.unwrap_or_else(|| "…".into()));
             } else {
@@ -1271,7 +1142,7 @@ fn redact_json_object(
 // Only one declared, known operator can establish the meaning of its description.
 fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &PlanVocab<'a>) -> Option<&'a str> {
     let mut keys =
-        vocab.json_keys.iter().filter(|(_, role)| *role == codes::JSON_ENUM_OP).filter_map(|(key, _)| map.get(*key));
+        vocab.json_keys.iter().filter(|(_, role)| *role == JsonKeyRole::EnumOp).filter_map(|(key, _)| map.get(*key));
     let name = keys.next()?.as_str()?;
     if keys.next().is_some() {
         return None;
@@ -1281,13 +1152,13 @@ fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &P
 
 fn redact_json_value_by_role(
     val: &mut serde_json::Value,
-    role: u8,
+    role: JsonKeyRole,
     grammar: &GrammarProfile,
     vocab: &PlanVocab<'_>,
     depth: usize,
 ) {
     match role {
-        codes::JSON_CONTAINER => match val {
+        JsonKeyRole::Container => match val {
             serde_json::Value::Object(map) => redact_json_object(map, grammar, vocab, depth),
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
@@ -1301,21 +1172,19 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::METRIC_UINT
-        | codes::METRIC_DECIMAL
-        | codes::METRIC_SIZE
-        | codes::METRIC_PERCENT
-        | codes::METRIC_DURATION => {
-            if !matches_json_metric(role, val) {
+        // PostgreSQL's JIT options use the names of its JIT timings, and there each is only on or off.
+        JsonKeyRole::Metric(metric) => {
+            let on_or_off = metric == PlanMetric::Duration && val.is_boolean();
+            if !on_or_off && !matches_json_metric(metric, val) {
                 *val = serde_json::Value::String("…".into());
             }
         }
-        codes::JSON_BOOL => match val {
+        JsonKeyRole::Bool => match val {
             serde_json::Value::Bool(_) | serde_json::Value::Null => {}
             serde_json::Value::String(s) if matches!(s.to_ascii_lowercase().as_str(), "true" | "false") => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_IDENT => match val {
+        JsonKeyRole::Ident => match val {
             serde_json::Value::String(s) => {
                 if !is_valid_decoded_plan_ident(s) {
                     *s = "…".into();
@@ -1337,12 +1206,12 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_PRODUCT_ID => {
+        JsonKeyRole::ProductId => {
             if !val.is_null() && !is_product_generated_id(val, vocab.operators) {
                 *val = serde_json::Value::String("…".into());
             }
         }
-        codes::JSON_PRODUCT_IDS => match val {
+        JsonKeyRole::ProductIds => match val {
             serde_json::Value::Array(items) => {
                 for item in items {
                     if !is_product_generated_id(item, vocab.operators) {
@@ -1352,12 +1221,12 @@ fn redact_json_value_by_role(
             }
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_STATEMENT => match val {
+        JsonKeyRole::Statement => match val {
             serde_json::Value::String(text) => *text = crate::sql::redact_sql_for_grammar(text, grammar),
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_EXPR => match val {
+        JsonKeyRole::Expr => match val {
             serde_json::Value::String(s) => {
                 *s = redact_expression_for_grammar(s, grammar);
             }
@@ -1375,12 +1244,13 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_ENUM_OP => match val {
+        JsonKeyRole::EnumOp => match val {
             serde_json::Value::String(s) if is_known_operator(s, vocab.operators) => {}
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        _ => *val = serde_json::Value::String("…".into()),
+        // Only the operator beside it can vouch for a description.
+        JsonKeyRole::Description => *val = serde_json::Value::String("…".into()),
     }
 }
 
@@ -1595,12 +1465,12 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
                 if is_object_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
-                    redact_object_label_list(value_block, grammar, vocab.ident_keep_parts)
+                    redact_object_label_list(value_block, grammar)
                         .map_or_else(|| format!("{indent}…"), |val| format!("{indent}{key}: {val}"))
                 } else if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
-                    redact_text_plan_expression(value_block, grammar, vocab)
+                    redact_text_plan_expression(value_block, grammar)
                         .map_or_else(|| format!("{indent}…"), |val| format!("{indent}{key}: {val}"))
                 } else {
                     format!("{indent}…")
@@ -1626,14 +1496,13 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
 }
 
 /// Redact a text-plan SQL expression value: withhold (`None`) on NUL or any disallowed colon,
-/// strip leading server/database qualifiers on the raw token stream BEFORE masking using the
-/// owner's `ident_keep_parts` rule, then mask SQL literals/comments.
-fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+/// mask the invalid parts of names, then mask SQL literals/comments.
+fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile) -> Option<String> {
     if expr.as_bytes().contains(&b'\0') || expression_contains_disallowed_colon(expr, grammar) {
         return None;
     }
-    let stripped = strip_expression_db_qualifiers(expr, grammar, vocab.ident_keep_parts)?;
-    let redacted = redact_expression_for_grammar(&stripped, grammar);
+    let named = mask_invalid_name_parts(expr, grammar)?;
+    let redacted = redact_expression_for_grammar(&named, grammar);
     if redacted.chars().any(|c| matches!(c, '\0' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}')) {
         return None;
     }
@@ -1644,14 +1513,14 @@ fn is_object_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
     vocab.object_labels.iter().any(|known| known.eq_ignore_ascii_case(key))
 }
 
-fn redact_object_label_list(value: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
+fn redact_object_label_list(value: &str, grammar: &GrammarProfile) -> Option<String> {
     let mut rest = value.trim();
     if rest.is_empty() || rest.contains(['\r', '\n', '\0']) {
         return None;
     }
     let mut items = Vec::new();
     loop {
-        let (item, after) = take_scanner_identifier_prefix(rest, grammar, 4, keep_parts)?;
+        let (item, after) = take_scanner_identifier_prefix(rest, grammar, 4)?;
         items.push(item);
         let after = after.trim_start();
         if after.is_empty() {
@@ -1726,47 +1595,31 @@ fn find_backslash_divergence_cut(expr: &str, grammar: &GrammarProfile) -> usize 
     min_cut
 }
 
-/// Strip leading server/database qualifier components from dotted identifier chains on the raw
-/// SQL token stream BEFORE masking, skipping comments like whitespace:
-/// - relation targets (`FROM`/`JOIN`/`STRAIGHT_JOIN`/`INTO`/`UPDATE`/`TABLE`, `USING` not followed
-///   by `(`, including through `,`, `ONLY`, `LATERAL`, and an opening parenthesis of the same table
-///   list), type targets (after `::`, after `AS` inside `CAST`), function calls (`chain(`),
-///   wildcards (`chain.*`), and composite field access before one or more `)` followed by `.` keep
-///   at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
-/// - plain column references keep at most `keep_parts + 1` parts (`2` for `table.col`, `3` for
-///   `schema.table.col`);
-/// - dropped leading qualifiers of any length (including empty parts `db..table`, `db..*`) become
-///   ONE `…` placeholder (`….public.orders.id`, `….*`) and pass through idempotently on a second
-///   pass; closed quoted identifiers failing [`is_valid_quoted_identifier_content`] become `…`;
-/// - backstop: returns `None` (withhold expression) on unclosed strings/comments, mode
-///   disagreement, unclassifiable tokens or dangling dots in a chain, or if a post-strip
-///   verification pass still finds any required edits.
-pub fn strip_expression_db_qualifiers(expr: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
+/// Mask the parts of dotted names that can't be a name, on the raw SQL token stream BEFORE masking, skipping comments
+/// like whitespace. Closed quoted identifiers failing [`is_valid_quoted_identifier_content`] become `…`, and a second
+/// pass changes nothing.
+///
+/// Backstop: returns `None` (withhold expression) on unclosed strings/comments, mode disagreement, unclassifiable
+/// tokens or dangling dots in a name, or if a second pass still finds a part to mask.
+pub fn mask_invalid_name_parts(expr: &str, grammar: &GrammarProfile) -> Option<String> {
     if expr.len() > super::MAX_PLAN_BYTES || expr.as_bytes().contains(&b'\0') {
         return None;
     }
-    let keep_parts = keep_parts.max(1);
     let cut = find_backslash_divergence_cut(expr, grammar);
     let truncated = cut < expr.len();
     let working = &expr[..cut];
     if truncated && working.is_empty() {
         return Some("…".to_owned());
     }
-    let edits = compute_qualifier_edits(working, grammar, keep_parts)?;
-    if edits.is_empty() && !truncated {
+    let masked = invalid_name_parts(working, grammar)?;
+    if masked.is_empty() && !truncated {
         return Some(expr.to_owned());
     }
-    let mut out = apply_qualifier_edits(working, &edits)?;
+    let mut out = mask_parts(working, &masked)?;
     if truncated && !out.ends_with('…') {
         out.push('…');
     }
-    // Backstop verification: re-scan stripped output and withhold if any chain still exceeds its
-    // cap, retains an empty part, retains an invalid quoted identifier, or fails across modes.
-    let verify = compute_qualifier_edits(&out, grammar, keep_parts)?;
-    if !verify.is_empty() {
-        return None;
-    }
-    Some(out)
+    invalid_name_parts(&out, grammar)?.is_empty().then_some(out)
 }
 
 fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) -> bool {
@@ -1872,7 +1725,7 @@ fn is_known_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
 }
 
 fn is_parallel_worker_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
-    vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
+    vocab.text_syntax == PlanTextSyntax::CostedTree && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
 }
 
 fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
@@ -1943,11 +1796,11 @@ fn redact_operator_line_with_figures(line: &str, grammar: &GrammarProfile, vocab
 /// unrecognized clause, endpoint, path, or arbitrary trailing text.
 fn redact_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
     match vocab.text_syntax {
-        codes::TEXT_SYNTAX_COSTED_TREE => redact_costed_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_ARROW_TREE => redact_arrow_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_BAR_TREE => redact_bar_tree_operator_line(line, grammar, vocab),
-        codes::TEXT_SYNTAX_PARENTHESIZED => redact_parenthesized_operator_line(line, grammar, vocab),
-        _ => None,
+        PlanTextSyntax::CostedTree => redact_costed_tree_operator_line(line, grammar, vocab),
+        PlanTextSyntax::ArrowTree => redact_arrow_tree_operator_line(line, grammar, vocab),
+        PlanTextSyntax::BarTree => redact_bar_tree_operator_line(line, grammar),
+        PlanTextSyntax::Parenthesized => redact_parenthesized_operator_line(line, grammar, vocab),
+        PlanTextSyntax::None => None,
     }
 }
 
@@ -1962,7 +1815,7 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
         && let Some((key, value)) = body.split_once(": ")
         && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim()))
     {
-        let redacted = redact_text_plan_expression(value, grammar, vocab)?;
+        let redacted = redact_text_plan_expression(value, grammar)?;
         return Some(format!("{prefix}{key}: {redacted}"));
     }
     // Canonical SubPlan / InitPlan / CTE headers only.
@@ -1993,21 +1846,21 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
-        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4)?;
         out.push_str(" using ");
-        out.push_str(&idx);
+        out.push_str(idx);
         rest = tail.trim_start();
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "on ") {
-        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4)?;
         out.push_str(" on ");
-        out.push_str(&rel);
+        out.push_str(rel);
         rest = tail.trim_start();
         if !rest.is_empty() {
-            let (alias, alias_tail) = take_scanner_identifier_prefix(rest, grammar, 1, 1)?;
+            let (alias, alias_tail) = take_scanner_identifier_prefix(rest, grammar, 1)?;
             out.push(' ');
-            out.push_str(&alias);
+            out.push_str(alias);
             rest = alias_tail.trim_start();
         }
     }
@@ -2101,7 +1954,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     // Labelled EXPLAIN TREE lines: `-> Filter: (o.customer_id = 7)`, `-> Sort: o.total DESC`, `-> Limit: 10 row(s)`.
     if let Some((key, value)) = body.split_once(": ") {
         if vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim())) {
-            let redacted = redact_text_plan_expression(value, grammar, vocab)?;
+            let redacted = redact_text_plan_expression(value, grammar)?;
             return Some(format!("{prefix}{key}: {redacted}"));
         }
         return None;
@@ -2124,17 +1977,17 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
             out.push_str(tag);
             rest = target_text[close + 1..].trim_start();
         } else {
-            let (rel, tail) = take_scanner_identifier_prefix(target_text, grammar, 4, vocab.ident_keep_parts)?;
+            let (rel, tail) = take_scanner_identifier_prefix(target_text, grammar, 4)?;
             out.push_str(" on ");
-            out.push_str(&rel);
+            out.push_str(rel);
             rest = tail.trim_start();
         }
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
-        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 2, vocab.ident_keep_parts)?;
+        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 2)?;
         out.push_str(" using ");
-        out.push_str(&idx);
+        out.push_str(idx);
         rest = tail.trim_start();
     }
 
@@ -2149,7 +2002,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     };
     let (expr, tail) = take_balanced_parens(expression, grammar)?;
     out.push(' ');
-    out.push_str(&redact_text_plan_expression(expr, grammar, vocab)?);
+    out.push_str(&redact_text_plan_expression(expr, grammar)?);
     let tail = tail.trim();
     if !tail.is_empty() {
         let description = tail.strip_prefix('(')?.strip_suffix(')')?;
@@ -2164,8 +2017,8 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
 
 /// A clause cut can consume the closing parenthesis. Keep the enclosing operator and
 /// replace its whole predicate in that case, so the public tree is still valid on replay.
-fn redact_tree_predicate(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
-    let public = redact_text_plan_expression(expr, grammar, vocab)?;
+fn redact_tree_predicate(expr: &str, grammar: &GrammarProfile) -> Option<String> {
+    let public = redact_text_plan_expression(expr, grammar)?;
     if take_balanced_parens(&public, grammar).is_some_and(|(_, tail)| tail.is_empty()) {
         Some(public)
     } else {
@@ -2173,7 +2026,7 @@ fn redact_tree_predicate(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab
     }
 }
 
-fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
+fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile) -> Option<String> {
     let (prefix, body) = split_tree_prefix(line, true);
     let body = body.trim_end();
     if body.is_empty() {
@@ -2187,28 +2040,28 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         return PURPOSES.iter().any(|p| after.eq_ignore_ascii_case(p)).then(|| format!("{prefix}{body}"));
     }
     if let Some(after) = strip_ascii_prefix(body, "BLOOM FILTER ON ") {
-        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3)?;
         let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
         if !rem.trim().is_empty() {
             return None;
         }
-        let redacted = redact_tree_predicate(expr, grammar, vocab)?;
+        let redacted = redact_tree_predicate(expr, grammar)?;
         return Some(format!("{prefix}BLOOM FILTER ON {rel} {redacted}"));
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
         if let Some(after) = strip_ascii_prefix(body, auto_prefix) {
-            let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+            let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3)?;
             let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
             if !rem.trim().is_empty() {
                 return None;
             }
-            let redacted = redact_tree_predicate(expr, grammar, vocab)?;
+            let redacted = redact_tree_predicate(expr, grammar)?;
             return Some(format!("{prefix}{auto_prefix}{rel}{redacted}"));
         }
     }
     for named_op in ["CO-ROUTINE ", "MATERIALIZE "] {
         if let Some(after) = strip_ascii_prefix(body, named_op) {
-            let clean = sanitize_scanner_identifier_keep(after.trim(), grammar, 1, 1, false)?;
+            let clean = sanitize_scanner_identifier(after.trim(), grammar, 1, false)?;
             return Some(format!("{prefix}{named_op}{clean}"));
         }
     }
@@ -2252,15 +2105,15 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         out.push_str(" TABLE");
         rest = after.trim_start();
     }
-    let (rel, tail) = take_scanner_identifier_prefix(rest, grammar, 3, vocab.ident_keep_parts)?;
+    let (rel, tail) = take_scanner_identifier_prefix(rest, grammar, 3)?;
     out.push(' ');
-    out.push_str(&rel);
+    out.push_str(rel);
     rest = tail.trim_start();
 
     if let Some(after) = strip_ascii_prefix(rest, "AS ") {
-        let (alias, alias_tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 1, 1)?;
+        let (alias, alias_tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 1)?;
         out.push_str(" AS ");
-        out.push_str(&alias);
+        out.push_str(alias);
         rest = alias_tail.trim_start();
     }
 
@@ -2276,11 +2129,11 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         let mut matched_using = false;
         for idx_kw in ["COVERING INDEX ", "INDEX "] {
             if let Some(after_kw) = strip_ascii_prefix(rest, idx_kw) {
-                let (idx, idx_tail) = take_scanner_identifier_prefix(after_kw.trim_start(), grammar, 2, 1)?;
+                let (idx, idx_tail) = take_scanner_identifier_prefix(after_kw.trim_start(), grammar, 2)?;
                 out.push_str(" USING ");
                 out.push_str(idx_kw.trim_end());
                 out.push(' ');
-                out.push_str(&idx);
+                out.push_str(idx);
                 rest = idx_tail.trim_start();
                 matched_using = true;
                 break;
@@ -2304,7 +2157,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         }
         if rest.starts_with('(') {
             let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
-            let redacted = redact_tree_predicate(expr, grammar, vocab)?;
+            let redacted = redact_tree_predicate(expr, grammar)?;
             out.push(' ');
             out.push_str(&redacted);
             rest = expr_tail.trim_start();
@@ -2347,7 +2200,7 @@ pub fn redact_operator_description(
     grammar: &GrammarProfile,
     profile: &PlanProfile,
 ) -> Option<String> {
-    if !profile.plan_json_keys.iter().any(|(_, role)| *role == codes::JSON_DESCRIPTION) {
+    if !profile.plan_json_keys.iter().any(|(_, role)| *role == JsonKeyRole::Description) {
         return None;
     }
     Some(operator_description(op, text, grammar, &PlanVocab::from_profile(profile)).unwrap_or_else(|| "…".into()))
@@ -2360,7 +2213,7 @@ fn operator_description(op: &str, text: &str, grammar: &GrammarProfile, vocab: &
         return None;
     }
     if vocab.table_operators.iter().any(|table| table.eq_ignore_ascii_case(op)) {
-        return sanitize_scanner_identifier_keep(text.trim(), grammar, 3, vocab.ident_keep_parts, false);
+        return sanitize_scanner_identifier(text.trim(), grammar, 3, false);
     }
     vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(text.trim())).then(|| text.trim().to_owned())
 }
@@ -2415,20 +2268,20 @@ fn redact_single_text_line_depth(
             let (inner, opens) = redact_single_text_line_depth(trimmed_val, grammar, vocab, false, worker_depth + 1);
             return (format!("{indent}{key}: {extra_gap}{inner}"), opens);
         }
-        if let Some((_, code)) = vocab.text_measures.iter().find(|(m, _)| m.eq_ignore_ascii_case(trimmed_key)) {
-            if matches_measure_grammar(value, *code) {
+        if let Some((_, measure)) = vocab.text_measures.iter().find(|(m, _)| m.eq_ignore_ascii_case(trimmed_key)) {
+            if matches_measure_grammar(value, *measure) {
                 return (line.to_owned(), false);
             }
             return (format!("{indent}{key}: …"), false);
         }
         if is_object_text_label(trimmed_key, vocab) {
-            return match redact_object_label_list(value, grammar, vocab.ident_keep_parts) {
+            return match redact_object_label_list(value, grammar) {
                 Some(redacted) => (format!("{indent}{key}: {redacted}"), false),
                 None => (format!("{indent}…"), false),
             };
         }
         if is_known_text_label(trimmed_key, vocab) {
-            return match redact_text_plan_expression(value, grammar, vocab) {
+            return match redact_text_plan_expression(value, grammar) {
                 Some(redacted) => (format!("{indent}{key}: {redacted}"), true),
                 None => (format!("{indent}…"), false),
             };
@@ -2456,7 +2309,7 @@ fn redact_single_text_line_depth(
     // Wrapped SQL predicate continuation immediately below a validated expression label
     // (for example `  AND (col = 1)` below `  Filter: ...`).
     if in_known_label && is_sql_continuation_start(body) {
-        return match redact_text_plan_expression(body, grammar, vocab) {
+        return match redact_text_plan_expression(body, grammar) {
             Some(redacted) => (format!("{indent}{redacted}"), true),
             None => (format!("{indent}…"), false),
         };
@@ -2612,29 +2465,27 @@ fn is_valid_trailing_metric_value(key: &str, value: &str) -> bool {
 }
 
 /// Strict closed value grammars for EXPLAIN text `MEASURES` lines.
-fn matches_measure_grammar(value: &str, code: u8) -> bool {
+fn matches_measure_grammar(value: &str, measure: TextMeasure) -> bool {
     let v = value.trim();
     if v.contains(['\t', '\r', '\n']) {
         return false;
     }
-    match code {
-        codes::MEASURE_EMPTY => v.is_empty(),
-        codes::MEASURE_COUNT => is_unsigned_int(v),
-        codes::MEASURE_SIGNED_INT => is_signed_int(v),
-        codes::MEASURE_NUMBER => is_plain_decimal(v),
-        codes::MEASURE_TIME_MS => v.strip_suffix(" ms").is_some_and(is_plain_decimal),
-        codes::MEASURE_STORAGE_TIME => is_plain_decimal(v) || v.strip_suffix(" ms").is_some_and(is_plain_decimal),
-        codes::MEASURE_SIZE => is_size_value(v),
-        codes::MEASURE_BUFFERS => is_buffers_value(v),
-        codes::MEASURE_SORT_METHOD => is_sort_method_value(v),
-        codes::MEASURE_HEAP_BLOCKS => is_key_uint_pairs(v, &["exact", "lossy"]),
-        codes::MEASURE_BATCHES => is_batches_value(v),
-        codes::MEASURE_IO_TIMINGS => is_io_timings_value(v),
-        codes::MEASURE_JIT_OPTIONS => is_jit_options_value(v),
-        codes::MEASURE_JIT_TIMING => is_jit_timing_value(v),
-        codes::MEASURE_CACHE_STATS => is_cache_stats_value(v),
-        codes::MEASURE_WAL => is_key_uint_pairs(v, &["records", "fpi", "bytes"]),
-        _ => false,
+    match measure {
+        TextMeasure::Empty => v.is_empty(),
+        TextMeasure::Count => is_unsigned_int(v),
+        TextMeasure::SignedInt => is_signed_int(v),
+        TextMeasure::TimeMs => v.strip_suffix(" ms").is_some_and(is_plain_decimal),
+        TextMeasure::StorageTime => is_plain_decimal(v) || v.strip_suffix(" ms").is_some_and(is_plain_decimal),
+        TextMeasure::Size => is_size_value(v),
+        TextMeasure::Buffers => is_buffers_value(v),
+        TextMeasure::SortMethod => is_sort_method_value(v),
+        TextMeasure::HeapBlocks => is_key_uint_pairs(v, &["exact", "lossy"]),
+        TextMeasure::Batches => is_batches_value(v),
+        TextMeasure::IoTimings => is_io_timings_value(v),
+        TextMeasure::JitOptions => is_jit_options_value(v),
+        TextMeasure::JitTiming => is_jit_timing_value(v),
+        TextMeasure::CacheStats => is_cache_stats_value(v),
+        TextMeasure::Wal => is_key_uint_pairs(v, &["records", "fpi", "bytes"]),
     }
 }
 

@@ -2,5 +2,6 @@
 import type { CollectionTarget } from "./CollectionTarget";
 import type { ObservationReadContext } from "./ObservationReadContext";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
+import type { StorageSample } from "./StorageSample";
 
-export type StorageRead<Row> = { target: CollectionTarget, context: ObservationReadContext, sources: Array<StateSourceCoverage>, observations: Array<Row>, read_complete: boolean, };
+export type StorageRead = { target: CollectionTarget, context: ObservationReadContext, sources: Array<StateSourceCoverage>, observations: Array<StorageSample>, read_complete: boolean, };

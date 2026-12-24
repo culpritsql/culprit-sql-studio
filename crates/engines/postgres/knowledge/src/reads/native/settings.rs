@@ -21,7 +21,7 @@ pub(in crate::reads) async fn observations(
     .collect()
 }
 
-pub fn capture_rows() -> u32 {
+pub const fn capture_rows() -> u32 {
     SELECTED.rows() as u32
 }
 

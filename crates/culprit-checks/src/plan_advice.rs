@@ -6,8 +6,11 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::view::PlanView as PresentedPlanView;
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanNode, PlanRegistration, PlanRuleId, PlanWire, SCAN_ROWS};
 use culprit_model::{EngineId, EngineOwners, engine_access::PlanView};
-use culprit_model::{Result, Severity, t};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{Result, Severity};
+use culprit_model::{
+    i18n::{Message, ReportText},
+    message,
+};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 
 pub fn store_presentation<F: NativePlanFacts>(
@@ -26,7 +29,7 @@ pub fn store_presentation<F: NativePlanFacts>(
 /// admitted owner and keep the original retention restriction on every item.
 pub fn present_retained<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     plan: &mut PlanWire<F>,
-    note: &str,
+    note: ReportText,
     registrations: &[PlanRegistration<F, E>],
     admit: impl for<'p> FnOnce(&'p PlanWire<F>) -> Result<Option<PlanView<'p, F>>>,
 ) -> Result<()> {
@@ -39,15 +42,15 @@ pub fn present_retained<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>
     store_presentation(plan, insights, view)
 }
 
-fn retained_insights_from(mut items: Vec<PlanInsight>, note: &str) -> PlanInsights {
+fn retained_insights_from(mut items: Vec<PlanInsight>, note: ReportText) -> PlanInsights {
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
     }
-    PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
+    PlanInsights { scan_context: Some(true), items, note: Some(note) }
 }
 
-fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<String> {
+fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<Message> {
     plan.nodes()
         .into_iter()
         .any(|n| {
@@ -56,7 +59,7 @@ fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<String> {
                 && n.table_rows.is_some_and(|rows| rows > 0.0 && rows < SCAN_ROWS)
                 && !n.facts().partition_pruning.is_some()
         })
-        .then(|| t!("view.plan_advice.growth"))
+        .then(|| message!("view.plan_advice.growth"))
 }
 
 fn compose_plan_insights<F: NativePlanFacts>(
@@ -86,14 +89,9 @@ fn compose_plan_insights<F: NativePlanFacts>(
             i.fix_sql = None;
         }
     }
-    let growth = growth_note(plan);
-    let notes: Vec<_> =
-        [culprit_plans::insights::coverage_note_in(portable), context.map(|message| message.render()), growth]
-            .into_iter()
-            .flatten()
-            .collect();
-    let note = (!notes.is_empty()).then(|| notes.join(" "));
-    PlanInsights { scan_context: Some(true), items, note }
+    let coverage = culprit_plans::insights::coverage_note_in(portable).map(ReportText::into_message);
+    let note = [coverage, context, growth_note(plan)].into_iter().flatten().reduce(Message::append_paragraph);
+    PlanInsights { scan_context: Some(true), items, note: note.map(Into::into) }
 }
 
 pub fn scan_filter_predicate(node: &PlanNode) -> Option<String> {
@@ -139,3 +137,6 @@ pub fn lookup_column_name<'a>(grammar: &GrammarProfile, catalog: &[&'a str], nam
     let column = candidates.next()?;
     candidates.next().is_none().then_some(column)
 }
+
+#[cfg(test)]
+mod tests;

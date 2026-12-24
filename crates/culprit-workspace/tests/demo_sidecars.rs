@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use culprit_core::Changes;
+use culprit_model::changes::WorkloadChange;
 use serde::de::DeserializeOwned;
 
 fn sidecar<T: DeserializeOwned>(name: &str) -> T {
@@ -19,4 +20,7 @@ fn sidecar<T: DeserializeOwned>(name: &str) -> T {
 fn captured_period_comparisons_read_as_changes() {
     let changes: BTreeMap<String, Changes> = sidecar("changes.sample.json");
     assert!(changes.contains_key("pg-demo"), "{:?}", changes.keys().collect::<Vec<_>>());
+    for (name, Changes { workload, baseline, baseline_total, recent, recent_total, .. }) in &changes {
+        assert_eq!(*workload, WorkloadChange::between(baseline, baseline_total, recent, recent_total), "{name}");
+    }
 }

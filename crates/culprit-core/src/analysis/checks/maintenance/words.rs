@@ -1,11 +1,11 @@
 //! What each maintenance finding says, word for word, in every shape it takes: its messages come from
 //! locales/en.json, and moving them there must not change a word of English.
 
-use super::CHECKS;
 use crate::SnapshotDraft as Snapshot;
-use crate::TableStorage;
+use crate::analysis::checks::MAINTENANCE;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
+use culprit_model::catalog::TableStorage;
 use culprit_model::{
     catalog::{Setting, StatisticsInfo},
     resources::{CleanupHolder, OpenTransaction},
@@ -22,7 +22,7 @@ fn table<'a>(s: &'a mut Snapshot, name: &str) -> &'a mut crate::TableStat {
 }
 
 fn options(t: &mut crate::TableStat, options: &[&str]) {
-    t.storage.get_or_insert_with(TableStorage::default).base.options = options.iter().map(|o| o.to_string()).collect();
+    t.storage.get_or_insert_with(TableStorage::default).options = options.iter().map(|o| o.to_string()).collect();
 }
 
 fn holder(s: &mut Snapshot, t: OpenTransaction) {
@@ -43,7 +43,7 @@ fn session(behind: f64) -> OpenTransaction {
 
 #[test]
 fn every_maintenance_check_describes_itself() {
-    let said: Vec<String> = CHECKS
+    let said: Vec<String> = MAINTENANCE
         .iter()
         .map(|c| {
             let roster = culprit_portable_roster::builtin_roster();
@@ -89,7 +89,7 @@ fn multixact_age_words() {
     pin(
         vec![
             ("high", ages(&[(1_300_000_000.0, Some(400_000_000.0))])),
-            ("medium", ages(&[(600_000_000.0, None), (900_000_000.0, None)])),
+            ("medium", ages(&[(600_000_000.0, Some(400_000_000.0)), (900_000_000.0, Some(400_000_000.0))])),
         ],
         MULTIXACT_AGE,
     );
@@ -339,6 +339,7 @@ fn stale_stats_words() {
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    set(&mut pg, "autovacuum_analyze_threshold", "50");
     let t = table(&mut pg, "orders");
     (t.modifications_since_analyze, t.last_analyze) = (Some(1_500_000.0), Some("2026-10-01T00:00:00Z".into()));
     let t = table(&mut pg, "customers");
@@ -441,7 +442,7 @@ cost: A freeze vacuum reads the whole table; it doesn't block reads or writes."#
     ),
     (
         "no-tables",
-        r#"xid-age:demo · Medium · High · OptionalImprovement · score 35.00
+        r#"xid-age:demo · Low · High · OptionalImprovement · score 8.00
 title: Transaction IDs are 30% of the way to wraparound
 summary: The oldest unfrozen transaction ID in this database is 600.0M transactions old. At about 2 billion PostgreSQL stops accepting writes until a full vacuum completes. 1.4B transactions remain.
 impact: 1.4B left
@@ -597,8 +598,8 @@ verify: Scan again and check that the autovacuum threshold for public.events has
     (
         "disabled",
         r#"dead-rows:autovacuum-disabled:public.customers · High · High · NeedsAttention · score 45.00
-title: Autovacuum is disabled on customers (toast.autovacuum_enabled = false)
-summary: public.customers has `toast.autovacuum_enabled=off` set in its table storage parameters (`reloptions`). While `toast.autovacuum_enabled` is disabled, PostgreSQL never automatically vacuums dead tuples or updates planner statistics on its TOAST table, allowing bloat to accumulate until transaction ID wraparound forces an emergency anti-wraparound vacuum.
+title: Autovacuum is disabled on the TOAST table of customers (toast.autovacuum_enabled = false)
+summary: public.customers has `toast.autovacuum_enabled=off` set. It applies only to its TOAST table, where PostgreSQL keeps large values. While `toast.autovacuum_enabled` is disabled, autovacuum never removes dead rows from the TOAST table, so it grows until someone vacuums it or transaction ID wraparound forces a vacuum. The setting doesn't change how the table's own rows are vacuumed.
 impact: toast.autovacuum_enabled = false
 metric: Live rows
 metric: Dead rows

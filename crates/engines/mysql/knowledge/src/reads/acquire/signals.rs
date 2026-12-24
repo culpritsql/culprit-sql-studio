@@ -75,14 +75,19 @@ pub async fn collect(
     if let Some(found) = coverage.read(&sources::HISTOGRAMS, found) {
         base.histograms = found;
     }
-    attach_table_metadata(conn, &probe.database, &mut base.tables).await;
+    attach_table_metadata(conn, &probe.database, &mut base.tables, &mut coverage).await;
     if probe.performance_schema
         && let Some(files) = coverage.read(&sources::FILE_LATENCY, files(conn).await)
     {
         base.pressure.get_or_insert_default().files = files;
     }
-    let unencrypted_sessions =
-        if probe.performance_schema { unencrypted_tcp_sessions(conn, &probe.database).await } else { None };
+    let unencrypted_sessions = if probe.performance_schema {
+        let sessions = unencrypted_tcp_sessions(conn, &probe.database).await;
+        let name = culprit_model::message!("provider.mysql.source.unencrypted_sessions");
+        coverage.read_value(&sources::SIGNALS, name, sessions).flatten()
+    } else {
+        None
+    };
     let connections = connection_outcomes::read(conn, target).await;
     // What replication and connection advice depend on: whether this server takes writes, and its thread cache.
     let variables =
@@ -150,9 +155,12 @@ async fn server_variables(
     Ok(crate::reads::variables::variables(conn, SERVER_VARIABLE_NAMES).await?.into_iter().collect())
 }
 
-async fn unencrypted_tcp_sessions(conn: &mut impl crate::reads::session::QueryRead, database: &str) -> Option<u64> {
-    let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await.ok()?;
-    rows.first()?.unsigned("unencrypted_sessions").ok().flatten()
+async fn unencrypted_tcp_sessions(
+    conn: &mut impl crate::reads::session::QueryRead,
+    database: &str,
+) -> culprit_model::Result<Option<u64>> {
+    let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await?;
+    rows.first().map_or(Ok(None), |row| row.unsigned("unencrypted_sessions"))
 }
 
 async fn histograms(
@@ -177,11 +185,36 @@ async fn attach_table_metadata(
     conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     tables: &mut [TableStat],
+    coverage: &mut Coverage,
 ) {
-    if let Ok(rows) = query_with(conn, TABLE_TRIGGERS_SQL, vec![Value::from(database.to_string())]).await {
+    let triggers = query_with(conn, TABLE_TRIGGERS_SQL, vec![Value::from(database)]).await;
+    if let Some(rows) = coverage.read_rows(&sources::TRIGGERS, triggers) {
         declared::attach_table_triggers(&rows, tables);
     }
-    if let Ok(rows) = query_with(conn, TABLE_PARTITIONS_SQL, vec![Value::from(database.to_string())]).await {
+    let partitions = query_with(conn, TABLE_PARTITIONS_SQL, vec![Value::from(database)]).await;
+    if let Some(rows) = coverage.read_rows(&sources::PARTITIONS, partitions) {
         declared::attach_table_partitions(&rows, tables);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::testing::{Read, complete};
+    use culprit_model::coverage::{SourceState, source_outcome};
+    use culprit_protocol::CollectionStop;
+
+    #[test]
+    fn unread_triggers_and_partitions_are_recorded_apart() {
+        for (failed, read) in [(sources::TRIGGERS, sources::PARTITIONS), (sources::PARTITIONS, sources::TRIGGERS)] {
+            let mut replies = vec![Ok(vec![]), Ok(vec![])];
+            replies[usize::from(failed.name == sources::PARTITIONS.name)] = Err(CollectionStop::TimedOut.error());
+            let mut coverage = Coverage::default();
+            complete(attach_table_metadata(&mut Read::with(replies), "shop", &mut [], &mut coverage));
+            let (_, _, notes, outcomes) = coverage.into_parts();
+            assert_eq!(source_outcome(&outcomes, failed.name).unwrap().state, SourceState::Unavailable);
+            assert_eq!(source_outcome(&outcomes, read.name).unwrap().state, SourceState::Empty);
+            assert_eq!(notes.iter().map(|note| note.collector.as_str()).collect::<Vec<_>>(), [failed.name]);
+        }
     }
 }

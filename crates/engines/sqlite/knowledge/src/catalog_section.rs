@@ -11,7 +11,7 @@ use culprit_model::{
 use crate::{
     catalog::{ObjectKind, SequenceRow, Stat1Row},
     invalid, label,
-    reads::{FileDataset, FileRecipe},
+    reads::{FileDataset, Read},
     retained_catalog::RecordedRow,
     selected::accepts_counter_set,
 };
@@ -101,17 +101,18 @@ pub(crate) fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
     Ok(SequenceRow { table: point.identity.id.clone(), last_rowid })
 }
 
-impl<Native: PartialEq> FileRecipe<Native> {
-    pub fn catalog_section<'a>(
+impl Read {
+    pub fn catalog_section<'a, Native: PartialEq>(
         &self,
         database: &DatabaseIdentity,
         snapshot: Option<&culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<Native>>>,
         records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
         read_complete: bool,
     ) -> Result<Option<GenericSection>> {
-        let Some(section) = CatalogSection::read(self.read.dataset, records)? else { return Ok(None) };
-        let snapshot =
-            snapshot.filter(|snapshot| snapshot.dataset == self.dataset && snapshot.is_valid()).ok_or_else(invalid)?;
+        let Some(section) = CatalogSection::read(self.dataset, records)? else { return Ok(None) };
+        let snapshot = snapshot
+            .filter(|snapshot| snapshot.dataset == self.dataset.recorded() && snapshot.is_valid())
+            .ok_or_else(invalid)?;
         let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
         self.require_file(database, &coverage.source)?;
         section.finish(database, &snapshot.observed_until, coverage, read_complete).map(Some)
@@ -210,13 +211,17 @@ fn object_entry(row: CatalogObject) -> SectionEntry {
     };
     let mut values = Vec::new();
     if matches!(row.kind, ObjectKind::Index | ObjectKind::Trigger) {
-        values.push(text_value("relation", message!("provider.sqlite.catalog_section.relation"), row.table));
+        values.push(SectionValue::new(
+            "relation",
+            message!("provider.sqlite.catalog_section.relation"),
+            object(row.table),
+        ));
     }
     if let Some(page) = row.root_page {
-        values.push(text_value(
+        values.push(SectionValue::new(
             "root-page",
             message!("provider.sqlite.catalog_section.root_page"),
-            page.get().to_string(),
+            SectionCell::Code { code: page },
         ));
     }
     entry(row.name, LocalizedText::new(kind), values)
@@ -225,44 +230,42 @@ fn object_entry(row: CatalogObject) -> SectionEntry {
 fn statistics_entry(row: Stat1Row) -> SectionEntry {
     let mut values = Vec::new();
     if let Some(index) = row.index {
-        values.push(text_value("index", message!("provider.sqlite.catalog_section.index"), index));
+        values.push(SectionValue::new("index", message!("provider.sqlite.catalog_section.index"), object(index)));
     }
     if let Some(first) = row.estimates.first() {
-        values.push(text_value(
+        values.push(SectionValue::new(
             "row-estimate",
             message!("provider.sqlite.catalog_section.row_estimate"),
-            first.get().to_string(),
+            *first,
         ));
     }
     for (offset, estimate) in row.estimates.iter().skip(1).enumerate() {
         let prefix = offset + 1;
-        values.push(text_value(
-            &format!("prefix-{prefix}"),
+        values.push(SectionValue::new(
+            format!("prefix-{prefix}"),
             message!("provider.sqlite.catalog_section.prefix_estimate", prefix = prefix),
-            estimate.get().to_string(),
+            *estimate,
         ));
     }
     entry(row.table, LocalizedText::new(message!("provider.sqlite.catalog_section.planner_estimate")), values)
 }
 
 fn sequence_entry(row: SequenceRow) -> SectionEntry {
-    let values = vec![text_value(
-        "last-rowid",
-        message!("provider.sqlite.catalog_section.high_water"),
-        row.last_rowid.get().to_string(),
-    )];
+    let values =
+        vec![SectionValue::new("last-rowid", message!("provider.sqlite.catalog_section.high_water"), row.last_rowid)];
     entry(row.table, LocalizedText::new(message!("provider.sqlite.catalog_section.sequence_scope")), values)
 }
 
-fn text_value(key: &str, label: culprit_model::i18n::Message, value: String) -> SectionValue {
-    // Decimal text carries all 64 bits through JSON and the generic renderer.
-    SectionValue {
-        key: key.into(),
-        label: LocalizedText::new(label),
-        cell: SectionCell::Text { text: LocalizedText::raw(value) },
-    }
+fn object(name: String) -> SectionCell {
+    SectionCell::name(name)
 }
 
 fn entry(title: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {
-    SectionEntry { title: LocalizedText::raw(title), explanation, values, investigation: vec![], verification: vec![] }
+    SectionEntry {
+        title: LocalizedText::engine(title),
+        explanation,
+        values,
+        investigation: vec![],
+        verification: vec![],
+    }
 }

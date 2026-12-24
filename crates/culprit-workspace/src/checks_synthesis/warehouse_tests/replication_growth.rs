@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MysqlReplicationGauge;
+use culprit_model::Counter;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::{
@@ -37,7 +38,7 @@ fn galera_sample(
     };
     point.observed_from.clone_from(&from);
     point.observed_until.clone_from(&until);
-    point.receive_queue = Some(queue.to_string());
+    point.receive_queue = Some(Counter::new(queue));
     row.key = point.key().unwrap();
     (source, rows)
 }
@@ -87,12 +88,12 @@ async fn shared_replication_growth_requires_comparable_originals_and_replays_bot
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_source_reads() {
-    use crate::collector::{
+    use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_model::limits::OperationGuard;
     let automatic = AutomaticSynthesis::new(Arc::new(policy(false)), CompletedCaptureBudget::default()).unwrap();
     let (earlier, before) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Queued, 1, 2);
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(earlier, before, &automatic)).await;

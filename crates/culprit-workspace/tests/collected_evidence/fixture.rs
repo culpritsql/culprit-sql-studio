@@ -3,6 +3,7 @@
 use crate::capture_fixtures::Recovery;
 use async_trait::async_trait;
 use culprit_collector::analytical::encoding::BatchEncoder;
+use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::*;
@@ -21,13 +22,23 @@ use culprit_evidence::analytical::test_support::retained::{Fault, OriginalRefusa
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_model::error::Result;
+use culprit_model::{GenericSection, error::Result};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, atomic::Ordering},
 };
+
+/// One archived capture explained as a section of labels and values.
+pub(super) fn section(
+    capture: &EvidenceCapture,
+    section: LabelledSection,
+) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
+    let roster = culprit_portable_roster::builtin_roster();
+    culprit_workspace::collected_resources::labelled_section_in(capture, &roster, section)
+}
 
 struct Store {
     catalog: Arc<PhysicalCatalog<Schema>>,

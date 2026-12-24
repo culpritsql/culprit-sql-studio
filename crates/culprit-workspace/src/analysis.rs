@@ -17,8 +17,6 @@ pub(crate) struct Input {
     pub origin: AnalysisOrigin,
     last_analyzer: Option<ComponentVersion>,
     previous_analyzer: Option<ComponentVersion>,
-    // Workspace-only. Never passed to Core, persisted or carried across a detach.
-    finding_ingress: Option<Arc<crate::redaction_ingress::RedactionIngress>>,
 }
 
 #[derive(Default)]
@@ -194,7 +192,6 @@ impl From<Box<Snapshot>> for Input {
             origin: AnalysisOrigin::Snapshot,
             last_analyzer: None,
             previous_analyzer: None,
-            finding_ingress: None,
         }
     }
 }
@@ -217,28 +214,6 @@ impl From<Report> for Input {
 }
 
 impl Input {
-    /// Reissue stamps for this input and its derived finding IDs together. Both sides
-    /// of a digest can share the same scope without copying a key or exposing it to checks.
-    pub(crate) fn bind_redaction(&mut self, ingress: Option<Arc<crate::redaction_ingress::RedactionIngress>>) {
-        self.detach_redaction_tokens();
-        if let Some(ingress) = ingress {
-            crate::redaction_ingress::stamp_input(&mut self.snapshot, &mut self.retained.baselines, &ingress);
-            self.finding_ingress = Some(ingress);
-        }
-    }
-
-    /// Detached files cannot establish that their tokens were minted in this workspace.
-    pub(crate) fn detach_redaction_tokens(&mut self) {
-        self.finding_ingress = None;
-        crate::redaction_ingress::detach_snapshot(&mut self.snapshot);
-        if let Some(collected) = &mut self.retained.collected {
-            crate::redaction_ingress::detach_snapshot(collected);
-        }
-        for baseline in &mut self.retained.baselines {
-            crate::redaction_ingress::detach_baseline(baseline);
-        }
-    }
-
     pub(crate) fn reject_retained_binding(&mut self) {
         self.retained.rejected_binding = true;
     }
@@ -365,9 +340,6 @@ fn run_with<T>(
     before_attach: impl FnOnce(&Report, &RetainedReplay) -> culprit_model::error::Result<T>,
 ) -> culprit_model::error::Result<(Report, T)> {
     let mut report = analyze(*input.snapshot)?;
-    if let Some(ingress) = input.finding_ingress {
-        crate::redaction_ingress::stamp_report_ids(&mut report, &ingress);
-    }
     let provenance = &mut report.provenance;
     provenance.origin = input.origin;
     // Replaying twice with the same build does not erase the last different analyzer or grow a version chain.
@@ -397,8 +369,7 @@ mod tests {
         let mut scan = ScanReference::from(&snapshot);
         scan.id = Some("previous".into());
         scan.taken_at = "2026-10-14T21:01:15Z".into();
-        let baseline =
-            BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None, redaction_stamps: None };
+        let baseline = BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None };
         let mut input = Input::from(snapshot.clone());
         input.retained.collected = Some(Box::new(snapshot.clone()));
         input.retained.baselines.push(baseline.clone());
@@ -436,7 +407,6 @@ mod tests {
             purpose: BaselinePurpose::IndexAge,
             scan,
             measurement: Some(measurement),
-            redaction_stamps: None,
         });
         assert!(retained.validate_baselines(&snapshot).is_ok());
 

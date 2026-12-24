@@ -6,7 +6,6 @@ use super::{
     channel_replication::required,
     retained::{self as capture, Factory},
 };
-use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
@@ -15,6 +14,7 @@ use culprit_mysql_knowledge::jobs::event_budget;
 use culprit_mysql_provider::native_test_support::scheduled_events::{
     self as fixture, NativeEvent, ScheduledEventControl,
 };
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown};

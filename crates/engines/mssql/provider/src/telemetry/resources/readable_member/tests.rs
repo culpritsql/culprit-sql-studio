@@ -1,12 +1,13 @@
 //! Native-shaped replies exercise the production scope/pager. They are not native cost or grant qualification.
 use super::{replay_fixture::*, *};
+use crate::resources::test_support::refusal;
 use crate::{
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
 use culprit_model::{
-    Error, ErrorCode, MeasurementScope,
+    ErrorCode, MeasurementScope,
     resources::{DataIoAccounting, ResourceLimitBasis},
 };
 use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceLimitation;
@@ -266,7 +267,7 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         assert_eq!(source.read.session().closed, 1);
     }
     let mut data = replies(1);
-    data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted resource permission failure").into());
+    data[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = configured(data, CollectionBudget::default(), |io| io.change_generation_at(6));
     source.observe().await.unwrap();
     assert_eq!(page(&mut source).await.err().unwrap().code, ErrorCode::PermissionDenied);

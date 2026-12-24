@@ -6,7 +6,7 @@ use culprit_evidence::delivery::range::RangeDomain;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 pub use culprit_evidence::delivery::{
     range::RangeManifest,
-    recovery::{CommittedRange, RecoveryPage},
+    recovery::{CommittedRange, PendingPage, RecoveryPage},
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -19,8 +19,42 @@ pub trait StreamCheckpointRead: Send + Sync {
     async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
 }
 
+/// The archive didn't answer, or nobody could sign in to it. Whoever needs it tries again later. Its answer, good or bad, is another error.
+pub fn unreachable(error: &culprit_model::Error) -> bool {
+    error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
+}
+
+/// The archive answered, and the object isn't there (`NotReady`), or it isn't what the collector wrote. That stays so,
+/// so nobody waits for it. An archive that doesn't answer or refuses access is another error. One of another
+/// version isn't lost either. It is refused as a whole when it is opened.
+pub fn is_lost(error: &culprit_model::Error) -> bool {
+    use DeliveryProblem::{Integrity, InvalidContract, NotReady};
+    matches!(error.detail, Some(culprit_model::ErrorDetail::Delivery(Integrity | InvalidContract | NotReady)))
+}
+
+/// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
+pub const ONLY_COPY: &str = "delivery.archive.only_copy";
+
+/// The object is lost, or it is intact but more than its reader may take at once. A diagnosis has to do without either.
+pub fn is_unusable(error: &culprit_model::Error) -> bool {
+    is_lost(error) || error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity))
+}
+
+/// Every request since then failed.
+#[derive(Clone, Debug)]
+pub struct ArchiveSilence {
+    pub since: tokio::time::Instant,
+    pub last_asked: tokio::time::Instant,
+    /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
+    pub sign_in: Option<String>,
+}
+
 #[async_trait]
 pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
+    /// None while the archive answers, and for a store that can't tell.
+    fn silence(&self) -> Option<ArchiveSilence> {
+        None
+    }
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.
     async fn captured_range(
@@ -28,9 +62,8 @@ pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
         range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>>;
 
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Cold recovery enumerates unpublished work, rather than replaying the entire retained history.
-    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage<D>>;
+    async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage>;
     /// Native inputs still lacking their initial diagnostic checkpoint, including already-published captures.
     async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Exact current obligation membership for an authenticated native capture. Sequence maxima prove no absence.
@@ -59,6 +92,13 @@ pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
         self.diagnostic_original_groups(&keys).await?.into_one(key)
     }
 }
+/// The archive answers several requests at once, so nobody has to wait for one manifest after the other.
+pub async fn load_side_by_side<D: RangeDomain>(
+    store: &dyn RecoveryRead<D>,
+    range_ids: impl IntoIterator<Item = &String>,
+) -> Vec<Result<RangeManifest<D>>> {
+    futures_util::future::join_all(range_ids.into_iter().map(|range_id| store.load(range_id))).await
+}
 pub async fn stage_and_commit<D: RangeDomain>(
     store: &dyn RecoveryWrite<D>,
     fence: &Fence,
@@ -70,9 +110,9 @@ pub async fn stage_and_commit<D: RangeDomain>(
     if store.id() != fence.store_id() {
         return Err(locate_error!(DeliveryProblem::Fenced.error()));
     }
-    let mut staged = Vec::with_capacity(manifest.batches.len());
-    for batch in &manifest.batches {
-        staged.push(stage_batch(store, batch, &prepared.batch_path(batch)).await?);
+    let mut staged = vec![];
+    for (payload, path) in prepared.payloads() {
+        staged.push(stage_payload(store, &payload, &path).await?);
     }
     commit_staged(store, fence, expected_head, prepared.manifest.clone(), &staged).await
 }
@@ -163,4 +203,21 @@ pub fn verify_reference<D: RangeDomain>(manifest: &RangeManifest<D>, reference: 
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_answer_about_the_object_itself_says_that_it_is_lost() {
+        use DeliveryProblem::*;
+        for problem in [NotReady, Integrity, InvalidContract] {
+            assert!(is_lost(&problem.error()) && is_unusable(&problem.error()), "{problem:?}");
+        }
+        assert!(is_unusable(&Capacity.error()) && !is_lost(&Capacity.error()));
+        for problem in [Transport, Storage, Conflict, Fenced, DestinationChanged, UnsupportedSchema] {
+            assert!(!is_unusable(&problem.error()), "{problem:?}");
+        }
+    }
 }

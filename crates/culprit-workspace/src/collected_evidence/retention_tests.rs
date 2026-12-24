@@ -3,9 +3,7 @@ use crate::capture_fixtures::query_populations::query_population_evidence;
 use culprit_evidence::original_projection::analysis::MAX_RETAINED_ANALYSIS_BYTES;
 use culprit_model::error_detail::DeliveryProblem;
 
-// The same sealed recovery/publication/readback fixture serves the public SDK integration tests. Its unrelated
-// corruption and hydration controls are intentionally unused in these private small-limit tests.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "The integration tests share this fixture and need more of it")]
 #[path = "../../tests/collected_evidence/fixture.rs"]
 pub(super) mod fixture;
 use fixture::Fixture;

@@ -4,6 +4,7 @@ use crate::capture_fixtures::galera::galera_evidence;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
 use culprit_core::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
+use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity,
     identity::NativeIdentity,
@@ -38,8 +39,8 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
     };
     point.observed_from.clone_from(&snapshot.observed_from);
     point.observed_until.clone_from(&snapshot.observed_until);
-    point.send_queue = Some(queue.to_string());
-    point.receive_queue = Some(queue.to_string());
+    point.send_queue = Some(Counter::new(queue));
+    point.receive_queue = Some(Counter::new(queue));
     Frame { source, records }
 }
 
@@ -68,8 +69,8 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
             MysqlGroupReplicationPoint::Member(member) => member.observed_at.clone_from(&metadata.observed_at),
             MysqlGroupReplicationPoint::Statistics(stats) => {
                 stats.observed_at.clone_from(&metadata.observed_at);
-                stats.applier_queue = Some(queue.to_string());
-                stats.certification_queue = Some(queue.to_string());
+                stats.applier_queue = Some(Counter::new(queue));
+                stats.certification_queue = Some(Counter::new(queue));
             }
         }
     }

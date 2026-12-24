@@ -24,28 +24,26 @@ pub(super) fn index_advice_with(
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
-    let candidates = CandidateSources {
+    let catalog = diagnosis::catalog_review(s, profile);
+    let candidates = || CandidateSources {
         scans: scan_groups_in(s, engine, Some(plans)),
         constraints: &s.constraints,
         catalog_for_key: foreign_key_coverage(source),
         plans,
     };
-    let catalog = diagnosis::catalog_review(s, profile);
-    let tables = ObservedTables::new(&s.tables);
-    Advisor {
+    let advisor = || Advisor {
         catalog: &catalog,
         connection: &s.connection,
         server: source.server(),
         policies: source.policies(),
-        tables,
+        tables: ObservedTables::new(&s.tables),
         findings: &report.findings,
         workload: s.workload.as_ref(),
         sources: &s.sources,
-        reading: diagnosis::counter_reading(s, engine),
-    }
-    .compose(candidates, |links| {
-        crate::native_spec(engine.resolved()).catalog().optimizer_candidates(source, plans, links)
-    })
+        reading: diagnosis::index_usage_reading(s, engine),
+    };
+    let native = crate::native_spec(engine.resolved()).catalog();
+    IndexAdvice::worded(|| advisor().compose(candidates(), |links| native.optimizer_candidates(source, plans, links)))
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -162,6 +160,11 @@ mod tests {
         assert!(!uses("SELECT * FROM order_items WHERE product_id = $1"));
         assert!(!uses("SELECT suborder_id FROM order_items"));
         assert!(!uses("SELECT id, order_id FROM order_items WHERE sku = $1"));
+        // Neither a line break in front of FROM nor the key's name in a literal or a comment makes it a use.
+        assert!(!uses("SELECT id, order_id\nFROM order_items\nWHERE sku = $1"));
+        assert!(!uses("SELECT id FROM order_items WHERE note = 'order_id' /* order_id */"));
+        assert!(!uses("SELECT 'sent from', order_id FROM order_items"));
+        assert!(uses("SELECT id\nFROM order_items\nWHERE \"order_id\" = $1"));
         assert!(uses("SELECT i.id FROM orders o JOIN order_items i ON i.order_id = o.id"));
         assert!(uses("SELECT i.id FROM orders o JOIN order_items i ON o.id = i.parent"));
         assert!(!uses("CREATE INDEX culprit_tmp ON order_items (order_id)"));
@@ -596,7 +599,8 @@ mod tests {
         invalid.name = "idx_orders_unfinished_build".into();
         invalid.columns = vec!["status".into()];
         invalid.definition = None;
-        invalid.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default());
+        invalid.native =
+            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
         invalid.is_disabled = true;
         invalid.state = Some(culprit_model::IndexState::Invalid);
         invalid.maintained = Some(true);
@@ -635,7 +639,7 @@ mod tests {
         .unwrap();
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
             plan.root.facts.automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
-                on_catalog_table: true,
+                on_catalog_table: Some(true),
                 columns: vec!["customer_id".into()],
             });
             plan.root.names.relation = Some(culprit_model::PlanRelationName {

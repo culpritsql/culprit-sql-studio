@@ -1,14 +1,11 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
 
 use culprit_core::telemetry::MssqlDiagnosticFocus;
-use culprit_mssql::request_work::page_waits::PageWaitResolution;
+use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
-use culprit_core::{
-    facts::mssql::{page_population_request, prepare_page_population_capture},
-    telemetry::*,
-};
+use culprit_core::{facts::mssql::CaptureBinding, telemetry::*};
 use culprit_model::error::{Error, Result};
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql_provider::native_test_support::{
@@ -37,8 +34,9 @@ async fn capture_at_gate_release(
         selection,
         budget: CollectionBudget::default(),
     })?;
-    let (native, gate) = fixture.gated_page_population(page_population_request(&request)?, &request.budget)?;
-    let source = culprit_read::FrozenSource::from_binding(native, prepare_page_population_capture(&request)?)?;
+    let (population, binding) = PagePopulation::prepare(&request)?;
+    let (native, gate) = fixture.gated_page_population(population, &request.budget)?;
+    let source = culprit_read::FrozenSource::from_binding(native, binding)?;
     let cancellation = CancellationToken::new();
     let capture = captures.capture_prepared(request, Box::new(source), &cancellation);
     let release = gate.release(&cancellation, fixture.release_holder_gate());
@@ -48,13 +46,6 @@ async fn capture_at_gate_release(
 
 const MAX_CAPTURE_ATTEMPTS: usize = 8;
 const ORIGINAL_GATE_TIMEOUT: Duration = Duration::from_secs(3);
-
-#[tokio::test]
-#[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
-async fn an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request() {
-    run_page_case(|fixture| Box::pin(async move { observe_owned_holder(fixture).await?.require_qualified_holder() }))
-        .await;
-}
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]

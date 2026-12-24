@@ -3,7 +3,8 @@ pub mod archive;
 
 use std::collections::BTreeMap;
 
-use culprit_model::catalog::{IndexStat, TableStat};
+use crate::maintenance::{OPTIONS_SQL, storage_options};
+use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
 
 /// Projects a PostgreSQL table `NativeCounterSet` into `TableStat`, keeping negative/uncounted row estimates as `None`.
 pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&str) -> Option<f64>) -> TableStat {
@@ -34,7 +35,10 @@ pub fn project_table(properties: &BTreeMap<String, String>, counter: impl Fn(&st
         forwarded_records: None,
         forwarded_fetches: None,
         xid_age: counter("xid_age"),
-        storage: None,
+        // The rest of a table's storage facts comes from a read of its own, which only a full scan sends.
+        storage: properties
+            .get("options")
+            .map(|options| TableStorage { options: storage_options(options), ..Default::default() }),
         in_row_bytes: counter("in_row_bytes"),
         lob_bytes: counter("lob_bytes"),
         overflow_bytes: None,
@@ -79,6 +83,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
                     {analyze} AS last_analyze,
                     CASE WHEN c.relkind = 'p' THEN NULL ELSE age(c.relfrozenxid) END AS xid_age,
                     {partition_of} AS partition_of,
+                    {OPTIONS_SQL} AS options,
                     s.relid::text AS relation_id, c.relkind::text AS relation_kind,
                     pg_catalog.to_jsonb(s)::text AS native_stats,
                     (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AS database_oid,
@@ -117,6 +122,26 @@ pub fn partition_parent(alias: &str) -> String {
     )
 }
 
+/// Looking up the statistics of every relation costs a large database seconds.
+const DATED_RELATIONS: usize = 5_000;
+
+/// Since when this server's counters of the connected database have counted at least. `stats_reset` moves with every
+/// reset, also of a single index. From PostgreSQL 15 it is NULL until the first one, and again after a crash has
+/// discarded the statistics. The oldest time in them was then recorded since. A shared catalog keeps its own.
+fn counted_since(version_num: u32) -> String {
+    // Any relation gives a valid date, so a part of them is enough. Only tables are vacuumed and analyzed.
+    let (scanned, kinds) =
+        if version_num >= 160_000 { (", pg_stat_get_lastscan(r.oid)", "'r', 'm', 'i'") } else { ("", "'r', 'm'") };
+    iso_micros(&format!(
+        "coalesce((SELECT d.stats_reset FROM pg_stat_database d WHERE d.datname = current_database()),
+                  (SELECT min(least(pg_stat_get_last_vacuum_time(r.oid), pg_stat_get_last_autovacuum_time(r.oid),
+                                    pg_stat_get_last_analyze_time(r.oid), pg_stat_get_last_autoanalyze_time(r.oid){scanned}))
+                   FROM (SELECT c.oid FROM pg_class c WHERE c.relkind IN ({kinds}) AND NOT c.relisshared
+                         LIMIT {DATED_RELATIONS}) r),
+                  now())"
+    ))
+}
+
 pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Option<usize>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
     // An index being built or rebuilt by CREATE/REINDEX CONCURRENTLY has indisvalid = false until the build finishes;
@@ -141,7 +166,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
     let sql = format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
-                x.indisunique, x.indisprimary, x.indisready, {usable} AS usable,
+                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {usable} AS usable,
                 (SELECT string_agg(
                     CASE WHEN x.indkey[k - 1] <> 0
                          THEN (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1])
@@ -161,14 +186,14 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                           AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
                               (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
                               100)
-                         THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
+                         THEN 'COLLATE ' || quote_ident(coll.collname) END, {null_place}), chr(31) ORDER BY k)
                  FROM generate_series(1, x.indnkeyatts) AS k
                  JOIN pg_opclass opc ON opc.oid = x.indclass[k - 1]
                  LEFT JOIN pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
                 {partition_of} AS partition_of,
                 {filter} AS filter,
                 i.relpages::bigint * current_setting('block_size')::bigint AS estimated_bytes,
-                s.idx_scan, {last_read} AS last_read,
+                s.idx_scan, {last_read} AS last_read, {counted_since} AS counted_since,
                 {definition} AS definition,
                 x.indexrelid::text AS index_oid, x.indrelid::text AS table_oid,
                 x.indkey::text AS native_keys, x.indnkeyatts::text AS native_key_count,
@@ -186,6 +211,8 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
            AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
            AND t.relkind IN ('r', 'm', 'p')",
         partition_of = partition_parent("i"),
+        counted_since = counted_since(version_num),
+        null_place = crate::family::catalog::NULL_PLACE,
     );
     match limit {
         Some(limit) => format!("{sql} LIMIT {limit}"),
@@ -198,7 +225,7 @@ pub const INDEX_SIZES_SQL: &str =
          FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_namespace n ON n.oid = i.relnamespace
          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%'";
 
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result, native_counters::MAX_NATIVE_PROPERTY_BYTES};
 use culprit_protocol::{CollectionStop, NativeRow};
 use serde_json::Value;
 
@@ -304,11 +331,17 @@ pub fn decode_table(row: &impl NativeRow, database_oid: &str) -> Result<TableEvi
         "last_vacuum",
         "last_analyze",
         "partition_of",
+        "options",
         "size_basis",
     ] {
         if let Some(value) = row.value(name).flatten() {
             properties.insert(name.into(), value.into());
         }
+    }
+    // Whoever owns the table typed these values, at any length. One that can't be recorded counts as not read, or it
+    // would cost every table of the database its capture.
+    if properties.get("options").is_some_and(|options: &String| options.len() > MAX_NATIVE_PROPERTY_BYTES) {
+        properties.remove("options");
     }
     Ok(TableEvidence { identity, counters, properties })
 }
@@ -339,6 +372,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "kind",
         "indisunique",
         "indisprimary",
+        "indisexclusion",
         "indisready",
         "native_valid",
         "native_live",
@@ -398,6 +432,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         filter: optional("filter"),
         is_unique: flag("indisunique"),
         is_primary_key: flag("indisprimary"),
+        is_exclusion: flag("indisexclusion"),
         is_clustered: false,
         is_disabled: !flag("usable"),
         state: None,
@@ -414,7 +449,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         created_at_latest: None,
         partition_of: optional("partition_of"),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
-        counters_since: None,
+        counters_since: number("idx_scan").and(optional("counted_since")),
     }
 }
 
@@ -427,6 +462,19 @@ fn opclasses(list: Option<&str>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod index_tests {
     use super::*;
+    #[test]
+    fn the_read_dates_its_counters_and_compares_keys_by_all_that_orders_them() {
+        for (version, dated) in [(150_000, "'r', 'm')"), (160_000, "'r', 'm', 'i')")] {
+            let sql = index_query(version, false, true, None);
+            assert!(sql.contains(dated) && sql.contains("LIMIT 5000)"), "{version}: {sql}");
+            assert_eq!(sql.contains("pg_stat_get_lastscan"), version == 160_000);
+            assert!(sql.contains(
+                "THEN 'COLLATE ' || quote_ident(coll.collname) END, \
+                 CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END)"
+            ));
+        }
+    }
+
     #[test]
     fn operator_classes_and_collations_per_key() {
         assert_eq!(opclasses(None), None);
@@ -504,6 +552,7 @@ pub fn project_archived_index(
         filter,
         is_unique: recorded_flag(properties, "indisunique")?,
         is_primary_key: recorded_flag(properties, "indisprimary")?,
+        is_exclusion: recorded_flag(properties, "indisexclusion")?,
         is_clustered: false,
         is_disabled: !(valid && ready),
         state: None,

@@ -146,8 +146,11 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
     use culprit_sqlite_portable::advice_fragments as frag;
     match *case {
         ConfigCase::NoStatistics { secondary, rows_known } => {
-            let mut summary =
-                vec![t!("check.config.sqlite_statistics.summary", n = secondary, count = secondary.to_string())];
+            let mut summary = vec![t!(
+                "check.config.sqlite_statistics.summary",
+                n = secondary,
+                count = format::digits(secondary.to_string())
+            )];
             if !rows_known {
                 summary.push(t!("check.config.sqlite_statistics.sizes_unknown"));
             }
@@ -193,7 +196,7 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
             }
         }
         ConfigCase::ForeignKeysOff { count } => {
-            let said = count.to_string();
+            let said = format::digits(count.to_string());
             Words {
                 title: t!("check.config.sqlite_foreign_keys.title"),
                 summary: t!("check.config.sqlite_foreign_keys.summary", n = count, count = &said),
@@ -209,7 +212,7 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
             }
         }
         ConfigCase::IndexStatistics { table, ref missing } => {
-            let count = missing.len().to_string();
+            let count = format::digits(missing.len().to_string());
             Words {
                 title: t!(
                     "check.config.sqlite_index_statistics.title",

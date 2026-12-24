@@ -13,10 +13,8 @@ use culprit_read::SnapshotSource;
 
 use culprit_postgres_provider::{
     PostgresProvider,
-    capture::{
-        ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo, current_work_budget, job_budget,
-        progress_budget,
-    },
+    capture::{ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo},
+    recipes::Route,
 };
 pub(super) mod activity;
 pub(super) mod blocking;
@@ -50,13 +48,16 @@ pub(super) fn bound_source<R: SnapshotIo>(
 ) -> Result<PostgresPageSource<R>> {
     SnapshotSource::new(reader, PostgresPageBinding, request)
 }
+/// A scheduled read opens through its row in the table. The arms here are the questions that only an investigation asks.
 pub(crate) fn safety_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
+    if recipes::is_guarded_baseline(request) {
+        return recipes::profile_source(driver, request, profile);
+    }
     match &request.selection {
-        CollectionSelection::Activity { focus: None } => activity::profile_source(driver, request, profile),
         CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(driver, request, profile),
         CollectionSelection::SourceRead { focus, .. }
             if focus.question == SourceReadQuestion::ReadableSecondaryRecovery =>
@@ -110,7 +111,7 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
         return Err(invalid());
     }
     let mut request = request.clone();
-    request.budget = job_budget(&request.budget);
+    request.budget = Route::Jobs.bounded(&request.budget);
     let reader = driver.read_jobs(request.budget.clone());
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
 }

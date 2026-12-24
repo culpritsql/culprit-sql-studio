@@ -1,11 +1,13 @@
 //! Portable pressure-signal grading and normalization over declared check and engine metadata.
 
 use culprit_check_kit::{CheckDecl, SignalGradeKind};
-use culprit_model::finding::Finding;
+use culprit_model::finding::{Finding, RecordedFindingMessages};
 use culprit_model::i18n::{self, Message, MessageKeyword, MessageValue};
 use culprit_model::resources::{Pressure, Signal, SignalStatus};
-use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, Engine, MeasurementScope, ServerInfo, Severity, SignalScope, key, message, t};
+use culprit_model::time::RATE_MIN_HOURS;
+use culprit_model::{
+    CheckId, Engine, LocalizedText, MeasurementScope, ServerInfo, Severity, SignalScope, key, message,
+};
 
 /// Keep available timestamps inside the requested interval. Deadlocks without a
 /// recorded time still belong to their measured history.
@@ -36,16 +38,16 @@ pub fn select_measurements<M>(
     resources.dedup_by_key(|s| epoch(&s.at));
 }
 
-/// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules.
-pub fn grade_signals<'a, Facts: 'a>(
+/// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. An owner's
+/// signal rules name only signals it reads.
+pub fn grade_signals<'a, Facts: RecordedFindingMessages + 'a>(
     owner: Engine,
     pressure: &mut Pressure,
     checks: &[&CheckDecl],
     findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
 ) {
     for rule in owner.spec().signal_rules() {
-        let Some((check, kind)) = graded_check(rule.key, checks.iter().copied().filter(|check| check.applies(owner)))
-        else {
+        let Some((check, kind)) = graded_check(rule.key, checks.iter().copied()) else {
             continue;
         };
         let Ok(key) = culprit_model::MetricKey::parse(rule.key) else { continue };
@@ -53,7 +55,7 @@ pub fn grade_signals<'a, Facts: 'a>(
         let evidence = findings
             .clone()
             .filter(|finding| check == &finding.check && finding.is_actionable())
-            .map(|finding| (finding.severity, finding.title.as_str()));
+            .map(|finding| (finding.severity, finding.recorded_title()));
         apply_grade(signal, kind, evidence);
     }
 }
@@ -68,7 +70,7 @@ fn graded_check<'a>(
         .map(|check| (&check.id, check.signal_grade_kind))
 }
 
-fn apply_grade<'a>(signal: &mut Signal, kind: SignalGradeKind, findings: impl Iterator<Item = (Severity, &'a str)>) {
+fn apply_grade(signal: &mut Signal, kind: SignalGradeKind, findings: impl Iterator<Item = (Severity, LocalizedText)>) {
     if signal.scope == SignalScope::Cumulative
         || (kind == SignalGradeKind::Queue && signal.current_database_queue().is_none())
     {
@@ -78,14 +80,14 @@ fn apply_grade<'a>(signal: &mut Signal, kind: SignalGradeKind, findings: impl It
     let cleanup = kind == SignalGradeKind::CleanupHolder;
     if signal.value == 0.0 && !cleanup {
         signal.status = SignalStatus::Good;
-        signal.healthy = Some(t!("health.queue_empty"));
+        signal.healthy = Some(message!("health.queue_empty").into());
         return;
     }
     let (severity, title) =
         findings.fold((None, None), |(max, first), (severity, title)| (max.max(Some(severity)), first.or(Some(title))));
     let baseline = if signal.value == 0.0 { SignalStatus::Good } else { SignalStatus::Info };
     signal.status = finding_status(severity, baseline);
-    if let Some(healthy) = title.map(str::to_owned).or_else(|| cleanup.then(|| t!("health.cleanup_holder"))) {
+    if let Some(healthy) = title.or_else(|| cleanup.then(|| message!("health.cleanup_holder").into())) {
         signal.healthy = Some(healthy);
     }
 }
@@ -149,7 +151,7 @@ pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, 
             };
         }
         if let Some(explain_key) = rule.and_then(|rule| rule.explain) {
-            s.healthy = Some(i18n::t(explain_key, &[]));
+            s.healthy = Some(Message::catalog(explain_key, &[]).into());
             s.status = SignalStatus::Info;
         }
         let Some(measured_in) = s
@@ -183,71 +185,10 @@ pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, 
         {
             // One observed queue is worth a look, not proof of sustained starvation.
             signal.status = SignalStatus::Watch;
-            signal.healthy = Some(t!("health.queue_now"));
+            signal.healthy = Some(message!("health.queue_now").into());
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{apply_grade, graded_check, label_within_server};
-    use culprit_check_kit::SignalGradeKind;
-    use culprit_model::i18n::{Message, MessageValue};
-    use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
-    use culprit_model::{MeasurementScope, Severity, SignalScope, message, t};
-
-    fn measured(label: Message, scope: MeasurementScope) -> Signal {
-        let mut signal = Signal::new("signal", label, 1.0, SignalUnit::Count, SignalScope::Now);
-        signal.measurement_scope = Some(scope);
-        signal
-    }
-
-    #[test]
-    fn a_server_wide_label_reads_without_its_scope_only_where_the_label_words_it() {
-        let server = MeasurementScope::Server;
-        // The scope this module wraps around a label.
-        let wrapped = message!("health.label.whole_server", label = message!("provider.mssql.signal.shared"));
-        assert_eq!(label_within_server(&measured(wrapped, server)).unwrap(), t!("provider.mssql.signal.shared"));
-        // SQL Server's labels carry the scope in a keyword.
-        let page_life = |whole: MessageValue| message!("provider.mssql.signal.page_life", whole = whole);
-        let plain = message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("other")).render();
-        let signal = measured(page_life(MessageValue::keyword("server")), server);
-        assert_ne!(signal.label_message.render(), plain);
-        assert_eq!(label_within_server(&signal).unwrap(), plain);
-        assert_eq!(label_within_server(&measured(page_life(MessageValue::Text("server".into())), server)), None);
-        // MySQL labels specify how to read a server-wide signal within a group.
-        let row_locks = measured(message!("provider.mysql.signal.row_lock_time"), server);
-        let within = message!("provider.mysql.signal.row_lock_time", whole = MessageValue::keyword("within")).render();
-        assert_ne!(row_locks.label_message.render(), within);
-        assert_eq!(label_within_server(&row_locks).unwrap(), within);
-        // A whole instance is not the server; a database's label and one without the choice are left alone.
-        let instance = message!("provider.mssql.signal.plans_compiled", whole = MessageValue::keyword("instance"));
-        assert_eq!(label_within_server(&measured(instance, server)), None);
-        assert_eq!(
-            label_within_server(&measured(page_life(MessageValue::keyword("server")), MeasurementScope::Database)),
-            None
-        );
-        assert_eq!(label_within_server(&measured(message!("provider.mssql.signal.shared"), server)), None);
-    }
-
-    #[test]
-    fn declared_signal_key_governs_current_grade_and_zero_queue() {
-        let decl: &culprit_check_kit::CheckDecl = &crate::worker_pressure::DECLARATION;
-        assert_eq!(decl.id, "worker-pressure");
-        let key = decl.graded_signal.as_ref().expect("declared graded signal").key.as_str();
-        let declarations = [decl];
-        let mut signal = Signal::new(key, "test", 4.0, SignalUnit::Count, SignalScope::Now);
-        signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
-        assert_eq!(graded_check(&signal.key, declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));
-        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::Medium, "observed queue")].into_iter());
-        assert_eq!(signal.status, SignalStatus::Watch);
-        assert_eq!(signal.healthy.as_deref(), Some("observed queue"));
-        signal.value = 0.0;
-        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "earlier queue")].into_iter());
-        assert_eq!(signal.status, SignalStatus::Good);
-        assert_eq!(signal.healthy.as_deref(), Some(t!("health.queue_empty").as_str()));
-        signal.scope = SignalScope::Cumulative;
-        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "cumulative queue")].into_iter());
-        assert_eq!(signal.status, SignalStatus::Info);
-    }
-}
+mod tests;

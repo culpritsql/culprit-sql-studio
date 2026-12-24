@@ -1,6 +1,6 @@
 use crate::SnapshotDraft as Snapshot;
 
-use super::alter_table::normalized_base_type;
+use super::alter_table::normalized_base_type_with;
 
 fn postgres_snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap()
@@ -715,8 +715,8 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
 
     // MySQL unsigned vs signed integer types on FK columns are caught as a type mismatch.
-    assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
-    assert_eq!(normalized_base_type("bigint(20)"), "bigint");
+    assert_eq!(normalized_base_type_with("bigint(20) unsigned", &[]), "bigint unsigned");
+    assert_eq!(normalized_base_type_with("bigint(20)", &[]), "bigint");
 
     // Nested block comments, CRLF line comments, and delimited names with semicolons are preserved.
     let nested_and_cr = format!(
@@ -3206,7 +3206,7 @@ fn non_nesting_comment_keeps_following_diagnostic_spans() {
 
 #[test]
 fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
-    use super::{lex::split_statements, rewrite::confirmed_statement_spans};
+    use super::{lex::split_statements, rewrite::try_confirmed_statement_spans};
     for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let sql = r"SELECT E'a\';still a literal'; SELECT $note$from orders;$note$;";
         let statements = [r"SELECT E'a\';still a literal'", "SELECT $note$from orders;$note$"];
@@ -3218,11 +3218,12 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
             }),
             statements
         );
-        let confirmed = confirmed_statement_spans(sql, {
+        let confirmed = try_confirmed_statement_spans(sql, {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
             owner.grammar()
-        });
+        })
+        .unwrap();
         assert_eq!(
             confirmed.iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>(),
             [r"SELECT E'a\';still a literal';", "SELECT $note$from orders;$note$;",]
@@ -3231,12 +3232,13 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
 
     let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
     assert!(
-        confirmed_statement_spans(sql, {
+        try_confirmed_statement_spans(sql, {
             let engine_id = culprit_portable_roster::engine_ids::MYSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
             owner.grammar()
         })
+        .unwrap()
         .is_empty()
     );
 }
@@ -3260,11 +3262,11 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let displayed = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(displayed.as_bytes()),
-        "7afba151ba6deea44f1731912c52a0446716240f17cbc0875c460d9defd41b42",
+        "5dbbe9d81b60b9724e1f5e4b21eed1fde69fa23a8fba3288dac18e39423a06e8",
         "{displayed}"
     );
     let wire = serde_json::to_vec(&admitted).unwrap();
-    assert_eq!(culprit_model::plan::digest(&wire), "12e8b33092210d6741f6e047db4bc25dcc98495ab2e71dc949f7fc8a7712aaa7");
+    assert_eq!(culprit_model::plan::digest(&wire), "43abf1169a70509bb5cb6fabb9fe502d632315661d486154261be5b62972e53d");
     let rewritten = super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap();
     assert_eq!(rewritten.0, "CREATE INDEX CONCURRENTLY idx_example ON public.orders (created_at);");
     assert_eq!(rewritten.1, 1);

@@ -13,12 +13,14 @@ use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
 };
+use culprit_model::Counter;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn memory_actor() -> ActivityObservation {
     let mut row = actor();
@@ -87,14 +89,14 @@ fn grant(focus: &ActivityRequestFocus) -> ExecutionGrantObservation {
         scope: Some(MeasurementScope::Database),
         requested_without_offset: "2020-01-01T00:01:01".into(),
         granted_without_offset: None,
-        requested_kibibytes: Some("9007199254740993".into()),
-        required_kibibytes: Some("64".into()),
+        requested_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        required_kibibytes: Some(Counter::new(64)),
         granted_kibibytes: None,
         used_kibibytes: None,
         maximum_used_kibibytes: None,
         ideal_kibibytes: None,
-        wait_ms: Some("40000".into()),
-        timeout_seconds: Some("25".into()),
+        wait_ms: Some(Counter::new(40_000)),
+        timeout_seconds: Some(Counter::new(25)),
         degree_of_parallelism: None,
         reserved_workers: None,
         used_workers: None,
@@ -229,7 +231,7 @@ fn with_peers(
             request.statement_identity = Some(NativeIdentity::new(format!("native-statement-{index}")));
             peer.state = ExecutionGrantState::Granted;
             peer.granted_without_offset = Some("2020-01-01T00:01:01.003".into());
-            peer.granted_kibibytes = Some("64".into());
+            peer.granted_kibibytes = Some(Counter::new(64));
             peer
         })
         .collect::<Vec<_>>();
@@ -379,7 +381,7 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
     reversed.reverse();
     assert!(source.matches_request_memory_input(&report, &reversed));
     let mut changed = rows[0].1.clone();
-    changed.wait_ms = Some("10000".into());
+    changed.wait_ms = Some(Counter::new(10_000));
     assert!(changed.is_valid());
     assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
     for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {
@@ -437,16 +439,15 @@ fn peer_only_missing_duplicate_foreign_clock_source_or_resource_cannot_close_a_f
 }
 
 #[test]
-fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent() {
+fn a_restored_episode_can_reconstruct_its_exact_middle_parent() {
     let first = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let middle = memory_frame(2, vec![memory_actor()], false);
     let second = observe(&middle, Some(&first.checkpoint));
     let third = observe(&memory_frame(3, vec![memory_actor()], true), Some(&second.checkpoint));
-    let recovered = observe(&memory_frame(4, vec![], true), Some(&third.checkpoint));
     let restored: DiagnosticCheckpoint =
-        serde_json::from_slice(&serde_json::to_vec(&recovered.checkpoint).unwrap()).unwrap();
+        serde_json::from_slice(&serde_json::to_vec(&third.checkpoint).unwrap()).unwrap();
     let episode = &restored.episodes[0];
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.latest, third.checkpoint.episodes[0].latest);
     let DiagnosticFocusPlan::Ready(question) = episode.plan_focus(&middle.0, &middle.2[0].1, &middle.2[0].0).unwrap()
     else {
         panic!()
@@ -455,8 +456,8 @@ fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent(
     let (source, input, _) =
         captured(question.activity_participant().unwrap().clone(), RequestMemoryMembership::NotObserved);
     let update = analyze_diagnostic_memory(&source, &input, &[], &restored, "2020-01-01T01:00:00Z", None).unwrap();
-    assert_eq!(update.revisions[0].episode.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(update.revisions[0].episode.recovery, episode.recovery);
+    assert_eq!(update.revisions[0].episode.id, episode.id);
+    assert!(update.revisions[0].episode.recovery.is_none());
 }
 
 #[test]
@@ -526,7 +527,7 @@ fn a_logical_target_without_a_native_member_cannot_authorize_a_memory_followup()
     let update = observe(&unqualified, None);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
-    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert!(matches!(
         episode.plan_focus(&unqualified.0, &unqualified.2[0].1, &unqualified.2[0].0).unwrap(),
@@ -541,6 +542,26 @@ fn a_logical_target_without_a_native_member_cannot_authorize_a_memory_followup()
     .unwrap();
     assert!(matches!(
         pending.plan_focus(&unqualified.0, &unqualified.2[0].1, &unqualified.2[0].0).unwrap(),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Member
+        })
     ));
+}
+
+#[test]
+fn memory_and_compilation_waits_still_need_the_statement_that_asked() {
+    for class in [ActivityWaitClass::ExecutionGrant, ActivityWaitClass::CompilationAdmission] {
+        let mut row = memory_actor();
+        row.statement_identity = None;
+        row.wait.as_mut().unwrap().class = Some(class);
+        let observed = observe(&memory_frame(1, vec![row], true), None);
+        assert!(observed.focuses.is_empty(), "{class:?}");
+        let [episode] = observed.checkpoint.episodes.as_slice() else { panic!("one wait") };
+        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "{class:?}");
+        assert_eq!(
+            episode.issue,
+            Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }),
+            "{class:?}"
+        );
+    }
 }

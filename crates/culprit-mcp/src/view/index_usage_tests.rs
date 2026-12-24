@@ -69,7 +69,7 @@ fn only_the_exact_schema_table_and_index_keep_their_own_captured_operators() {
     selected.base.schema = "a.b".into();
     selected.base.name = "c".into();
     report.summary.index_usage = [
-        ("a.b", "c", "d", "expected"),
+        ("a.b", "c", "d", "Index Seek"),
         ("a", "b.c", "d", "other table"),
         ("a", "b", "c.d", "other index"),
         ("A.b", "c", "d", "other schema"),
@@ -89,13 +89,14 @@ fn only_the_exact_schema_table_and_index_keep_their_own_captured_operators() {
     .collect();
     let uses = index_usage(&report, &selected, test_policy(owner(), AgentAccess::Query));
     assert_eq!(uses.len(), 4);
-    for (index, op) in [("d", "expected"), ("D", "uppercase"), ("[d]", "brackets"), ("\"d\"", "quotes")] {
+    for (index, op) in [("d", "Index Seek"), ("D", "uppercase"), ("[d]", "brackets"), ("\"d\"", "quotes")] {
         assert_eq!(uses[index].len(), 1);
-        assert_eq!(uses[index][0]["operators"], json!([op]));
+        assert_eq!(uses[index][0]["ops"], json!([op]));
         assert_eq!(uses[index][0]["query_id"], query_id);
     }
     let hidden = index_usage(&report, &selected, test_policy(owner(), AgentAccess::Stats));
-    assert_eq!(hidden["d"][0]["operators"], json!(["…"]));
+    assert_eq!(hidden["d"][0]["ops"], json!(["Index Seek"]));
+    assert_eq!(hidden["D"][0]["ops"], json!(["…"]), "the engine declares no operator of that name");
 }
 
 #[test]
@@ -111,13 +112,13 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
         let mut table = sample_table.clone();
         table.base.schema = schema.into();
         table.base.name = name.into();
-        table.mssql = None;
+        table.native = None;
         report.snapshot.tables.push(table);
         let mut stat = sample_index.clone();
         stat.base.schema = schema.into();
         stat.base.table = name.into();
         stat.base.name = index.into();
-        stat.mssql = None;
+        stat.native = None;
         report.snapshot.indexes.push(stat);
     }
     report.summary.index_usage.push(PlanIndexUse {
@@ -127,7 +128,9 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
         query_id,
         ops: vec!["Seek".into()],
     });
-    let list = tables(&report, owner(), test_policy(owner(), AgentAccess::Query), &IdentityMasker::unstamped());
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = culprit_workspace::resolve_report(&report, &roster).unwrap();
+    let list = tables(&source, test_policy(owner(), AgentAccess::Query)).unwrap();
     let names = list["tables"].as_array().unwrap();
     assert_eq!(names.len(), 3);
     for name in names {

@@ -3,7 +3,7 @@ use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::blocking::blocking_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
-use culprit_model::t;
+use culprit_model::{i18n::ReportText, t};
 use culprit_protocol::ActivityWaitOwner;
 
 fn report(case: BlockingCase) -> BlockingReport {
@@ -84,8 +84,8 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
         .map(|ordinal| {
             let mut copy = chain.clone();
             copy.tree.key = format!("controlled-graph-key-{ordinal}");
-            copy.headline = format!("controlled-chain-{ordinal}");
-            copy.advice = "é".repeat(4096);
+            copy.headline = ReportText::display_only(format!("controlled-chain-{ordinal}"));
+            copy.advice = ReportText::display_only("é".repeat(4096));
             copy
         })
         .collect();
@@ -154,7 +154,7 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
     )
     .unwrap();
     let text = blocking(&report);
-    assert!(text.contains(&report.metadata_queue.summary));
+    assert!(text.contains(report.metadata_queue.summary.as_str()));
     for case in &report.metadata_queue.explanations {
         assert!(text.contains(case.victim_summary.as_str()));
         assert!(text.contains(case.mechanism.as_str()));
@@ -219,7 +219,7 @@ fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_e
         .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = blocking(&report);
-        assert!(text.contains(&report.metadata_queue.summary));
+        assert!(text.contains(report.metadata_queue.summary.as_str()));
         assert!(text.contains(&t!("view.metadata_queue.issue.pending_native")));
         for words in &report.metadata_queue.explanations {
             assert!(text.contains(words.mechanism.as_str()));

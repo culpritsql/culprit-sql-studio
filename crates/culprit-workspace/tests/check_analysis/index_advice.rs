@@ -275,7 +275,7 @@ fn a_plan_forced_by_hand_says_what_automatic_plan_correction_does() {
     let fix = |actual: &str| {
         let mut s = snapshot("mssql-demo.json");
         let query = s.workload.as_ref().unwrap().queries[0].id.clone();
-        s.tuning = Some(TuningAdvice {
+        s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
             plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
             automatic_tuning: vec![AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -328,7 +328,7 @@ fn a_plan_forced_by_hand_says_what_automatic_plan_correction_does() {
 fn sql_server_tuning_advice_and_forced_plan_failures() {
     let mut s = snapshot("mssql-demo.json");
     let query = s.workload.as_ref().unwrap().queries[0].id.clone();
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         automatic_tuning: vec![AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -377,7 +377,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
 #[test]
 fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
     let mut s = snapshot("mssql-demo.json");
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),
@@ -448,7 +448,7 @@ fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
     );
     // On, it keeps checking the plan it forced; only the one forced by hand goes unchecked.
     let mut on = s.clone();
-    on.tuning.as_mut().unwrap().automatic_tuning = vec![AutomaticTuningOption {
+    on.mssql_mut().unwrap().tuning.as_mut().unwrap().automatic_tuning = vec![AutomaticTuningOption {
         name: "FORCE_LAST_GOOD_PLAN".into(),
         desired: "ON".into(),
         actual: "ON".into(),
@@ -465,7 +465,7 @@ fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
         "{}",
         checked.summary
     );
-    on.tuning.as_mut().unwrap().forced_plans.retain(|p| p.query_id == "9");
+    on.mssql_mut().unwrap().tuning.as_mut().unwrap().forced_plans.retain(|p| p.query_id == "9");
     let all = tuning(&on).into_iter().find(|f| f.id == "tuning-advice:forced-plans").expect("the forced plan");
     assert!(!all.summary.contains("without anything saying so"), "{}", all.summary);
     assert!(all.summary.ends_with("unforces one that turns out slower."), "{}", all.summary);
@@ -519,7 +519,7 @@ fn node_mut(node: &mut PlanNode, id: u32) -> Option<&mut PlanNode> {
 #[test]
 fn a_scan_of_a_small_filtered_index_is_not_a_read_of_the_whole_table() {
     let mut s = snapshot("mssql-demo.json");
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![ForcedPlan {
             query_id: "9".into(),
@@ -600,7 +600,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         }),
         ..Default::default()
     };
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("CreateIndex", "order_items", "nci_wi_order_items_1", &["order_id"]),
@@ -670,7 +670,7 @@ fn literal_families_and_single_use_plans() {
         cached_bytes: Some(480.0 * 1024.0 * 1024.0),
         query_ids: vec![],
     }];
-    s.plan_cache = Some(PlanCacheUse {
+    s.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
         single_use_plans: 30_000.0,
         single_use_bytes: 1.5 * 1024.0 * 1024.0 * 1024.0,
         total_plans: 40_000.0,
@@ -1448,7 +1448,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
             ..Default::default()
         }
     };
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("nci_1", &["priority", "customer_id"], &["subject"], 2.0),
@@ -1535,7 +1535,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
 
 /// The demo with Azure's recommendation of an index on `table` (`columns`, including `include`), scored `score`.
 fn recommended(s: &mut Snapshot, table: &str, columns: &[&str], include: &[&str], score: f64) {
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "IR_low".into(),

@@ -8,9 +8,7 @@ use culprit_model::plan::{
 };
 use culprit_model::{EngineId, EngineOwners, Result};
 
-use super::{
-    ConversionEvidence, PlanInput, conversion_evidence_in, parallelism, spills_are_minor, table_gone, with_owner,
-};
+use super::{PlanInput, parallelism, table_gone, with_owner};
 use crate::PlanScope;
 
 pub struct PlanAssessment<'a> {
@@ -52,15 +50,6 @@ impl<'a> PlanAssessment<'a> {
         &self.spills
     }
 
-    /// True only when the existing warning rule has sized every reported node spill and found it small.
-    pub fn spills_are_minor(&self) -> bool {
-        spills_are_minor(self.plan())
-    }
-
-    pub fn conversion(&self) -> Option<ConversionEvidence<'a>> {
-        conversion_evidence_in(self.plan)
-    }
-
     pub fn into_insights(self) -> PlanInsights {
         self.rendered
     }
@@ -72,28 +61,10 @@ pub fn assess_in<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     context: &PlanViewContext<'_>,
     scope: PlanScope<'_, F, E>,
 ) -> Result<PlanAssessment<'p>> {
-    assess(wire, context, scope, None)
-}
-
-/// Reassess a retained plan, keeping the restrictions of its recorded annotation.
-pub fn assess_recorded_in<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
-    wire: &'p PlanWire<F>,
-    context: &PlanViewContext<'_>,
-    scope: PlanScope<'_, F, E>,
-) -> Result<PlanAssessment<'p>> {
-    assess(wire, context, scope, wire.insights.as_ref())
-}
-
-fn assess<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
-    wire: &'p PlanWire<F>,
-    context: &PlanViewContext<'_>,
-    scope: PlanScope<'_, F, E>,
-    recorded: Option<&PlanInsights>,
-) -> Result<PlanAssessment<'p>> {
     scope.admit_value(wire)?;
     let owner = scope.registration(wire.engine_id())?;
     let input = PlanInput::for_policy(wire.portable(), *owner.policy)?;
-    let rendered = with_owner(wire, owner, context, recorded)?;
+    let rendered = with_owner(wire, owner, context, None)?;
     let plan = input.wire();
     let valid_nodes = plan.nodes().into_iter().map(|node| node.id).collect::<BTreeSet<_>>();
     let shares = crate::export::shares::PlanShares::new(input);
@@ -241,7 +212,7 @@ mod tests {
             impact: 0.6,
             fixed_weight: false,
             nodes: vec![1],
-            title: String::new(),
+            title: culprit_model::i18n::ReportText::display_only(""),
             detail: culprit_model::i18n::ReportText::display_only(String::new()),
             fix: culprit_model::i18n::ReportText::display_only(String::new()),
             fix_sql: Some(culprit_model::AdviceSql::from_fragment(TEST_SQL[0])),

@@ -4,19 +4,16 @@ use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, PlatformCap
 use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;
 use culprit_model::{
-    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, i18n::Message, message, t,
+    Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, format, i18n::Message, message, t,
 };
 use culprit_protocol::CollectionStop;
 
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql};
 use culprit_mssql_portable::{PROFILE, advice_fragments as advice};
 
 fn grant(permission: culprit_model::AdviceFragment, principal: &str) -> AdviceSql {
     let mut statement = AdviceSql::builder();
-    statement
-        .fragment(permission)
-        .sensitive(SensitiveKind::LoginName, principal, AdviceIdentifierQuote::Strict)
-        .fragment(advice::SEMICOLON);
+    statement.fragment(permission).identifier(principal, AdviceIdentifierQuote::Strict).fragment(advice::SEMICOLON);
     statement.build()
 }
 
@@ -141,7 +138,7 @@ impl Probe {
             Some(13) => "SQL Server 2016".into(),
             Some(12) => "SQL Server 2014".into(),
             None => "SQL Server".into(),
-            Some(n) => t!("provider.mssql.product.version", version = n.to_string()),
+            Some(n) => t!("provider.mssql.product.version", version = format::digits(n.to_string())),
         }
     }
 
@@ -298,11 +295,9 @@ mod tests {
     #[test]
     fn principal_names_cannot_break_out_of_the_grant() {
         let sql = grant(advice::GRANT_SHOWPLAN, "app]; DROP LOGIN sa; --");
-        let render = |access| sql.render(access, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert_eq!(render(AdviceDisclosure::Granted), "GRANT SHOWPLAN TO [app]]; DROP LOGIN sa; --];");
-        assert_eq!(
-            render(AdviceDisclosure::Redacted),
-            format!("GRANT SHOWPLAN TO {};", SensitiveKind::LoginName.sql_placeholder())
-        );
+        for access in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            let shown = sql.render(access, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+            assert_eq!(shown, "GRANT SHOWPLAN TO [app]]; DROP LOGIN sa; --];");
+        }
     }
 }

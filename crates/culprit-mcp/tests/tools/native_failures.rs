@@ -204,12 +204,8 @@ fn assert_no_reflected_identifier(value: &impl serde::Serialize) {
 }
 
 fn admitted_audit_template(ws: &Workspace) -> (&'static str, String) {
-    let route = ws.agent_read("native-demo").unwrap();
-    let owner = ws.roster().require(&route.engine()).unwrap();
-    let identifier =
-        owner.grammar().modes.iter().all(|mode| mode.double_quote == culprit_model::DoubleQuote::Identifier);
-    let template = if identifier { FAILED_SQL } else { r#"SELECT * FROM "?""# };
-    (template, route.audit_sql_fingerprint(FAILED_SQL).unwrap())
+    // Only a name can follow FROM, also in SQLite, which can read a word in double quotes as text elsewhere.
+    (FAILED_SQL, ws.agent_read("native-demo").unwrap().audit_sql_fingerprint(FAILED_SQL).unwrap())
 }
 
 fn assert_audit_clean(ws: &Workspace, expected: usize, (template, fingerprint): (&str, String)) {
@@ -587,14 +583,40 @@ mod mysql_wire {
         column
     }
 
+    /// Culprit's second connection, which can stop a statement. Nothing here needs stopping.
+    pub(super) async fn control(listener: &TcpListener) -> tokio::task::JoinHandle<()> {
+        let (mut control, _) = listener.accept().await.unwrap();
+        tokio::spawn(async move {
+            login(&mut control).await;
+            while let Ok((sequence, payload)) = packet(&mut control).await {
+                assert_eq!(sequence, 0);
+                if payload[0] == 1 {
+                    break;
+                }
+                assert_eq!(payload[0], 3, "the control connection issues no observation statements");
+                assert!(!payload.windows(4).any(|word| word == b"KILL"), "a finished statement was stopped");
+                reply(&mut control, 1, OK).await;
+            }
+        })
+    }
+
     pub(super) async fn serve(listener: &TcpListener, bad_plan: Option<&str>) {
         let (mut socket, _) = listener.accept().await.unwrap();
         login(&mut socket).await;
+        let control = control(listener).await;
+        read(socket, bad_plan).await;
+        control.await.unwrap();
+    }
+
+    async fn read(mut socket: TcpStream, bad_plan: Option<&str>) {
         while let Ok((sequence, payload)) = packet(&mut socket).await {
             assert_eq!(sequence, 0);
             let (&command, args) = payload.split_first().unwrap();
             let sql = std::str::from_utf8(args).unwrap();
-            let statement = sql.strip_prefix("/* culprit */ ").unwrap_or(sql);
+            let mut statement = sql;
+            while let Some((_, rest)) = statement.strip_prefix("/*").and_then(|comment| comment.split_once("*/ ")) {
+                statement = rest;
+            }
             match command {
                 // The driver loads settings first. Culprit then requires an observed version
                 // before it can select the session policy and issue the statement.

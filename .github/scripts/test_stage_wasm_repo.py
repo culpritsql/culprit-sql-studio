@@ -75,7 +75,7 @@ class StageWasmRepoTests(unittest.TestCase):
             "stack_policy": {"linear_stack_bytes": 33554432},
             "tools": {
                 "missing": [],
-                "installed_targets": ["aarch64-apple-darwin", "wasm32-unknown-unknown"],
+                "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
                 "locked_bindgen_versions": ["0.2.129"],
                 "bindgen_cli_version": "0.2.129",
                 "bindgen_executable": "/Users/developer/.cargo/bin/wasm-bindgen",

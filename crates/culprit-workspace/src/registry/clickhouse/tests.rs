@@ -10,18 +10,95 @@ use culprit_model::{
 };
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
+use culprit_protocol::{
+    CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream, connection::ConnectionSpec,
+};
 use std::collections::BTreeSet;
 
 use super::*;
 use crate::{SourceProfileAdmission, TelemetryRequest};
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
-use culprit_model::{Capability, WorkloadKind};
+use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 
+/// `system.processes` has no column about locks, so no chain in this read means that nobody asked.
 #[test]
-fn collector_declares_valid_database_recipes() {
-    assert!(recipe_catalog_is_valid(&recipes::telemetry_recipes()));
+fn a_live_read_never_says_that_nobody_waits() {
+    let engine = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE).unwrap();
+    let notes = vec![culprit_model::message!("provider.clickhouse.live").into()];
+    let read = LiveProcessesRead { taken_at: "2026-10-11T12:00:00Z".into(), processes: vec![], notes };
+    let mut live = live_state(read, engine.grammar());
+    live.finish_read(engine.spec());
+    assert!(live.finished.blocking_incomplete);
+}
+
+#[test]
+fn every_declared_recipe_opens_its_own_read_without_native_work() {
+    use crate::capture_fixtures::{
+        clickhouse::clickhouse_incident_capture, current_request_work::clickhouse_current_request_work_evidence,
+    };
+    use culprit_clickhouse_provider::{CaptureSelection, RecipeKind, declared_recipes};
+    let descriptors = recipes::telemetry_recipes();
+    assert!(recipe_catalog_is_valid(&descriptors));
+    let connection = ConnectionSpec {
+        engine: Some(engine_ids::CLICKHOUSE),
+        host: "fixture.invalid".into(),
+        database: Some("sales".into()),
+        ..Default::default()
+    };
+    let provider = ClickHouseBinding::open(&connection, ProviderReadContext::unobserved()).unwrap();
+    for (declared, descriptor) in declared_recipes().zip(&descriptors) {
+        let mut subject = CollectionSubject::Database;
+        let selection = match declared.kind {
+            RecipeKind::Operational => CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+            RecipeKind::Activity => CollectionSelection::plain_activity(),
+            RecipeKind::NodeHealth => {
+                subject = CollectionSubject::Shared {
+                    resource: SharedResourceIdentity {
+                        engine: engine_ids::CLICKHOUSE,
+                        kind: SharedResourceKind::Node,
+                        namespace: NativeIdentity::new("fixture-cluster"),
+                        native: NativeIdentity::new("node-a"),
+                    },
+                };
+                CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
+            }
+            RecipeKind::RecordedExecution => {
+                let (source, records) = clickhouse_incident_capture();
+                let CollectionTarget::Database(target) = source.target else { panic!("a database capture") };
+                let request = records
+                    .iter()
+                    .find_map(|record| match record.clickhouse_observation() {
+                        Some(ClickHouseObservation::Failure(row)) => Some(row.request()),
+                        _ => None,
+                    })
+                    .unwrap();
+                culprit_core::facts::clickhouse::investigation_selection(ClickHouseInvestigation {
+                    target,
+                    request,
+                    earlier_request: None,
+                    table: None,
+                })
+            }
+            RecipeKind::CurrentRequestWork => {
+                clickhouse_current_request_work_evidence().0.diagnostic_focus().unwrap().activity_selection().unwrap()
+            }
+        };
+        let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
+        assert_eq!(descriptors.iter().filter(|recipe| recipe.accepts(&request)).count(), 1, "{}", descriptor.id);
+        assert!(descriptor.accepts(&request), "{}", descriptor.id);
+        // A request without a branch of its own would quietly read the operational tables.
+        let opened = match capture::selection(&request) {
+            CaptureSelection::Operational(None) => RecipeKind::Operational,
+            CaptureSelection::Operational(Some(_)) => RecipeKind::RecordedExecution,
+            CaptureSelection::Activity(None) => RecipeKind::Activity,
+            CaptureSelection::Activity(Some(_)) => RecipeKind::CurrentRequestWork,
+            CaptureSelection::Node(_) => RecipeKind::NodeHealth,
+        };
+        assert_eq!(opened, declared.kind, "{}", descriptor.id);
+        let source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
+        assert_eq!(source.query_count(), 0, "{}", descriptor.id);
+    }
 }
 
 #[tokio::test]
@@ -255,7 +332,7 @@ async fn disposable_http_source() {
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
     let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
     let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
@@ -352,7 +429,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     let (position, query) =
         queries.iter().enumerate().find(|(_, q)| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
@@ -375,7 +452,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
         .find(|(_, q)| q.text.contains("countIf") && q.text.contains("fixture-private-value"))
         .unwrap();
     let _unlogged_resources =
-        checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+        checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
     assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);

@@ -6,9 +6,10 @@ import type { CollectedWindowInput } from "./CollectedWindowInput";
 import type { DerivedContextIssue } from "./DerivedContextIssue";
 import type { DerivedInputReference } from "./DerivedInputReference";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
+import type { Engine } from "./Engine";
 import type { PublishedResourceWindow } from "./PublishedResourceWindow";
 
-export type CollectedWindowSection<Workload, Finding, Identity> = { analysis_id: string, scope_id: string, 
+export type CollectedWindowSection<Workload, Finding, Identity> = { engine: Engine, analysis_id: string, scope_id: string, 
 /**
  * Original namespace/member generation is known. This grants no current/native read authority.
  */

@@ -8,7 +8,7 @@ import { assessFirstQuery } from "../test/statement-assessment";
 import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { TableSignalFacts } from "../views/report-evidence";
 import { PlanCatalog } from "../components/PlanCatalog";
-import { WaitsVital } from "../components/Waits";
+import { WaitsCard } from "../components/Waits";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { engineLimitations, refusal } from "./engines";
 import { fromRust } from "../test/fixtures";
@@ -28,7 +28,7 @@ function costs(engine: Engine, product: string, lead: "planning" | "log" | null)
   query.costs = {
     plan_ms: 7000, plans: 214, failed: 1, aborted: null, aborted_mean_ms: null, warnings: null,
     top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000_000, log_share: 0.4,
-    log_full_pages: null, row_bytes: null, compile_history: null,
+    log_full_pages: null, row_bytes: null,
   };
   assessFirstQuery(report, [
     { kind: "planning", share: 0.09, average_ms: 32.7, runs_per_plan: 1.0, each: true },
@@ -71,7 +71,7 @@ test("A small log share reads as the log's share in each engine's words", () => 
     query.costs = {
       plan_ms: null, plans: null, failed: null, aborted: null, aborted_mean_ms: null, warnings: null,
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000, log_share: 0.4,
-      log_full_pages: null, row_bytes: null, compile_history: null,
+      log_full_pages: null, row_bytes: null,
     };
     assessFirstQuery(report, [{ kind: "log", bytes_per_run: 20_000, bytes_per_row: null, row_takeaway: false }], 0);
     const html = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
@@ -118,14 +118,10 @@ test("An unavailable wait sample uses the engine's own explanation on the dashbo
     ["clickhouse", "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."],
     ["sqlite", "SQLite has no server"],
   ] as const) {
-    const report = fromRust<Report>(demo);
-    report.snapshot.server.engine = engine;
-    report.snapshot.server.product = engine;
-    report.snapshot.waits = [];
-    report.snapshot.observations = (report.snapshot.observations ?? []).filter(
-      (obs) => !(obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "activity-history"),
-    );
-    const html = renderToStaticMarkup(createElement(WaitsVital, { report, onOpen: () => {} }));
+    const { server } = fromRust<Report>(demo).snapshot;
+    const html = renderToStaticMarkup(createElement(WaitsCard, {
+      server: { ...server, engine, product: engine }, waits: { status: "ready", value: null }, onOpen: () => {},
+    }));
     check(html.includes(`title="${explanation}`) && html.includes(`class="hint">${explanation}`), html);
   }
 });

@@ -1,8 +1,5 @@
 use super::*;
 use crate::capture_fixtures::Recovery;
-use crate::collector::analytical::encoding::BatchEncoder;
-use crate::collector::delivery::object_store::ObjectRecoveryStore;
-use crate::collector::delivery::recovery::RecoveryStore;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
@@ -13,13 +10,17 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
+use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use culprit_model::error::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
+use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::PublishedResourcePosition;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
@@ -110,8 +111,8 @@ impl ObjectTransport for Objects {
             return Ok(ObjectWrite::ConditionNotMet);
         }
         let etag = self.revision.fetch_add(1, Ordering::SeqCst).to_string();
-        entries.insert(key.into(), (bytes, etag));
-        Ok(ObjectWrite::Written)
+        entries.insert(key.into(), (bytes, etag.clone()));
+        Ok(ObjectWrite::Written(Some(etag)))
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
         let content = std::fs::read(path).unwrap();
@@ -238,6 +239,39 @@ impl AnalyticalReadStore for Store {
         });
         rows.sort_by_key(position);
         rows.truncate(request.selection.page_rows as usize + 1);
+        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
+    }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        use culprit_evidence::analytical::evidence::PublishedResourceContent;
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let mut rows =
+            self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect::<Vec<_>>();
+        rows.extend(self.publication.lock().unwrap().iter().cloned());
+        let schema = self.catalog.publication();
+        let rows = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect::<Vec<_>>();
+        let analyses = rows.iter().filter(|row| PublishedResourceContent::DerivedDiagnosis.accepts_publication(row));
+        let inputs =
+            analyses.flat_map(|row| row["SourceDescription"]["observation"]["data"]["inputs"].as_array().unwrap());
+        let analyzed = inputs.map(|input| &input["capture"]["capture"]["observation_id"]).collect::<Vec<_>>();
+        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).unwrap();
+        let window = request.selection.window.as_ref().unwrap();
+        let mut intervals = BTreeMap::new();
+        for row in rows.iter().filter(|row| {
+            PublishedResourceContent::QueryHistory.accepts_publication(row)
+                && row["DatabaseSelector"].as_str() == request.database.as_ref().map(|database| database.key())
+                && at(row["IntervalFrom"].as_str().unwrap()) < at(&window.until)
+                && at(row["IntervalUntil"].as_str().unwrap()) > at(&window.from)
+        }) {
+            let interval = (row["SourceId"].as_str().unwrap(), row["IntervalId"].as_str().unwrap());
+            *intervals.entry(interval).or_insert(false) |= analyzed.contains(&&row["ObservationId"]);
+        }
+        let rows = vec![vec![Value::from(intervals.values().filter(|analyzed| !**analyzed).count())]];
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
     async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
@@ -420,9 +454,21 @@ impl Fixture {
         rows: Vec<TelemetryRecord>,
         sequence: u64,
     ) -> CommittedRange {
-        self.objects.readonly.store(false, Ordering::SeqCst);
         let native = Recovery::try_capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence)
             .unwrap_or_else(|error| panic!("archive capture {sequence}: {error:?}"));
+        self.append(native).await
+    }
+    pub(in crate::evidence::tests) async fn append_read(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        capture: culprit_model::CaptureIdentity,
+    ) -> CommittedRange {
+        let schema = self.store.catalog.digest();
+        self.append(Recovery::capture_as("fixture:archive", schema, source, rows, capture)).await
+    }
+    async fn append(&self, native: Recovery) -> CommittedRange {
+        self.objects.readonly.store(false, Ordering::SeqCst);
         let archive =
             Arc::new(ObjectRecoveryStore::open(self.objects.clone(), native.manifest.contract.clone()).await.unwrap());
         let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native).await;
@@ -489,7 +535,7 @@ async fn archive_capture(
         std::fs::write(&path, &bytes).unwrap();
         staged.push(archive.stage(&payload, &path).await.unwrap());
     }
-    archive.commit(&fence, expected.as_deref(), &manifest, &staged).await.unwrap();
+    commit_staged(&*archive, &fence, expected.as_deref(), Arc::new(manifest.clone()), &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
     let encoder = BatchEncoder::new(

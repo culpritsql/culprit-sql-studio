@@ -9,10 +9,10 @@ import { demoEditor } from "../src/lib/demo/editor";
 
 const report = fromRust<Report>(pgDemo);
 const engine = report.snapshot.server.engine;
-const connection = report.snapshot.connection;
+const connection = { name: report.snapshot.connection, preference_scope: "shown" };
 const unsupported = async () => { throw new Error("Unsupported demo statement"); };
 const unsupportedFilter = async () => { throw new Error("Unsupported demo filter"); };
-const client = demoEditor((name) => name === connection ? report : null, unsupported, unsupportedFilter,
+const client = demoEditor(({ name }) => name === connection.name ? report : null, unsupported, unsupportedFilter,
   () => import("../../packages/culprit-wasm/pkg/index.js"));
 
 test("the demo editor runs both fixture reads and explains only the last statement", async () => {
@@ -25,7 +25,7 @@ test("the demo editor runs both fixture reads and explains only the last stateme
   if (!plan) throw new Error("Expected a captured plan in the demo");
   const api: ExecutionApi = {
     ...client,
-    explain: async (_name, statement) => { planned.push(statement); return plan; },
+    explain: async (_connection, statement) => { planned.push(statement); return plan; },
     prepareRunApproval: async () => null,
     checkStatement: unsupported,
     lintSql: async () => [],

@@ -1,20 +1,29 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
 
 use crate::Workspace;
-use crate::collector::fleet::{
-    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
-};
-use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
+use culprit_native_collector::collector::fleet::{
+    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, UnsettledReads,
+};
+use culprit_native_collector::collector::{
+    capture::CaptureAdmission,
+    native_capture::DeclaredCaptures,
+    outbox::{Outbox, UnsettledCapture},
+};
 use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 impl Workspace {
+    pub(crate) fn capture_admission(&self) -> Arc<dyn CaptureAdmission<BuiltinCaptureFiles>> {
+        Arc::new(DeclaredCaptures::new(self.shared_roster()))
+    }
+
     fn validate_fleet_source(&self, connection: &str, admission: &FleetSourceAdmission) -> Result<()> {
         admission.window.check_start()?;
         self.validate_target(connection)
@@ -88,6 +97,12 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
         self.read_definitions_admitted(connection, request, &admission).await
+    }
+    async fn unsettled_reads(&self, captures: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        self.unsettled_reads_of(captures).await
+    }
+    async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
+        self.ask_about_lost_read(observation_id).await
     }
     async fn capture(
         &self,

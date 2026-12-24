@@ -1,6 +1,7 @@
 //! Portable analysis over an admitted scan with host-supplied check declarations.
 
 pub mod big_result;
+pub mod blocking;
 pub mod chatty_query;
 pub mod connection_churn;
 pub mod deadlocks;
@@ -43,6 +44,8 @@ pub mod temporary_work;
 pub mod temporary_work_evidence;
 #[cfg(test)]
 mod test_grammar;
+#[cfg(test)]
+mod tests;
 pub mod unstable_query;
 pub mod untrusted_constraint;
 pub mod views;

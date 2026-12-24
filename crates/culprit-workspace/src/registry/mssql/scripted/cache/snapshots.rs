@@ -1,5 +1,6 @@
 use super::*;
 use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
     error_detail::CollectionStop,
@@ -309,7 +310,7 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
             panic!("retained plan")
         };
         assert_eq!(plan.context, context);
-        assert_eq!(plan.statement_executions.as_deref(), Some("2"));
+        assert_eq!(plan.statement_executions, Some(Counter::new(2)));
         assert_eq!(
             plan.database_last_query_plan_stats,
             Some(false),
@@ -354,7 +355,7 @@ async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_a
     else {
         panic!("retained plan")
     };
-    assert_eq!(plan.statement_executions.as_deref(), Some("2"));
+    assert_eq!(plan.statement_executions, Some(Counter::new(2)));
     assert!(matches!(
         plan.batch_plan.payload,
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }

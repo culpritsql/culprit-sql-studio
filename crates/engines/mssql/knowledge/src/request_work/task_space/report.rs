@@ -7,7 +7,7 @@ use culprit_model::{
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
+    Counter, Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
     dialect::GrammarProfile,
     locate_error,
     plan::{ActivityClient, DefinitionPayload},
@@ -106,7 +106,7 @@ pub fn explain<R: TaskSpaceRequest>(
         ReportText::from(message!("view.task_space.limit.context")),
         ReportText::from(message!("view.task_space.limit.non_atomic")),
     ];
-    if observations.iter().any(|row| counters(row).into_iter().any(Option::is_none)) {
+    if observations.iter().any(|row| counters(row).iter().any(Option::is_none)) {
         limitations.push(ReportText::from(message!("view.task_space.limit.incomplete_counters")));
     }
     match source.map(|source| source.state) {
@@ -223,32 +223,25 @@ fn qualified<R: TaskSpaceRequest>(
         observed_from: row.before_check.as_ref()?.observed_at.clone(),
         observed_until: row.after_check.as_ref()?.observed_at.clone(),
         statement,
-        client: request.client().cloned(),
+        client: request.client().map(ActivityClient::shown),
     })
 }
 
 fn allocation_activity<R>(row: &TaskSpaceObservation<R>) -> TaskAllocationActivity {
-    let positive = |counts: [&Option<String>; 2]| {
-        counts.into_iter().flatten().any(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
-    };
-    let user = positive([&row.user_allocated_pages, &row.user_deallocated_pages]);
-    let internal = positive([&row.internal_allocated_pages, &row.internal_deallocated_pages]);
+    let positive = |counts: [Option<Counter>; 2]| counts.into_iter().flatten().any(|count| count.get() > 0);
+    let user = positive([row.user_allocated_pages, row.user_deallocated_pages]);
+    let internal = positive([row.internal_allocated_pages, row.internal_deallocated_pages]);
     match (user, internal) {
         (true, true) => TaskAllocationActivity::Mixed,
         (true, false) => TaskAllocationActivity::UserObjects,
         (false, true) => TaskAllocationActivity::InternalObjects,
-        (false, false) if counters(row).into_iter().all(Option::is_some) => TaskAllocationActivity::NoRecordedActivity,
+        (false, false) if counters(row).iter().all(Option::is_some) => TaskAllocationActivity::NoRecordedActivity,
         (false, false) => TaskAllocationActivity::Unknown,
     }
 }
 
-fn counters<R>(row: &TaskSpaceObservation<R>) -> [&Option<String>; 4] {
-    [
-        &row.user_allocated_pages,
-        &row.user_deallocated_pages,
-        &row.internal_allocated_pages,
-        &row.internal_deallocated_pages,
-    ]
+fn counters<R>(row: &TaskSpaceObservation<R>) -> [Option<Counter>; 4] {
+    [row.user_allocated_pages, row.user_deallocated_pages, row.internal_allocated_pages, row.internal_deallocated_pages]
 }
 
 fn activity_summary(activity: TaskAllocationActivity) -> Message {
@@ -286,53 +279,4 @@ fn invalid() -> Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::SourceId;
-    use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
-
-    fn row() -> crate::request_work::task_space::NativeTaskSpace {
-        TaskSpaceObservation {
-            source: "native-task-space".into(),
-            observed_at: "2026-11-13T10:00:00.2Z".into(),
-            task: TaskSpaceIdentity {
-                session_id: "42".into(),
-                request_id: "0".into(),
-                execution_context_id: "1".into(),
-            },
-            native_database_id: "2".into(),
-            bytes_per_page: 8192,
-            user_allocated_pages: Some("10".into()),
-            user_deallocated_pages: Some("0".into()),
-            internal_allocated_pages: None,
-            internal_deallocated_pages: Some("5".into()),
-            request: None,
-            before_check: None,
-            after_check: None,
-            statement_identity: None,
-            plan_identity: None,
-        }
-    }
-
-    #[test]
-    fn classifies_allocation_activity_and_source_limitations() {
-        let grammar = culprit_mssql_portable::PROFILE.grammar();
-        let obs = row();
-        let outcome = SourceOutcome {
-            source: SourceId::parse("native-task-space").unwrap(),
-            state: SourceState::Collected,
-            reason: None,
-        };
-        let report = explain(&[&obs], Some(&outcome), grammar).unwrap();
-        assert_eq!(report.entries[0].activity, TaskAllocationActivity::Mixed);
-        assert!(report.limitations.iter().any(|text| text == &t!("view.task_space.limit.incomplete_counters")));
-
-        let mut zero = row();
-        zero.user_allocated_pages = Some("0".into());
-        zero.internal_allocated_pages = Some("0".into());
-        zero.internal_deallocated_pages = Some("0".into());
-        let zero_report = explain(&[&zero], None, grammar).unwrap();
-        assert_eq!(zero_report.entries[0].activity, TaskAllocationActivity::NoRecordedActivity);
-        assert!(zero_report.limitations.iter().any(|text| text == &t!("view.task_space.limit.source_unknown")));
-    }
-}
+mod tests;

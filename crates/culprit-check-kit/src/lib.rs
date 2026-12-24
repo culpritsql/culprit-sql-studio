@@ -3,16 +3,17 @@
 //! An external consumer receives the admitted inputs and can produce a model finding directly.
 //!
 //! ```
-//! use culprit_check_kit::{Check, Contributions, Scan};
-//! use culprit_model::{Engine, Result, SnapshotBase, finding::Finding};
+//! use culprit_check_kit::{Check, Contributions, Findings, Scan, engine_policy::AnalysisPolicies};
+//! use culprit_model::{Engine, Result, SnapshotBase};
 //!
 //! fn analyze(
 //!     check: &dyn Check,
 //!     base: &SnapshotBase,
 //!     engine: Engine,
 //!     contributions: &Contributions,
-//! ) -> Result<Vec<Finding>> {
-//!     check.run(&Scan::open(base, engine, contributions)?)
+//!     policies: &AnalysisPolicies,
+//! ) -> Result<Findings> {
+//!     check.run(&Scan::open(base, engine, contributions, policies)?)
 //! }
 //! ```
 //!
@@ -24,6 +25,7 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod acquisition;
+pub mod connection_churn;
 pub mod counter_period;
 pub mod engine_policy;
 pub mod evidence;
@@ -33,6 +35,7 @@ pub mod index_findings;
 pub mod index_remedy;
 pub mod lock_advice;
 pub mod maintenance;
+pub mod plan_catalog;
 pub mod plan_rule_labels;
 pub mod plan_warnings;
 pub mod predicate_columns;
@@ -55,17 +58,22 @@ pub mod workload_family;
 pub mod workload_finding;
 
 mod check;
+mod check_list;
+pub mod recipes;
 mod scan;
 mod wording;
 
 pub use check::{
-    Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence,
-    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, run_diagnosis, run_diagnosis_with,
-    severity_score, share_score, word_decision,
+    Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, Findings, GradedSignal, ImpactEvidence,
+    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
+    run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
+pub use check_list::{ListedCheck, SharedCheck};
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};
 pub use wording::{IndexTarget, Wording};
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;
 

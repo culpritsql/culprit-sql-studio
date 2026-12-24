@@ -7,15 +7,15 @@ use culprit_model::{
     Result,
     error::{FailureClass, HttpFailure},
 };
+use culprit_native_collector::collector::{
+    analytical::encoding::BatchEncoder,
+    delivery::sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
+};
 use culprit_store_adx::{
     authentication::TokenProvider,
     catalog::SchemaCatalog,
     ingestion::{IngestionBatch, IngestionTransport},
     queued::QueuedDispatcher,
-};
-use culprit_workspace::collector::{
-    analytical::encoding::BatchEncoder,
-    delivery::sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
 };
 use serde_json::{Value, json};
 use std::{
@@ -109,7 +109,7 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
     let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let queries = Arc::new(Queries::default());
-    let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery,
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(Arc::new(

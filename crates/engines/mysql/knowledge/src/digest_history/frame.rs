@@ -21,7 +21,8 @@ impl DigestOriginal<'_> {
             || self.source != MYSQL_DIGEST_SOURCE
             || sample.scope != MeasurementScope::Database
             || sample.identity.qualifiers.get("schema")? != &target.database
-            || !ObservationBounds::new(&context.observed_from, &context.observed_until)?.contains(&sample.observed_at)
+            || !ObservationBounds::new(&context.observed_from, &context.observed_until)?
+                .contains(sample.observed_at.as_str())
         {
             return None;
         }

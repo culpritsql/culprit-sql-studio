@@ -6,6 +6,7 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::DeliveryProblem,
@@ -232,11 +233,11 @@ async fn archived_compilations_reuse_the_scan_explanation_and_retain_exact_nativ
 #[tokio::test]
 async fn reused_native_query_numbers_keep_distinct_compilation_incarnations_without_merging_counts() {
     let (mut source, mut records) = recorded().await;
-    native(&mut records[0]).compilations = "2".into();
+    native(&mut records[0]).compilations = Counter::new(2);
     let mut changed = records[0].clone();
     native(&mut changed).identity.qualifiers.insert("context_settings_id".into(), "6".into());
     native(&mut changed).identity.qualifiers.insert("initial_compile_at".into(), "2020-01-01T07:00:00Z".into());
-    native(&mut changed).compilations = "5".into();
+    native(&mut changed).compilations = Counter::new(5);
     rekey(&mut changed);
     records.push(changed);
     let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } = &mut source.observation else {

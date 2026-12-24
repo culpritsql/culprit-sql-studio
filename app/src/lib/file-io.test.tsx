@@ -3,9 +3,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FileIo } from "../gen/FileIo";
 import type { Report } from "../gen/Report";
+import type { TileStatus } from "../gen/TileStatus";
 import { StorageLatency } from "../components/BeyondTime";
 import { partial } from "../test/fixtures";
-import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, storageAverage } from "./file-io";
+import { commonIoContext, fileIoKey, ioContext, recordedIoDetails } from "./file-io";
 import { t } from "./i18n";
 
 function file(name: string, extra: Partial<FileIo> = {}): FileIo {
@@ -16,36 +17,33 @@ function file(name: string, extra: Partial<FileIo> = {}): FileIo {
   };
 }
 
-test("A storage average weights one native population and rejects unlike or incomplete measurement domains", () => {
-  const first = file("data-a");
-  const second = file("data-b", { reads: 3000, read_ms: 27000 });
-  expect(storageAverage([first, second], false)).toEqual({ ms: 7, kind: "reads" });
-  const changes: Partial<FileIo>[] = [
-    { kind: "temp" }, { database: "another" }, { scope: "server" }, { stats_reset: undefined },
-    { context: { ...first.context, replica_id: "replica-b" } },
-    { context: { ...first.context, read: "cache-page" } },
-    { context: { ...first.context, write: "unknown" } },
-    { read_ms: null }, { read_ms: Number.POSITIVE_INFINITY },
-  ];
-  for (const change of changes) expect(storageAverage([first, { ...second, ...change }], false)).toBeNull();
-  expect(storageAverage([first, file("idle", { reads: 0, read_ms: null })], false)).toEqual({ ms: 1, kind: "reads" });
-  expect(storageAverage([], false)).toBeNull();
-  expect(storageAverage([file("overflow-a", { reads: Number.MAX_VALUE, read_ms: Number.MAX_VALUE }), file("overflow-b", { reads: Number.MAX_VALUE, read_ms: Number.MAX_VALUE })], false)).toBeNull();
+const reportSaying = (text: string, status: TileStatus = "info") => partial<Report>({ findings: [], summary: { storage: { status, text } } });
+
+test("the storage panel says what the report says, whatever the files would average", () => {
+  const files = [file("few", { reads: 200, read_ms: 400 }), file("slow", { reads: 1000, read_ms: 900_000 })];
+  for (const status of ["info", "unavailable", "watch", "bad"] as const) {
+    const markup = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("What the checks decided.", status) }));
+    expect(markup).toContain(`<p class="beyond-lead ${status}">What the checks decided.</p>`);
+  }
+  const silent = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: partial<Report>({ findings: [], summary: { storage: null } }) }));
+  expect(silent).toContain("few");
+  expect(silent).not.toContain("beyond-lead");
+  // A finding's page has already said it: the table is its evidence.
+  const evidence = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("What the checks decided."), compact: true }));
+  expect(evidence).toContain("few");
+  expect(evidence).not.toContain("beyond-lead");
 });
 
-test("A flush cannot relabel other writes, and row identity includes the full native context", () => {
+test("a storage row's identity includes the full native context", () => {
   const write = file("log", { kind: "log", writes: 1000, write_ms: 2000 });
   const flush = { ...write, write_operation: "flush" as const };
-  expect(storageAverage([write], true)).toEqual({ ms: 2, kind: "writes" });
-  expect(storageAverage([flush], true)).toEqual({ ms: 2, kind: "flushes" });
-  expect(storageAverage([write, flush], true)).toBeNull();
   expect(fileIoKey(write)).not.toBe(fileIoKey(flush));
   expect(fileIoKey(write)).not.toBe(fileIoKey({ ...write, context: { ...write.context, replica_id: "replica-b" } }));
   expect(fileIoKey(write)).toBe(fileIoKey({ ...write, writes: 2000, write_ms: 4000 }));
 });
 
-test("The storage UI retains cache, remote, simulated and replica evidence without a physical-speed lead", () => {
-  const report = partial<Report>({ findings: [] });
+test("The storage UI retains cache, remote, simulated and replica evidence", () => {
+  const report = reportSaying("One sentence.");
   for (const native of [
     file("cache", { kind: "other", context: { read: "cache-page", write: "unknown", replica_id: null } }),
     file("remote", { context: { read: "page-server-response", write: "simulated", replica_id: "7" } }),
@@ -54,22 +52,19 @@ test("The storage UI retains cache, remote, simulated and replica evidence witho
   ]) {
     const markup = renderToStaticMarkup(createElement(StorageLatency, { files: [native], engine: "mssql", report }));
     expect(markup).toContain(native.name);
-    expect(markup).toContain(t("view.dashboard.storage.native"));
     expect(markup).toContain(t("core.io.accounting", { accounting: native.context.read }));
     expect(markup).toContain(t("core.io.accounting", { accounting: native.context.write }));
-    expect(markup).not.toContain("Reads average");
     const replica = native.context.replica_id;
     expect(ioContext(native.context)).toContain(replica == null ? t("core.io.accounting", { accounting: native.context.read }) : t("core.io.replica", { replica }));
   }
   const writes = file("log-write", { kind: "log", writes: 1000, write_ms: 2000 });
   const flushes = file("log-flush", { kind: "log", writes: 1000, write_ms: 3000, write_operation: "flush" });
   const mixed = renderToStaticMarkup(createElement(StorageLatency, { files: [writes, flushes], engine: "mssql", report }));
-  expect(mixed).toContain(t("view.dashboard.storage.mixed"));
   expect(mixed).toContain(writes.name);
   expect(mixed).toContain(flushes.name);
 });
 
-test("Native file facts preserve exact integers and remain separate from storage averages and missing metadata", () => {
+test("Native file facts preserve exact integers and remain separate from missing metadata", () => {
   const original = file("data");
   const native = file("data", {
     queued_read_ms: "9007199254740993", queued_write_ms: "0",
@@ -81,14 +76,13 @@ test("Native file facts preserve exact integers and remain separate from storage
   expect(details).toContain(t("core.io.recorded.logical_bytes", { bytes: "0" }));
   expect(details).toContain(t("core.io.recorded.maximum_unlimited"));
   expect(recordedIoDetails(original)).toEqual([]);
-  expect(storageAverage([native], false)).toEqual(storageAverage([original], false));
   expect(fileIoKey(native)).toEqual(fileIoKey(original));
   expect(recordedIoDetails(file("data", { logical_size: { kind: "not-applicable" }, maximum_size: { kind: "no-growth" } })))
     .toEqual([t("core.io.recorded.logical_not_applicable"), t("core.io.recorded.maximum_no_growth")]);
 });
 
 test("Storage keeps recorded file facts inside a collapsed list and omits a disclosure for unavailable facts", () => {
-  const report = partial<Report>({ findings: [] });
+  const report = reportSaying("One sentence.");
   const native = file("data", { queued_read_ms: "9007199254740993", maximum_size: { kind: "bytes", bytes: "67108864" } });
   const markup = renderToStaticMarkup(createElement(StorageLatency, { files: [native], engine: "mssql", report }));
   expect(markup).toContain('class="io-facts"');
@@ -107,7 +101,7 @@ test("a storage table states the accounting most files share once and names only
   const files = [file("a", { context: plain }), file("b", { context: cache }), file("c", { context: { ...plain } })];
   expect(commonIoContext(files)).toEqual(plain);
   expect(commonIoContext([])).toBeNull();
-  const markup = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: partial<Report>({ findings: [] }) }));
+  const markup = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: reportSaying("One sentence.") }));
   expect(markup.split(ioContext(plain)).length - 1).toBe(1);
   expect(markup).toContain(ioContext(cache));
 });

@@ -1,5 +1,5 @@
 {
-  "format": 73,
+  "format": 74,
   "id": "20261127T232812.841310Z",
   "connection": "test",
   "environment": "development",
@@ -222,8 +222,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -415,8 +414,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -608,8 +606,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -801,8 +798,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -994,8 +990,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -1187,8 +1182,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -1380,8 +1374,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -1573,8 +1566,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": null,
-          "compile_history": null
+          "row_bytes": null
         },
         "rows_affected": null,
         "plan_id": null
@@ -1979,19 +1971,20 @@
     {
       "collector": "workload",
       "message": {
+        "source": {
+          "kind": "catalog",
+          "key": "core.redact.collection_omitted",
+          "arguments": {}
+        },
         "text": "Collection details omitted from shared data."
       }
     }
   ],
   "pressure": null,
   "query_families": [],
-  "plan_cache": null,
-  "tuning": null,
   "deadlocks": null,
   "constraints": [],
   "histograms": null,
-  "escalations_before": null,
-  "contention_before": null,
   "evictions_before": null,
   "sizes_before": null,
   "sources": [

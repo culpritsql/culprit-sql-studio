@@ -10,7 +10,7 @@ pub use brief_rules::BRIEF_RULES;
 
 use culprit_model::{
     Capability, SequenceAllocationAdvice, ServerPolicyInput, TextSpec, TlsModeValues, TlsValues, catalog_key,
-    i18n::CatalogKey, key, t,
+    i18n::CatalogKey, key, profile::ClassifiedLockKind, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{
@@ -201,7 +201,7 @@ pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWo
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::Subplan,
         repeated_nodes: not_in_subplans,
-        title: catalog_key!("insight.not_in.title.postgres"),
+        title: || culprit_model::message!("insight.not_in.title.postgres"),
         detail: |_| culprit_model::message!("insight.not_in.detail.postgres"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
@@ -249,18 +249,15 @@ pub fn classify_postgres_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::{
-        LOCK_NAMED, LOCK_NAMED_MODE, LOCK_ROW, LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE,
-    };
+) -> Option<ClassifiedLockKind> {
     if matches!(resource, Some("transactionid") | Some("tuple")) {
-        return Some((LOCK_ROW, SCOPE_NONE, None));
+        return Some(ClassifiedLockKind::Row);
     }
     let mode = mode?;
     Some(match mode {
-        "AccessExclusiveLock" => (LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE, None),
-        m if m.ends_with("Lock") => (LOCK_NAMED, SCOPE_NONE, Some(m.to_string())),
-        m => (LOCK_NAMED_MODE, SCOPE_NONE, Some(m.to_string())),
+        "AccessExclusiveLock" => ClassifiedLockKind::TableWideExclusive,
+        m if m.ends_with("Lock") => ClassifiedLockKind::Named(m.to_string()),
+        m => ClassifiedLockKind::NamedMode(m.to_string()),
     })
 }
 
@@ -391,7 +388,7 @@ pub fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 pub fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.postgres", verb = verb)
+    t!("queries.many_keys.postgres", verb = culprit_model::format::name(verb))
 }
 
 pub fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
@@ -525,10 +522,6 @@ pub const REDACT_PATTERN_OPERATORS: &[&str] = &["LIKE", "ILIKE", "~~", "~~*", "!
 pub fn scoped_signal_label(_: &str, _: culprit_model::SignalScope) -> Option<culprit_model::i18n::Message> {
     None
 }
-
-/// Closed set of PostgreSQL and YSQL `pg_stat_activity.state` session/transaction states safe for disclosure.
-pub const SESSION_STATES: &[&str] =
-    &["active", "idle", "idle in transaction", "idle in transaction (aborted)", "fastpath function call", "disabled"];
 
 const PUBLIC_LOCK_EVENTS: &[&str] = &[
     "relation",

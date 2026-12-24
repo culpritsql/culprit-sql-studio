@@ -82,8 +82,7 @@ pub(super) fn has_output_wait(holder: &NativeExecutionGrant) -> bool {
 }
 
 fn require_holder(holder: &NativeExecutionGrant) -> Result<()> {
-    if holder.state != ExecutionGrantState::Granted
-        || !holder.granted_kibibytes.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|amount| amount > 0))
+    if holder.state != ExecutionGrantState::Granted || !holder.granted_kibibytes.is_some_and(|amount| amount.get() > 0)
     {
         return Err(invalid_data());
     }
@@ -93,7 +92,7 @@ fn require_holder(holder: &NativeExecutionGrant) -> Result<()> {
 fn require_pair(point: &NativePoint, holder: &NativeExecutionGrant, waiter: &NativeExecutionGrant) -> Result<()> {
     let database = &point.context.target.database().ok_or_else(invalid_data)?.database;
     if waiter.state != ExecutionGrantState::Waiting
-        || !matches!(waiter.granted_kibibytes.as_deref(), None | Some("0"))
+        || waiter.granted_kibibytes.is_some_and(|amount| amount.get() > 0)
         || !holder.shares_admission_resource(waiter, database)
         || point.queries != SOURCE_QUERY_LIMIT
     {
@@ -229,7 +228,7 @@ async fn compare_native_reservation(
         }
     }
     let native_holder = rows.iter().find(|row| row.string("session_id") == *holder_id).ok_or_else(invalid_data)?;
-    if holder.granted_kibibytes != optional_counter(native_holder, "granted_memory_kb")? {
+    if holder.granted_kibibytes.map(String::from) != optional_counter(native_holder, "granted_memory_kb")? {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

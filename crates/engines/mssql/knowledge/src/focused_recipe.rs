@@ -13,40 +13,79 @@ pub fn page_recipe(investigation: culprit_protocol::PageInvestigation) -> MssqlF
     }
 }
 
-/// A target and an activity question must choose the same native dataset as the recipe.
-pub fn dataset(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
+/// What a focused question means for the recipes that ask it. Every column is required.
+pub struct FocusedRules {
+    /// A target and an activity question must choose the same native dataset as the recipe.
+    pub dataset: MssqlDataset,
+    /// Whether a measured run of the question counts as its cost receipt.
+    pub cost_receipt: bool,
+    /// Whether the question can also run on the shared resource its participant belongs to.
+    pub shared_execution: bool,
+    /// Whether the question covers the original capture's whole population, which can be asked about only once.
+    pub original_population: bool,
+}
+
+pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
     match kind {
-        MssqlFocusedRecipeKind::PageWait | MssqlFocusedRecipeKind::PageWaitTasks => MssqlDataset::PageWaitTargets,
-        MssqlFocusedRecipeKind::PageWaitWriters => MssqlDataset::PageWaitWriters,
-        MssqlFocusedRecipeKind::PageTaskHolders => MssqlDataset::PageTaskHolders,
-        MssqlFocusedRecipeKind::RequestMemory => MssqlDataset::CurrentRequestMemory,
-        MssqlFocusedRecipeKind::CompilationAdmission => MssqlDataset::CompilerAdmission,
-        MssqlFocusedRecipeKind::CacheEntryMemory => MssqlDataset::CacheEntryMemory,
-        MssqlFocusedRecipeKind::TableMemory => MssqlDataset::TableMemory,
-        MssqlFocusedRecipeKind::ColumnstoreRowgroups => MssqlDataset::ColumnstoreRowgroups,
-        MssqlFocusedRecipeKind::FullTextPopulations => MssqlDataset::FullTextPopulations,
+        MssqlFocusedRecipeKind::PageWait => FocusedRules {
+            dataset: MssqlDataset::PageWaitTargets,
+            cost_receipt: true,
+            shared_execution: true,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::PageWaitTasks => FocusedRules {
+            dataset: MssqlDataset::PageWaitTargets,
+            cost_receipt: true,
+            shared_execution: false,
+            original_population: true,
+        },
+        MssqlFocusedRecipeKind::PageWaitWriters => FocusedRules {
+            dataset: MssqlDataset::PageWaitWriters,
+            cost_receipt: true,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::PageTaskHolders => FocusedRules {
+            dataset: MssqlDataset::PageTaskHolders,
+            cost_receipt: true,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::RequestMemory => FocusedRules {
+            dataset: MssqlDataset::CurrentRequestMemory,
+            cost_receipt: true,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::CompilationAdmission => FocusedRules {
+            dataset: MssqlDataset::CompilerAdmission,
+            cost_receipt: true,
+            shared_execution: true,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::CacheEntryMemory => FocusedRules {
+            dataset: MssqlDataset::CacheEntryMemory,
+            cost_receipt: false,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::TableMemory => FocusedRules {
+            dataset: MssqlDataset::TableMemory,
+            cost_receipt: false,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::ColumnstoreRowgroups => FocusedRules {
+            dataset: MssqlDataset::ColumnstoreRowgroups,
+            cost_receipt: false,
+            shared_execution: false,
+            original_population: false,
+        },
+        MssqlFocusedRecipeKind::FullTextPopulations => FocusedRules {
+            dataset: MssqlDataset::FullTextPopulations,
+            cost_receipt: false,
+            shared_execution: false,
+            original_population: false,
+        },
     }
-}
-
-pub const fn allows_cost_receipt(kind: MssqlFocusedRecipeKind) -> bool {
-    match kind {
-        MssqlFocusedRecipeKind::PageWait
-        | MssqlFocusedRecipeKind::PageWaitWriters
-        | MssqlFocusedRecipeKind::PageTaskHolders
-        | MssqlFocusedRecipeKind::RequestMemory
-        | MssqlFocusedRecipeKind::CompilationAdmission
-        | MssqlFocusedRecipeKind::PageWaitTasks => true,
-        MssqlFocusedRecipeKind::CacheEntryMemory
-        | MssqlFocusedRecipeKind::TableMemory
-        | MssqlFocusedRecipeKind::ColumnstoreRowgroups
-        | MssqlFocusedRecipeKind::FullTextPopulations => false,
-    }
-}
-
-pub fn permits_shared_execution(kind: MssqlFocusedRecipeKind) -> bool {
-    matches!(kind, MssqlFocusedRecipeKind::PageWait | MssqlFocusedRecipeKind::CompilationAdmission)
-}
-
-pub const fn requires_original_population(kind: MssqlFocusedRecipeKind) -> bool {
-    matches!(kind, MssqlFocusedRecipeKind::PageWaitTasks)
 }

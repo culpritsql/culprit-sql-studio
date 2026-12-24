@@ -78,7 +78,7 @@ impl Original {
             &capture,
             TelemetryRecord::QueryRuntime(RuntimeMeasurement {
                 key: NativeMeasurementKey { native: NativeIdentity::new("17"), references, cohort: None },
-                executions: "9007199254740993".into(),
+                executions: culprit_model::Counter::new(9_007_199_254_740_993),
                 metrics: vec![],
                 page_server_reads: None,
                 first_execution_at: Some("2020-01-01T00:01:00.123456789Z".into()),
@@ -120,7 +120,7 @@ fn unresolved_originals_keep_positions_and_exact_counts_without_a_diagnostic_ide
     assert_eq!(json["kind"], "informational");
     assert!(json.get("record_id").is_none() && json.get("native_key").is_none());
     let TelemetryRecord::QueryRuntime(runtime) = &original.row.record else { panic!() };
-    assert_eq!(runtime.executions, "9007199254740993");
+    assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
     assert!(original.reference(3).is_err());
 }
 
@@ -154,7 +154,7 @@ fn original_bytes_namespace_and_capture_are_not_repaired_or_substituted() {
         match change {
             0 => {
                 let TelemetryRecord::QueryRuntime(runtime) = &mut record else { panic!() };
-                runtime.executions = "0".into();
+                runtime.executions = culprit_model::Counter::new(0);
             }
             1 => {
                 let TelemetryRecord::QueryRuntime(runtime) = &mut record else { panic!() };

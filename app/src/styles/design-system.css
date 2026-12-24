@@ -190,15 +190,6 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-.theme-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  font-size: var(--fs-meta);
-  color: var(--text-3);
-}
-
 .language-select {
   margin-inline-start: auto;
   padding: 2px 6px;
@@ -511,23 +502,6 @@
   white-space: nowrap;
   max-width: 100%;
 }
-.conn-card-editing {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-}
-.conn-edit-name {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 6px;
-  font-size: var(--fs-meta);
-}
-.conn-edit-name input {
-  width: 100%;
-  min-width: 0;
-}
 
 @container (min-width: 760px) {
   .conn-grid {
@@ -535,11 +509,7 @@
   }
 }
 
-/* Agent access: a quiet chip {
-  position: relative;
-  display: inline-flex;
-}
-
+/* Agent access: a quiet chip that opens a menu. */
 .agent-chip {
   display: inline-flex;
   align-items: center;
@@ -568,38 +538,7 @@
   border-color: color-mix(in srgb, var(--medium) 40%, var(--border));
 }
 
-.agent-option {
-  display: grid;
-  grid-template-columns: 16px 1fr;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  text-align: start;
-  font-size: var(--fs-meta);
-}
-
-.agent-option:hover,
-.agent-option:focus-visible {
-  background: var(--hover);
-}
-
-.agent-option > span:last-child {
-  display: grid;
-  gap: 2px;
-}
-
-.agent-option .muted {
-  font-size: var(--fs-micro);
-  line-height: 1.4;
-}
-
-.agent-check {
-  color: var(--link);
-  padding-top: 1px;
-}
-
 /* Menu items show focus as a selected row, not a ring. */
-.agent-option:focus-visible,
 .share-item:focus-visible {
   outline: none;
   background: var(--active);
@@ -953,16 +892,11 @@
 
 /* Database identifiers and paths can be longer than a prose pane. */
 .detail,
-.ia,
-.insights,
-.nd,
-.notice {
+.ia {
   overflow-wrap: anywhere;
 }
 
 /* Inline SQL follows prose across lines without repeated padding widening a line. */
-p code,
-li code,
 .prose code {
   -webkit-box-decoration-break: slice;
   box-decoration-break: slice;
@@ -1000,23 +934,6 @@ li code,
   top: 6px;
 }
 
-/* Long operator names (after compactOp) step down a size instead of truncating the word that tells them apart. */
-.pc-op.long {
-  font-size: var(--fs-ui-sm);
-  letter-spacing: -0.01em;
-}
-
-.pc-rows .pc-mark {
-  margin-inline-start: auto;
-}
-/* Separately recorded trigger work stays readable without competing with the plan operator grid. */
-.actual-triggers { width: 100%; min-width: 0; padding: 12px 0; }
-.actual-triggers h4 { margin: 0 0 6px; }
-.actual-triggers p { margin: 0 0 8px; line-height: 1.5; }
-.actual-triggers ul { padding: 0; margin: 0; list-style: none; }
-.actual-triggers li { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; padding: 6px 0; }
-.actual-triggers li > span { min-width: 0; overflow-wrap: anywhere; }
-
 .operational-health { margin-top: 24px; min-width: 0; }
 .observation-list { overflow-wrap: anywhere; }
 .observation-statement { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1030,10 +947,12 @@ li code,
 .operational-card p { font-size: var(--fs-ui-sm); line-height: 1.6; margin: 6px 0; }
 .ch-capture-history { margin-block: 12px; }
 .ch-capture-history > section { margin-block-start: 18px; }
-.operational-card dl { margin: 8px 0; font-size: var(--fs-ui-sm); }
-.operational-card dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
-.operational-card dt { color: var(--text-3); }
-.operational-card dd { margin: 0; font-variant-numeric: tabular-nums; }
+.operational-card dl, .section-values { margin: 8px 0; font-size: var(--fs-ui-sm); }
+.operational-card dl > div, .section-values > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
+.operational-card dt, .section-values dt { color: var(--text-3); }
+.operational-card dd, .section-values dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* A section's own values sit above its cards, in as many columns as fit. */
+.section-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: 24px; }
 
 /* Live migration linter squiggly underlines and quick-fix strip in Editor */
 .cm-lint-warn {

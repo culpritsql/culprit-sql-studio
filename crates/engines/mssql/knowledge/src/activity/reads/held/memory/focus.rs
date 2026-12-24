@@ -9,7 +9,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &GrantLookup,
     ) -> Result<(MemoryCapture, GrantParticipants)> {
         let origin = lookup.origin.as_origin();
-        if super::super::RequestLocator::from_identity(origin.statement_identity).is_none() {
+        if origin.statement_identity.and_then(super::super::RequestLocator::from_identity).is_none() {
             return Err(invalid_data());
         }
         if origin.database_writable.is_none() {

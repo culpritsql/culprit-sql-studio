@@ -3,15 +3,14 @@
 use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
 use crate::timescale::Timescale;
 use culprit_model::{
-    Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
-    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
-    LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail, PlanCatalogNumbers, PlanCostInput,
-    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
-    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
-    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
-    WriteRows, catalog_key,
+    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
+    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
+    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit,
+    PartitionTail, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor,
+    Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
+    ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage,
+    WaitSampling, WriteLog, WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -120,8 +119,6 @@ fn is_public_postgres_progress_basis(_: &str) -> bool {
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: Some("PostgreSQL"),
         check_family: None,
         saved_product: None,
         external_history_hint: None,
@@ -229,11 +226,11 @@ fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Opt
     }
     let column = input.column.as_str();
     let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
-    b.schema_object(index, Engine)
+    b.identifier(index, Engine)
         .fragment(sql::family::ON_NEWLINE)
-        .relation(input.target, &sql::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .relation(input.target, &sql::ADVICE_SYNTAX, Engine)
         .fragment(sql::GIN_OPEN)
-        .schema_object(column, Engine)
+        .identifier(column, Engine)
         .fragment(sql::GIN_CLOSE);
     Some(b.build())
 }
@@ -247,7 +244,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
                 || family::is_catalog_schema(&schema)
         })
     },
-    catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
+    logical_table_row_estimates: false,
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
@@ -273,8 +270,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     query_work: &family::QUERY_WORK,
     unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
-    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Postgres,
     parent_advice_kinds: &["timescale-chunk"],
     table_dialects: &[
@@ -296,9 +291,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: true,
-    redact_database_qualifiers: false,
     preserve_subplan_references: true,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: family::plan::redaction::OPERATORS,
@@ -311,8 +304,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: family::plan::redaction::PROP_ENUMS,
     plan_fact_enums: family::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: family::plan::redaction::POSTGRES_FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -393,7 +385,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: family::REDACT_TEMPLATE_LEADS,
     redact_ddl_modifiers: family::REDACT_DDL_MODIFIERS,
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: family::REDACT_EXPLAIN_FORMS,
     redact_explain_paren_options: family::REDACT_EXPLAIN_PAREN_OPTIONS,
     redact_known_non_template_leads: family::REDACT_KNOWN_NON_TEMPLATE_LEADS,
@@ -404,8 +396,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
     redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
-    two_part_relation_leads_with_database: false,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 
@@ -425,25 +415,6 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     hide_index: family::hide_index,
     unused_index_advice,
     change_setting,
-    public_setting_states: &[
-        "standby",
-        "auto",
-        "all",
-        "top",
-        "none",
-        "minimal",
-        "replica",
-        "logical",
-        "force_generic_plan",
-        "force_custom_plan",
-        "local",
-        "remote_write",
-        "remote_apply",
-        "read uncommitted",
-        "read committed",
-        "repeatable read",
-        "serializable",
-    ],
     default_setting_values: &[],
     database_setting,
     supports_online_rebuild: family::supports_online_rebuild,
@@ -465,7 +436,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "postgres" }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about_postgres"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed_postgres"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerTable,
@@ -514,35 +484,9 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         ),
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
-    check_support: CheckSupport {
-        deadlocks: true,
-        over_indexed: true,
-        index_usage: true,
-        filtered_scan: true,
-        scan_heavy: true,
-        duplicate_index: true,
-        unindexed_foreign_key: true,
-        plan_insights: true,
-        repeated_request: true,
-        stale_stats: true,
-        config: true,
-        server_posture: true,
-        network_posture: true,
-        backup_posture: true,
-        operational_signals: true,
-        chatty_query: true,
-        plan_warnings: true,
-        regression: true,
-        big_result: true,
-        failing_query: false,
-        large_rows: true,
-        log_volume: true,
-        planning_time: true,
-    },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: true,
     tracks_heap_hot_updates: true,
     compresses_large_values_out_of_line: true,
@@ -606,9 +550,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason,
         missing_connection_signal_reason,
         missing_unfinished_runs_reason,
-        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
-        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
-        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -634,11 +575,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_checkpoint"),
         referenced_lock: ReferencedKeyLockKind::KeyShare,
-        query_store_waits_only: false,
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::Checkpoint,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::WalSlots,
     replica_table_write_counters_unavailable: true,
     storage_file_grouping: StorageFileGrouping::ClusterFiles,
@@ -649,13 +588,12 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
-    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.postgres"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.postgres"), args: &[] },
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: family::SESSION_STATES,
     is_public_progress_phase: family::is_public_maintenance_phase,
     is_public_progress_phase_basis: is_public_postgres_progress_basis,
     is_public_progress_wait: family::is_public_progress_wait,
@@ -723,17 +661,6 @@ fn index_advice_sources(_: ServerPolicyInput<'_>, _: bool) -> Option<String> {
     Some(t!("core.engines.postgres.index_advice_sources"))
 }
 
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 2.0,
-        check_long_session_length: true,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::SessionLength { explanation: key!("check.connection_churn.detail.postgres") },
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.postgres")),
-    })
-}
-
 fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
     use crate::advice_fragments as frag;
     use culprit_model::{AdviceIdentifierQuote, AdviceSql};
@@ -741,7 +668,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
     // ALTER SYSTEM writes postgresql.auto.conf, whose grammar rejects embedded line feeds.
     let text = value.display_text();
     let parts: Vec<_> = name.split('.').collect();
-    let sql = (!text.contains(['\0', '\n']) && !parts.contains(&"")).then(|| {
+    let sql = (!value.holds(&['\0', '\n']) && !parts.contains(&"")).then(|| {
         let mut sql = AdviceSql::builder();
         sql.fragment(frag::ALTER_SYSTEM_SET)
             .qualified_object(&parts, &frag::ADVICE_SYNTAX, AdviceIdentifierQuote::Engine)
@@ -762,10 +689,10 @@ fn database_setting(
 
     let name = USER_SETTINGS.iter().copied().find(|s| s.eq_ignore_ascii_case(name))?;
     let text = value.display_text();
-    let sql = (!text.contains('\0')).then(|| {
+    let sql = (!value.holds(&['\0'])).then(|| {
         let mut sql = frag::family::database_setting(server.database, name);
         if let culprit_model::SettingValue::UserDerived(text) = value {
-            sql.value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);
+            sql.shown_value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);
         } else {
             sql.setting_value_literal(value, &frag::ADVICE_SYNTAX);
         }
@@ -783,13 +710,7 @@ fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelati
             let mut b = culprit_model::AdviceSql::builder();
             b.push_advice(analyze)
                 .fragment(sql::ALTER_TABLE_ANALYZE)
-                .relation(
-                    target,
-                    &sql::ADVICE_SYNTAX,
-                    &GRAMMAR,
-                    PLAN.plan_ident_keep_parts,
-                    culprit_model::AdviceIdentifierQuote::Engine,
-                )
+                .relation(target, &sql::ADVICE_SYNTAX, culprit_model::AdviceIdentifierQuote::Engine)
                 .fragment(sql::LOWER_ANALYZE_SCALE);
             b.build().into()
         }),
@@ -894,19 +815,18 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
         b.fragment(sql::family::ANALYZE)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(sql::STATS_OPEN)
-            .schema_object(input.statistic_name("", "_stats"), culprit_model::AdviceIdentifierQuote::Regular)
+            .identifier(input.statistic_name("", "_stats"), culprit_model::AdviceIdentifierQuote::Regular)
             .fragment(sql::DEPENDENCIES);
         input.write_columns(&mut b, syntax);
         b.fragment(sql::STATS_FROM)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(syntax.semicolon)
             .fragment(syntax.newline)
             .fragment(sql::family::ANALYZE)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(syntax.semicolon);
         b.build()
     });

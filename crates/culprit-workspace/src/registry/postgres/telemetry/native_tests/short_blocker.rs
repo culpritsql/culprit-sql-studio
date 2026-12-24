@@ -2,14 +2,15 @@
 //! observation and its bounded native follow-up can establish the owner while the relationship still exists.
 
 use super::owned_fixture::{Captured, capture_reserved};
-use crate::collector::{
-    diagnostics::{DiagnosticPolicies, analyze_pending},
-    outbox::Outbox,
-};
 use culprit_core::telemetry::CapturedActivity;
 use culprit_core::telemetry::*;
 use culprit_model::NativeActivityIdentity;
+use culprit_native_collector::collector::{
+    diagnostics::{DiagnosticPolicies, analyze_pending},
+    outbox::Outbox,
+};
 use culprit_postgres_provider::native_test_support::{actor::Actor, owner, specification};
+use culprit_postgres_provider::recipes::Route;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy,
@@ -98,7 +99,7 @@ async fn sample_while_blocked(
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(*focus),
-        budget: crate::registry::postgres::telemetry::blocking::bounded_budget(&CollectionBudget::default()),
+        budget: Route::Blocking.bounded(&CollectionBudget::default()),
     };
     let focused = capture_reserved(outbox, source, request, cancellation).await;
     let observed_owner = focused.records.iter().any(|record| {
@@ -180,8 +181,12 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let waiter_pid = waiter.identity.id.parse().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
-    let mut outbox =
-        Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        culprit_native_collector::collector::capture::test_capture_admission(),
+        &path,
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let before = capture_reserved(&mut outbox, &spec, activity(), &cancellation).await;
     let baseline = observe(&before, None).checkpoint;
     holder.hold_gate(gate).await.unwrap();
@@ -208,7 +213,8 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
             .unwrap();
     assert_eq!(analyze_pending(&mut outbox, &policy, &cancellation, 3, None).await.unwrap(), 3);
     drop(outbox);
-    let mut restored = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    let mut restored =
+        Outbox::open(culprit_native_collector::collector::capture::test_capture_admission(), &path).unwrap();
     let checkpoints = restored.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 16).await.unwrap();
     let episode = checkpoints
         .checkpoints

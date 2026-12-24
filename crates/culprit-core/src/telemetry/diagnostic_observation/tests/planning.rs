@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::ActivityWaitFocus;
 use crate::telemetry::PageWaitFocusPlan;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -60,18 +61,18 @@ fn a_restored_partial_positive_reconstructs_the_original_question_without_mutati
 }
 
 #[test]
-fn qualified_recovery_before_analysis_does_not_erase_the_owed_original_question() {
+fn a_poll_that_did_not_see_everything_does_not_erase_the_owed_original_question() {
     let baseline = frame(1, vec![actor()], true);
     let observed = observe(&baseline, None);
-    let recovered = observe(&frame(2, vec![], true), Some(&observed.checkpoint));
-    let restored = restore(&recovered.checkpoint);
+    let unsure = observe(&frame(2, vec![], false), Some(&observed.checkpoint));
+    let restored = restore(&unsure.checkpoint);
     let episode = &restored.episodes[0];
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     let focus = ready(episode, &baseline);
     assert_eq!(focus, observed.focuses[0].1.page_wait().unwrap().clone());
-    assert_eq!(focus.participant().original_observed_at, episode.first_seen_at);
-    assert_eq!(restored, recovered.checkpoint, "the first recovery proof remains unchanged");
+    assert_eq!(focus.participant().original_observed_at, episode.first_seen_at.as_str());
+    assert_eq!(restored, unsure.checkpoint);
 }
 
 #[test]
@@ -79,11 +80,11 @@ fn a_delayed_middle_parent_keeps_its_own_clock_and_counters_after_a_newer_baseli
     let first = frame(1, vec![actor()], true);
     let initial = observe(&first, None);
     let mut row = actor();
-    row.elapsed_ms = Some("2".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(2));
     let middle = frame(2, vec![row.clone()], true);
     let second = observe(&middle, Some(&initial.checkpoint));
-    row.elapsed_ms = Some("3".into());
-    row.request_counters.as_mut().unwrap().logical_reads = Some("99".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(3));
+    row.request_counters.as_mut().unwrap().logical_reads = Some(culprit_model::Counter::new(99));
     let latest = frame(3, vec![row], true);
     let third = observe(&latest, Some(&second.checkpoint));
     let restored = restore(&third.checkpoint);
@@ -94,7 +95,7 @@ fn a_delayed_middle_parent_keeps_its_own_clock_and_counters_after_a_newer_baseli
     let focus = ready(episode, &middle);
     assert_eq!(focus.participant().parent, middle.2[0].0);
     assert_eq!(focus.participant().original_observed_at, "2020-01-01T00:02:00Z");
-    assert_eq!(focus.participant().original.elapsed_ms.as_deref(), Some("2"));
+    assert_eq!(focus.participant().original.elapsed_ms, Some(culprit_model::Counter::new(2)));
     assert!(focus.participant().original.request_counters.as_ref().unwrap().logical_reads.is_none());
     assert_eq!(episode.latest, latest.2[0].0);
 }
@@ -116,10 +117,13 @@ fn uncertain_visibility_preserves_the_question_from_its_last_positive_native_row
 
 #[test]
 fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_positive() {
-    for missing in ["epoch", "statement", "request-scope", "wait-type"] {
+    for (missing, part) in [
+        ("epoch", MissingIdentity::Epoch),
+        ("request-scope", MissingIdentity::Database),
+        ("wait-type", MissingIdentity::Wait),
+    ] {
         let mut row = actor();
         match missing {
-            "statement" => row.statement_identity = None,
             "request-scope" => row.scope = ActivityScopeBasis::SessionDatabase,
             "wait-type" => row.wait.as_mut().unwrap().native_type = None,
             _ => (),
@@ -136,13 +140,13 @@ fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_posit
         let observed = observe(&baseline, None);
         assert!(observed.focuses.is_empty(), "{missing}");
         let mut pending = observed.checkpoint.episodes[0].clone();
-        assert_eq!(pending.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        assert_eq!(pending.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part }), "{missing}");
         // This is the pending episode supplied to the same planner before the observer records its unavailable result.
         pending.analysis = DiagnosticAnalysisStatus::Pending;
         pending.issue = None;
         assert_eq!(
             pending.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
-            PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity),
+            PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity { part }),
             "{missing}",
         );
     }
@@ -227,7 +231,7 @@ fn a_modified_native_payload_cannot_use_the_original_receipt_even_with_the_same_
     let observed = observe(&baseline, None);
     let episode = &observed.checkpoint.episodes[0];
     let mut changed = baseline.2[0].1.clone();
-    changed.elapsed_ms = Some("999".into());
+    changed.elapsed_ms = Some(culprit_model::Counter::new(999));
     assert!(episode.plan_page_wait_focus(&baseline.0, &changed, &baseline.2[0].0).is_err());
     let mut receipt = baseline.2[0].0.clone();
     receipt.payload_sha256 = digest(b"another-native-payload");
@@ -266,4 +270,39 @@ fn native_question_planning_does_not_promote_cost_qualification_or_repeat_termin
         observed.checkpoint.episodes[0].plan_page_wait_focus(&locks.0, &locks.2[0].1, &locks.2[0].0).unwrap(),
         PageWaitFocusPlan::NotRequired,
     );
+}
+
+/// SQL Server shows a request like this when its last statement has ended while the request itself still waits.
+fn awaiting_command(mut row: ActivityObservation) -> ActivityObservation {
+    row.command = Some("AWAITING COMMAND".into());
+    row.statement_identity = None;
+    row
+}
+
+#[test]
+fn a_page_wait_between_commands_is_followed_up_with_what_its_row_recorded() {
+    let baseline = frame(1, vec![awaiting_command(actor())], false);
+    let observed = observe(&baseline, None);
+    let episode = &observed.checkpoint.episodes[0];
+    assert_eq!((episode.analysis, &episode.issue), (DiagnosticAnalysisStatus::Pending, &None));
+    let focus = ready(episode, &baseline);
+    assert_eq!(&focus, observed.focuses[0].1.page_wait().unwrap());
+    assert!(focus.participant().statement_identity.is_none());
+    assert_eq!(focus.participant().original, baseline.2[0].1);
+
+    let started = frame(2, vec![actor()], false);
+    let later = observe(&started, Some(&observed.checkpoint));
+    let original = later.checkpoint.episodes.iter().find(|later| later.id == episode.id).unwrap();
+    assert_eq!(original.latest, episode.first, "the wait of the next command is another incident");
+    assert!(original.plan_page_wait_focus(&started.0, &started.2[0].1, &started.2[0].0).is_err());
+}
+
+#[test]
+fn a_blocked_request_between_commands_is_followed_up_too() {
+    let locks = frame(1, vec![awaiting_command(lock_wait_actor())], true);
+    let observed = observe(&locks, None);
+    let focus = observed.focuses[0].1.activity_participant().unwrap();
+    assert!(focus.is_blocking_focus());
+    assert!(focus.statement_identity.is_none());
+    assert_eq!(focus.original, locks.2[0].1);
 }

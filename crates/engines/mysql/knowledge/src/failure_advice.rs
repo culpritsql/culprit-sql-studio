@@ -2,7 +2,7 @@
 
 use culprit_check_kit::lock_advice::LockHolder;
 use culprit_check_kit::query_health::{FailureSource, NativeFailure, StatementError, StatementPolicy};
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SensitiveKind, SuggestedSql, t};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SuggestedSql, t};
 use culprit_mysql_portable::advice_fragments as sql;
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
@@ -40,9 +40,14 @@ fn classify(profile: &Profile, error: Option<&str>) -> NativeFailure {
         .map_or(NativeFailure::Error(StatementError::Other), |(_, failure)| failure)
 }
 
-/// Rebuild the public label from the owning catalog without forwarding any input text.
+/// Rebuild the public label from the owning catalog without forwarding any input text. A code without a name in the
+/// catalog is known by its own label, which holds nothing else.
 pub fn shared_error_label(profile: &Profile, error: &str) -> Option<String> {
-    recorded_failure(profile, error).map(|(code, _)| crate::scan::error_label(code))
+    let known = recorded_failure(profile, error).map(|(code, _)| code);
+    let label = crate::scan::error_label(known.or_else(|| {
+        error.split(|letter: char| !letter.is_ascii_digit()).find(|digits| !digits.is_empty())?.parse().ok()
+    })?);
+    (known.is_some() || *profile.id == crate::ID && label == error).then_some(label)
 }
 
 fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolder>) -> Fix {
@@ -61,7 +66,7 @@ fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolder>) 
         let mut statement = AdviceSql::builder();
         statement
             .fragment(sql::ERROR_HISTORY)
-            .sensitive(SensitiveKind::QueryId, digest, AdviceIdentifierQuote::StringLiteral)
+            .identifier(digest, AdviceIdentifierQuote::StringLiteral)
             .fragment(sql::ERRORS_ONLY);
         Some(statement.build())
     });
@@ -93,6 +98,9 @@ mod tests {
             assert!(shared_error_label(owner, invalid).is_none());
             assert!(classify(owner, Some(invalid)) == NativeFailure::Error(StatementError::Other));
         }
+        let unnamed = crate::scan::error_label(8723);
+        assert_eq!(shared_error_label(owner, &unnamed), Some(unnamed.clone()));
+        assert!(shared_error_label(owner, &format!("{unnamed} private-canary")).is_none());
     }
 
     #[test]

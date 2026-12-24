@@ -1,4 +1,4 @@
-//! SQL Server preserves native Extended Events rows and clears client identity for sharing.
+//! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
@@ -256,8 +256,8 @@ mod tests {
             database: Some("context-only".into()),
             client: Some(culprit_model::plan::ActivityClient {
                 application: Some("driver-label".into()),
-                user: Some("private-user".into()),
-                host: Some("private-host".into()),
+                user: Some("db-user".into()),
+                host: Some("db-host".into()),
             }),
             statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-literal' WHERE id=42",
@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_canonical_redaction_retains_native_client_context_but_explicit_sharing_withdraws_it() {
+    fn an_event_keeps_its_client_and_loses_the_values_of_its_statement_in_every_copy() {
         let row = event_row();
         let mut snapshot = MssqlExtendedEventsSnapshot {
             source: "supplied-mssql-event-xml".into(),
@@ -331,15 +331,13 @@ mod tests {
             observations: vec![row],
         };
         assert!(snapshot.is_valid());
-        snapshot.redact();
-        let row = &snapshot.observations[0];
-        assert_eq!(row.client.as_ref().unwrap().user.as_deref(), Some("private-user"));
-        assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-literal"));
-        snapshot.redact_for_sharing();
-        assert!(snapshot.is_valid());
-        let text = serde_json::to_string(&snapshot).unwrap();
-        assert!(!text.contains("private-user"));
-        assert!(!text.contains("private-host"));
+        for share in [MssqlExtendedEventsSnapshot::redact, MssqlExtendedEventsSnapshot::redact_for_sharing] {
+            share(&mut snapshot);
+            assert!(snapshot.is_valid());
+            let client = snapshot.observations[0].client.as_ref().unwrap();
+            assert_eq!((client.user.as_deref(), client.host.as_deref()), (Some("db-user"), Some("db-host")));
+            assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-literal"));
+        }
     }
 
     #[test]

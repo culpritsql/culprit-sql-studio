@@ -28,8 +28,7 @@ fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() 
         assert_eq!(published.input, analysis.input);
         assert_eq!(published.report, analysis.report);
         let wire = serde_json::to_string(&published).unwrap();
-        assert_eq!(wire.contains("native-driver-label"), level.allows_original());
-        assert_eq!(wire.contains("native-db-label"), level.allows_original());
+        assert!(wire.contains("native-driver-label") && wire.contains("native-db-label"));
         assert_eq!(target.engine, Some(formats::EVENT_XML.engine));
         assert!(prepare_presentation(analysis.clone(), &excluded, level).is_err());
     }

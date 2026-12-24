@@ -55,7 +55,7 @@ export function demoReports({ reportName, savedConnection, byConnection, display
       if (sample) return { ...sample, connection: name };
       return noReport(name);
     },
-    drift: async (a, b) => {
+    drift: async ({ name: a }, { name: b }) => {
       const sample = await driftSample();
       if (sample && sample.a.connection === reportName(a) && sample.b.connection === reportName(b)) return sample;
       if (sample && sample.a.connection === reportName(b) && sample.b.connection === reportName(a)) return flipped(sample);

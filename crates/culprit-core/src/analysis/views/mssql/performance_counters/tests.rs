@@ -309,52 +309,31 @@ fn old_missing_selection_metadata_keeps_positive_facts_without_inventing_a_reque
 }
 
 #[test]
-fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_invalid_semantics() {
+fn a_shared_scan_explains_the_same_counters() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
-    let mut set = sample();
-    set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
-    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample()]);
+    let explained = |snapshot: &Snapshot| {
+        explain_snapshot_in(snapshot, crate::analysis::test_engine_access(snapshot)).unwrap().unwrap()
     };
-    let report = explain_snapshot_in(&shared, crate::analysis::test_engine_access(&shared)).unwrap().unwrap();
-    assert!(report.fields_withheld);
-    assert!(report.entries.is_empty());
-    assert_eq!(report.observed_counter_rows, 2);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
-    let again = {
-        let snapshot: &crate::SnapshotDraft = &shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(explain_snapshot_in(&again, crate::analysis::test_engine_access(&again)).unwrap().unwrap().fields_withheld);
+    let original = explained(&snapshot);
+    assert_eq!(original.entries.len(), 2);
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(serde_json::to_value(explained(&shared)).unwrap(), serde_json::to_value(original).unwrap());
+
     let set = &mut snapshot.pressure.as_mut().unwrap().native.resource_counters.as_mut().unwrap()[0];
     set.counters[0].unit = CounterUnit::Bytes;
-    let refused = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
+    let refused = crate::test_support::shared(&snapshot);
     assert!(
         refused.sources.iter().any(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS
             && source.state == SourceState::Unavailable)
     );
-    assert!(
-        explain_snapshot_in(&refused, crate::analysis::test_engine_access(&refused))
-            .unwrap()
-            .unwrap()
-            .entries
-            .is_empty()
-    );
+    assert!(explained(&refused).entries.is_empty());
 }
 
 #[test]
-fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relationships() {
+fn a_shared_scan_keeps_a_ratio_and_its_counters() {
     let mut set = sample();
     for (name, value, nature, code) in [
         ("Cache Hit Ratio", 1, CounterNature::FractionNumerator, "537003264"),
@@ -386,38 +365,11 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
     let original = explain_snapshot_in(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
+    let shared = crate::test_support::shared(&snapshot);
     let report = explain_snapshot_in(&shared, crate::analysis::test_engine_access(&shared)).unwrap().unwrap();
-    assert!(report.fields_withheld);
-    assert!(report.entries.is_empty());
-    let expected = &original.ratios.as_ref().unwrap().entries[0].metrics;
-    let actual = &report.ratios.as_ref().unwrap().entries[0].metrics;
-    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
-    assert!(actual.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
-    let again = {
-        let snapshot: &crate::SnapshotDraft = &shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert_eq!(
-        serde_json::to_value(
-            explain_snapshot_in(&again, crate::analysis::test_engine_access(&again))
-                .unwrap()
-                .unwrap()
-                .ratios
-                .unwrap()
-                .entries[0]
-                .metrics
-                .clone()
-        )
-        .unwrap(),
-        serde_json::to_value(actual).unwrap()
-    );
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(original).unwrap());
+    let ratio = &report.ratios.as_ref().unwrap().entries[0];
+    assert!(ratio.metrics.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
 }
 
 #[test]

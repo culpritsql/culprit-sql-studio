@@ -10,7 +10,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid_page, valid_key};
+use crate::{collector_fleet::MissingIdentity, invalid_page, valid_key};
 
 /// Stable namespace for a retained source, shared by exported captures and replay.
 pub const CAPTURE_SCOPE_DOMAIN: &str = "outbox-source-v1";
@@ -108,6 +108,15 @@ impl CollectionTarget {
             Self::Database(database) => database.engine.clone(),
             Self::Shared(resource) => resource.engine.clone(),
             Self::ConfiguredConnection(connection) => connection.engine.clone(),
+        }
+    }
+
+    /// What an operator calls it. This isn't unique, so it never identifies the target.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Database(database) => &database.database,
+            Self::Shared(resource) => &resource.native.id,
+            Self::ConfiguredConnection(connection) => &connection.name,
         }
     }
 
@@ -219,6 +228,16 @@ impl SourcePartition {
         self.is_qualified_for(&CollectionTarget::Database(database.clone()))
     }
 
+    /// Whether two reads with this identity are certainly of one database. A name alone isn't enough, because a database
+    /// can be dropped and created again under the same name.
+    pub fn identifies_database(&self, target: &CollectionTarget) -> bool {
+        target.database().is_some_and(|database| {
+            self.qualifies_database(database)
+                && (database.incarnation.is_some()
+                    || matches!(self, Self::InstanceLocal { member: Some(_), epoch: Some(_) }))
+        })
+    }
+
     /// Native interval discovery uses the same database, source and partition namespace as the retained capture.
     pub fn captured_interval(
         &self,
@@ -262,6 +281,20 @@ impl SourcePartition {
     /// An admitted resource and a qualified partition are both needed for native reads.
     pub fn is_qualified_for(&self, target: &CollectionTarget) -> bool {
         !matches!(target, CollectionTarget::ConfiguredConnection(_)) && self.is_valid_for(target) && self.is_qualified()
+    }
+
+    /// What a question about one native process lacks here. A target namespace never names a process.
+    pub fn missing_part(&self) -> Option<MissingIdentity> {
+        match self {
+            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
+            Self::Target | Self::InstanceLocal { member: None, .. } => Some(MissingIdentity::Member),
+            Self::InstanceLocal { .. } => None,
+        }
+    }
+
+    /// The part without which a session can't be followed from one poll to the next.
+    pub fn continuity_gap(&self) -> Option<MissingIdentity> {
+        if self.is_qualified() { None } else { self.missing_part() }
     }
 
     /// Only a declared target namespace or a known member and native generation can establish continuity.
@@ -317,6 +350,21 @@ pub struct NativeReadContext {
 }
 
 impl NativeReadContext {
+    pub fn read_times(&self) -> Result<(culprit_model::UtcInstant, culprit_model::UtcInstant)> {
+        let time = culprit_model::UtcInstant::parse;
+        Ok((time(&self.observed_from)?, time(&self.observed_until)?))
+    }
+
+    /// Where a section comes from when it explains one original read. A scan puts its own origin there.
+    pub fn section_origin(&self) -> Result<culprit_model::SectionProvenance> {
+        Ok(culprit_model::SectionProvenance {
+            engine: self.target.engine(),
+            scan_id: None,
+            database: self.target.database().cloned(),
+            taken_at: culprit_model::UtcInstant::parse(&self.observed_until)?,
+        })
+    }
+
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {
@@ -349,6 +397,12 @@ impl NativeReadContext {
             && !matches!(self.target, CollectionTarget::ConfiguredConnection(_))
             && self.partition.is_valid_for(&self.target)
             && ordered_bounds(&self.observed_from, &self.observed_until)
+    }
+
+    /// A shared resource has no role of its own.
+    pub fn missing_part(&self) -> Option<MissingIdentity> {
+        let role_unknown = self.database_writable.is_none() && self.target.database().is_some();
+        self.partition.missing_part().or(role_unknown.then_some(MissingIdentity::Role))
     }
 
     pub fn has_qualified_local_owner(&self) -> bool {

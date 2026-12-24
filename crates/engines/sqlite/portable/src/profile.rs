@@ -18,12 +18,11 @@ use culprit_model::profile::{
     no_storage_latency_samples, storage_file_name,
 };
 use culprit_model::{
-    Ability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
-    ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit,
-    ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
-    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
-    WriteRows, catalog_key, key, t,
+    Ability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, WriteLog, WriteRows, catalog_key, key, t,
 };
 use culprit_model::{i18n::Message, message};
 
@@ -57,8 +56,6 @@ static DATABASE_FILE: culprit_model::profile::FileConnection = culprit_model::pr
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: None,
         check_family: None,
         saved_product: None,
         #[cfg(feature = "native-profile")]
@@ -135,10 +132,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, _, relation| relation.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("sqlite_")),
-    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
-        logical_table_row_estimates: false,
-        parallel_settings: None,
-    },
+    logical_table_row_estimates: false,
     plan_work_threshold: |_| None,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
@@ -158,8 +152,6 @@ static PLAN: PlanProfile = PlanProfile {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],
     }),
-    deadlock_limitation: None,
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Sqlite,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -177,9 +169,7 @@ static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
-    redact_database_qualifiers: false,
     preserve_subplan_references: false,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: crate::plan::redaction::OPERATORS,
@@ -192,8 +182,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 1,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_BAR_TREE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::BarTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -207,23 +196,6 @@ static CATALOG: CatalogProfile = CatalogProfile {
     hide_index: |_, _, _, _| None,
     unused_index_advice,
     change_setting,
-    public_setting_states: &[
-        "delete",
-        "truncate",
-        "persist",
-        "memory",
-        "wal",
-        "off",
-        "UTF-8",
-        "UTF-16le",
-        "UTF-16be",
-        "none",
-        "full",
-        "incremental",
-        "normal",
-        "extra",
-        "exclusive",
-    ],
     default_setting_values: &[],
     database_setting: |_, _, _| None,
     supports_online_rebuild: |_| false,
@@ -243,7 +215,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_sqlite"),
         generic_plan_context: key!("ui.plan_surface.generic_sqlite"),
         statistics_freshness: StatisticsFreshness::Unavailable,
@@ -341,35 +312,9 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         (Ability::SignIn, RefusalKeys { message: catalog_key!("core.engines.sqlite.refusal.sign_in"), hint: None }),
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
-    check_support: CheckSupport {
-        deadlocks: false,
-        over_indexed: false,
-        index_usage: false,
-        filtered_scan: false,
-        scan_heavy: false,
-        duplicate_index: true,
-        unindexed_foreign_key: true,
-        plan_insights: true,
-        repeated_request: true,
-        stale_stats: false,
-        config: true,
-        server_posture: false,
-        network_posture: false,
-        backup_posture: false,
-        operational_signals: false,
-        chatty_query: false,
-        plan_warnings: false,
-        regression: false,
-        big_result: false,
-        failing_query: false,
-        large_rows: false,
-        log_volume: false,
-        planning_time: false,
-    },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: true,
     enforces_integer_column_bounds: false,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
@@ -412,9 +357,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
-        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
-        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
-        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -441,11 +383,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::None,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -457,15 +397,14 @@ static REPORTING: ReportingProfile = ReportingProfile {
     },
     reader_lock_rcsi_advice: None,
     session_activity: culprit_model::profile::default_session_activity,
-    blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
-    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
-    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
+    blocking_lock_kind: culprit_model::profile::no_lock_kind,
+    is_lock_wait_type: culprit_model::profile::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.sqlite"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: &[],
     is_public_progress_phase: culprit_model::profile::no_public_progress_text,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: culprit_model::profile::no_public_progress_text,
@@ -514,7 +453,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
 
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(frag::PRAGMA)
-        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
+        .identifier(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_pragma(value)
         .fragment(frag::SEMICOLON);
@@ -571,22 +510,11 @@ fn wait_report_scope_and_source(_period: WaitPolicyPeriod<'_>, _attributed: bool
 }
 
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mysql", verb = verb)
+    t!("queries.many_keys.mysql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.sqlite"))
-}
-
-fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.sqlite")),
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.sqlite")),
-    })
 }
 
 fn leading_wildcard_wording(_: bool, _: &str) -> Message {

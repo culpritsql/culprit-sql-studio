@@ -116,7 +116,7 @@ mod tests {
         let mut first = (affected.clone(), culprits.clone(), candidates.clone());
         let mut second = (affected, culprits, candidates);
         second.2.reverse();
-        second.1[0].causal_role.as_mut().unwrap().explanation = LocalizedText::raw("Localized role wording");
+        second.1[0].causal_role.as_mut().unwrap().explanation = LocalizedText::engine("Localized role wording");
         limit_details(&mut first.0, &mut first.1, &mut first.2).unwrap();
         limit_details(&mut second.0, &mut second.1, &mut second.2).unwrap();
         assert_eq!(first.2, second.2);

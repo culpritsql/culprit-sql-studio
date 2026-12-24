@@ -1,6 +1,7 @@
 //! Settings that decide whether Culprit can show what a query actually did: SQL Server's last actual plan per query and
 //! live per-operator progress.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -13,14 +14,13 @@ use culprit_model::{
     t,
 };
 
-const ID: &str = "last-actual-plans";
 const LAST_STATS: &str = "LAST_QUERY_PLAN_STATS";
 const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
 
 const SETTING_SCORE: f64 = 4.8;
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::LastActualPlans,
         Category::Configuration,
         &[Requirement::Settings, Requirement::Query(QueryMeasure::Work)],
         || culprit_check_kit::CheckText {
@@ -145,13 +145,14 @@ fn setting_words(off: SettingOff) -> Words {
                 )),
                 cost: Some(t!("check.last_actual_plans.last_query_plan_stats.fix_cost")),
             });
-            let verify_msg = culprit_model::message!(
-                "check.last_actual_plans.last_query_plan_stats.verify",
-                queries = culprit_model::message!("ui.common.view.queries"),
-                last_run = culprit_model::message!("ui.common.last_run")
-            );
-            f.verify = vec![verify_msg.render()];
-            f.messages.verify = vec![verify_msg];
+            f.verify = vec![
+                culprit_model::message!(
+                    "check.last_actual_plans.last_query_plan_stats.verify",
+                    queries = culprit_model::message!("ui.common.view.queries"),
+                    last_run = culprit_model::message!("ui.common.last_run")
+                )
+                .render(),
+            ];
         }
         SettingOff::LightweightQueryProfiling => {
             f.title = t!("check.last_actual_plans.lightweight_query_profiling.title");
@@ -163,12 +164,13 @@ fn setting_words(off: SettingOff) -> Words {
                 )),
                 cost: Some(t!("check.last_actual_plans.lightweight_query_profiling.fix_cost")),
             });
-            let verify_msg = culprit_model::message!(
-                "check.last_actual_plans.lightweight_query_profiling.verify",
-                live = culprit_model::message!("ui.common.view.live")
-            );
-            f.verify = vec![verify_msg.render()];
-            f.messages.verify = vec![verify_msg];
+            f.verify = vec![
+                culprit_model::message!(
+                    "check.last_actual_plans.lightweight_query_profiling.verify",
+                    live = culprit_model::message!("ui.common.view.live")
+                )
+                .render(),
+            ];
         }
     }
     f

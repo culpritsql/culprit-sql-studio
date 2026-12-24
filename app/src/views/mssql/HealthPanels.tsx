@@ -1,5 +1,5 @@
 import { EvidenceOrIssue } from "../../components/EvidenceOrIssue";
-import { GroupPanels, type HealthLayout, type HealthPanelsProps } from "../../components/health-groups";
+import { GroupPanels, type HealthLayout, type HealthPanelsProps, type SectionGroups } from "../../components/health-groups";
 import { t } from "../../lib/i18n";
 import { ChangeCaptureHistory } from "./ChangeCaptureHistory";
 import { CompilerAdmission } from "./CompilerAdmission";
@@ -7,21 +7,17 @@ import { CompletedSpills } from "./CompletedSpills";
 import { DatabaseProperties } from "./DatabaseProperties";
 import { FullTextPopulations } from "./FullTextPopulations";
 import { mssqlHealthState } from "./health";
-import { HyperscaleLogComponents } from "./HyperscaleLogComponents";
 import { IndexConfigurations } from "./IndexConfigurations";
 import { IndexedViews } from "./IndexedViews";
 import { InstanceResources } from "./InstanceResources";
 import { ManagedInstanceResources } from "./ManagedInstanceResources";
-import { MemoryClerks } from "./MemoryClerks";
 import { PageServerReads } from "./PageServerReads";
 import { PageWaitTargets } from "./PageWaitTargets";
-import { PoolSettings } from "./PoolSettings";
 import { QueryCompilation } from "./QueryCompilation";
 import { RetainedMemoryFailures } from "./RetainedMemoryFailures";
 import { StorageEvidence } from "./StorageEvidence";
 import { TableMemory } from "./TableMemory";
 import { TaskSpace } from "./TaskSpace";
-import { TempdbMetadataMemory } from "./TempdbMetadataMemory";
 
 type Row = { health: ReturnType<typeof mssqlHealthState>; snapshot: string };
 
@@ -32,32 +28,14 @@ function MemoryFailuresRow({ health: s }: Row) {
     evidence={s.memoryFailures && s.memoryReport && <RetainedMemoryFailures key={`retained-memory-failures:${s.memoryFailures.observed_until}`} evidence={s.memoryFailures} report={s.memoryReport} />} />;
 }
 
-function MemoryClerksRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("collected.memory_clerks.title")} issue={s.memoryClerkIssue}
-    evidence={s.memoryClerks && <MemoryClerks key={`memory-clerks:${snapshot}`} report={s.memoryClerks} />}
-    unexplained={s.memoryClerkRecorded ? t("collected.memory_clerks.invalid") : null} />;
-}
-
 function TableMemoryRow({ health: s, snapshot }: Row) {
   return s.tableMemory.length > 0 && <TableMemory key={`table-memory:${snapshot}`} reports={s.tableMemory} />;
-}
-
-function TempdbMetadataRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.tempdb_metadata_memory.title")} issue={s.tempdbMetadataIssue}
-    evidence={s.tempdbMetadataMemory && <TempdbMetadataMemory key={`tempdb-metadata-memory:${snapshot}`} report={s.tempdbMetadataMemory} />}
-    unexplained={s.tempdbMetadataRecorded ? t("view.tempdb_metadata_memory.invalid") : null} />;
 }
 
 function NumaNodesRow({ health: s, snapshot }: Row) {
   return <EvidenceOrIssue title={t("view.numa_nodes.title")}
     evidence={s.numaNodes.length > 0 && s.numaNodes.map((nodes, index) => <InstanceResources key={`numa-nodes:${snapshot}:${index}`} report={nodes} />)}
     unexplained={s.numaRecorded ? t("view.numa_nodes.invalid") : null} />;
-}
-
-function PoolSettingsRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.pool_settings.title")}
-    evidence={s.poolSettings && <PoolSettings key={`pool-settings:${snapshot}`} report={s.poolSettings} />}
-    unexplained={s.poolSettingsRead ? t("view.pool_settings.invalid") : null} />;
 }
 
 function ManagedInstanceRow({ health: s, snapshot }: Row) {
@@ -104,12 +82,6 @@ function TaskSpaceRow({ health: s }: Row) {
     evidence={s.tasks && s.taskReport && <TaskSpace key={`task-space:${s.tasks.observed_until}`} evidence={s.tasks} report={s.taskReport} />} />;
 }
 
-function HyperscaleLogRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.hyperscale_log_components.title")} issue={s.hyperscaleLogIssue}
-    evidence={s.hyperscaleLogComponents && <HyperscaleLogComponents key={`hyperscale-log-components:${snapshot}`} report={s.hyperscaleLogComponents} />}
-    unexplained={s.hyperscaleLogRead || s.hyperscaleLogRecorded ? t("view.hyperscale_log_components.invalid") : null} />;
-}
-
 function PageServerReadsRow({ health: s, snapshot }: Row) {
   return <EvidenceOrIssue title={t("view.page_server_reads.title")} issue={s.pageServerIssue}
     evidence={s.pageServerReads && <PageServerReads key={`page-server-reads:${snapshot}`} report={s.pageServerReads} />}
@@ -150,11 +122,8 @@ function FullTextPopulationsRow({ health: s, snapshot }: Row) {
 const MSSQL_HEALTH: HealthLayout<Row> = {
   "cpu-memory": {
     "allocation-failures": MemoryFailuresRow,
-    "memory-clerks": MemoryClerksRow,
     "table-memory": TableMemoryRow,
-    "tempdb-metadata": TempdbMetadataRow,
     "numa-nodes": NumaNodesRow,
-    "pool-settings": PoolSettingsRow,
     "managed-instance": ManagedInstanceRow,
   },
   queries: {
@@ -166,7 +135,6 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
   storage: {
     storage: StorageRow,
     "task-space": TaskSpaceRow,
-    "hyperscale-log": HyperscaleLogRow,
     "page-server-reads": PageServerReadsRow,
   },
   replication: { cdc: CdcRow, "change-feed": ChangeFeedRow },
@@ -176,6 +144,15 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
     "indexed-views": IndexedViewsRow,
     "full-text-populations": FullTextPopulationsRow,
   },
+};
+
+/** The sections that are only labels and values follow the rows above. */
+export const MSSQL_SECTIONS: SectionGroups = {
+  configured_log_rates: "storage",
+  hyperscale_log_components: "storage",
+  memory_clerks: "cpu-memory",
+  pool_settings: "cpu-memory",
+  tempdb_metadata_memory: "cpu-memory",
 };
 
 export function MssqlHealthPanels({ report, group }: HealthPanelsProps) {

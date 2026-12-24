@@ -6,6 +6,7 @@ use crate::telemetry::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
     SourceReadStageState, StateSnapshotDescription, observe_diagnostic_original,
 };
+use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
@@ -110,7 +111,7 @@ fn point() -> MssqlQueryCompilation {
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Application,
         last_compile_at: "2020-01-01T11:00:00.000000000Z".into(),
-        compilations: "9007199254740993".into(),
+        compilations: Counter::new(9_007_199_254_740_993),
         average_duration_us: 123.5,
         timings: MssqlCompilationTimings::default(),
         memory: None,
@@ -180,7 +181,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         &capture,
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native, references, cohort: Some(cohort) },
-            executions: "2".into(),
+            executions: Counter::new(2),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,
@@ -241,7 +242,7 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
     assert_eq!(observation.as_ref(), &values.rows[0].0);
-    assert_eq!(counters.compilations, "9007199254740993");
+    assert_eq!(counters.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(counters.average_duration_us, 123.5);
     assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(answer.references().count(), 2);
@@ -498,9 +499,9 @@ fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_posit
     let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
     assert_eq!(condition(&retained), Some(live));
     let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };
-    for (count, change_identity) in [("0", false), ("2", true)] {
+    for (count, change_identity) in [(0, false), (2, true)] {
         let mut row = row.clone();
-        row.executions = count.into();
+        row.executions = culprit_model::Counter::new(count);
         if change_identity {
             row.key.native.qualifiers.insert("plan_id".into(), "8".into());
         }

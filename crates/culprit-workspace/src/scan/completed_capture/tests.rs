@@ -1,5 +1,4 @@
 use super::*;
-use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::ErrorDetail;
 use culprit_model::{
@@ -8,6 +7,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
@@ -77,7 +77,9 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
     // Analysis choice is not capture identity. Each real reader still authenticates its selected native family.
     let mut other_analysis = input(&delivery, &first, &cancellation);
     other_analysis.analysis = CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        ),
     ));
     assert!(validate_selection(&[input(&delivery, &first, &cancellation), other_analysis]).is_ok());
     assert!(validate_selection(&[input(&delivery, &absent, &cancellation)]).is_err());

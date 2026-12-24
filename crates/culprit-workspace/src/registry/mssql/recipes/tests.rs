@@ -10,13 +10,13 @@ mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
-use culprit_model::NativeIdentity;
+use culprit_model::{NativeIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::MssqlProvider;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
-use selections::{selection, worker_request};
+use selections::{selection, source_read, worker_request};
 use std::collections::BTreeSet;
 
 #[test]
@@ -81,17 +81,17 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.settings", 8),
             ("mssql.statement-grants", 3),
             ("mssql.index-operations", 3),
-            ("mssql.tables", 9),
-            ("mssql.foreign-keys", 3),
+            ("mssql.tables", 10),
+            ("mssql.foreign-keys", 4),
             ("mssql.columns", 3),
             ("mssql.statistics", 3),
-            ("mssql.indexes", 6),
-            ("mssql.check-constraints", 3),
+            ("mssql.indexes", 7),
+            ("mssql.check-constraints", 4),
             ("mssql.query-compilation", 6),
             ("mssql.cached-runtime", 4),
-            ("mssql.objects", 3),
-            ("mssql.triggers", 3),
-            ("mssql.partitions", 3),
+            ("mssql.objects", 4),
+            ("mssql.triggers", 4),
+            ("mssql.partitions", 4),
             ("mssql.cached-definitions", 7),
             ("mssql.retained-plans", 9),
         ])
@@ -151,12 +151,12 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
     assert!(!declarations.is_empty());
     let mut ids = BTreeSet::new();
     let mut refused = Vec::new();
-    for (registration, descriptor) in REGISTRATIONS.iter().zip(&declarations) {
+    for (registration, descriptor) in registrations().zip(&declarations) {
         assert!(descriptor.is_valid(), "{}", descriptor.id);
         assert!(ids.insert(&descriptor.id));
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
-        assert_eq!(descriptor.version, registration.native.version);
-        for &kind in registration.subjects {
+        assert_eq!(descriptor.version, registration.read.version);
+        for &kind in registration.read.subjects {
             let mut selection = selection(descriptor.selector.clone());
             let subject = selected_subject(&descriptor.id, kind, &mut selection);
             if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
@@ -164,7 +164,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
             }
             let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
             assert!(descriptor.accepts(&request));
-            assert_eq!(REGISTRATIONS.iter().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
+            assert_eq!(registrations().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
             let source = match unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request))
             {
                 Ok(source) => source,
@@ -199,10 +199,10 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
         ))),
         budget: CollectionBudget::default(),
     };
-    let selected = REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
+    let selected = registrations().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
     assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].native.id, "mssql.focused-page-wait");
-    assert_eq!(selected[0].purpose, RecipePurpose::Investigation);
+    assert_eq!(selected[0].read.id, "mssql.focused-page-wait");
+    assert_eq!(selected[0].read.purpose, RecipePurpose::Investigation);
     assert!(
         !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::PageWaitTargets
@@ -212,7 +212,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let budget = selected[0].descriptor().budget;
     assert_eq!(budget.max_snapshot_rows, 1);
     assert_eq!(budget.page_rows, 1);
-    assert_eq!(budget.max_queries, budgets::focused_page_waits(&CollectionBudget::default()).max_queries,);
+    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 18);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
-        assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
+        assert!(registrations().all(|recipe| !recipe.accepts(&request)));
         let error =
             unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
@@ -244,7 +244,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
         ))),
         budget: CollectionBudget::default(),
     };
-    assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
+    assert!(registrations().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
     let error = unused_provider("fixture.invalid")
         .telemetry_source(TelemetryRequest::Ordinary(&invalid_pool_cpu))
         .err()
@@ -274,7 +274,7 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
         budget: CollectionBudget::default(),
     };
     assert_eq!(CollectionStop::from_error(&request.validate().unwrap_err()), CollectionStop::InvalidPage);
-    assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
+    assert!(registrations().all(|recipe| !recipe.accepts(&request)));
     let error =
         unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
@@ -283,16 +283,16 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
 #[test]
 fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let page = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.page-wait-targets").unwrap();
-    assert_eq!(page.budget, budgets::page_waits(&CollectionBudget::upper_limits()));
+    assert_eq!(budgets::after_setup(page.budget).unwrap().max_queries, 18);
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
-    assert_eq!(activity.budget, budgets::activity(&CollectionBudget::upper_limits()));
+    assert_eq!(activity.budget, budgets::bounded("mssql.activity", &CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();
     assert_eq!(oom.budget.max_queries, 9, "six native phases, two snapshot clocks and one possible session SET");
 }
 
 #[test]
 fn query_history_caps_native_work_and_preserves_a_stricter_caller_budget() {
-    let recipe = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.query-history").unwrap();
+    let recipe = registrations().find(|recipe| recipe.read.id == "mssql.query-history").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: selection(recipe.selector.clone()),
@@ -316,7 +316,7 @@ fn query_history_caps_native_work_and_preserves_a_stricter_caller_budget() {
 
 #[test]
 fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() {
-    let recipe = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.focused-page-wait").unwrap();
+    let recipe = registrations().find(|recipe| recipe.read.id == "mssql.focused-page-wait").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: selection(recipe.selector.clone()),
@@ -352,6 +352,12 @@ fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() 
     assert_eq!(source.query_count(), 0);
 }
 
+/// A resource offers a set of collections. Their order follows the recipe tables and means nothing.
+pub(in crate::registry::mssql) fn in_any_order(mut collections: Vec<TelemetryCollection>) -> Vec<TelemetryCollection> {
+    collections.sort_by_key(|collection| format!("{collection:?}"));
+    collections
+}
+
 #[tokio::test]
 async fn native_resource_discovery_derives_its_routes_from_registrations_and_observed_platform() {
     let CollectionSubject::Shared { resource: instance } = subject(RecipeSubject::Shared(SharedResourceKind::Instance))
@@ -369,13 +375,12 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         ];
         if edition != culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
-            expected.insert(
-                4,
-                TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
-            );
+            expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::ProcessCpu,
+            ))));
         }
         if edition == culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
-            expected.insert(1, TelemetryCollection::ResourceHistory);
+            expected.push(TelemetryCollection::ResourceHistory);
             expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::MemoryFailures,
             ))));
@@ -384,7 +389,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
         expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::WaitCounters,
         ))));
-        assert_eq!(collections, expected, "native edition {edition}");
+        assert_eq!(in_any_order(collections.clone()), in_any_order(expected), "native edition {edition}");
         for collection in collections {
             let request = CollectionRequest {
                 subject: CollectionSubject::Shared { resource: instance.clone() },
@@ -403,8 +408,8 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
                 },
                 budget: CollectionBudget::default(),
             };
-            let registration = REGISTRATIONS.iter().find(|entry| entry.accepts(&request)).unwrap();
-            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.native.id);
+            let registration = registrations().find(|entry| entry.accepts(&request)).unwrap();
+            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.read.id);
             assert_eq!(matches!(registration.descriptor().admission, RecipeAdmission::BuiltinSafety(_)), builtin);
             let mut source = unused_provider("never-connect.fixture.invalid")
                 .telemetry_source(TelemetryRequest::Ordinary(&request))
@@ -417,14 +422,14 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
         panic!()
     };
     assert_eq!(
-        collections_for(&pool, culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE),
-        vec![
+        in_any_order(collections_for(&pool, culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE)),
+        in_any_order(vec![
             TelemetryCollection::ResourceHistory,
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
             TelemetryCollection::Snapshot(SnapshotDataset::Settings)
-        ]
+        ])
     );
 }
 
@@ -451,7 +456,10 @@ fn cleanup_recipe_keeps_its_local_three_family_envelope_separate_from_azure_oper
     assert_eq!(cleanup.purpose, RecipePurpose::Baseline);
     assert!(matches!(cleanup.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(cleanup.subjects, vec![RecipeSubject::Database]);
-    assert_eq!(cleanup.budget.max_queries, budgets::cleanup(&CollectionBudget::upper_limits()).max_queries);
+    assert_eq!(
+        cleanup.budget.max_queries,
+        budgets::bounded("mssql.cleanup", &CollectionBudget::upper_limits()).max_queries
+    );
     assert_eq!(cleanup.budget.max_snapshot_rows, 3);
     assert_eq!(cleanup.budget.page_rows, 3);
     assert_eq!(cleanup.budget.page_bytes, 32 * 1024);
@@ -560,7 +568,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
             MssqlDataset::DatabasePerformanceCounters
         ))))
     );
-    assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql::local_point::database_counter_budget(&CollectionBudget::upper_limits()));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -568,13 +576,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
         ))),
         budget: CollectionBudget::default(),
     };
-    assert!(matches!(
-        plan_collection(&request).unwrap(),
-        MssqlCollectionPlan::Frozen(
-            MssqlFrozenKind::LocalPoint(culprit_mssql::local_point::LocalPoint::DatabasePerformanceCounters),
-            _
-        )
-    ));
+    assert_eq!(ordinary(&request).unwrap().0.id, "mssql.database-performance-counters");
     let source = unused_provider("original.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
 }
@@ -588,13 +590,7 @@ fn shared_memory_failures_select_the_native_counter_reader() {
         ))),
         budget: CollectionBudget::default(),
     };
-    assert!(matches!(
-        plan_collection(&request).unwrap(),
-        MssqlCollectionPlan::Frozen(
-            MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures),
-            _
-        )
-    ));
+    assert_eq!(ordinary(&request).unwrap().0.id, "mssql.memory-failures");
 }
 
 #[test]
@@ -610,7 +606,7 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
             MssqlDataset::SuspectPages
         ))))
     );
-    assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql::local_point::database_counter_budget(&CollectionBudget::upper_limits()));
     let shared = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Instance)),
         selection: selection(recipe.selector.clone()),
@@ -791,7 +787,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
         );
     }
     let caller = CollectionBudget::upper_limits();
-    let bounded = budgets::process_cpu(&caller);
+    let bounded = budgets::bounded("mssql.process-cpu", &caller);
     assert_eq!(bounded.max_queries, 10);
     assert_eq!(bounded.max_snapshot_rows, 69);
     assert_eq!(bounded.page_bytes, 64 * 1024);
@@ -820,7 +816,7 @@ fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its
 
 #[test]
 fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source() {
-    let registration = REGISTRATIONS.iter().find(|entry| entry.native.id == "mssql.worker-starvation").unwrap();
+    let registration = registrations().find(|entry| entry.read.id == "mssql.worker-starvation").unwrap();
     let node = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&node);
     assert!(registration.accepts(&request));
@@ -829,26 +825,26 @@ fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source()
     drop(source);
 
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
+    assert!(!registrations().any(|entry| entry.accepts(&request)));
     assert!(unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 
     let subject = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&subject);
     let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
     resource.engine = engine_ids::POSTGRES;
-    assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
+    assert!(!registrations().any(|entry| entry.accepts(&request)));
     assert!(unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[test]
 fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admission() {
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.operational").unwrap();
-    assert_eq!(registration.native.editions, [2, 3, 4, 5, 8]);
-    assert_eq!(registration.subjects, [RecipeSubject::Database]);
+    let registration = registrations().find(|recipe| recipe.read.id == "mssql.operational").unwrap();
+    assert_eq!(registration.read.editions, [2, 3, 4, 5, 8]);
+    assert_eq!(registration.read.subjects, [RecipeSubject::Database]);
     let descriptor = registration.descriptor();
     assert_eq!(descriptor.purpose, RecipePurpose::Baseline);
     assert!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(descriptor.budget, budgets::operational(&CollectionBudget::upper_limits()));
+    assert_eq!(descriptor.budget, budgets::bounded("mssql.operational", &CollectionBudget::upper_limits()));
     assert_eq!(descriptor.version, 13);
     for max_queries in [1, 7, 21, 22, 64] {
         let request = CollectionRequest {
@@ -863,8 +859,7 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 #[test]
 fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {
     use culprit_mssql::dataset::LocalResourceRead;
-    let catalogs = REGISTRATIONS
-        .iter()
+    let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
             if dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
@@ -876,11 +871,13 @@ fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_cal
         assert!(matches!(declaration.admission, RecipeAdmission::BuiltinSafety(_)), "{}", declaration.id);
         assert_eq!(declaration.purpose, RecipePurpose::Baseline);
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
-        assert_eq!(catalog.native.editions, [2, 3, 4, 5, 8]);
+        assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        let paged =
-            matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics);
-        assert_eq!(declaration.budget.max_queries, if paged { 31 } else { 13 }, "{}", declaration.id);
+        let paged = matches!(
+            dataset,
+            SnapshotDataset::Tables | SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics
+        );
+        assert_eq!(declaration.budget.max_queries, if paged { 35 } else { 13 }, "{}", declaration.id);
         let caller = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
@@ -936,9 +933,9 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     };
     assert!(instance.accepts(&request));
     assert!(!original.accepts(&request));
-    assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == instance.id).unwrap();
-    assert_eq!(registration.native.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
+    assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
+    let registration = registrations().find(|recipe| recipe.read.id == instance.id).unwrap();
+    assert_eq!(registration.read.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
 }
 
 #[test]
@@ -970,10 +967,10 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
             ))),
             budget: CollectionBudget::default(),
         };
-        assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
+        assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
     }
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == instance.id).unwrap();
-    assert_eq!(registration.native.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
+    let registration = registrations().find(|recipe| recipe.read.id == instance.id).unwrap();
+    assert_eq!(registration.read.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
 }
 
 #[test]
@@ -990,7 +987,7 @@ fn managed_instance_settings_reuses_the_existing_database_recipe_and_never_adds_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     };
-    assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
+    assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
     assert!(!catalog.iter().any(|recipe| recipe.id == "mssql.managed-instance-settings"));
     let source = unused_provider("unopened.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);

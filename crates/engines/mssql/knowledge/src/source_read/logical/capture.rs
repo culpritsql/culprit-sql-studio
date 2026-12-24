@@ -5,7 +5,9 @@ use crate::local_source::Context;
 use crate::query_store::reads::compilation::CompilationLayout;
 use crate::resources::hyperscale_log_components::{COMPONENTS, Layout, read_layout};
 use crate::row::{NativeRow, invalid_data};
-use crate::session::{ReadError, SqlServerSession, StreamQuery, clock as native_clock};
+use crate::session::{
+    Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
+};
 use crate::sql_parameter::limit_parameter;
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
 use culprit_protocol::{
@@ -219,7 +221,23 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 source: self.read.source().into(),
                 complete,
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+                unread_counts: Vec::new(),
+                part: None,
             }],
         })
+    }
+}
+
+/// A read of the logical database, and the context that it has to run in when another observation selected it.
+pub struct LogicalRequest {
+    pub read: LogicalRead,
+    pub focus: Option<LogicalFocus>,
+}
+impl StreamRequest for LogicalRequest {
+    type Header = LogicalHeader;
+    type Row = LogicalRow;
+    fn declare<H: StreamHolder<LogicalHeader, LogicalRow>>(self, opening: Opening, holder: H) -> H::Held {
+        let Opening { budget, host, port, .. } = opening;
+        holder.hold(LogicalCapture::new(self.read, &budget, self.focus, host, port, SnapshotPurpose::Dataset))
     }
 }

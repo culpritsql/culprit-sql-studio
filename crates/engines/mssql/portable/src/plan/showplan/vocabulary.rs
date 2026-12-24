@@ -5,13 +5,11 @@ use crate::plan::redaction;
 pub(super) enum AttrClass {
     TextSql,
     TextExpr,
-    Database,
-    Server,
     Boundary,
     ParameterType,
     MemoryFeedback,
     SqlIdent,
-    SqlIdentStripDb,
+    SqlIdentChain,
     SqlType,
     Number,
     SignedInt,
@@ -313,21 +311,21 @@ pub(super) fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("Convert", "Length" | "Style") => AttrClass::Number,
         ("Convert", "Implicit") => AttrClass::Bool,
         ("Intrinsic", "FunctionName") => AttrClass::SqlIdent,
-        ("UDF", "FunctionName") | ("StoredProc", "ProcName") => AttrClass::SqlIdentStripDb,
+        ("UDF", "FunctionName") | ("StoredProc", "ProcName") => AttrClass::SqlIdentChain,
 
         (
             "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
             | "RemoteDelete",
             attr,
         ) => match attr {
-            "RemoteSource" => AttrClass::Server,
+            "RemoteSource" => AttrClass::SqlIdent,
             "RemoteQuery" => AttrClass::TextSql,
             "RemoteObject" => AttrClass::TextExpr,
             _ => AttrClass::Mask,
         },
 
-        ("Object", "Database") => AttrClass::Database,
-        ("Object", "Server") => AttrClass::Server,
+        ("Object", "Database") => AttrClass::SqlIdent,
+        ("Object", "Server") => AttrClass::SqlIdent,
         ("Object", "Schema" | "Table" | "Index" | "Alias") => AttrClass::SqlIdent,
         ("Object", "IndexKind") => AttrClass::Enum(INDEX_KINDS),
         ("Object", "Storage") => AttrClass::Enum(redaction::STORAGE_KINDS),
@@ -335,8 +333,8 @@ pub(super) fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ("Object", "Filtered") => AttrClass::Bool,
         ("Object", "CloneAccessScope") => AttrClass::Enum(CLONE_ACCESS_SCOPES),
 
-        ("ColumnReference", "Database") => AttrClass::Database,
-        ("ColumnReference", "Server") => AttrClass::Server,
+        ("ColumnReference", "Database") => AttrClass::SqlIdent,
+        ("ColumnReference", "Server") => AttrClass::SqlIdent,
         ("ColumnReference", "Schema" | "Table" | "Alias" | "Column") => AttrClass::SqlIdent,
         ("ColumnReference", "TableReferenceId") => AttrClass::SignedInt,
         ("ColumnReference", "ParameterDataType") => AttrClass::ParameterType,
@@ -354,14 +352,14 @@ pub(super) fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
         ) => AttrClass::Number,
 
         ("MissingIndexGroup", "Impact") => AttrClass::Number,
-        ("MissingIndex", "Database") => AttrClass::Database,
+        ("MissingIndex", "Database") => AttrClass::SqlIdent,
         ("MissingIndex", "Schema" | "Table") => AttrClass::SqlIdent,
         ("ColumnGroup", "Usage") => AttrClass::Enum(&["EQUALITY", "INCLUDE", "INEQUALITY"]),
         ("Column", "ColumnId") => AttrClass::Number,
         ("Column", "Name") => AttrClass::SqlIdent,
         ("Column" | "OrderByColumn", "Ascending") => AttrClass::Bool,
 
-        ("StatisticsInfo", "Database") => AttrClass::Database,
+        ("StatisticsInfo", "Database") => AttrClass::SqlIdent,
         ("StatisticsInfo", "Schema" | "Table" | "Statistics") => AttrClass::SqlIdent,
         ("StatisticsInfo", "ModificationCount" | "SamplingPercent") => AttrClass::Number,
         ("StatisticsInfo", "LastUpdate") => AttrClass::Timestamp,

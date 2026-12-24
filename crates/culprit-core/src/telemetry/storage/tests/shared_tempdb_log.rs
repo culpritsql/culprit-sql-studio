@@ -3,9 +3,11 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
     StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
 use culprit_mssql::operations::storage::OperationalSample;
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocationKind, SpaceReading};
 
 fn source() -> CollectionDescription {
@@ -55,14 +57,14 @@ fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage
             crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
-        let read = StorageRead::from_source(&source, vec![row], true).unwrap();
+        let read = StorageRead::from_source(&source, [&row], true).unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
         assert!(encoded.contains("shared-tempdb-transaction-log"));
         let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
         assert_eq!(restored, read);
-        let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { unreachable!() };
-        assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
-        assert_eq!(space.used_bytes.as_deref(), Some("0"));
+        let StoragePoint::OperationalSpace(space) = &restored.observations[0].body else { unreachable!() };
+        assert_eq!(space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(space.used_bytes, Some(Counter::new(0)));
         assert_eq!(space.database, None);
         assert_eq!(space.native_name, name);
         assert!(space.parts.is_empty());
@@ -105,7 +107,7 @@ fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_lo
             }
         }
         assert!(!row_space(&row()).fits_source(&source), "{invalid}");
-        assert!(StorageRead::from_source(&source, vec![row()], true).is_err(), "{invalid}");
+        assert!(StorageRead::from_source(&source, [&row()], true).is_err(), "{invalid}");
         let capture = CaptureIdentity { observation_id: "shared-tempdb-log-owner-refusal".into(), revision: None };
         assert!(
             ExportedRecord::new_in(
@@ -144,7 +146,7 @@ fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_c
             )
             .is_err()
         );
-        assert!(StorageRead::from_source(&source, vec![row], true).is_err());
+        assert!(StorageRead::from_source(&source, [&row], true).is_err());
     }
 }
 
@@ -157,9 +159,9 @@ fn shared_log_cannot_borrow_a_data_population_application_database_or_collector_
             "kind" => space.kind = FileKind::Temp,
             "scope" => space.scope = FileScope::Database,
             "database" => space.database = Some("sample".into()),
-            "parts" => {
-                space.parts.push(SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("1".into()) })
-            }
+            "parts" => space
+                .parts
+                .push(SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(1)) }),
             _ => {}
         }
         if invalid == "source" {
@@ -169,7 +171,7 @@ fn shared_log_cannot_borrow_a_data_population_application_database_or_collector_
             row.scope = culprit_model::MeasurementScope::Database;
             assert!(!row.is_valid());
         }
-        let read = StorageRead::from_source(&source(), vec![row.clone()], true);
+        let read = StorageRead::from_source(&source(), [&row], true);
         if invalid == "collector" {
             let mut changed = read.unwrap();
             changed.context = super::read().context;
@@ -186,13 +188,13 @@ fn log_point_must_fit_the_original_native_read_and_unknown_is_not_a_measured_zer
     for at in ["2020-01-01T11:59:59.999Z", "2020-01-01T12:00:01.001Z"] {
         let mut row = row();
         row_space_mut(&mut row).observed_at = at.into();
-        assert!(StorageRead::from_source(&source, vec![row], true).is_err());
+        assert!(StorageRead::from_source(&source, [&row], true).is_err());
     }
-    for used in [None, Some("0".into())] {
+    for used in [None, Some(Counter::new(0))] {
         let mut row = row();
-        row_space_mut(&mut row).used_bytes = used.clone();
-        let read = StorageRead::from_source(&source, vec![row], true).unwrap();
-        assert_eq!(row_space(&read.observations[0]).used_bytes, used);
+        row_space_mut(&mut row).used_bytes = used;
+        let read = StorageRead::from_source(&source, [&row], true).unwrap();
+        assert_eq!(sample_space(&read.observations[0]).used_bytes, used);
     }
 }
 
@@ -203,5 +205,10 @@ fn row_space(row: &crate::Observation) -> &OperationalSpace {
 
 fn row_space_mut(row: &mut crate::Observation) -> &mut OperationalSpace {
     let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { unreachable!() };
+    space
+}
+
+fn sample_space(sample: &StorageSample) -> &culprit_mssql::resources::space::OperationalSpace {
+    let StoragePoint::OperationalSpace(space) = &sample.body else { unreachable!() };
     space
 }

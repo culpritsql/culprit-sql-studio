@@ -30,7 +30,7 @@ impl AccessMeasurement {
         }
         let estimated = access.estimated_per_execution? * executions;
         let actual = access.actual_total?;
-        let estimated_output = (!node.facts().estimated_rows_unavailable).then_some(node.est_rows * executions);
+        let estimated_output = node.stated_rows().map(|rows| rows * executions);
         let actual_output = node.act_rows;
         let invalid_output = |output: Option<f64>, accessed: f64| {
             output.is_some_and(|value| !value.is_finite() || value < 0.0 || value > accessed)

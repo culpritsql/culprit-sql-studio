@@ -1,7 +1,8 @@
 use super::{ClickHouseAcquisition, CollectionStop, ResolvedServer, SnapshotAcquisition, SnapshotDraft};
-use crate::ResolvedSnapshot;
 use crate::facts::clickhouse::observations;
+use crate::{NativeTableFacts, ResolvedSnapshot};
 use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
+use culprit_mssql::snapshot_facts::MssqlSnapshotFacts;
 use culprit_portable_roster::engine_ids;
 
 fn clickhouse_demo() -> SnapshotDraft {
@@ -38,11 +39,9 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
 fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() {
     let mut draft = clickhouse_demo();
     let query = &mut draft.workload.as_mut().unwrap().queries[0];
-    query.costs.as_mut().unwrap().clickhouse =
-        Some(Box::new(culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources {
-            bytes_read: 4_096,
-            ..Default::default()
-        }));
+    query.costs.as_mut().unwrap().native = Some(crate::NativeQueryCosts::Clickhouse(Box::new(
+        culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources { bytes_read: 4_096, ..Default::default() },
+    )));
     let expected = serde_json::to_value(&draft).unwrap();
     let sealed = || {
         let points = observations(&draft).cloned().collect();
@@ -55,7 +54,7 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
                 .queries
                 .iter()
                 .filter_map(|(&position, native)| {
-                    let costs = native.costs.as_ref()?.clickhouse.as_deref()?;
+                    let costs = native.costs.as_ref()?.clickhouse()?;
                     Some((workload.queries[position].id.clone(), costs.clone()))
                 })
                 .collect();
@@ -131,7 +130,7 @@ fn yugabyte_scan_binds_docdb_storage_to_the_original_catalog_slot() {
         .unwrap()
         .compose(roster.require(&engine_ids::YUGABYTE).unwrap(), &roster)
         .unwrap();
-    let storage = reopened.tables[0].storage.as_ref().unwrap().docdb.as_ref().unwrap();
+    let storage = reopened.tables[0].docdb().unwrap();
     assert!(storage.colocated);
     assert_eq!(storage.tablets, Some(3));
     assert_eq!(storage.hash_key_columns, None);
@@ -205,8 +204,9 @@ fn admitting_both_engines_does_not_make_another_sources_native_read_part_of_the_
 }
 
 #[test]
-fn a_native_plan_cache_cannot_be_attached_to_a_different_database_engine() {
+fn a_snapshot_holds_facts_of_its_own_engine_only_and_opens_only_where_that_engine_is_installed() {
     let roster = culprit_portable_roster::builtin_roster();
+    let only = |engine| culprit_portable_roster::builtin_subset(&[engine]).unwrap();
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     let mut original: SnapshotDraft =
@@ -217,14 +217,37 @@ fn a_native_plan_cache_cannot_be_attached_to_a_different_database_engine() {
         total_plans: 20.0,
         total_bytes: 65536.0,
     };
-    original.plan_cache = Some(cache.clone());
+    original.mssql_mut().unwrap().plan_cache = Some(cache.clone());
     assert!(ResolvedSnapshot::resolve(&original, &roster).is_ok());
+    assert!(ResolvedSnapshot::resolve(&original, &only(engine_ids::POSTGRES)).is_err());
     let mut wire = serde_json::to_value(&draft).unwrap();
-    wire["plan_cache"] = serde_json::to_value(&cache).unwrap();
-    draft.plan_cache = Some(cache);
-    assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
-    assert!(draft.checked_pair().is_err());
-    assert!(serde_json::from_value::<SnapshotDraft>(wire).is_err());
+    assert!(serde_json::from_value::<SnapshotDraft>(wire.clone()).is_ok());
+    for facts in [MssqlSnapshotFacts::default(), MssqlSnapshotFacts { plan_cache: Some(cache), ..Default::default() }] {
+        wire["native"] = serde_json::json!({ "engine": "mssql", "facts": facts });
+        draft.native = Some(facts.into());
+        assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
+        assert!(ResolvedSnapshot::resolve(&draft, &only(engine_ids::POSTGRES)).is_err());
+        assert!(draft.checked_pair().is_err());
+        assert!(serde_json::from_value::<SnapshotDraft>(wire.clone()).is_err());
+    }
+}
+
+#[test]
+fn a_table_holds_facts_of_its_own_engine_only() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let only = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    draft.tables[0].native = Some(NativeTableFacts::Postgres(Default::default()));
+    assert!(ResolvedSnapshot::resolve(&draft, &roster).is_ok());
+    assert!(ResolvedSnapshot::resolve(&draft, &only).is_ok());
+    for foreign in [NativeTableFacts::Mssql(Default::default()), NativeTableFacts::Yugabyte(Default::default())] {
+        draft.tables[0].native = Some(foreign);
+        assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
+        assert!(ResolvedSnapshot::resolve(&draft, &only).is_err());
+        assert!(draft.checked_pair().is_err());
+        assert!(serde_json::from_value::<SnapshotDraft>(serde_json::to_value(&draft).unwrap()).is_err());
+    }
 }
 
 #[test]

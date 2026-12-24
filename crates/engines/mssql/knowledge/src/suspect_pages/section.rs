@@ -1,14 +1,20 @@
-use culprit_check_kit::sections::{SectionDecl, generic};
+use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
-    Coverage, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionProvenance, SectionReason,
-    SectionValue, SourceOutcome, message,
+    Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
+    SourceOutcome, SourceState, catalog_key, message,
 };
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
 use super::{READ, SOURCE, SuspectPagesRead, SuspectPagesScope};
+use crate::labelled::ScannedRows;
 
-const PUBLIC_FIELDS: &[&str] =
-    &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"];
+pub const SECTION: GenericDecl = GenericDecl {
+    id: SOURCE,
+    source: SOURCE,
+    title: SectionTitle::new(catalog_key!("view.suspect_pages.title")),
+    invalid: catalog_key!("view.suspect_pages.invalid"),
+    fields: &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"],
+};
 
 pub fn build_section(
     read: Option<&SuspectPagesRead>,
@@ -17,56 +23,46 @@ pub fn build_section(
 ) -> Result<Option<GenericSection>> {
     let Some(words) = (READ.meaning)(read, coverage)? else { return Ok(None) };
     let source = READ.source_id();
-    let sources = [source.clone()];
-    let outcomes = [SourceOutcome { source: source.clone(), state: words.source_state, reason: None }];
-    let declaration = SectionDecl { id: READ.source.name, sources: &sources, public_fields: PUBLIC_FIELDS };
+    let outcome = SourceOutcome { source: source.clone(), state: words.source_state, reason: None };
     let point = read.and_then(|read| read.rows.first());
-    let header =
-        declaration.header_from_outcomes(words.title, provenance, &outcomes, point.map(|_| 1), words.limitations);
 
     let mut values = Vec::new();
     if let Some(point) = point {
+        let database = SectionCell::name(&point.row.database);
+        let native_id = SectionCell::name(point.row.native_database_id.to_string());
         values.extend([
-            text("database", message!("view.suspect_pages.database"), point.row.database.clone()),
-            text(
-                "native_database_id",
-                message!("view.database_properties.native_database_id"),
-                point.row.native_database_id.to_string(),
-            ),
+            SectionValue::new("database", message!("view.suspect_pages.database"), database),
+            SectionValue::new("native_database_id", message!("view.database_properties.native_database_id"), native_id),
         ]);
     }
     if let Some(at) = words.observed_at {
-        values.push(text("observed_at", message!("view.database_properties.native_clock"), at.to_string()));
+        values.push(SectionValue::new("observed_at", message!("view.database_properties.native_clock"), at.clone()));
     }
     if let (Some(retained), Some(active)) = (words.retained_rows, words.active_rows) {
-        values.push(text("retained_rows", message!("view.suspect_pages.retained"), retained.get().to_string()));
-        values.push(text("active_rows", message!("view.suspect_pages.active"), active.get().to_string()));
+        values.extend([
+            SectionValue::new("retained_rows", message!("view.suspect_pages.retained"), retained),
+            SectionValue::new("active_rows", message!("view.suspect_pages.active"), active),
+        ]);
     }
     if let Some(at) = words.last_reported_time_without_offset {
-        values.push(text("last_active_at", message!("view.suspect_pages.last_active_time"), at));
+        values.push(SectionValue::new(
+            "last_active_at",
+            message!("view.suspect_pages.last_active_time"),
+            SectionCell::LocalTime { at },
+        ));
     }
 
-    let mut section = generic(header, SectionBody { summary: Some(words.summary), values, ..Default::default() });
+    let body = SectionBody { summary: Some(words.summary), values, ..Default::default() };
+    let mut section = SECTION.section(provenance, &outcome, point.map(|_| 1), words.limitations, body);
     if let Some(reason) = words.unavailable_reason {
         section.header.unavailable_reasons.push(SectionReason { source, message: reason });
     }
-    // The acquisition frame describes attempted reads too. It is independent of observed row fields.
     if let Some(ObservationFrame::Snapshot { observed_from, observed_until, .. }) =
         read.map(|read| &read.description.observation)
     {
-        drop(section.body.values.splice(
-            0..0,
-            [
-                text("observed_from", message!("ui.jobs.execution.observed_from"), observed_from.to_string()),
-                text("observed_until", message!("ui.jobs.execution.observed_until"), observed_until.to_string()),
-            ],
-        ));
+        read_between(&mut section, observed_from.clone(), observed_until.clone());
     }
     Ok(Some(section))
-}
-
-fn text(key: &str, label: impl Into<LocalizedText>, value: String) -> SectionValue {
-    SectionValue { key: key.into(), label: label.into(), cell: SectionCell::Text { text: LocalizedText::raw(value) } }
 }
 
 pub fn from_scan(origin: SectionProvenance, database_name: &str, read: &SuspectPagesRead) -> Result<GenericSection> {
@@ -98,7 +94,22 @@ pub fn from_retained(read: &SuspectPagesRead) -> Result<GenericSection> {
     word_read(read, origin)
 }
 
-pub fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
+/// The rows that the scan read, or why it has none.
+pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
+    let Some(read) = scanned.suspect_pages else {
+        return scanned
+            .outcome
+            .filter(|_| scanned.scan.engine == crate::ID)
+            .map(|outcome| coverage_only(scanned.scan.clone(), outcome))
+            .transpose();
+    };
+    if !read.rows.is_empty() && scanned.outcome.is_some_and(|outcome| outcome.state == SourceState::Unavailable) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    from_scan(scanned.scan.clone(), scanned.database, read).map(Some)
+}
+
+fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
     if origin.engine != crate::ID || origin.scan_id.is_none() || source.source != SOURCE {
         return Err(CollectionStop::InvalidPage.error());
     }

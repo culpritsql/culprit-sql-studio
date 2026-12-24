@@ -52,6 +52,32 @@ pub(crate) fn scan_groups_in<'s>(
         &IndexCatalogRows::from_snapshot(snapshot),
         |schema, table| policy.permits_table_index_advice(snapshot, schema, table),
     )
+    .groups
+}
+
+/// Whether the plan of the statement at `position` measures every filter it runs without an index. A plan another
+/// engine owns can't be read by this one's rules, so it establishes nothing here.
+pub(crate) fn filtered_scans_are_measured(
+    snapshot: &Snapshot,
+    position: usize,
+    access: culprit_model::engine_access::EngineAccess,
+) -> bool {
+    use culprit_checks::indexes::filter_groups::PlanReading;
+    let engine = access.resolved();
+    let Some(query) = snapshot.queries().get(position) else { return false };
+    let Some(plan) = &query.plan else { return false };
+    let Ok(input) = culprit_plans::insights::PlanInput::for_policy(plan.portable(), engine.plan_policy()) else {
+        return false;
+    };
+    let policy = crate::native_spec(engine).catalog();
+    PlanReading::application(position, query, input).is_none_or(|reading| {
+        reading.scans_are_measured(
+            snapshot.workload.as_ref(),
+            access.profile(),
+            &IndexCatalogRows::from_snapshot(snapshot),
+            |schema, table| policy.permits_table_index_advice(snapshot, schema, table),
+        )
+    })
 }
 
 /// Borrow the catalog separately from the workload whose plans are updated.

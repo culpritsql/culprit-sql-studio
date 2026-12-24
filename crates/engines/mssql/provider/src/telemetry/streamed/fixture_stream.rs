@@ -1,11 +1,10 @@
 //! Scripted native batch reader shared by logical read and paid-phase fixtures.
 use super::*;
 use crate::read::ReadBatch;
-use crate::{
-    read::ReadResult,
-    resources::test_support::{FakeRead, latest_row, replace},
-    value::{Rec, Val},
-};
+use crate::read::ReadResult;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use std::collections::VecDeque;
 
@@ -72,10 +71,10 @@ pub(super) fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
     Ok(ReadBatch { rows: vec![row], complete })
 }
 
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub(super) mod observed {
     use super::*;
-    use crate::read::scripted_input::traced::ReadTrace;
+    use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
     use std::sync::atomic::Ordering;
 
     pub(in crate::telemetry::streamed) struct ObservedStream {
@@ -132,5 +131,5 @@ pub(super) mod observed {
     }
 }
 
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod script;

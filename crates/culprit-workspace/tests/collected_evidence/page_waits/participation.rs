@@ -197,7 +197,7 @@ fn original_focus(parent: &EvidenceCapture) -> ActivityRequestFocus {
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
         original: original.as_ref().clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
     }
 }
 
@@ -415,7 +415,7 @@ async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_fo
             "SELECT substituted_current_owner_sql_canary",
             mssql_payload_owner.grammar(),
         );
-        row.request_counters.as_mut().unwrap().cpu_ms = Some("123456".into());
+        row.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(123_456));
     }
     let later = Fixture::with_sequence(investigation.parent.source().clone(), rows, PARENT_SEQUENCE + 100).await;
     let later = later.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -707,7 +707,7 @@ async fn task_investigation() -> Investigation {
         execution_context_id: 1,
         task_address: "00000000000000AB".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("0".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(0)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

@@ -368,6 +368,7 @@ pub fn qualify_index_usage(catalog: &mut ScanCatalog, roots: &BTreeMap<(&str, &s
             index.scans = None;
             index.writes = None;
             index.last_read = None;
+            index.counters_since = None;
             index.size_bytes = None;
         }
     }

@@ -1,6 +1,5 @@
 //! `culprit verify` (did the fix work?) and `culprit export` (share a finding or a whole scan as Markdown or HTML).
 
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -11,6 +10,7 @@ use culprit_model::{
 };
 use culprit_workspace::Workspace;
 use culprit_workspace::export::{self, ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::presentation::disclosed::Disclosed;
 
 use crate::output::{Format, Out};
 
@@ -92,7 +92,7 @@ pub(crate) async fn verification_for_output(ws: &Workspace, args: &VerifyArgs, f
 /// Return the findings exit code if a finding you asked about is still present.
 pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
-        eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
+        out.note(&t!("cli.verify.rescanning", connection = &args.connection));
     }
     let v = verification_for_output(ws, &args, out.format()).await?;
     match out.format() {
@@ -100,21 +100,18 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
             out.value(&serde_json::to_value(&v).map_err(|e| Error::internal(e.to_string()))?)
         }
         Format::Md => {
-            // Workspace already applied the requested disclosure using the selected report identities.
-            let rendered = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+            // Workspace already masked it, when asked, with the names of the scans it compared.
+            let rendered = export::verification_markdown(&v, &ExportOptions::of_masked(Vec::new()));
             out.text(format_args!("{rendered}"));
         }
         Format::Text => {
-            let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-            let paint =
-                |code: &str, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
-            out.line(format_args!("{}", paint("1", &v.summary)));
+            out.line(out.bold(&v.summary));
             for f in v.findings.iter().chain(v.new_findings.iter()) {
-                let (mark, code) = match f.status {
-                    VerifyStatus::Fixed => (format!("✓ {:<7}", t!("cli.verify.fixed")), "32"),
-                    VerifyStatus::StillPresent => (format!("• {:<7}", t!("cli.verify.still")), "33"),
-                    VerifyStatus::Unknown => (format!("? {:<7}", t!("cli.verify.unknown")), "2"),
-                    VerifyStatus::New => (format!("+ {:<7}", t!("cli.verify.new")), "36"),
+                let mark = match f.status {
+                    VerifyStatus::Fixed => out.green(&format!("✓ {:<7}", t!("cli.verify.fixed"))),
+                    VerifyStatus::StillPresent => out.yellow(&format!("• {:<7}", t!("cli.verify.still"))),
+                    VerifyStatus::Unknown => out.dim(&format!("? {:<7}", t!("cli.verify.unknown"))),
+                    VerifyStatus::New => out.cyan(&format!("+ {:<7}", t!("cli.verify.new"))),
                 };
                 let impact = match (&f.before, &f.after) {
                     (Some(b), Some(a)) if b != a => format!("  {b} → {a}"),
@@ -122,13 +119,13 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
                     (_, Some(a)) => format!("  {a}"),
                     _ => String::new(),
                 };
-                out.line(format_args!("  {} {}{}", paint(code, &mark), f.title, paint("2", &impact)));
+                out.line(format_args!("  {} {}{}", mark, f.title, out.dim(&impact)));
                 if let Some(note) = &f.note {
-                    out.line(format_args!("              {}", paint("2", note)));
+                    out.line(format_args!("              {}", out.dim(note)));
                 }
             }
             let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
-            out.line(format_args!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after))));
+            out.line(out.dim(&t!("cli.verify.scans", before = before, after = after)));
         }
     }
     Ok(verification_exit(&v, &args.ids))
@@ -158,18 +155,19 @@ fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
 
 #[cfg(test)]
 fn verification_fixture() -> Verification {
+    use culprit_model::i18n::ReportText;
     Verification {
         connection: "shop".into(),
         before_report_id: Some("canary-before-report-id".into()),
         after_report_id: Some("canary-after-report-id".into()),
         before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
         after_taken_at: "2026-10-11T14:00:00Z".into(),
-        summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+        summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
         findings: vec![culprit_model::reports::verification::VerifiedFinding {
             id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-            title: "CANARY_FIXED_TITLE".into(),
+            title: ReportText::display_only("CANARY_FIXED_TITLE"),
             status: VerifyStatus::Fixed,
-            before: Some("CANARY_BEFORE_IMPACT".into()),
+            before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
             after: None,
             note: None,
         }],
@@ -179,12 +177,11 @@ fn verification_fixture() -> Verification {
 
 #[cfg(test)]
 #[test]
-fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
+fn verify_json_names_its_scans_and_withholds_untrusted_words_unless_no_redact() {
     let mut disclosed = verification_fixture();
-    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
-    culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None, &masker);
-    assert_eq!(disclosed.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-    assert_eq!(disclosed.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None);
+    assert_eq!(disclosed.before_report_id.as_deref(), Some("canary-before-report-id"));
+    assert_eq!(disclosed.after_report_id.as_deref(), Some("canary-after-report-id"));
     assert_eq!(disclosed.findings[0].id, "[unknown]");
     assert_eq!(disclosed.before_taken_at, "…");
     assert_eq!(disclosed.after_taken_at, "2026-10-11T14:00:00Z");
@@ -194,8 +191,6 @@ fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
     }
     assert!(!redacted_args.redact(Format::Text));
     let json = serde_json::to_string(&disclosed).unwrap();
-    assert!(!json.contains("canary-before-report-id"), "{json}");
-    assert!(!json.contains("canary-after-report-id"), "{json}");
     assert!(!json.contains("CANARY_FIXED_TITLE"), "{json}");
     assert!(!json.contains("CANARY_BAD_BEFORE_TIME"), "{json}");
 
@@ -212,7 +207,7 @@ fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
 
 /// A finding or the whole latest scan as Markdown (for a PR) or one self-contained HTML page.
 pub fn export(ws: &Workspace, args: ExportArgs, out: &Out) -> Result<u8> {
-    let options = ExportOptions { redact: !args.no_redact, notes: Vec::new() };
+    let options = if args.no_redact { ExportOptions::for_local_reader() } else { ExportOptions::default() };
     let format = if args.html { ExportFormat::Html } else { ExportFormat::Markdown };
     let file = match &args.finding {
         Some(id) => ws.reports().export_finding(&args.connection, Default::default(), id, format, &options)?,
@@ -222,7 +217,7 @@ pub fn export(ws: &Workspace, args: ExportArgs, out: &Out) -> Result<u8> {
 }
 
 /// Write an export to `path`, or to standard output.
-pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool, out: &Out) -> Result<u8> {
+pub fn write_file(file: &Disclosed<ExportFile>, path: Option<&PathBuf>, private: bool, out: &Out) -> Result<u8> {
     match path {
         Some(path) => {
             culprit_admission::durable_fs::replace_user_file(path, file.contents.as_bytes(), private)

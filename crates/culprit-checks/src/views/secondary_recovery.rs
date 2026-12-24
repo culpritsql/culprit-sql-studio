@@ -99,3 +99,6 @@ pub fn incident<Change, Session: Clone, Lock, Cached: CachedStatementEvidence>(
     }
     Ok(explanation)
 }
+
+#[cfg(test)]
+mod tests;

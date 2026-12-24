@@ -3,15 +3,16 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use culprit_model::{
-    CaptureIdentity, Result,
+    CaptureIdentity, GrammarProfile, Result,
     error_detail::{CollectionStop, DeliveryProblem},
+    i18n::Message,
 };
 
 use crate::{DatasetFields, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
+/// A saved family retains complete original evidence, or the reason why it is missing.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -55,9 +56,22 @@ impl<Read: OperationalReceipt> SavedCapture for Read {
 }
 
 impl<Read> RecordedRead<Read> {
-    /// Replace the indivisible original when masking it would invalidate its receipt.
-    pub fn withhold_for_sharing(&mut self, reason: culprit_model::i18n::Message) {
-        *self = Self::Unavailable { reason };
+    /// A shared copy holds a read that matches its receipt. The reason of a missing read is written again from its
+    /// recipe, and a saved file can hold one that isn't our sentence.
+    pub fn keep_valid_for_sharing(
+        &mut self,
+        valid: impl FnOnce(&Read) -> bool,
+        invalid: Message,
+        grammar: &GrammarProfile,
+    ) {
+        match self {
+            Self::Captured { read } => {
+                if !valid(read) {
+                    *self = Self::Unavailable { reason: invalid };
+                }
+            }
+            Self::Unavailable { reason } => *reason = reason.shared(grammar).unwrap_or(invalid),
+        }
     }
 }
 
@@ -68,6 +82,10 @@ impl<Read: SavedCapture> RecordedRead<Read> {
             Self::Captured { read } => Some(read.capture_identity()),
             Self::Unavailable { .. } => None,
         }
+    }
+
+    pub fn prepare_for_sharing(&mut self, invalid: Message, grammar: &GrammarProfile) {
+        self.keep_valid_for_sharing(|read| read.validate_saved().is_ok(), invalid, grammar);
     }
 
     pub fn replay<'a>(records: impl IntoIterator<Item = &'a Self>) -> Vec<Result<&'a Self>>

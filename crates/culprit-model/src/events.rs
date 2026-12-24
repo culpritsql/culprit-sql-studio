@@ -12,7 +12,8 @@ use ts_rs::TS;
 
 use crate::changes::{ChangeStatus, QueryChange, epoch, short_time};
 use crate::dialect::GrammarProfile;
-use crate::{format, t};
+use crate::i18n::{LocalizedText, Message, ReportText, recipe};
+use crate::{format, message, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -45,6 +46,8 @@ pub enum EventKind {
     Replication,
     /// A timestamp reported by an explicitly selected event XML artifact, without native feed/owner authentication.
     NativeEvent,
+    /// A list that a scan didn't see in full, so changes to it can be missing here.
+    NotCompared,
 }
 
 impl EventKind {
@@ -63,6 +66,7 @@ impl EventKind {
             EventKind::JobExecution => "job-execution",
             EventKind::Replication => "replication",
             EventKind::NativeEvent => "native-event",
+            EventKind::NotCompared => "not-compared",
         }
     }
 }
@@ -102,7 +106,8 @@ pub struct EventLink {
     /// The event's id in `Changes::events`.
     pub event: String,
     /// How it relates to this query, without a time: "this query reads public.orders", "it's this query's procedure".
-    pub why: String,
+    #[ts(as = "String")]
+    pub why: ReportText,
     /// Touches this query directly (its table, its procedure) or lines up with what happened to it; otherwise it only
     /// happened around the same time.
     pub strong: bool,
@@ -110,8 +115,8 @@ pub struct EventLink {
 
 /// "14:05 UTC".
 pub fn clock(iso: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(iso)
-        .map(|t| t!("core.events.clock", time = t.with_timezone(&chrono::Utc).format("%H:%M").to_string()))
+    crate::parse_utc_instant(iso)
+        .map(|t| t!("core.events.clock", time = format::moment(&t.format("%H:%M").to_string())))
         .unwrap_or_else(|_| iso.to_string())
 }
 
@@ -151,7 +156,7 @@ pub trait TimelineEvent {
     fn at(&self) -> &str;
     fn after(&self) -> Option<&str>;
     fn until(&self) -> Option<&str>;
-    fn title_text(&self) -> &str;
+    fn title(&self) -> &LocalizedText;
     fn table(&self) -> Option<&EventTable>;
     fn object(&self) -> Option<&str>;
     fn minor(&self) -> bool;
@@ -174,7 +179,7 @@ pub fn correlate_events_for_grammar<E: TimelineEvent>(
     recent_start: &str,
     recent_end: &str,
     queries: &mut [QueryChange],
-    summary: &mut String,
+    summary: &mut ReportText,
     events: Vec<E>,
     grammar: &GrammarProfile,
 ) -> Vec<E> {
@@ -199,8 +204,16 @@ pub fn correlate_events_for_grammar<E: TimelineEvent>(
         links.sort_by(|a, b| b.0.total_cmp(&a.0));
         links.truncate(3);
         if let Some((_, e, l)) = links.first().filter(|(_, _, l)| l.strong) {
-            let around = t!("core.events.around_then.query", event = e.title_text(), when = e.when(), why = &l.why);
-            q.headline = [q.headline.clone(), around].join(" ");
+            let title = e.title();
+            let words = |event: String| {
+                t!("core.events.around_then.query", event = event, when = e.when(), why = l.why.message().render())
+            };
+            // An event is a name in other sentences. A title that Culprit didn't write can hold anything.
+            let around = match title.source() {
+                Some(_) => recipe(|| words(title.message().render())),
+                None => Message::Text { text: words(title.text().to_owned()) },
+            };
+            q.headline = Message::append_paragraph(q.headline.message(), around).into();
         }
         for (_, e, _) in &links {
             used.insert(e.id().to_string());
@@ -208,8 +221,10 @@ pub fn correlate_events_for_grammar<E: TimelineEvent>(
         q.context = links.into_iter().map(|(_, _, l)| l).collect();
     }
     let events: Vec<E> = events.into_iter().filter(|e| !e.minor() || used.contains(e.id())).collect();
-    if let Some(words) = around_then(&events) {
-        *summary = [summary.clone(), t!("core.events.around_then.summary", events = words)].join(" ");
+    if around_then(&events).is_some() {
+        let words = || around_then(&events).unwrap_or_default();
+        let around = recipe(|| t!("core.events.around_then.summary", events = words()));
+        *summary = Message::append_paragraph(summary.message(), around).into();
     }
     events
 }
@@ -230,7 +245,7 @@ pub fn link<E: TimelineEvent>(
         e.table().filter(|table| tables.iter().any(|query| table.referenced_by(query))).map(EventTable::qualified);
     let touched = touched.as_deref();
     let own_object = e.object().zip(q.object_name.as_deref()).is_some_and(|(a, b)| same_table(a, b));
-    let reads = |t: &str| t!("core.events.why.uses", table = t);
+    let reads = |table: &str| message!("core.events.why.uses", table = table);
     let (score, why, strong) = match (e.kind(), q.status) {
         (EventKind::Index, status) => {
             let table = touched?;
@@ -254,36 +269,37 @@ pub fn link<E: TimelineEvent>(
             };
             (score, reads(table), score >= 0.7)
         }
-        (EventKind::Code, _) if own_object => (0.95, t!("core.events.why.own_procedure"), true),
+        (EventKind::Code, _) if own_object => (0.95, message!("core.events.why.own_procedure"), true),
         (EventKind::Code, _) => match touched {
             // A trigger runs with every write to its table.
-            Some(table) => (0.7, t!("core.events.why.trigger", table = table), true),
+            Some(table) => (0.7, message!("core.events.why.trigger", table = table), true),
             None => {
                 let object = e.object().filter(|o| tables.iter().any(|t| t.name.eq_ignore_ascii_case(leaf(o))))?;
-                (0.8, t!("core.events.why.reads", object = leaf(object)), true)
+                (0.8, message!("core.events.why.reads", object = leaf(object)), true)
             }
         },
         // Fresh statistics are the usual reason a plan changes; without a plan change they rarely matter.
         (EventKind::Statistics, Regressed | Improved) if q.plan_switch.is_some() => {
             let table = touched?;
-            (0.85, t!("core.events.why.statistics", table = table), true)
+            (0.85, message!("core.events.why.statistics", table = table), true)
         }
         (EventKind::Statistics, _) => return None,
-        (EventKind::Mark, New | Stopped) => (0.8, t!("core.events.why.deploy"), true),
-        (EventKind::Mark, _) => (0.6, t!("core.events.why.marked"), true),
-        (EventKind::JobExecution, Regressed | Improved) => (0.2, t!("core.events.why.job_execution"), false),
-        (EventKind::Setting, Regressed | Improved) => (0.5, t!("core.events.why.setting"), false),
-        (EventKind::Version, Regressed | Improved) => (0.6, t!("core.events.why.version"), true),
-        (EventKind::Restart, Regressed) => (0.4, t!("core.events.why.restart"), false),
+        (EventKind::Mark, New | Stopped) => (0.8, message!("core.events.why.deploy"), true),
+        (EventKind::Mark, _) => (0.6, message!("core.events.why.marked"), true),
+        (EventKind::JobExecution, Regressed | Improved) => (0.2, message!("core.events.why.job_execution"), false),
+        (EventKind::Setting, Regressed | Improved) => (0.5, message!("core.events.why.setting"), false),
+        (EventKind::Version, Regressed | Improved) => (0.6, message!("core.events.why.version"), true),
+        (EventKind::Restart, Regressed) => (0.4, message!("core.events.why.restart"), false),
         // Throttling slows queries without changing their plans; it has to overlap the recent period to matter.
         (EventKind::Throttle, Regressed) if q.plan_switch.is_none() => {
             if e.end() < recent.0 || e.start() > recent.1 {
                 return None;
             }
-            (0.75, t!("core.events.why.throttle"), true)
+            (0.75, message!("core.events.why.throttle"), true)
         }
         _ => return None,
     };
+    let why = ReportText::from(why);
     if e.kind() == EventKind::Throttle {
         return Some((score, EventLink { event: e.id().to_string(), why, strong }));
     }
@@ -310,8 +326,10 @@ pub fn around_then<E: TimelineEvent>(events: &[E]) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     match marks.as_slice() {
         [] => {}
-        [one] => parts.push(t!("core.events.around.mark", title = clip(one.title_text(), 60))),
-        many => parts.push(t!("core.events.around.marks", n = many.len(), count = many.len().to_string())),
+        [one] => parts.push(t!("core.events.around.mark", title = format::name(&clip(one.title().text(), 60)))),
+        many => {
+            parts.push(t!("core.events.around.marks", n = many.len(), count = format::digits(many.len().to_string())))
+        }
     }
     let mut push = |kind: EventKind, render: fn(usize, String) -> String| {
         let n = count_of(kind);
@@ -499,7 +517,7 @@ mod saved_text_tests {
         assert_eq!(restored, cleared);
         crate::i18n::scope("en", || restored.refresh_language());
         assert_eq!(restored, original);
-        restored.title.set("raw title");
+        restored.title.set("raw title".into());
         restored = restored.detail("raw detail");
         crate::i18n::scope("es", || restored.refresh_language());
         assert_eq!(restored.title.text(), "raw title");

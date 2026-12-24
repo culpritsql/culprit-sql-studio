@@ -9,11 +9,14 @@ use crate::reads::{
     },
     session::{QueryRead, Rec, TAG, Target, Value},
 };
-use culprit_model::{Error, GrammarProfile, Result, SessionAction, format, session_number, t, time::canonical_time};
+use culprit_model::{
+    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message, session_number, t,
+    time::canonical_time,
+};
 use culprit_protocol::{NativeReadContext, Session, SessionActionTarget};
 use std::collections::HashMap;
 pub struct LiveReply {
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
     pub taken_at: String,
     pub sessions: Vec<Session>,
     pub lock_waits: Vec<LiveLockWait>,
@@ -219,9 +222,9 @@ impl LiveRows {
             activity_key: None,
             action_target: self.target(r),
             blocked_by: blocking.blockers.get(&id).cloned(),
-            user: r.text("user_name"),
+            user: r.text("user_name").map(ClientName::from),
             application: None,
-            host: r.text("host"),
+            host: r.text("host").map(ClientName::from),
             database: r.text("db"),
             command: active.then(|| command.to_uppercase()),
             waiting_on_lock,
@@ -272,8 +275,8 @@ fn progress_label(state: String, progress: Option<f64>, stage: Option<f64>, max:
     }
 }
 
-fn unresolved_metadata_lock() -> String {
-    t!("provider.mysql.live.unresolved_metadata_lock")
+fn unresolved_metadata_lock() -> ReportText {
+    message!("provider.mysql.live.unresolved_metadata_lock").into()
 }
 
 #[cfg(test)]

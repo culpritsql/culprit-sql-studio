@@ -1,8 +1,8 @@
 //! Portable index diagnoses with the native scope and access layout supplied by the admitted host.
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    severity_score,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words,
+    WorstCases, severity_score,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat};
 
@@ -115,7 +115,7 @@ impl<'a> AdmittedCatalog<'a> {
             base,
             review: Arc::new(review),
             server: culprit_model::ResolvedServer::open(&fields.server, scan.engine())?,
-            reading: CounterWindow::on_scan(scan),
+            reading: CounterWindow::on_scan(scan).of_index_usage(facts.usage.watched_days),
             complete: workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &fields.sources)),
             available: facts.catalog_available,
         })
@@ -256,6 +256,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
             let row = &catalog.rows[position];
             row.reversible_cleanup(profile, server, table_kind(row))
         };
+        let unread_cleanup = |position: usize| catalog.usage.allow(cleanup(position));
         Ok(match self.rule {
             CatalogRule::Duplicate => catalog
                 .covered()
@@ -275,8 +276,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                     .map_case(CatalogCase::Duplicate)
                 })
                 .collect(),
-            CatalogRule::Overlapping => catalog
-                .overlapping()
+            CatalogRule::Overlapping => largest_first(catalog.overlapping(), |&(a, _)| index(a).size_bytes)
                 .into_iter()
                 .map(|(a, b)| {
                     let (index, wider) = (index(a), index(b));
@@ -284,8 +284,10 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         index,
                         wider,
                         catalog.backing_foreign_key(a),
-                        reading.period,
-                        cleanup(a),
+                        catalog.usage,
+                        CounterPeriod::of_index(index, catalog.taken_at, catalog.usage.watched_days)
+                            .unwrap_or(reading.period),
+                        unread_cleanup(a),
                     ))
                     .map_case(CatalogCase::Overlapping)
                 })
@@ -294,11 +296,17 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::OverIndexed))
                 .collect(),
-            CatalogRule::Unused => unused::cases(base, profile, reading, catalog, cleanup)
+            CatalogRule::Unused => unused::cases(base, profile, reading, catalog, unread_cleanup)
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::Unused))
                 .collect(),
         })
+    }
+
+    /// Half a schema can look unread on a server that answers few of its queries. The index advisor lists them all.
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        let by_reads = matches!(case, CatalogCase::Overlapping(_) | CatalogCase::Unused(_));
+        (by_reads && !self.catalog.usage().counts_every_reader()).then(|| WorstCases::first(20))
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -325,6 +333,18 @@ culprit_check_kit::diagnose!(CatalogCheck<'_>);
 pub(crate) struct IndexCleanup {
     pub(crate) sql: Option<culprit_model::AdviceSql>,
     role: FixActionKind,
+}
+
+impl Usage {
+    /// Another server may read what these counters call unread, so there is no statement to run before somebody looked.
+    pub(crate) fn allow(self, cleanup: IndexCleanup) -> IndexCleanup {
+        IndexCleanup { sql: cleanup.sql.filter(|_| self.counts_every_reader()), ..cleanup }
+    }
+
+    /// What to look at first, unless every server that serves reads was counted.
+    pub(crate) fn elsewhere(self, indexes: usize) -> Option<String> {
+        (!self.counts_every_reader()).then(|| t!("check.unused_index.caveat.replicas", n = indexes))
+    }
 }
 
 impl SearchIndex<'_> {
@@ -364,6 +384,12 @@ impl SearchIndex<'_> {
     }
 }
 
+/// A list that has no room for all of them leaves out the small ones.
+fn largest_first<T>(mut found: Vec<T>, size: impl Fn(&T) -> Option<f64>) -> Vec<T> {
+    found.sort_by(|a, b| size(b).unwrap_or(0.0).total_cmp(&size(a).unwrap_or(0.0)));
+    found
+}
+
 fn subject(kind: SubjectKind, name: &str) -> Subject {
     Subject { kind, name: name.to_owned() }
 }
@@ -394,3 +420,6 @@ fn definitions(list: &[&IndexStat]) -> Option<String> {
     let statements: Vec<_> = list.iter().filter_map(|row| row.definition.as_deref()).collect();
     (!statements.is_empty()).then(|| statements.join(";\n") + ";")
 }
+
+#[cfg(test)]
+mod tests;

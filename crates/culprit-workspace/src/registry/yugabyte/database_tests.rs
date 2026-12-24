@@ -76,7 +76,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
         .batch_execute(&tagged(&format!(
             "CREATE SCHEMA {schema}; CREATE TABLE {schema}.events (id int, at int) PARTITION BY RANGE (at);
          CREATE TABLE {schema}.events_one PARTITION OF {schema}.events FOR VALUES FROM (0) TO (100);
-         CREATE INDEX events_id ON {schema}.events (id ASC)"
+         CREATE INDEX events_id ON {schema}.events (id ASC, at DESC NULLS LAST)"
         )))
         .await
         .unwrap();
@@ -108,8 +108,10 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     let indexes: Vec<_> = snapshot.indexes.iter().filter(|i| i.schema == schema).collect();
     assert_eq!(indexes.len(), 1);
     assert_eq!(indexes[0].table, "events_one");
+    assert_eq!(indexes[0].columns, ["id", "at DESC"]);
+    assert_eq!(indexes[0].opclasses.as_deref().unwrap(), ["", "NULLS LAST"]);
     assert_eq!(indexes[0].partition_of.as_deref(), Some(format!("{schema}.events_id").as_str()));
-    assert!(snapshot.indexes.iter().all(|i| i.docdb.is_some()));
+    assert!(snapshot.indexes.iter().all(|i| i.docdb().is_some()));
     assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(indexes[0].reads.is_some());
 }
@@ -228,7 +230,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert!(progress.running == Some(true) && progress.statement.as_deref().unwrap().starts_with("/* leading"));
     assert!(progress.phase.as_deref().unwrap().contains("rows reported processed"));
     assert!(progress.note.as_deref().unwrap().contains("completed transactions"));
-    assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+    assert!(progress.estimate.is_none() && progress.phase_fraction.is_none() && progress.nodes.is_empty());
     assert!(progress.plan.is_none(), "native command progress does not require an estimated query plan");
     assert!(!progress.phase.as_deref().unwrap().contains("source file"), "STDIN has no known file size");
     let global = provider.fixture_connector().connect_observed(INTERACTIVE).await.unwrap();
@@ -315,7 +317,7 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
                 provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
             let running = progress.running == Some(true);
             if progress.phase.is_some() {
-                assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+                assert!(progress.estimate.is_none() && progress.phase_fraction.is_none() && progress.nodes.is_empty());
                 let backfilling = progress.phase.as_deref().unwrap().contains("table rows processed");
                 seen.push(progress);
                 if backfilling {
@@ -868,9 +870,9 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(orders.rows, Some(20_000.0));
     assert!(orders.data_bytes.is_some_and(|n| n > 0.0));
     assert!(orders.dead_rows.is_none() && orders.xid_age.is_none());
-    assert!(orders.storage.as_ref().unwrap().docdb.is_some());
+    assert!(orders.docdb().is_some());
     let index = snapshot.indexes.iter().find(|i| i.name == "orders_created_idx").unwrap();
-    assert_eq!(index.docdb.as_ref().unwrap().hash_columns, vec!["created_at"]);
+    assert_eq!(index.docdb().unwrap().hash_columns, vec!["created_at"]);
     assert!(index.size_bytes.is_some_and(|n| n > 0.0));
     let workload = snapshot.workload.as_ref().unwrap();
     assert!(snapshot.server.has(culprit_model::Capability::StatementStats));

@@ -16,9 +16,8 @@ use culprit_mssql_portable::reports::performance::{
 use culprit_protocol::CollectionBudget;
 
 use super::{
-    MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterInstances,
-    PerformanceCounterProfile, PerformanceCounterSpec, resource_governor_candidate, resource_governor_counter_set,
-    resource_governor_requested_rows,
+    MssqlResourceGovernorCounterSet, PerformanceCounterInstances, PerformanceCounterProfile, PerformanceCounterSpec,
+    resource_governor_candidate, resource_governor_counter_set, resource_governor_requested_rows,
 };
 
 mod capture;
@@ -72,7 +71,6 @@ pub fn unavailable(population: PerformanceCounterPopulation, reason: &i18n::Mess
         observed_counter_rows: 0,
         presented_counter_rows: 0,
         entries_limited: false,
-        fields_withheld: false,
         missing_fields: Vec::new(),
         title: REPORT_TITLE.display(),
         summary: reason.render(),
@@ -124,7 +122,6 @@ fn render_samples(
     }
     let mut keyed = Vec::with_capacity(samples.len());
     let mut ratios = super::ratios::RatioSummary::default();
-    let mut withheld = false;
     let mut native_rows = Some(0_u32);
     for sample in samples {
         if !sample.is_valid() || sample.scope != population_scope(population) {
@@ -133,14 +130,8 @@ fn render_samples(
         let key = sample.key()?;
         ratios.observe(sample, &key);
         keyed.push((*sample, key));
-        if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {
-            withheld = true;
-            native_rows = None;
-        } else {
-            profile.validate(sample)?;
-            native_rows =
-                native_rows.zip(profile.native_rows(sample)?).and_then(|(total, rows)| total.checked_add(rows));
-        }
+        profile.validate(sample)?;
+        native_rows = native_rows.zip(profile.native_rows(sample)?).and_then(|(total, rows)| total.checked_add(rows));
     }
     let mut seen = BTreeSet::new();
     if keyed.iter().any(|(_, key)| !seen.insert(key)) {
@@ -162,12 +153,9 @@ fn render_samples(
         if entries.len() == MAX_PERFORMANCE_COUNTER_ENTRIES {
             break;
         }
-        if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {
-            continue;
-        }
         append_entries(profile, sample, key, &mut entries)?;
     }
-    let limited = entries.len() < observed && !withheld;
+    let limited = entries.len() < observed;
     let partial = read_complete == Some(false) || source.is_some_and(|source| source.state == SourceState::Partial);
     let unavailable =
         source.is_some_and(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable));
@@ -196,9 +184,6 @@ fn render_samples(
     if limited {
         limitations.push(t!("view.performance_counters.limit.presentation"));
     }
-    if withheld {
-        limitations.push(t!("view.performance_counters.limit.withheld"));
-    }
     if samples.iter().any(|sample| !profile.declares_selection(sample)) {
         limitations.push(t!("view.performance_counters.limit.selection"));
     }
@@ -209,10 +194,10 @@ fn render_samples(
             limitations.push(t!("view.performance_counters.limit.governor_unavailable"));
         }
     }
-    if samples.iter().any(|sample| !withheld && profile.observed_at(sample).ok().flatten().is_none()) {
+    if samples.iter().any(|sample| profile.observed_at(sample).ok().flatten().is_none()) {
         limitations.push(t!("view.performance_counters.limit.clock"));
     }
-    let missing_fields = if withheld { Vec::new() } else { missing_fields(profile, samples, population) };
+    let missing_fields = missing_fields(profile, samples, population);
     Ok(PerformanceCounterReport {
         population,
         native_database_id: None,
@@ -228,13 +213,10 @@ fn render_samples(
         observed_counter_rows: observed as u32,
         presented_counter_rows: entries.len() as u32,
         entries_limited: limited,
-        fields_withheld: withheld,
         missing_fields,
         title: REPORT_TITLE.display(),
         summary: if unavailable {
             t!("view.performance_counters.summary.unavailable")
-        } else if withheld {
-            t!("view.performance_counters.limit.withheld")
         } else if partial {
             t!("view.performance_counters.summary.partial")
         } else if entries.is_empty() {

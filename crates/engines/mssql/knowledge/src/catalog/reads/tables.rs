@@ -1,10 +1,16 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
 use crate::catalog::projection::ProjectedTable;
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
-use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text, text};
+use crate::row::{
+    NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_integer, optional_text,
+    optional_text_count, text,
+};
 use crate::session::SqlServerSession;
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnreadCount};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod full_text;
 pub mod temporal;
 
@@ -19,12 +25,21 @@ impl Layout {
 }
 
 pub fn select_sql(layout: &Layout) -> String {
-    full_text::query(|columns, join| table_query(layout, columns, join))
+    window_sql(layout, CatalogWindow::FromStart)
 }
 
-fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -> temporal::QueryParts {
+pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
+    full_text::query(window, |columns, join| table_query(layout, window, columns, join))
+}
+
+fn table_query(
+    layout: &Layout,
+    window: CatalogWindow,
+    full_text_columns: &str,
+    full_text_join: &str,
+) -> temporal::QueryParts {
     let (before_temporal, after_temporal) =
-        crate::catalog::sql::tables(layout.with_partition_statistics, full_text_columns, full_text_join);
+        crate::catalog::sql::tables(window, layout.with_partition_statistics, full_text_columns, full_text_join);
     temporal::QueryParts {
         before_temporal,
         companion_expression: crate::catalog::reads::indexes::configuration::columns_expression(false, "t"),
@@ -32,8 +47,8 @@ fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -
     }
 }
 
-pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot> {
-    let count = |name| optional_text(row, name);
+pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, RowError> {
+    let count = |name| optional_text_count(row, name);
     let sizes_available = optional_boolean(row, "sizes_available")?.ok_or_else(invalid_data)?;
     let size_source = if !sizes_available {
         MssqlTableSizeSource::Unavailable
@@ -67,21 +82,23 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot> {
     };
     value.heap_configuration = crate::catalog::reads::indexes::configuration::heap(row, &value)?;
     if !value.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(value)
 }
 
 pub struct TableRead {
     pub tables: Vec<ProjectedTable>,
+    pub unread_counts: Vec<UnreadCount>,
     pub complete_scope: bool,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_statistics: bool) -> Result<TableRead> {
     let complete_scope = crate::catalog::reads::visibility::complete(reader).await?;
     let layout = Layout::new(with_partition_statistics);
     let rows = super::bounded_rows(reader, &select_sql(&layout), MAX_APPLICATION_TABLES).await?;
-    let tables = rows.iter().map(|row| decode(row, &layout).and_then(project)).collect::<Result<Vec<_>>>()?;
-    Ok(TableRead { tables, complete_scope })
+    let mut unread_counts = Vec::new();
+    let tables = decode_rows(&rows, &mut unread_counts, |row| Ok(project(decode(row, &layout)?)?))?;
+    Ok(TableRead { tables, unread_counts, complete_scope })
 }
 pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfiguration> {
     let value = MssqlTableStorageConfiguration {
@@ -95,3 +112,6 @@ pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfigu
 pub fn project(value: MssqlTableSnapshot) -> Result<ProjectedTable> {
     value.into_table_stat().ok_or_else(crate::catalog::visibility::unavailable)
 }
+
+#[cfg(test)]
+mod tests;

@@ -48,7 +48,7 @@ function fakeApi(options: {
 }
 
 function batch(statements: string[], overrides: Partial<Batch> = {}): Batch {
-  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production: false, ...overrides };
+  return { connection: { name: "orders", preference_scope: "shown" }, engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production: false, ...overrides };
 }
 
 async function outcome(api: RunApi, b: Batch) {

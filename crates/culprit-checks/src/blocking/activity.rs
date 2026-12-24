@@ -1,0 +1,261 @@
+//! An authenticated frame contributes all observed wait edges. Only an unambiguous,
+//! locally qualified session generation may contribute the request and lock detail.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
+
+use super::graph::Graph;
+use culprit_model::{
+    Counter, Digest, Result,
+    error_detail::CollectionStop,
+    plan::{ActivityClient, DefinitionPayload},
+};
+use culprit_protocol::{
+    NativeReadContext, Session, SessionStatementContext,
+    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
+    blocking::{Blocking, BlockingClassifier},
+};
+
+/// Classify one already validated frame. The binding selects the classifier for its owner.
+pub fn from_activity<S: ActivitySession, L: ActivityLock + Clone>(
+    index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    context: &NativeReadContext,
+    classifier: &impl BlockingClassifier,
+) -> Result<Option<Blocking<L>>> {
+    let edges: Vec<_> = index
+        .blocking_observations()
+        .into_iter()
+        .map(|edge| {
+            let session = edge.waiter.session;
+            let waiter = ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) };
+            (edge.owner, waiter)
+        })
+        .collect();
+    let keys = owner_keys(&edges)?;
+    let mut children = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for (owner, waiter) in &edges {
+        if owner != waiter {
+            children.entry(keys[owner].as_str()).or_default().insert(keys[waiter].as_str());
+        }
+    }
+
+    let mut sessions = HashMap::new();
+    let mut lock_of = HashMap::new();
+    if context.has_qualified_local_owner() {
+        for (owner, key) in &keys {
+            let Some(identity) = owner.session() else { continue };
+            let Some(row) = index.sole_session_member(&identity) else { continue };
+            sessions.insert(key.as_str(), session(row));
+            if let Some([resource]) = row.wait.as_ref().and_then(|wait| wait.resources.as_deref()) {
+                lock_of.insert(key.as_str(), resource);
+            }
+        }
+    }
+    let contexts = sessions.iter().map(|(key, session)| (*key, session)).collect();
+    let owners = keys.iter().map(|(owner, key)| (key.as_str(), *owner)).collect();
+    Ok(Graph { children, contexts, lock_of, owners }.render(classifier))
+}
+
+// The digest is both a stable graph key and the tie-breaker for equally urgent chains.
+// A native display id alone cannot distinguish owners or session generations.
+fn owner_keys(edges: &[(ActivityWaitOwner, ActivityWaitOwner)]) -> Result<BTreeMap<&ActivityWaitOwner, String>> {
+    let mut keys = BTreeMap::new();
+    for owner in edges.iter().flat_map(|(owner, waiter)| [owner, waiter]) {
+        if let Entry::Vacant(slot) = keys.entry(owner) {
+            let key = Digest::json(&("blocking-owner-v1", owner)).map_err(|_| CollectionStop::InvalidPage.error())?;
+            slot.insert(key.into_string());
+        }
+    }
+    Ok(keys)
+}
+
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
+}
+fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
+    let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
+    Session {
+        resource_usage: None,
+        progress_eligible: None,
+        sql_context: (row.key.request.is_some() && matches!(&row.statement, DefinitionPayload::Available { .. }))
+            .then_some(SessionStatementContext::CurrentRequest),
+        activity_key: Some(row.key.clone()),
+        id: row.key.session.id.clone(),
+        action_target: None,
+        user: client.user,
+        application: client.application,
+        host: client.host,
+        database: row.database.clone(),
+        state: row.state.clone(),
+        command: row.command.clone(),
+        wait: row.wait.as_ref().and_then(|wait| wait.native_type.clone()),
+        wait_ms: row.wait.as_ref().and_then(|wait| number(wait.elapsed_ms)),
+        wait_resources: None,
+        blocked_by: None,
+        elapsed_ms: number(row.elapsed_ms),
+        transaction_ms: number(row.transaction_age_ms),
+        cpu_ms: None,
+        reads: None,
+        sql: match &row.statement {
+            DefinitionPayload::Available { text, .. } => Some(text.clone()),
+            _ => None,
+        },
+        maintenance: (row.is_valid()
+            && !row.idle
+            && row.key.request.is_some()
+            && row.statement_identity.is_some()
+            && row.statement.is_available())
+        .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
+        .flatten(),
+        waiting_on_lock: row.waiting_on_lock,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_activity;
+    use crate::blocking::made_up_engine::{
+        ENGINE, Point, context, idle_session, index, request, session_owner, waits_on,
+    };
+    use culprit_model::{StatementMaintenance, dialect::MaintenanceKind, plan::ActivityClient};
+    use culprit_protocol::{
+        ActivityWaitOwner, NativeReadContext, SessionStatementContext, SourcePartition, TransactionWaitOwner,
+        activity::{ActivityIndex, LockWait},
+        blocking::{Blocking, HeadKind},
+    };
+    use std::convert::Infallible;
+
+    fn graph(rows: &[Point]) -> Blocking<Infallible> {
+        graph_in(&index(rows), &context())
+    }
+
+    fn graph_in(index: &ActivityIndex<'_, Point>, context: &NativeReadContext) -> Blocking<Infallible> {
+        from_activity(index, context, &ENGINE).unwrap().unwrap()
+    }
+
+    /// Request 42 waits for session 43 on one table.
+    fn waiting() -> [Point; 2] {
+        let holder = request("43");
+        let mut waiter = request("42");
+        waits_on(&mut waiter, vec![session_owner(&holder)]);
+        waiter.wait.as_mut().unwrap().resources = Some(vec![lock("shop.orders")]);
+        [waiter, holder]
+    }
+
+    fn lock(object: &str) -> LockWait<Infallible> {
+        LockWait { session: "42".into(), object: Some(object.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_blocker_from_a_saved_capture_is_named_without_its_password() {
+        let mut rows = waiting();
+        rows[1].client = Some(ActivityClient {
+            application: serde_json::from_value("App=orders;Pwd=pa55".into()).unwrap(),
+            user: Some("reader".into()),
+            host: Some("app-2".into()),
+        });
+        let graph = graph(&rows);
+        let head = graph.chains[0].tree.context.as_ref().unwrap();
+        assert_eq!(head.application.as_deref(), Some("App=orders;Pwd=…"));
+        assert_eq!((head.user.as_deref(), head.host.as_deref()), (Some("reader"), Some("app-2")));
+    }
+
+    #[test]
+    fn an_unproven_session_or_server_keeps_the_wait_but_lends_no_details() {
+        let rows = waiting();
+        let known = &graph(&rows).chains[0];
+        assert_eq!((known.head.as_str(), known.head_kind, known.waiters), ("43", HeadKind::Running, 1));
+        assert_eq!(known.tree.children[0].lock, Some(lock("shop.orders")));
+        assert_eq!(
+            known.tree.key, "9bce6b710bf69f0449ef0a172e4dd49d3589da9fb065b17db1d7479c551d350a",
+            "ties between chains are broken by this key"
+        );
+
+        let mut unknown_server = context();
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut unknown_server.partition else { unreachable!() };
+        *epoch = None;
+        let mut peer = rows[1].clone();
+        peer.key.request.as_mut().unwrap().id = "2".into();
+        let shared = [rows[0].clone(), rows[1].clone(), peer];
+        for (case, graph, waiter_known) in [
+            ("server", graph_in(&index(&rows), &unknown_server), false),
+            ("two requests in the head's session", graph(&shared), true),
+        ] {
+            let chain = &graph.chains[0];
+            assert_eq!((chain.head.as_str(), chain.head_kind, chain.waiters), ("43", HeadKind::Unknown, 1), "{case}");
+            assert!(chain.tree.context.is_none(), "{case}");
+            assert_eq!(chain.tree.children[0].context.is_some(), waiter_known, "{case}");
+            assert_eq!(chain.tree.children[0].lock.is_some(), waiter_known, "{case}");
+        }
+    }
+
+    #[test]
+    fn two_locked_objects_leave_the_wait_without_one() {
+        let mut rows = waiting();
+        rows[0].wait.as_mut().unwrap().resources = Some(vec![lock("shop.orders"), lock("shop.users")]);
+        let waiter = &graph(&rows).chains[0].tree.children[0];
+        assert!(waiter.lock.is_none() && waiter.context.is_some());
+    }
+
+    #[test]
+    fn owners_that_share_a_display_id_stay_separate_and_a_session_never_blocks_itself() {
+        let mut rows = waiting();
+        let unknown = ActivityWaitOwner::Session { id: "43".into(), generation: None };
+        let prepared = ActivityWaitOwner::Transaction { native_id: "43".into(), owner: TransactionWaitOwner::Prepared };
+        rows[0].wait.as_mut().unwrap().owners.extend([unknown, prepared]);
+        let graph = graph(&rows);
+        assert_eq!(graph.chains.iter().map(|chain| chain.head.as_str()).collect::<Vec<_>>(), ["43", "43", "43"]);
+        assert_eq!(graph.waiting, 1);
+
+        let own = session_owner(&rows[0]);
+        rows[0].wait.as_mut().unwrap().owners = vec![own];
+        assert!(from_activity(&index(&rows), &context(), &ENGINE).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_current_identified_statement_describes_the_session() {
+        let maintenance = Some(StatementMaintenance::Maintenance { kind: MaintenanceKind::IndexRebuild });
+        let mut running = request("43");
+        running.statement_maintenance = maintenance;
+        let mut unidentified = running.clone();
+        unidentified.statement_identity = None;
+        let mut idle = idle_session("43");
+        idle.statement = running.statement.clone();
+        idle.statement_maintenance = maintenance;
+        for (holder, kind, current) in [
+            (running, Some(MaintenanceKind::IndexRebuild), Some(SessionStatementContext::CurrentRequest)),
+            (unidentified, None, Some(SessionStatementContext::CurrentRequest)),
+            (idle, None, None),
+        ] {
+            let mut waiter = request("42");
+            waits_on(&mut waiter, vec![session_owner(&holder)]);
+            let graph = graph(&[waiter, holder]);
+            let head = graph.chains[0].tree.context.as_ref().unwrap();
+            assert_eq!((head.maintenance, head.sql_context), (kind, current));
+            assert_eq!((head.elapsed_ms, head.sql.as_deref()), (Some(4000.0), Some("SELECT 43")));
+        }
+    }
+
+    #[test]
+    fn a_saved_owner_is_described_by_what_the_engine_recorded_about_it() {
+        let headline = |owner| {
+            let mut rows = waiting();
+            rows[0].wait.as_mut().unwrap().owners = vec![owner];
+            let chain = graph(&rows).chains.remove(0);
+            (chain.headline, chain.advice)
+        };
+        let transaction = |owner| headline(ActivityWaitOwner::Transaction { native_id: "43".into(), owner });
+        let (prepared, advice) = transaction(TransactionWaitOwner::Prepared);
+        assert_eq!(
+            prepared,
+            "Prepared-transaction ownership is reported for 1 blocked session; individual transactions remain unresolved."
+        );
+        assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
+        let (active, advice) = transaction(TransactionWaitOwner::Active);
+        assert_eq!(active, "A transaction is reported as blocking 1 session.");
+        assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
+
+        let (session, advice) = headline(session_owner(&waiting()[1]));
+        assert!(session.starts_with("Session 43 has been running a SELECT statement for 4.0 s"), "{session}");
+        assert!(advice.starts_with("Inspect transaction boundaries"), "the saved SQL may not hold the lock: {advice}");
+    }
+}

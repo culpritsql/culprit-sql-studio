@@ -69,7 +69,7 @@ pub(crate) fn scalar(session: &mut impl Session, statement: &str) -> Result<Stri
 }
 
 pub(crate) fn pragma(session: &mut impl Session, key: FilePragma) -> Result<String> {
-    scalar(session, &key.sql())
+    scalar(session, key.sql())
 }
 
 fn server_info(session: &mut impl Session, database: String, measurements: &FilePragmas) -> ServerInfo {
@@ -368,11 +368,11 @@ pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::resu
     if stat1 {
         coverage.delivered(Capability::Statistics);
     } else {
-        coverage.lacking(
+        coverage.missing_capability(culprit_model::MissingCapability::sql(
             Capability::Statistics,
             culprit_model::message!("provider.sqlite.capability.no_statistics"),
-            Some("ANALYZE;".into()),
-        );
+            culprit_model::AdviceSql::from_fragment(culprit_sqlite_portable::advice_fragments::ANALYZE_ALL),
+        ));
     }
     match rows {
         Ok(()) => coverage.delivered(Capability::TableStats),
@@ -499,6 +499,7 @@ pub(crate) fn project_index(
         filter,
         is_unique: row.unique,
         is_primary_key: primary,
+        is_exclusion: false,
         // A WITHOUT ROWID table is stored in its primary key's b-tree.
         is_clustered: primary && without_rowid,
         is_disabled: false,

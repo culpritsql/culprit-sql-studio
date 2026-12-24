@@ -23,19 +23,17 @@ pub(crate) use duplicate_index::duplicate_index;
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
 pub use filtered_scan::mark_measured_kept;
-pub(crate) use filtered_scan::{FilteredScanCheck, scan_groups_in};
+pub(crate) use filtered_scan::{FilteredScanCheck, filtered_scans_are_measured, scan_groups_in};
 #[cfg(test)]
 pub(crate) use filtered_scan::{disabled_leading_index, scan_groups};
 #[cfg(test)]
 pub(crate) use unindexed_fk::unindexed_fk;
-pub(crate) use unindexed_fk::{UnindexedFkCheck, fk_is_indexed, foreign_key_coverage};
+pub(crate) use unindexed_fk::{
+    UnindexedFkCheck, fk_is_indexed, foreign_key_coverage, unindexed_foreign_keys_are_sized,
+};
 pub(crate) use unused_index::UnusedIndexCheck;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
-
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] =
-    &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
 
 #[cfg(test)]
 use culprit_check_kit::index_remedy::ExistingIndexAdvice;
@@ -108,12 +106,19 @@ impl<'a> IndexCatalogRows<'a> {
         }
     }
 
-    pub fn comparison(self) -> culprit_checks::views::comparison::Catalog<'a> {
-        let engine = self.engine;
-        culprit_checks::views::comparison::Catalog::new(
-            self.tables.iter().map(|table| &table.base),
-            |storage| storage.parsed_options(),
-            self.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
+    pub fn compared(snapshot: &'a Snapshot) -> culprit_checks::views::comparison::Catalog<'a> {
+        use culprit_checks::views::comparison::{Catalog, CatalogRows};
+        let engine = &snapshot.server.engine;
+        Catalog::new(
+            snapshot.tables.iter().map(|table| &table.base),
+            snapshot.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
+            CatalogRows {
+                columns: &snapshot.columns,
+                foreign_keys: &snapshot.foreign_keys,
+                constraints: &snapshot.constraints,
+                settings: &snapshot.settings,
+                sources: &snapshot.sources,
+            },
         )
     }
 
@@ -193,11 +198,6 @@ fn is_unused(snapshot: &Snapshot, index: &IndexStat) -> bool {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     diagnosis::usage(snapshot, owner.spec()).proves_unused(&index.base, &snapshot.taken_at)
-}
-
-/// Local zero or low counts cannot establish that other read-serving members do not use an index.
-pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
-    snapshot.index_usage_scope() == Some(culprit_model::catalog::IndexUsageScope::AllReadMembers)
 }
 
 /// The week must come from the counter source when it can reset independently of server uptime.

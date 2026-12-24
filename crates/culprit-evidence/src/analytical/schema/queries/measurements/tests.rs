@@ -20,7 +20,7 @@ fn key() -> NativeMeasurementKey {
 fn runtime_reconstruction_keeps_exact_counts_and_requires_present_nullable_columns() {
     let original = RuntimeMeasurement {
         key: key(),
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![],
         page_server_reads: Some(Box::new(vec![2_u64, 5])),
         first_execution_at: None,
@@ -29,7 +29,7 @@ fn runtime_reconstruction_keeps_exact_counts_and_requires_present_nullable_colum
     let mut row = ProjectedRow::default();
     Runtime::project(&original, &mut row).unwrap();
     let mut values = serde_json::to_value(row).unwrap();
-    assert_eq!(values["Executions"], original.executions);
+    assert_eq!(values["Executions"], "9007199254740993");
     assert_eq!(values["NativeCohort"]["id"], "measurement-cohort");
     let Decoded::Record(decoded) = Runtime::decode::<Vec<u64>>(values.as_object().unwrap()).unwrap() else { panic!() };
     assert_eq!(*decoded, original);

@@ -9,7 +9,8 @@ fn report(state: MssqlTableFullText) -> TableFullTextReport {
     )))
     .unwrap();
     let table = &mut scan.snapshot.tables[0];
-    table.mssql_mut().full_text = Some(state);
+    table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+    table.mssql_mut().unwrap().full_text = Some(state);
     let mut result = culprit_core::analysis::table_catalog::full_text_for_tables(
         &scan.snapshot,
         std::slice::from_ref(&scan.snapshot.tables[0]),

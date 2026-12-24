@@ -13,6 +13,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::source_read::ReadQuestion;
 
 pub(super) fn original_log_wait() -> Original {
@@ -131,7 +132,10 @@ fn log_followup_cannot_borrow_a_current_row_epoch_updateability_or_compiler_cost
     assert!(
         matches!(
             value.episode.plan_source_read_focus(&value.focus, &source, &value.row),
-            Err(_) | Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity))
+            Err(_)
+                | Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                    part: MissingIdentity::Role
+                }))
         ),
         "missing original updateability cannot borrow the saved execution's value"
     );

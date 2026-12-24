@@ -8,14 +8,17 @@ type TableName = Pick<TableStat, "schema" | "name">;
 /** The foreign keys from this table, with whether an index backs each, and those that point to it. */
 export function Relations({
   links,
+  read,
   tables,
   onOpenTable,
 }: {
   links: TableRelations;
+  /** The scan read every foreign key. Otherwise a table without any may only look that way. */
+  read: boolean;
   tables?: readonly TableName[];
   onOpenTable: (key: string) => void;
 }) {
-  if (links.outgoing.length === 0 && links.incoming.length === 0) return <div className="notice">{t("ui.relations.none")}</div>;
+  if (links.outgoing.length === 0 && links.incoming.length === 0) return <div className="notice">{read ? t("ui.relations.none") : t("ui.relations.unread")}</div>;
   return (
     <div className="rel">
       <section>
@@ -23,7 +26,7 @@ export function Relations({
           {t("ui.relations.references")} <span className="muted">{links.outgoing.length}</span>
         </h4>
         {links.outgoing.length === 0 && <p className="muted">{t("ui.relations.references_none")}</p>}
-        {links.outgoing.map(({ fk, indexed }) => {
+        {links.outgoing.map(({ fk, indexed, warn }) => {
           const targetKey = catalogTableKey(tables, fk.ref_schema, fk.ref_table);
           return (
             <div key={fk.name} className="rel-row">
@@ -54,7 +57,7 @@ export function Relations({
                     {t("ui.relations.indexed")}
                   </span>
                 ) : (
-                  <span className="tag medium" title={t("ui.relations.not_indexed_title", { table: fk.ref_table, columns: fk.columns.join(", ") })}>
+                  <span className={warn ? "tag medium" : "tag"} title={t("ui.relations.not_indexed_title", { table: fk.ref_table, columns: fk.columns.join(", ") })}>
                     {t("ui.relations.not_indexed")}
                   </span>
                 )}

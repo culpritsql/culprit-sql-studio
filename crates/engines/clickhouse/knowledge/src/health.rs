@@ -1,5 +1,8 @@
 //! Health verdicts and native dashboard contributions shared by capture and replay.
-use culprit_model::{i18n::ReportText, message};
+use culprit_model::{
+    i18n::{LocalizedText, ReportText},
+    message,
+};
 pub mod check;
 pub mod original;
 
@@ -59,7 +62,7 @@ fn complete(state: SourceState) -> bool {
 pub fn operational_dashboard<'a>(
     points: impl IntoIterator<Item = &'a ClickHouseObservation>,
     sources: &[SourceOutcome],
-    worst_finding: Option<(Severity, &str)>,
+    worst_finding: Option<(Severity, LocalizedText)>,
     family: &str,
 ) -> (Tile, Tile) {
     use culprit_model::coverage::source_outcome;
@@ -69,7 +72,7 @@ pub fn operational_dashboard<'a>(
 }
 
 fn dashboard_health(
-    worst_finding: Option<(Severity, &str)>,
+    worst_finding: Option<(Severity, LocalizedText)>,
     source_state: impl Fn(&str) -> Option<SourceState>,
 ) -> Tile {
     let total = CLICKHOUSE_INCIDENT_SOURCES.len();

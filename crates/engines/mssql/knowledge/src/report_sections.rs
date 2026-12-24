@@ -1,4 +1,5 @@
-//! SQL Server reports declare the source and population behind each saved section.
+//! SQL Server reports declare the source and population behind each saved section that has a screen of its own. The
+//! others are only labels and values, and `labelled` describes those.
 use culprit_check_kit::sections::DetailSection;
 use culprit_model::{Result, SectionHeader};
 
@@ -13,23 +14,6 @@ pub fn counter_ratios(
             item.source_reason.as_ref(),
         )
     })
-}
-
-pub fn configured_log_rates(
-    item: &crate::configured_log_rates::ConfiguredLogRateReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.current(&crate::ID)?.measured(item.observed_rows).report(
-        crate::configured_log_rates::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-                item.source_state,
-                item.source_reason.as_ref(),
-            )
-        },
-    )
 }
 
 pub fn index_configuration<D>(
@@ -80,28 +64,6 @@ pub fn numa_nodes(
                 sources.record(crate::resources::numa_nodes::MSSQL_NUMA_NODES_SOURCE, item.source_state, None)
             }
         },
-    )
-}
-
-pub fn runtime_fragments<Ref, Read, Description>(
-    item: &culprit_mssql_portable::reports::fragments::QueryRuntimeFragmentReport<Ref, Read, Description>,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::query_store::runtime_fragments::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
-    )
-}
-
-pub fn query_wait_fragments<Ref, Read, Description>(
-    item: &crate::query_store::wait_fragments::QueryWaitFragmentReport<Ref, Read, Description>,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::query_store::wait_fragments::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.source, item.source_state, item.source_reason.as_ref()),
     )
 }
 
@@ -175,36 +137,6 @@ pub fn performance_counters(
     )
 }
 
-pub fn memory_clerks(
-    item: &crate::resources::memory_clerks::report::MemoryClerkReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::memory_clerks::report::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                item.native_source
-                    .as_ref()
-                    .map_or(crate::read_sources::resources::MEMORY_CLERKS.id, |source| source.source.as_str()),
-                item.source_state,
-                item.source_reason.as_ref(),
-            )
-        },
-    )
-}
-
-pub fn tempdb_metadata_memory(
-    item: &crate::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::tempdb_metadata_memory::report::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.native_source.source, item.source_state, None),
-    )
-}
-
 pub fn table_memory(
     items: &[crate::operations::table_memory::TableMemoryReport],
     section: DetailSection<'_>,
@@ -244,27 +176,6 @@ pub fn database_properties(
             None,
         )
     })
-}
-
-pub fn pool_settings(
-    item: &crate::resources::pool::settings::report::PoolSettingsReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::pool::settings::report::REPORT_TITLE,
-        &item.title,
-        |sources| {
-            sources.record(
-                item.native_source
-                    .as_ref()
-                    .map_or(crate::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE, |source| {
-                        source.source.as_str()
-                    }),
-                item.source_state,
-                None,
-            )
-        },
-    )
 }
 
 pub fn managed_instance_resources(
@@ -382,17 +293,6 @@ pub fn compiler_admission(
             item.source_reason.as_ref(),
         )
     })
-}
-
-pub fn hyperscale_log_components(
-    item: &crate::resources::hyperscale_log_components::HyperscaleLogComponentReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::hyperscale_log_components::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.native_source.source, item.source_state, item.source_reason.as_ref()),
-    )
 }
 
 pub fn cdc(items: &[crate::operations::cdc::CdcReport], section: DetailSection<'_>) -> Result<SectionHeader> {

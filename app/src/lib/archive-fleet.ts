@@ -32,6 +32,12 @@ export function matchesFleetRequest(report: WarehouseFleetReport, request: Wareh
   );
 }
 
+/** Whether the archive holds databases that aren't on this page. What counts or searches the rows then covers the page
+ * alone. A next page is also what the reader's `more-candidates` gap means. */
+export function hasOtherPages(report: WarehouseFleetReport): boolean {
+  return report.next !== null || report.request.after !== null;
+}
+
 function matchesChip(row: WarehouseFleetRow, chip: FleetChip): boolean {
   switch (chip) {
     case "all": return true;

@@ -283,7 +283,7 @@ fn bind_automatic_indexes(root: &mut PlanNode, temporary: Option<&HashSet<String
         {
             let name = relation.relation.as_str().to_ascii_lowercase();
             index.on_catalog_table =
-                !name.starts_with("sqlite_") && !(relation.schema.is_none() && temporary.contains(&name));
+                Some(!name.starts_with("sqlite_") && !(relation.schema.is_none() && temporary.contains(&name)));
         }
         pending.extend(&mut node.children);
     }
@@ -310,7 +310,7 @@ fn children(
 }
 
 fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
-    PlanNode {
+    let mut node = PlanNode {
         names: Default::default(),
         facts: Default::default(),
         id: id.max(0) as u32,
@@ -334,7 +334,9 @@ fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
         warnings: Vec::new(),
         props: Default::default(),
         children: Vec::new(),
-    }
+    };
+    node.set_stated_rows(None);
+    node
 }
 
 /// One `EXPLAIN QUERY PLAN` line as a step.
@@ -597,7 +599,7 @@ fn automatic_index(columns: Option<&str>, separator: &str, grammar: &GrammarProf
             break;
         }
     }
-    PlanAutomaticIndex { on_catalog_table: false, columns: keys }
+    PlanAutomaticIndex { on_catalog_table: Some(false), columns: keys }
 }
 
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
@@ -742,7 +744,7 @@ mod tests {
                 Some((n.id, built.on_catalog_table, built.columns[0].as_str()))
             })
             .collect();
-        assert_eq!(observed, [(3, false, "tag"), (6, false, "owner"), (7, true, "region")]);
+        assert_eq!(observed, [(3, Some(false), "tag"), (6, Some(false), "owner"), (7, Some(true), "region")]);
     }
 
     #[test]
@@ -896,6 +898,7 @@ mod tests {
         assert!(is_text_plan(tree));
         let plan = parse_text(tree).unwrap();
         assert!(plan.facts.estimated_cost_unavailable);
+        assert!(plan.nodes().iter().all(|step| step.facts().estimated_rows_unavailable), "SQLite estimates no rows");
         let kids = &plan.root.children;
         assert_eq!(kids.len(), 2);
         assert_eq!((kids[0].kind, kids[0].object.as_deref()), (NodeKind::Scan, Some("c")));

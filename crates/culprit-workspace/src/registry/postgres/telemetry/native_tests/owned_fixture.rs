@@ -1,12 +1,12 @@
 //! Shared owned-loopback admission and actual collector receipts; fixture-specific writers live elsewhere.
 
 use super::Factory;
-use crate::collector::capture::collect;
-use crate::collector::capture::collect_once;
-use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::plan::digest;
+use culprit_native_collector::collector::capture::collect;
+use culprit_native_collector::collector::capture::collect_once;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionStatus, DiagnosticEvidenceRef, OutboxLimits, SourceShutdown};
 use tokio_util::sync::CancellationToken;
@@ -42,7 +42,7 @@ pub(super) async fn capture_parent(
 ) -> Captured {
     let directory = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        crate::collector::capture::test_capture_admission(),
+        culprit_native_collector::collector::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

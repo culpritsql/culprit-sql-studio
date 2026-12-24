@@ -6,8 +6,8 @@ use culprit_model::dialect::{
     Backslash::Literal,
     DashCommentRule, Dialect,
     DoubleQuote::{Identifier, String as StringQuote},
-    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online,
-    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
+    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, NewIndex, Online, PredicateCase,
+    PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{
@@ -55,17 +55,10 @@ impl Dialect for Mssql {
         Some(self)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
-        let mut sql = format!("CREATE {}NONCLUSTERED INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
+        let keys = index.keys.join(", ");
+        let mut sql = format!("CREATE NONCLUSTERED INDEX {name}\n    ON {} ({keys})", index.target);
         match index.online {
             Online::Yes => sql.push_str("\n    WITH (ONLINE = ON);"),
             Online::No => sql.push(';'),
@@ -74,21 +67,6 @@ impl Dialect for Mssql {
             ),
         }
         Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        match (self.quote(index), self.qualified(&[schema, table])) {
-            (Ok(index), Ok(table)) => format!("DROP INDEX {index} ON {table};"),
-            _ => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Some(format!("UPDATE STATISTICS {target};"))
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Some(format!("KILL {session};"))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -100,15 +78,9 @@ impl Dialect for Mssql {
             b.fragment(frag::UNIQUE_KW);
         }
         b.fragment(frag::NONCLUSTERED_INDEX)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(frag::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN)
@@ -129,15 +101,9 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX)
-            .schema_object(index, EngineQuote)
+            .identifier(index, EngineQuote)
             .fragment(frag::ON_INLINE)
-            .qualified_relation(
-                &[schema, table],
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -147,22 +113,16 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::UPDATE_STATISTICS)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        b.fragment(frag::KILL).identifier(session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -310,7 +270,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES"],
     redact_ddl_modifiers: &["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY"],
-    redact_parameter_header: true,
+    declares_parameters: Some(crate::parameter_list::declares_parameters),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[
@@ -515,8 +475,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["openquery", "openrowset", "opendatasource", "openxml"],
     redact_parameter_markers: &["?", "@name"],
     redact_pattern_operators: &["LIKE"],
-    two_part_relation_leads_with_database: false,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: Some(culprit_model::dialect::CompilationDirective {
         clause: "option",
         word: "recompile",
@@ -866,23 +824,27 @@ mod tests {
 
     #[test]
     fn index_ddl_keeps_quoting_columns_filter_and_online_mode() {
-        let index = NewIndex {
-            target: "[sales].[stock]",
+        use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexSpec};
+        let granted =
+            |sql: Option<AdviceSql>| sql.unwrap().render(AdviceDisclosure::Granted, &Mssql, &GRAMMAR).unwrap();
+        let index = NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "sales", table: "stock" },
             unique: true,
             name: "ix]stock",
-            keys: &["tenant_id".into(), "sku DESC".into()],
+            keys: AdviceIndexKeys::Catalog(&["tenant_id".into(), "sku DESC".into()]),
             include: &["TENANT_ID".into(), "payload".into()],
             filter: Some("[active] = 1"),
             online: Online::Yes,
         };
         assert_eq!(
-            Mssql.create_index(&index).as_deref(),
-            Some(
-                "CREATE UNIQUE NONCLUSTERED INDEX [ix]]stock]\n    ON [sales].[stock] ([tenant_id], [sku] DESC)\n    INCLUDE ([payload])\n    WHERE [active] = 1\n    WITH (ONLINE = ON);"
-            ),
+            granted(Mssql.create_index_advice(&index)),
+            "CREATE UNIQUE NONCLUSTERED INDEX [ix]]stock]\n    ON [sales].[stock] ([tenant_id], [sku] DESC)\n    INCLUDE ([payload])\n    WHERE [active] = 1\n    WITH (ONLINE = ON);",
         );
-        assert_eq!(Mssql.drop_index("sales", "stock", "ix]stock"), "DROP INDEX [ix]]stock] ON [sales].[stock];",);
-        assert_eq!(Mssql.refresh_statistics(index.target).as_deref(), Some("UPDATE STATISTICS [sales].[stock];"));
+        assert_eq!(
+            granted(Mssql.drop_index_advice("sales", "stock", "ix]stock")),
+            "DROP INDEX [ix]]stock] ON [sales].[stock];",
+        );
+        assert_eq!(granted(Mssql.refresh_statistics_advice(index.target)), "UPDATE STATISTICS [sales].[stock];");
     }
 
     #[test]

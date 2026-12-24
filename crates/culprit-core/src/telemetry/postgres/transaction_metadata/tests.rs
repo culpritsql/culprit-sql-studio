@@ -1,5 +1,6 @@
 use super::PostgresSubtransactionCache;
 use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
+use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
@@ -39,13 +40,13 @@ pub(in crate::telemetry) fn slru() -> PostgresSlruCounters {
         native_name: "subtransaction".into(),
         observed_at: "2020-01-01T12:00:00Z".into(),
         stats_reset: Some("2020-01-01T10:00:00Z".into()),
-        blocks_zeroed: Some("0".into()),
-        blocks_hit: Some("9223372036854775807".into()),
-        blocks_read: Some("1".into()),
+        blocks_zeroed: Some(Counter::new(0)),
+        blocks_hit: Some(Counter::new(9_223_372_036_854_775_807)),
+        blocks_read: Some(Counter::new(1)),
         blocks_written: None,
-        blocks_exists: Some("0".into()),
-        flushes: Some("0".into()),
-        truncates: Some("0".into()),
+        blocks_exists: Some(Counter::new(0)),
+        flushes: Some(Counter::new(0)),
+        truncates: Some(Counter::new(0)),
     }
 }
 #[test]
@@ -88,11 +89,9 @@ fn cumulative_native_counter_text_keeps_maximum_null_and_independent_reset_witho
         future.is_valid(),
         "a raw reset after an opening stamp is retained; interpretation cannot compare it as an interval"
     );
-    for value in ["-1", "1.0", "1e3", "00", "9223372036854775808"] {
-        let mut row = row.clone();
-        row.blocks_read = Some(value.into());
-        assert!(!row.is_valid(), "{value}");
-    }
+    let mut unrepresentable = row.clone();
+    unrepresentable.blocks_read = Some(Counter::new(i64::MAX as u64 + 1));
+    assert!(!unrepresentable.is_valid());
     let mut wrong = row;
     wrong.native_name = "MultiXactMember".into();
     assert!(!wrong.is_valid());

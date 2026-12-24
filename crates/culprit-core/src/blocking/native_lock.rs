@@ -56,7 +56,7 @@ impl NativeLockEvidence {
                 )
             }),
             Self::MssqlObject(point) => {
-                mssql_focus(source).is_some_and(|(focus, bounds)| point.fits_focus(focus, &bounds))
+                mssql_focus(source).is_some_and(|(statement, bounds)| point.fits_focus(statement, &bounds))
             }
             Self::MssqlBlockingSession(point) => {
                 mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
@@ -73,13 +73,13 @@ impl NativeLockEvidence {
     }
 }
 
-fn mssql_focus(source: &CollectionDescription) -> Option<(&NativeIdentity, ObservationBounds)> {
+fn mssql_focus(source: &CollectionDescription) -> Option<(Option<&NativeIdentity>, ObservationBounds)> {
     if source.target.engine() != culprit_mssql::ID {
         return None;
     }
     let (snapshot, result) = source.observation.focused_blocking_result()?;
     let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
-    Some((&result.focus.statement_identity, bounds))
+    Some((result.focus.statement_identity.as_ref(), bounds))
 }
 
 impl culprit_protocol::activity::ActivityLock for NativeLockEvidence {

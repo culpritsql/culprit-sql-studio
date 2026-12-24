@@ -5,6 +5,7 @@ use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
@@ -91,9 +92,9 @@ fn group_report() -> MemoryParticipantsReport {
         group_id: "7".into(),
         pool_id: "2".into(),
         statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-        current_kibibytes: Some("0".into()),
-        peak_kibibytes: Some("9007199254740993".into()),
-        limit_violations: Some("3".into()),
+        current_kibibytes: Some(Counter::new(0)),
+        peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        limit_violations: Some(Counter::new(3)),
         stored_limits: Some(MssqlStoredTempdbDataLimits {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),

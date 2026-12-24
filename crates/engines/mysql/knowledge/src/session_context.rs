@@ -64,14 +64,9 @@ impl MysqlSessionContext {
         ]);
     }
 
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        culprit_model::redact::visit_database_name(self.default_database.as_deref(), visit);
-        culprit_model::redact::visit_database_name(self.request_schema.as_deref(), visit);
-    }
-
-    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
-        culprit_model::redact::redact_database_name(&mut self.default_database, lookup);
-        culprit_model::redact::redact_database_name(&mut self.request_schema, lookup);
+    pub fn redact_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.default_database);
+        culprit_model::hide_secrets(&mut self.request_schema);
     }
 
     fn validate_admission_context(
@@ -188,6 +183,34 @@ mod tests {
         ] {
             assert!(!corrupt.is_valid());
             assert!(!context.has_session_generation_authority(&corrupt), "{corrupt:?}");
+        }
+    }
+
+    fn mysql() -> MysqlSessionContext {
+        MysqlSessionContext {
+            default_database: Some("session-default".into()),
+            request_schema: Some("statement-default".into()),
+            thread_type: Some("FOREGROUND".into()),
+            thread_name: Some("thread/sql/one_connection".into()),
+        }
+    }
+
+    #[test]
+    fn native_thread_class_and_type_are_required_for_client_eligibility_independently_of_labels() {
+        for (kind, name, command, expected) in [
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Query"), true),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Sleep"), true),
+            (Some("BACKGROUND"), Some("thread/sql/one_connection"), Some("Query"), false),
+            (Some("FOREGROUND"), Some("thread/sql/slave_sql"), Some("Query"), false),
+            (Some("FOREGROUND"), None, Some("Query"), false),
+            (None, Some("thread/sql/one_connection"), Some("Query"), false),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Binlog Dump"), false),
+            (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("future command"), false),
+        ] {
+            let mut native = mysql();
+            native.thread_type = kind.map(str::to_owned);
+            native.thread_name = name.map(str::to_owned);
+            assert_eq!(native.is_client_thread(command), expected, "{kind:?}/{name:?}/{command:?}");
         }
     }
 }

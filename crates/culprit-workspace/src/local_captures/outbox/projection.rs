@@ -1,10 +1,10 @@
 //! Resolve the analysis owner once. The outbox retains the operation and permit until projection has settled.
 use super::*;
-use crate::collector::outbox::{
+use culprit_model::{Engine, EngineId, Roster};
+use culprit_native_collector::collector::outbox::{
     CompletedActivity, CompletedBlocking, CompletedDiagnostics, CompletedResourceSamples, InspectedCaptureManifest,
     QueryHistoryReadKind,
 };
-use culprit_model::{Engine, EngineId, Roster};
 
 pub(super) struct CaptureProjection {
     analysis: LocalCaptureAnalysisKind,

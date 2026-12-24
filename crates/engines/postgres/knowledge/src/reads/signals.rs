@@ -35,9 +35,15 @@ pub async fn collect(
             }
         }
     }
-    if let Some(by_table) =
+    if let Some(mut by_table) =
         coverage.read(&crate::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
     {
+        // Without the estimate, the updates that didn't fit on their page still stand.
+        for (table, bytes) in coverage.read(&sources::BLOAT_ESTIMATE, bloat(client).await).unwrap_or_default() {
+            if let Some(storage) = by_table.get_mut(&table) {
+                storage.bloat_bytes = Some(bytes);
+            }
+        }
         for t in &mut catalog.tables {
             if let Some(s) = by_table.get(&(t.schema.clone(), t.name.clone())) {
                 t.storage = Some(s.clone());
@@ -111,24 +117,22 @@ async fn storage(
     version_num: u32,
 ) -> culprit_model::Result<HashMap<(String, String), TableStorage>> {
     let sql = maintenance::heap_storage_sql(version_num);
-    let mut out: HashMap<(String, String), TableStorage> = query(client, &sql)
+    query(client, &sql)
         .await?
         .iter()
         .map(|row| maintenance::decode_heap_storage(row).map(maintenance::project_table_storage))
-        .collect::<culprit_model::Result<_>>()?;
-    // The estimate is a bonus: without it the update footprint still stands.
+        .collect()
+}
+
+/// The estimated bloat of every table. A list that was cut would leave out columns, and so estimate too much.
+async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(String, String), f64>> {
     let limit = culprit_model::limits::MAX_RESULT_ROWS;
     let sql = maintenance::bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
-    if let Ok(rows) = query(client, &sql).await
-        && rows.len() < limit
-    {
-        for (key, bloat) in maintenance::bloat_estimates(&rows) {
-            if let Some(entry) = out.get_mut(&key) {
-                entry.bloat_bytes = Some(bloat);
-            }
-        }
+    let rows = query(client, &sql).await?;
+    if rows.len() >= limit {
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
     }
-    Ok(out)
+    Ok(maintenance::bloat_estimates(&rows))
 }
 
 async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
@@ -171,8 +175,42 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::
 
 #[cfg(test)]
 mod tests {
+    use crate::reads::sources;
     use crate::scan::pressure::session_signals;
-    use culprit_model::waits::SignalScope;
+    use culprit_model::{
+        coverage::{SourceState, source_outcome},
+        waits::SignalScope,
+    };
+    use culprit_protocol::{
+        CollectionStop,
+        text_query::{Row, scripted::Reader},
+    };
+
+    /// HOT updates are judged without the bloat estimate, so their source stays whole.
+    #[tokio::test]
+    async fn an_unread_bloat_estimate_leaves_the_table_storage_whole() {
+        let timed_out = || Err(CollectionStop::TimedOut.error());
+        let probe =
+            crate::probe::decode_probe(&Row::from_fields([]), "db.invalid", crate::reads::fixture_owner()).probe;
+        let mut reader = Reader {
+            replies: std::iter::once(Ok(vec![])).chain(std::iter::repeat_with(timed_out).take(20)).collect(),
+            ..Reader::default()
+        };
+        let (mut catalog, mut pressure) = Default::default();
+        let coverage =
+            super::collect(&mut reader, &probe, &mut catalog, &mut None, &mut Vec::new(), &mut pressure).await;
+        let state = |source: &culprit_model::Source| source_outcome(&coverage.outcomes(), source.name).unwrap().state;
+        assert_eq!(state(&sources::TABLE_STORAGE), SourceState::Collected);
+        assert_eq!(state(&sources::BLOAT_ESTIMATE), SourceState::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn a_bloat_estimate_from_a_cut_list_is_refused() {
+        let rows = vec![Row::from_fields([]); culprit_model::limits::MAX_RESULT_ROWS];
+        let mut reader = Reader { replies: [Ok(rows)].into(), ..Reader::default() };
+        let error = super::bloat(&mut reader).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+    }
 
     // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the
     // shares that need no time stay.
@@ -197,7 +235,7 @@ mod tests {
             crate::reads::native::sessions::tests::values(),
         ))
         .into_iter()
-        .map(|s| (s.label, s.healthy))
+        .map(|s| (s.label, s.healthy.map(|text| text.to_string())))
         .collect();
         assert_eq!(said, [("New connections".into(), None), ("Sessions with a lost client connection".into(), None),]);
     }

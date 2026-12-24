@@ -38,7 +38,7 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
     // Ran every second from the start of the window, then not once in its last four hours: too soon to say it stopped.
     w.queries[0].last_seen = Some("2026-10-11T08:00:00Z".into());
     let quiet = s.clone();
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_1".into(),
@@ -52,7 +52,7 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
         }],
         ..Default::default()
     });
-    let tuning = s.tuning.clone();
+    let tuning = s.mssql().unwrap().tuning.clone();
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -69,7 +69,7 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
     );
     // Quiet for a day of a longer window: it stopped.
     let mut s = quiet;
-    s.tuning = tuning;
+    s.mssql_mut().unwrap().tuning = tuning;
     let w = s.workload.as_mut().unwrap();
     let hours = w.measurement_hours().unwrap() + 48.0;
     super::last_hours(w, hours);
@@ -97,7 +97,7 @@ fn a_burst_inside_the_window_is_not_a_query_that_stopped() {
     w.queries[0].last_seen = Some("2026-10-11T08:20:00Z".into());
     w.queries[0].executions = 3_000.0;
     w.queries[0].trend = None;
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_1".into(),
@@ -462,7 +462,7 @@ fn a_query_that_runs_in_bursts_is_not_taken_for_one_that_stopped() {
         trend.executions = (0..buckets).map(|i| Some(if active.contains(&i) { 40.0 } else { 0.0 })).collect();
         trend.time_ms = trend.executions.clone();
         w.queries[0].last_seen = Some(last_seen.into());
-        s.tuning = Some(TuningAdvice {
+        s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
             plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
             recommendations: vec![TuningRecommendation {
                 name: "PR_1".into(),
@@ -493,7 +493,7 @@ fn a_query_that_runs_in_bursts_is_not_taken_for_one_that_stopped() {
 #[test]
 fn advice_for_a_query_outside_the_window_that_has_not_run_for_days_is_marked_inactive() {
     let mut s = snapshot();
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![TuningRecommendation {
             name: "PR_9".into(),

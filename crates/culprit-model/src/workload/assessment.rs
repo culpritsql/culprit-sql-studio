@@ -1,9 +1,9 @@
-//! Numeric statement assessments for a report. Positions match the workload's queries,
-//! so neither statement text nor database identifiers are repeated in this projection.
+//! What a report says about each statement: its cost and the signals the checks read. Positions match the workload's
+//! queries, so neither statement text nor database identifiers are repeated in this projection.
 
 use crate::Severity;
 use crate::resources::SignalStatus;
-use crate::workload::Workload;
+use crate::workload::{StatementCost, Workload};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -36,10 +36,12 @@ impl DailyWorkload {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StatementAssessment {
-    /// The share that ranks the statement, including counter history and entry age.
-    pub share: f64,
+    pub cost: StatementCost,
+    /// How heavy its share of database time is.
     pub share_band: Severity,
-    pub runs_per_day: Option<f64>,
+    /// A rate a day would misstate its runs: they came in a burst, there were fewer than the window has days, or only
+    /// the latest interval saw them. A list says `cost.runs` instead of a rate.
+    pub runs_in_words: bool,
     pub signals: Vec<StatementSignal>,
     /// Index of the warning that leads the cost panel. None means a neutral introduction.
     pub lead: Option<usize>,

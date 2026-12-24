@@ -7,11 +7,12 @@ use culprit_core::ChangeEvent;
 use culprit_model::changes::short_time;
 use culprit_model::{
     cloud::{CloudSignals, CloudUnit},
+    disclosure::SqlDisclosure,
     error::{Error, Result},
     events::{EventKind, EventSource},
     format, t,
 };
-use culprit_workspace::{EventLog, EventsRequest, Workspace};
+use culprit_workspace::{EventLog, EventsRequest, Workspace, presentation::disclosure};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -85,7 +86,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
         return Ok(0);
     }
     if let Some(id) = &args.remove {
-        let removed = ws.timeline().unmark(&args.connection, id)?;
+        let removed = ws.timeline().unmark(&ws.connections().select(&args.connection)?, id)?;
         if out.format() == Format::Json {
             out.value(&json!({ "removed": removed }));
         } else {
@@ -97,7 +98,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
     if text.trim().is_empty() {
         return Err(Error::invalid(t!("cli.mark.say_what")));
     }
-    let mark = ws.timeline().mark(&args.connection, &text, args.at.as_deref(), "cli")?;
+    let mark = ws.timeline().mark(&ws.connections().select(&args.connection)?, &text, args.at.as_deref(), "cli")?;
     if out.format() == Format::Json {
         out.value(&json!(mark));
     } else {
@@ -113,7 +114,11 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
 }
 
 pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
-    let log = ws.timeline().events(&args.connection, &args.request()).await?;
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let policy = SqlDisclosure::redacted(ws.roster().require(&connection.info()?.engine)?);
+    let mut log = ws.timeline().events(&connection, &args.request()).await?;
+    log.events.iter_mut().for_each(|event| disclosure::event_text(event, policy));
     if out.format() == Format::Json {
         out.value(&json!(log));
         return Ok(0);
@@ -155,6 +160,7 @@ fn label(kind: EventKind) -> String {
         EventKind::JobExecution => t!("cli.events.kind.job_execution"),
         EventKind::Replication => t!("ui.events.kind.replication"),
         EventKind::NativeEvent => t!("cli.events.kind.native_event"),
+        EventKind::NotCompared => t!("ui.events.kind.not_compared"),
     }
 }
 
@@ -179,15 +185,7 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
         request.hours = Some(24.0);
     }
     let source = ws.require_local_saved_report(&args.connection)?;
-    let info = ws.connections().get(&args.connection)?;
-    let owner = ws.roster().require(&info.engine)?;
-    let mut signals = ws.timeline().cloud(&args.connection, &request).await?;
-    let masker = source.identity_masker()?;
-    culprit_workspace::presentation::disclosure::cloud_signals(
-        &mut signals,
-        culprit_model::disclosure::SqlDisclosure::redacted(owner),
-        &masker,
-    );
+    let signals = source.cloud(&request).await?;
     if out.format() == Format::Json {
         out.value(&json!(signals));
         return Ok(0);

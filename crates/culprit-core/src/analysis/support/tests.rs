@@ -185,7 +185,7 @@ fn text_helpers_never_panic_on_non_ascii() {
         let mut q =
             crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL).queries()[0].clone();
         q.text = text.into();
-        let _ = sql_server_rules().query_handle_of(&q).words();
+        let _ = sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words();
     }
     let server = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES).server;
     let _ = setting_change(&server, "work_mem", "64MB ünï");
@@ -262,8 +262,11 @@ fn a_share_over_the_scans_is_graded_on_their_amount_not_the_totals() {
         .expect("timeline"),
     );
     let q = &mut w.queries[0];
-    q.trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(3_000.0); 3], executions: vec![Some(10.0); 3] });
+    q.trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(3_000.0); 3],
+        executions: vec![Some(10.0); 3],
+        ..Default::default()
+    });
     // Its totals: 1,000 runs of a minute since the reset, 25 minutes a day and 30% of the database's.
     (q.executions, q.mean_time_ms, q.total_time_ms) = (1_000.0, 60_000.0, 60_000_000.0);
     w.total_time_ms = 200_000_000.0;
@@ -697,28 +700,37 @@ fn native_internal_catalog_reads_are_not_application_queries() {
 fn query_handles() {
     let mut q = sample();
     q.text = "SELECT TOP 10 * FROM [dbo].[Orders] WHERE x = @p1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a read from Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "a read from Orders");
     q.text = "UPDATE dbo.Users SET a = 1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Users");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "an update of Users");
     q.text = "UPDATE STATISTICS dbo.[Orders] WITH SAMPLE 100 PERCENT".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
+    assert_eq!(
+        sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(),
+        "a statistics refresh on Orders"
+    );
     q.text = "UPDATE\nSTATISTICS dbo.[Orders]".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
+    assert_eq!(
+        sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(),
+        "a statistics refresh on Orders"
+    );
     q.text = "(@P1 int) UPDATE STATISTICS dbo.[Orders]".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "a statistics refresh on Orders");
+    assert_eq!(
+        sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(),
+        "a statistics refresh on Orders"
+    );
     assert!(statistics_maintenance_table("UPDATE dbo.Statistics SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics_log SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics s SET value = 1").is_none());
     assert!(statistics_maintenance_table("UPDATE statistics AS s SET value = 1").is_none());
     q.text = "UPDATE TOP (1000) dbo.[Orders] SET state = 1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "an update of Orders");
     q.text = "UPDATE TOP (@limit) dbo.[Orders] SET state = 1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "an update of Orders");
     q.text = "UPDATE TOP 10 PERCENT dbo.[Orders] SET state = 1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of Orders");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "an update of Orders");
     q.text = "UPDATE top100 SET state = 1".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), "an update of top100");
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(), "an update of top100");
 }
 
 pub(crate) fn sample() -> QueryStat {
@@ -764,27 +776,103 @@ fn mysql_online_ddl_options_are_space_separated() {
     // `ALGORITHM=INPLACE, LOCK=NONE` is ERROR 1064 in CREATE/DROP INDEX on MySQL and MariaDB: index options don't
     // take commas (only ALTER TABLE's clauses do).
     // MariaDB's DROP INDEX has no such options at all, so the drop goes through ALTER TABLE (whose clauses do).
-    let drop = {
-        let engine_id = culprit_portable_roster::engine_ids::MYSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec().dialect()
+    let engine_id = culprit_portable_roster::engine_ids::MYSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let spec = roster.require(&engine_id).unwrap().spec();
+    let drop = spec.dialect().drop_index_advice("shop", "orders", "ix_orders_status");
+    assert_eq!(
+        crate::test_support::granted_advice(spec, drop.as_ref()).as_deref(),
+        Some("ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;")
+    );
+}
+
+// A value that follows the word FROM in a literal or in a comment would be shown to everybody as a table.
+#[test]
+fn a_table_is_never_named_after_a_value() {
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let words = |engine: &culprit_model::EngineId, text: &str| {
+        let owner = roster.require(engine).unwrap();
+        crate::engines::builtin_analysis_policies()
+            .plan_for_engine(owner)
+            .statement_handle_of(text, owner.grammar())
+            .words()
+    };
+    for engine in [MSSQL, POSTGRES, YUGABYTE, MYSQL, SQLITE, CLICKHOUSE] {
+        for (text, name) in [
+            ("SELECT id\nFROM orders\nWHERE note = 'gift from alice'", "a read from orders"),
+            ("SELECT /* sent from alice */ id FROM orders", "a read from orders"),
+            ("SELECT id -- sent from alice\nFROM orders", "a read from orders"),
+            ("SELECT 'gift from alice' AS note FROM orders", "a read from orders"),
+            ("INSERT\nINTO notes VALUES ('put into alice')", "an insert into notes"),
+            ("SELECT 'it''s from alice' AS note\tFROM orders", "a read from orders"),
+            ("SELECT*FROM orders", "a read from orders"),
+            // A driver writes its name in front, and a quote in a comment opens nothing.
+            ("/* it's app */ SELECT id FROM orders", "a read from orders"),
+            ("-- it's app\nWITH a AS (SELECT 1) UPDATE orders SET id = 1", "an update of orders"),
+            ("/* app */ CALL shop.refresh(1)", "a call to shop.refresh"),
+            ("WITH a AS (SELECT 1 /* it's */) SELECT ') update alice set' AS note FROM orders", "a read from orders"),
+            ("SELECT * FROM \"from\"", "a read from from"),
+            ("SELECT * FROM \"Order Details\" WHERE id = 1", "a read from Order Details"),
+            ("SELECT count(*) FROM (SELECT 'join alice') s JOIN\norders o ON 1 = 1", "a read from orders"),
+            ("SELECT count(*) FROM (SELECT 'from alice') s", "a read"),
+            // FROM also stands between the arguments of a function and in a comparison.
+            ("SELECT trim('x' FROM alice), extract(year FROM day) FROM orders", "a read from orders"),
+            ("SELECT note IS DISTINCT FROM alice FROM orders", "a read from orders"),
+            ("SELECT substring(code FROM 4217)", "a call to substring"),
+            // What is behind a literal that never ends can be a part of it. What is in front of it can't.
+            ("SELECT 'gift from alice", "a query"),
+            ("SELECT 'gift', 'from alice FROM orders", "a query"),
+            ("SELECT id FROM orders WHERE note = 'gift from alice", "a read from orders"),
+        ] {
+            assert_eq!(words(&engine, text), name, "{}: {text}", engine.as_str());
+        }
     }
-    .drop_index("shop", "orders", "ix_orders_status");
-    assert_eq!(drop, "ALTER TABLE `shop`.`orders` DROP INDEX `ix_orders_status`, ALGORITHM=INPLACE, LOCK=NONE;");
+    for (engine, text, name) in [
+        (POSTGRES, "SELECT $$ sent from alice $$ AS note FROM orders", "a read from orders"),
+        (POSTGRES, "SELECT $a$ sent $$ from alice $a$ AS note FROM orders", "a read from orders"),
+        (MSSQL, "SELECT N'gift from alice' AS note FROM [Order Details]", "a read from Order Details"),
+        (MSSQL, "SELECT [a from b] FROM shop..orders", "a read from orders"),
+        (MSSQL, "SELECT id FROM dbo.[a]]b]", "a read from a]b"),
+        (MSSQL, "(@P1 int)SELECT id FROM orders WHERE id = @P1", "a read from orders"),
+        (MSSQL, "/* app */ UPDATE /* it's */ STATISTICS dbo.orders", "a statistics refresh on orders"),
+        (MSSQL, "SELECT 'x', 'UPDATE STATISTICS alice' AS note FROM orders", "a read from orders"),
+        (MSSQL, "/* UPDATE STATISTICS alice */ DELETE FROM orders", "a delete from orders"),
+        (MSSQL, "UPDATE STATISTICS /* alice */ orders WITH FULLSCAN", "a statistics refresh on orders"),
+        (POSTGRES, "DELETE FROM ONLY orders WHERE id = 1", "a delete from orders"),
+        (POSTGRES, "UPDATE ONLY shop.orders SET id = 1", "an update of orders"),
+        (POSTGRES, "SELECT 1 FROM LATERAL (SELECT 'from alice') s", "a read"),
+        (POSTGRES, "SELECT 1 FROM (SELECT 1) s JOIN LATERAL (SELECT 1) t ON true", "a read"),
+        (POSTGRES, "SELECT 1 FROM \"only\"", "a read from only"),
+        (MYSQL, "UPDATE LOW_PRIORITY IGNORE orders SET id = 1", "an update of orders"),
+        (MYSQL, "# it's app\nSELECT id FROM orders", "a read from orders"),
+        (MYSQL, "SELECT id FROM orders WHERE note = 'it\\'s from alice'", "a read from orders"),
+        (MYSQL, "SELECT id FROM `shop` . `orders` # from alice", "a read from orders"),
+        // Without backslash escapes, the literal is `'it\'` and never closes again after `alice`.
+        (MYSQL, "SELECT 'it\\'s from alice' AS note FROM orders", "a query"),
+        (MYSQL, "SELECT trim(\"x\" FROM \"alice\") FROM orders", "a read from orders"),
+        (CLICKHOUSE, "SELECT x FROM (SELECT 1) ARRAY JOIN [4217] AS x", "a read"),
+    ] {
+        assert_eq!(words(&engine, text), name, "{}: {text}", engine.as_str());
+    }
 }
 
 // What a statement does is a fact code can match, in any language; the words are said from it.
 #[test]
 fn a_handle_is_decided_before_it_is_worded() {
-    assert_eq!(statement_handle_of("SELECT id FROM orders WHERE id = ?"), Handle::Read(Some("orders".into())));
-    assert_eq!(statement_handle_of("SELECT count(*) FROM (SELECT 1) s"), Handle::Read(None));
-    assert_eq!(statement_handle_of("VACUUM"), Handle::Query);
-    assert_eq!(statement_handle_of("CALL shop.refresh(?)"), Handle::Call("shop.refresh".into()));
+    let handle = |text| statement_handle_of(text, &culprit_mssql_portable::GRAMMAR);
+    assert_eq!(handle("SELECT id FROM orders WHERE id = ?"), Handle::Read(Some("orders".into())));
+    assert_eq!(handle("SELECT count(*) FROM (SELECT 1) s"), Handle::Read(None));
+    assert_eq!(handle("VACUUM"), Handle::Query);
+    assert_eq!(handle("CALL shop.refresh(?)"), Handle::Call("shop.refresh".into()));
     let mut q = sample();
     q.text = "WITH b AS (SELECT id FROM jobs) UPDATE jobs SET a = 1 FROM b".into();
-    assert_eq!(sql_server_rules().query_handle_of(&q), Handle::UpdateInWith);
-    assert_eq!(sql_server_rules().query_handle_of(&q).words(), Handle::UpdateInWith.words());
+    assert_eq!(sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR), Handle::UpdateInWith);
+    assert_eq!(
+        sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words(),
+        Handle::UpdateInWith.words()
+    );
 }
 
 /// The postgres demo with 36 hours of Culprit's scans over 40 days of totals, in which its first statement ran 30
@@ -805,8 +893,11 @@ fn over_scans() -> (Snapshot, QueryStat) {
         .expect("timeline"),
     );
     let q = &mut w.queries[0];
-    q.trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(3_000.0); 3], executions: vec![Some(10.0); 3] });
+    q.trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(3_000.0); 3],
+        executions: vec![Some(10.0); 3],
+        ..Default::default()
+    });
     (q.executions, q.mean_time_ms, q.total_time_ms) = (1_000.0, 60_000.0, 60_000_000.0);
     w.total_time_ms = 200_000_000.0;
     let q = s.workload.as_ref().unwrap().queries[0].clone();
@@ -1049,18 +1140,18 @@ fn support_phrases_read_as_english_writes_them() {
         "VACUUM",
         "WITH x AS (SELECT 1) UPDATE t SET a = 1 FROM x",
     ] {
-        pin(text, sql_server_rules().statement_handle_of(text).words());
+        pin(text, sql_server_rules().statement_handle_of(text, &culprit_mssql_portable::GRAMMAR).words());
     }
     let mut q = sample();
     q.object_name = Some("dbo.usp_refresh".into());
-    pin("object", sql_server_rules().query_handle_of(&q).words());
+    pin("object", sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words());
     let mut q = sample();
     q.text = "WITH b AS (SELECT id FROM jobs) DELETE FROM jobs USING b".into();
     q.resolved_write_target = Some("public.jobs".into());
-    pin("resolved delete", sql_server_rules().query_handle_of(&q).words());
+    pin("resolved delete", sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words());
     q.resolved_write_target = None;
     q.text = "WITH b AS (SELECT id FROM jobs) UPDATE jobs SET a = 1 FROM b".into();
-    pin("with update", sql_server_rules().query_handle_of(&q).words());
+    pin("with update", sql_server_rules().query_handle_of(&q, &culprit_mssql_portable::GRAMMAR).words());
     let live = "Find what holds the locks while it waits (Live shows the blocking chain).";
     let reported = "Have the next ones reported instead: SQL Server's blocked process report names the session holding \
                     the lock, with its statement, for each wait longer than the server's blocked process threshold (s) \
@@ -1250,11 +1341,7 @@ fn support_phrases_read_as_english_writes_them() {
              nothing (Culprit reads it as unknown); written to a file (FILE), it is the real wait."
                 .into(),
         ),
-        (
-            "since yugabyte",
-            "across cluster nodes since each node's database counters were reset; no common counting period is known"
-                .into(),
-        ),
+        ("since yugabyte", "since each node's database counters were reset; no common counting period is known".into()),
         ("since userstat", "since userstat was turned on or its statistics last flushed".into()),
         ("since reset", "true | since the server started or its performance_schema counters were last reset".into()),
         ("INSERT INTO orders (id) VALUES (1)", "an insert into orders".into()),

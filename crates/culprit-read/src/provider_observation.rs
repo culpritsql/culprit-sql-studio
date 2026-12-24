@@ -79,13 +79,19 @@ impl<T, Summary> ProviderCall<T, Summary> {
         if let Some(error) = self.publication_error {
             return Err(*error);
         }
-        self.finalization?;
-        if self
+        let unconfirmed = self
             .acquisition
             .as_ref()
             .is_some_and(|summary| summary.native_disposition == ProviderReadDisposition::Unconfirmed)
-        {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
+            .then(|| CollectionStop::CancellationUnconfirmed.error());
+        if let Some(error) = self.finalization.err().or(unconfirmed) {
+            // The original failure ends here. Its diagnostic says why nobody could confirm the stop.
+            return Err(match &self.original {
+                Some(Err(first)) if CollectionStop::from_error(&error) == CollectionStop::CancellationUnconfirmed => {
+                    error.with_diagnostic_from(first)
+                }
+                _ => error,
+            });
         }
         self.original.ok_or_else(invalid)
     }
@@ -98,9 +104,6 @@ pub struct ProviderAttempt<T, Summary> {
     acquisition: ProviderAcquisitionSummary<Summary>,
 }
 impl<T, Summary> ProviderAttempt<T, Summary> {
-    pub fn publication_error(&self) -> Option<&Error> {
-        self.publication_error.as_deref()
-    }
     pub fn original(&self) -> Option<&Result<T>> {
         self.publication_error.is_none().then_some(self.original.as_ref()).flatten()
     }

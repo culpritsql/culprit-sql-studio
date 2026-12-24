@@ -42,10 +42,10 @@ fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
         assert!(culprit_model::with_engine_advice_fragments(foreign, decode).is_err());
         let profile = owner.spec();
         let granted = granted_advice(profile, Some(&advice)).unwrap();
-        let query = granted.strip_suffix("slot_name='consumer''s_slot';").unwrap();
+        assert!(granted.ends_with("slot_name='consumer''s_slot';"), "{id:?}: {granted}");
         let redacted =
             advice.render(culprit_model::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).unwrap();
-        assert_eq!(redacted, format!("{query}slot_name=?;"), "{id:?}");
+        assert_eq!(redacted, granted, "the slot is a name: {id:?}");
     }
 }
 
@@ -191,12 +191,12 @@ fn sql_server_native_wait_classes_match_wait_semantics() {
         ("WRITELOG", Some(Log)),
         ("LOGBUFFER", Some(Log)),
         ("LOGBUFFER_FUTURE", Some(Log)),
-        ("LOG_RATE_GOVERNOR", Some(Log)),
-        ("LOG_RATE_GOVERNOR_FUTURE", Some(Log)),
-        ("POOL_LOG_RATE_GOVERNOR", Some(Log)),
-        ("INSTANCE_LOG_RATE_GOVERNOR", Some(Log)),
-        ("HADR_THROTTLE_LOG_RATE_GOVERNOR", Some(Log)),
-        ("POOL_LOG_RATE_GOVERNOR_FUTURE", Some(Log)),
+        ("LOG_RATE_GOVERNOR", Some(LogGovernance)),
+        ("LOG_RATE_GOVERNOR_FUTURE", Some(LogGovernance)),
+        ("POOL_LOG_RATE_GOVERNOR", Some(LogGovernance)),
+        ("INSTANCE_LOG_RATE_GOVERNOR", Some(LogGovernance)),
+        ("HADR_THROTTLE_LOG_RATE_GOVERNOR", Some(LogGovernance)),
+        ("POOL_LOG_RATE_GOVERNOR_FUTURE", Some(LogGovernance)),
         ("HADR_SYNC_COMMIT", Some(Log)),
         ("HADR_SYNC_COMMIT_FUTURE", Some(Log)),
         ("THREADPOOL", Some(Workers)),
@@ -237,7 +237,7 @@ fn sql_server_native_wait_classes_match_wait_semantics() {
         ("CMEMTHREAD_FUTURE", None),
         // Preserve priority where a family name also contains the log-rate token.
         ("LCK_M_LOG_RATE_GOVERNOR", Some(Lock)),
-        ("RESOURCE_SEMAPHORE_LOG_RATE_GOVERNOR", Some(Log)),
+        ("RESOURCE_SEMAPHORE_LOG_RATE_GOVERNOR", Some(LogGovernance)),
         ("SOS_SCHEDULER_YIELD_IDLE", None),
         ("UNKNOWN_WAIT", None),
     ] {

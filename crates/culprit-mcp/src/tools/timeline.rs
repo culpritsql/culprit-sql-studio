@@ -1,6 +1,6 @@
 //! Historical reads use the latest grant to project the result. A named workload
 //! population additionally requires a query grant before and after the read.
-use super::{IdentityMasker, ToolRead, ToolResult, view};
+use super::{Disclosed, ToolRead, ToolResult, view};
 use culprit_model::{
     Result,
     disclosure::SqlDisclosure,
@@ -10,13 +10,12 @@ use culprit_workspace::changes::ChangeRequest;
 use serde_json::Value;
 
 impl ToolRead<'_> {
-    pub(super) async fn changes(&self, request: ChangeRequest) -> ToolResult<Value> {
+    pub(super) async fn changes(&self, request: ChangeRequest) -> ToolResult<Disclosed<Value>> {
         self.change_policy(&request)?;
         let result = self.read.changes(&request).await;
         let result = self.authorized(result)?;
         let policy = self.change_policy(&request)?;
-        let masker = self.read.identity_masker()?;
-        Ok(view::changes(&result, policy, &masker, self.server.roster())?)
+        Ok(Disclosed::under(policy, |policy| view::changes(&result, policy, self.server.roster()))?)
     }
 
     fn change_policy(&self, request: &ChangeRequest) -> Result<SqlDisclosure> {
@@ -33,11 +32,10 @@ impl ToolRead<'_> {
     pub(super) fn timeline<T>(
         &self,
         result: Result<T>,
-        publish: impl FnOnce(&T, SqlDisclosure, &IdentityMasker<'_>) -> Value,
-    ) -> ToolResult<Value> {
+        publish: impl FnOnce(&T, SqlDisclosure) -> Result<Value>,
+    ) -> ToolResult<Disclosed<Value>> {
         let result = self.authorized(result)?;
         let policy = self.policy()?;
-        let masker = self.read.identity_masker()?;
-        Ok(publish(&result, policy, &masker))
+        Ok(Disclosed::under(policy, |policy| publish(&result, policy))?)
     }
 }

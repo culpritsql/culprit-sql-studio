@@ -1,12 +1,12 @@
 use super::*;
 use crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary;
-use crate::collector::analytical::test_support::SourceAcquisitionCase;
 use culprit_core::{HistoricalSourceOverhead, SourceAcquisitionSeal};
 use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     limits::OperationGuard,
 };
+use culprit_native_collector::collector::analytical::test_support::SourceAcquisitionCase;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalSourceOverhead>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -102,7 +102,7 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
         .reserve_saved(
             "local-evidence",
             &request,
-            crate::collector::analytical::test_support::fixture_capture_route("local-evidence"),
+            culprit_native_collector::collector::analytical::test_support::fixture_capture_route("local-evidence"),
         )
         .await
         .unwrap();
@@ -270,7 +270,9 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
                     authority: CaptureReadAuthority {
                         alias: "local-evidence".into(),
                         id: "local-evidence".into(),
-                        generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                        generation:
+                            culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION
+                                .into(),
                         check: Arc::new(|| Ok(())),
                         roster: full_roster.clone(),
                         engine: engine_ids::MSSQL,
@@ -558,11 +560,16 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             entered: tokio::sync::Notify,
         }
         #[async_trait::async_trait]
-        impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen {
+        impl culprit_native_collector::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>
+            for PendingOpen
+        {
             fn capture_admission(
                 &self,
-            ) -> Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-            {
+            ) -> Arc<
+                dyn culprit_native_collector::collector::capture::CaptureAdmission<
+                        culprit_core::telemetry::BuiltinCaptureFiles,
+                    >,
+            > {
                 crate::capture_fixture_roster()
             }
             async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -576,7 +583,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
         let pending = PendingOpen { entered: tokio::sync::Notify::new() };
         let gate = culprit_admission::SourceGate::default();
         {
-            let acquiring = crate::collector::capture::collect(
+            let acquiring = culprit_native_collector::collector::capture::collect(
                 &gate,
                 &pending,
                 req,

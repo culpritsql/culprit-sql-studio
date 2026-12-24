@@ -1,6 +1,10 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod reads;
-use culprit_model::{MeasurementScope, SharedResourceKind, i18n::Message, message};
+use culprit_model::{
+    MeasurementScope, SharedResourceKind,
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod hyperscale;
 pub mod recovery;
@@ -42,6 +46,12 @@ pub const GEO: &str = r#"SELECT link_guid AS link_id, partner_server, partner_da
  CASE WHEN role=0 THEN CONVERT(varchar(40),last_replication,127) END AS last_replication_at,
  CONVERT(varchar(40),last_commit,127) AS last_commit_at
  FROM sys.dm_geo_replication_link_status OPTION(MAXDOP 1)"#;
+
+/// `secondary_lag_seconds` came with SQL Server 2016. Azure SQL has it whatever version it reports.
+pub fn measures_seconds(server: &culprit_model::ServerInfo) -> bool {
+    server.platform().is_some_and(|platform| platform.is_azure_sql())
+        || culprit_model::version_at_least(&server.version, [13, 0, 0])
+}
 
 #[derive(Default)]
 pub struct AvailabilityColumns {
@@ -266,7 +276,7 @@ pub fn incident_measurement(
 }
 
 pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {
-    match reason {
+    match reason.map(MessageValue::state_word) {
         Some(reason) => message!("incident.native.ag.reason", replica = replica, reason = reason),
         None => message!("incident.native.ag.suspended", replica = replica),
     }
@@ -279,6 +289,32 @@ pub fn movement_suspended_guidance() -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
+        let shown = |reason: &str| {
+            let title = movement_suspended_title("secondary", Some(reason));
+            title.shared(culprit_mssql_portable::PROFILE.grammar()).unwrap().render()
+        };
+        assert!(shown("SUSPEND_FROM_USER").contains("SUSPEND_FROM_USER"));
+        assert!(shown("SUSPEND_FROM_SEEDING").contains("SUSPEND_FROM_SEEDING"));
+        assert!(!shown("no row for 'alice'").contains("alice"));
+    }
+
+    #[test]
+    fn a_copys_seconds_are_measured_from_2016_and_in_azure() {
+        use culprit_check_kit::test_support::ScanFixture;
+        let measured = |version: &str, platform| {
+            let scan = ScanFixture::of(&culprit_mssql_portable::PROFILE).with(|fields| {
+                fields.server.version = version.into();
+                fields.server.platform = platform;
+            });
+            measures_seconds(&scan.admit().base().fields().server)
+        };
+        assert_eq!([measured("12.0.6024.0", None), measured("13.0.1601.5", None)], [false, true]);
+        assert!(measured("12.0.2000.8", Some(culprit_model::Platform::AzureSqlDatabase)));
+        assert!(!measured("12.0.6024.0", Some(culprit_model::Platform::AmazonRds)));
+    }
 
     #[test]
     fn declared_topology_coverage_keeps_limitations_for_unavailable_sources_in_report_order() {
@@ -298,6 +334,15 @@ mod tests {
             ],
         );
         assert!(coverage_limitations(&sources[1..2]).is_empty());
+    }
+
+    #[test]
+    fn a_geo_copy_stands_still_only_when_it_is_suspended() {
+        use culprit_model::replication::ReplicationCondition;
+        assert_eq!(geo_conditions(Some(4)), [ReplicationCondition::MovementSuspended]);
+        for state in [None, Some(0), Some(1), Some(2), Some(3), Some(5)] {
+            assert!(geo_conditions(state).is_empty(), "{state:?}");
+        }
     }
 
     #[test]

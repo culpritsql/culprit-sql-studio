@@ -1,9 +1,9 @@
 //! Discovery and definition batches share the same saved-route approval and settlement boundary.
 use super::{FleetSourceAdmission, Workspace};
 use crate::TelemetryProvider;
-use crate::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection};
 use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -71,7 +71,7 @@ impl Workspace {
             .transpose()?;
         let observed = match admitted {
             Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await?,
-            None => connections.observed_provider_in(name, self.roster()).await?,
+            None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await?,
         };
         let result = async {
             let telemetry = observed.provider().telemetry()?;
@@ -85,6 +85,6 @@ impl Workspace {
             }
         }
         .await;
-        observed.finish_call(result).await.into_settled()?.map_err(FleetMetadataFailure::quiescent)
+        observed.finish_settled(result).await?.map_err(FleetMetadataFailure::quiescent)
     }
 }

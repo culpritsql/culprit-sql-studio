@@ -13,7 +13,7 @@ export function SignalTile({ signal }: { signal: Signal }) {
       <div className="signal-value">{signalValue(signal)}</div>
       <div className="signal-meta">
         <span className="scope">{SIGNAL_SCOPE[signal.scope]}</span>
-        {signal.healthy && <span className="healthy" title={signal.healthy}>{signal.healthy}</span>}
+        {signal.healthy && <span className="healthy" title={signal.healthy.text}>{signal.healthy.text}</span>}
       </div>
     </div>
   );

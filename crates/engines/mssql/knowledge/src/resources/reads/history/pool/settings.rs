@@ -126,3 +126,6 @@ fn decode(row: &NativeRow, name: &str) -> Result<SettingRow> {
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests;

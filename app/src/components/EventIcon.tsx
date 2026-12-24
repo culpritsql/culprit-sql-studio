@@ -1,4 +1,4 @@
-import { Database, Clock3, ChartColumn, CircleArrowUp, CloudAlert, CodeXml, Eraser, FileText, Flag, ListTree, Power, SlidersHorizontal, Table2 } from "lucide-react";
+import { Database, Clock3, ChartColumn, CircleArrowUp, CloudAlert, CodeXml, Eraser, EyeOff, FileText, Flag, ListTree, Power, SlidersHorizontal, Table2 } from "lucide-react";
 import type { EventKind } from "../gen/EventKind";
 
 const ICONS = {
@@ -15,6 +15,7 @@ const ICONS = {
   "job-execution": Clock3,
   replication: Database,
   "native-event": FileText,
+  "not-compared": EyeOff,
 } satisfies Record<EventKind, unknown>;
 
 /** The icon for a kind of change, the same on charts, in the timeline and in What changed. */

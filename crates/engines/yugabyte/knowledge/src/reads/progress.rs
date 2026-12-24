@@ -1,7 +1,7 @@
 //! Node-scoped progress and the evidence required before estimating a running statement.
-use super::{ScanDriver, native, probe};
-use crate::interactive::{ProgressCommand, YsqlProgress, progress_activity_sql, progress_phase_sql};
-use culprit_model::{ActivityKey, NativeActivityIdentity, Result, t};
+use super::{ScanDriver, native, probe, recipes::Registration};
+use crate::interactive::{ProgressCommand, YsqlProgress, append_note, progress_activity_sql, progress_phase_sql};
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, message};
 use culprit_protocol::{
     CollectionBudget,
     text_query::{ArrayParameter, NoticeRead, Row},
@@ -12,15 +12,26 @@ mod reader;
 pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
-const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
-const MAX_PROGRESS_ROWS: u32 = 1;
+/// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
+pub(super) const LIMIT: CollectionBudget = CollectionBudget {
+    max_snapshot_rows: 1,
+    page_rows: 1,
+    max_queries: 10,
+    statement_timeout_ms: 1_000,
+    total_timeout_ms: 5_000,
+    ..CollectionBudget::upper_limits()
+};
 
-pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
-    budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
-    budget
+/// The clocks of the selected request are parameters, so any request has the same statements.
+pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<String>> {
+    let node = server.node.as_deref().ok_or_else(native::invalid)?;
+    let clock = |id| NativeActivityIdentity { id, generation: "2000-01-01T00:00:00.000000Z".into() };
+    let actor = ActivityKey {
+        session: clock(format!("{node}/1")),
+        request: Some(clock("statement".into())),
+        transaction: None,
+    };
+    Ok(vec![crate::activity::target_query(1), index::sql(server.oid, node, &actor)?.0])
 }
 
 /// Reject a malformed session key before the provider starts acquiring a reader.
@@ -55,9 +66,9 @@ impl<'a> Request<'a> {
             .await
             .and_then(optional_row)?;
         let mut progress = YsqlProgress { session: id.into(), taken_at: p.now, ..Default::default() };
-        progress.note = Some(t!("provider.yugabyte.progress.note"));
+        progress.note = Some(message!("provider.yugabyte.progress.note").into());
         let Some(row) = activity else {
-            progress.note = Some(t!("provider.yugabyte.progress.backend_gone"));
+            progress.note = Some(message!("provider.yugabyte.progress.backend_gone").into());
             return Ok((progress, false));
         };
         progress.state = row.text("state");
@@ -75,9 +86,9 @@ impl<'a> Request<'a> {
         let worker = row.text("backend_type").as_deref() == Some("yb-conn-mgr worker connection");
         let partial = session.notices() != notices;
         if worker {
-            progress.note = Some(t!("provider.yugabyte.progress.pooled_worker"));
+            progress.note = Some(message!("provider.yugabyte.progress.pooled_worker").into());
         } else if partial || progress.state.is_none() {
-            progress.note = Some(t!("provider.yugabyte.progress.partial"));
+            progress.note = Some(message!("provider.yugabyte.progress.partial").into());
         }
         // Native YSQL progress views can also return retained COPY counters for an unrelated command. Select the view
         // with the shared SQL lexer (including comments), then require its own native command/status metadata.
@@ -94,7 +105,7 @@ impl<'a> Request<'a> {
             let phase = if command == ProgressCommand::Index {
                 // This native view is documented as local. A global Activity row does not confer a remote local epoch.
                 if p.node.as_deref() != Some(node.as_str()) {
-                    progress.note = Some(t!("provider.yugabyte.progress.view_unavailable"));
+                    progress.note = Some(message!("provider.yugabyte.progress.view_unavailable").into());
                     return Ok((progress, false));
                 }
                 let actor = ActivityKey {
@@ -115,7 +126,7 @@ impl<'a> Request<'a> {
                 Ok(Some(row)) if session.notices() == before => {
                     if let Some((text, note)) = command.describe(&row) {
                         progress.phase = Some(text);
-                        progress.note = Some(format!("{} {note}", progress.note.as_deref().unwrap_or_default()));
+                        progress.note = Some(append_note(progress.note.take(), note));
                     }
                 }
                 Ok(None) if session.notices() == before => {}
@@ -129,7 +140,7 @@ impl<'a> Request<'a> {
                     return Err(error);
                 }
                 _ => {
-                    progress.note = Some(t!("provider.yugabyte.progress.view_unavailable"));
+                    progress.note = Some(message!("provider.yugabyte.progress.view_unavailable").into());
                 }
             }
         }
@@ -162,13 +173,13 @@ pub async fn with_estimate(
             match driver.estimate(statement).await {
                 Ok(plan) => progress.plan = Some(plan),
                 Err(_) => {
-                    progress.note = Some(crate::interactive::append_unplanned_note(progress.note.as_deref()));
+                    progress.note = Some(crate::interactive::append_unplanned_note(progress.note.take()));
                 }
             }
         }
     } else if with_plan && progress.running == Some(true) && progress.phase.is_none() {
-        let unauthorized = t!("provider.yugabyte.progress.not_authorized");
-        progress.note = Some(format!("{} {unauthorized}", progress.note.as_deref().unwrap_or_default()));
+        let unauthorized = message!("provider.yugabyte.progress.not_authorized");
+        progress.note = Some(append_note(progress.note.take(), unauthorized));
     }
     progress
 }

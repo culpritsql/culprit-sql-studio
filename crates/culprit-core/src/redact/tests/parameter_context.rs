@@ -42,21 +42,20 @@ fn parameter_context_requires_one_declared_parameter_before_retaining_a_comparis
     }
 }
 
-const TYPES: &[(&str, &str)] = &[
-    ("private_database_canary.dbo.CustomerType", "[dbo].[CustomerType]"),
-    ("[private_database_canary].dbo.[CustomerType]", "[dbo].[CustomerType]"),
-    ("\"private_database_canary\".\"dbo\".\"CustomerType\"", "[dbo].[CustomerType]"),
-    ("private_database_canary . [dbo] . \"CustomerType\"", "[dbo].[CustomerType]"),
-    ("[private_database_canary].[d.bo].[Customer.Type]", "[d.bo].[Customer.Type]"),
-    ("nvarchar(4000)", "nvarchar(4000)"),
-    ("decimal(12,2)", "decimal(12,2)"),
-    ("varbinary(max)", "varbinary(max)"),
+const TYPES: &[&str] = &[
+    "sales.dbo.CustomerType",
+    "[sales].dbo.[CustomerType]",
+    "\"sales\".\"dbo\".\"CustomerType\"",
+    "[sales].[d.bo].[Customer.Type]",
+    "nvarchar(4000)",
+    "decimal(12,2)",
+    "varbinary(max)",
 ];
 
 #[test]
-fn typed_parameter_types_remove_every_supported_database_qualifier_without_losing_native_sizes() {
+fn the_type_of_a_parameter_keeps_its_database_and_its_size() {
     let roster = culprit_portable_roster::builtin_roster();
-    for (data_type, expected) in TYPES {
+    for data_type in TYPES {
         let original = with_parameter("@customer", data_type);
         let view = crate::test_support::plan(&roster, &original);
         let portable = culprit_plans::redact::portable(view.into());
@@ -64,9 +63,8 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
         assert_eq!(portable.facts.parameter_context, shared.facts().parameter_context, "{data_type}");
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
-        assert_eq!(context.parameters[0].data_type.as_deref(), Some(*expected), "{data_type}");
+        assert_eq!(context.parameters[0].data_type.as_deref(), Some(*data_type));
         assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
-        assert!(!serde_json::to_string(&shared).unwrap().contains("private_database_canary"));
         assert_eq!(
             serde_json::to_value(&shared).unwrap(),
             serde_json::to_value(crate::redact::redact_plan_in(crate::test_support::plan(&roster, &shared))).unwrap()
@@ -79,20 +77,19 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
 }
 
 #[test]
-fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_policy() {
+fn the_plan_document_shows_the_same_type_of_a_parameter() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_plan_policy =
         crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
-    for (data_type, expected) in TYPES {
+    for data_type in TYPES {
         let xml = format!(
             r#"<ColumnReference Column="@customer" ParameterDataType='{data_type}' ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/>"#
         );
         let shared = redact_native_in(&xml, mssql_plan_policy);
-        assert!(!shared.contains("private_database_canary"), "{shared}");
         let retained =
             culprit_mssql_portable::plan::showplan::test_xml_attribute(&shared, "ColumnReference", "ParameterDataType")
                 .unwrap();
-        assert_eq!(retained, *expected);
+        assert_eq!(retained, *data_type);
         assert_eq!(redact_native_in(&shared, mssql_plan_policy), shared);
     }
 }
@@ -102,19 +99,15 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
     let roster = culprit_portable_roster::builtin_roster();
     let mssql_plan_policy =
         crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
-    let mut types = [
+    for data_type in [
         "private_database_canary..CustomerType",
         "[private_database_canary.dbo.CustomerType",
         "private_database_canary.dbo.CustomerType COLLATE other",
         "nvarchar(private_database_canary)",
         "dbo.[private_database_canary\u{202e}]",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    types.push(format!("private_database_canary.\"{}\".\"{}\"", "]".repeat(128), "]".repeat(128)));
-    for data_type in types {
+    ] {
         let shared =
-            crate::redact::redact_plan_in(crate::test_support::plan(&roster, &with_parameter("@customer", &data_type)));
+            crate::redact::redact_plan_in(crate::test_support::plan(&roster, &with_parameter("@customer", data_type)));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].data_type, None);
@@ -168,7 +161,7 @@ fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_shar
     for (name, data_type, kept) in [
         ("@customer", "int", true),
         ("@invalid name", "int", false),
-        ("@customer", "private_database_canary.dbo.IntegerType", false),
+        ("@customer", "sales.dbo.IntegerType", true),
         ("@customer", "int(private_canary)", false),
     ] {
         let mut original = with_parameter(name, data_type);
@@ -191,6 +184,6 @@ fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_shar
             serde_json::to_value(&shared).unwrap(),
             serde_json::to_value(crate::redact::redact_plan_in(crate::test_support::plan(&roster, &shared))).unwrap()
         );
-        assert!(!serde_json::to_string(&shared).unwrap().contains("private_database_canary"));
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private_canary"));
     }
 }

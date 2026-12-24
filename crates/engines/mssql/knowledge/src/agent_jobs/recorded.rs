@@ -84,7 +84,7 @@ impl AgentActiveIdentity {
     pub fn subject(&self) -> Option<JobSubject<'_>> {
         let local =
             [&self.job_id, &self.agent_session_id, &self.started_without_offset].into_iter().all(|value| label(value))
-                && chrono::DateTime::parse_from_rfc3339(&self.started_without_offset).is_err();
+                && culprit_model::time::valid_local_time(&self.started_without_offset);
         local.then(|| JobSubject {
             id: self.job_id.as_str().into(),
             kind: JobExecutionKind::ActiveWindow,

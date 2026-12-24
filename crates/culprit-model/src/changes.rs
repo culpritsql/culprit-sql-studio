@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::events::EventLink;
-use crate::format::{self, digits};
+use crate::format::{self, digits, iso_from_epoch};
+use crate::i18n::ReportText;
 pub use crate::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, sql_timestamp};
-use crate::workload::{TerminalHistoryWording, TimelineSource};
-use crate::{Error, NativeIdentity, Profile, Result, t};
+use crate::workload::{HistoryWording, TimelineSource};
+use crate::{Error, NativeIdentity, Result, message, t};
 
 /// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
 /// history (at most a day) and the baseline is the same length right before it.
@@ -65,16 +66,6 @@ impl ChangeRequest {
     }
 }
 
-pub fn iso(seconds: f64) -> String {
-    iso_second(seconds.floor() as i64)
-}
-
-fn iso_second(seconds: i64) -> String {
-    chrono::DateTime::from_timestamp(seconds, 0)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-        .unwrap_or_default()
-}
-
 const MIN_RECENT_SECONDS: u32 = 15 * 60;
 const MAX_RECENT_SECONDS: u32 = 24 * 60 * 60;
 
@@ -101,21 +92,24 @@ where
 /// Native observations retain their full clock until the requested whole seconds are known.
 /// The selected native boundaries themselves keep the exact timestamps of their owners.
 pub fn resolve_native_default(
-    first: chrono::DateTime<chrono::FixedOffset>,
-    end: chrono::DateTime<chrono::FixedOffset>,
+    first: chrono::DateTime<chrono::Utc>,
+    end: chrono::DateTime<chrono::Utc>,
 ) -> Result<(Period, Period)> {
     if first >= end {
         return Err(Error::invalid(t!("engine.changes.recent_empty")));
     }
     const NANOS: i128 = 1_000_000_000;
     // i128 covers the full calendar. Euclidean division also floors dates before 1970 correctly.
-    let ticks = |at: chrono::DateTime<chrono::FixedOffset>| {
+    let ticks = |at: chrono::DateTime<chrono::Utc>| {
         i128::from(at.timestamp()) * NANOS + i128::from(at.timestamp_subsec_nanos())
     };
     let (baseline, recent) = default_starts(ticks(first), ticks(end), NANOS);
-    let baseline = iso_second(baseline.div_euclid(NANOS) as i64);
-    let recent = iso_second(recent.div_euclid(NANOS) as i64);
-    Ok((Period { start: baseline, end: recent.clone() }, Period { start: recent, end: iso_second(end.timestamp()) }))
+    let baseline = iso_from_epoch(baseline.div_euclid(NANOS) as f64);
+    let recent = iso_from_epoch(recent.div_euclid(NANOS) as f64);
+    Ok((
+        Period { start: baseline, end: recent.clone() },
+        Period { start: recent, end: iso_from_epoch(end.timestamp() as f64) },
+    ))
 }
 
 fn parse_request_time(field: &str, value: &Option<String>) -> Result<Option<f64>> {
@@ -158,8 +152,8 @@ pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> Result<(Period, 
         return Err(Error::invalid(t!("engine.changes.baseline_empty")));
     }
     Ok((
-        Period { start: iso(baseline_start), end: iso(baseline_end) },
-        Period { start: iso(recent_start), end: iso(recent_end) },
+        Period { start: iso_from_epoch(baseline_start), end: iso_from_epoch(baseline_end) },
+        Period { start: iso_from_epoch(recent_start), end: iso_from_epoch(recent_end) },
     ))
 }
 
@@ -224,9 +218,11 @@ pub struct QueryChange {
     pub plan_switch: Option<PlanSwitch>,
     /// The plan stayed the same in both periods (only said when the source keeps plan history).
     pub same_plan: bool,
-    pub headline: String,
+    #[ts(as = "String")]
+    pub headline: ReportText,
     /// Why it couldn't be compared, when it couldn't.
-    pub reason: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub reason: Option<ReportText>,
     /// Changes around then that may explain it (a dropped index on a table it reads, a deploy, throttling), likeliest
     /// first; ids point into `Changes::events`.
     pub context: Vec<EventLink>,
@@ -250,6 +246,45 @@ impl Default for CompareOptions {
     }
 }
 
+/// How all the database's time moved from the baseline to the recent period, each at its own rate per hour.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct WorkloadChange {
+    /// The recent rate over the baseline's.
+    pub ratio: f64,
+    pub direction: WorkloadDirection,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum WorkloadDirection {
+    Rose,
+    Fell,
+    Same,
+}
+
+impl WorkloadChange {
+    /// The total moves by this factor before it counts as changed. Averages of single queries need more.
+    const THRESHOLD: f64 = 1.15;
+
+    pub fn between(baseline: &Period, before: &PeriodStats, recent: &Period, after: &PeriodStats) -> Option<Self> {
+        let rate = |period, stats: &PeriodStats| {
+            stats.total_ms.map(|total| per_hour(total, period)).filter(|rate| *rate > 0.0)
+        };
+        let ratio = rate(recent, after)? / rate(baseline, before)?;
+        let direction = if ratio >= Self::THRESHOLD {
+            WorkloadDirection::Rose
+        } else if ratio <= 1.0 / Self::THRESHOLD {
+            WorkloadDirection::Fell
+        } else {
+            WorkloadDirection::Same
+        };
+        Some(Self { ratio, direction })
+    }
+}
+
 /// One admitted engine's measured periods and their correlated native timeline.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -262,22 +297,30 @@ pub struct Changes<Identity> {
     pub recent: Period,
     pub baseline_total: PeriodStats,
     pub recent_total: PeriodStats,
+    /// `None` when either period measured no database time.
+    pub workload: Option<WorkloadChange>,
     pub baseline_coverage: f64,
+    /// The source recorded at least half of the recent period. Otherwise an empty total there doesn't mean that nothing
+    /// ran.
+    #[serde(default)]
+    pub recent_recorded: bool,
     pub min_executions: f64,
     /// How much slower or faster (×) counts as a change.
     pub threshold: f64,
     /// One or two sentences about the whole workload.
-    pub summary: String,
+    #[ts(as = "String")]
+    pub summary: ReportText,
     /// Changed, new, stopped and not comparable queries, most important first within each status.
     pub queries: Vec<QueryChange>,
     /// Queries that ran about the same in both periods (the heaviest few are listed in `queries`).
     pub unchanged: usize,
-    pub notes: Vec<String>,
+    #[ts(as = "Vec<String>")]
+    pub notes: Vec<ReportText>,
     /// How the periods follow Culprit's own scans ("Periods follow Culprit's scans: 3 scans between …"), where they
     /// do: a note for the surfaces that don't show the periods' scans themselves, said before the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub periods_from_scans: Option<String>,
+    #[ts(as = "Option<String>", optional)]
+    pub periods_from_scans: Option<ReportText>,
     /// What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
     pub events: Vec<crate::events::ChangeEvent<Identity>>,
 }
@@ -285,22 +328,21 @@ pub struct Changes<Identity> {
 pub fn compare_queries<Identity>(
     connection: &str,
     engine: crate::Engine,
-    terminal_wording: Option<TerminalHistoryWording>,
+    wording: Option<HistoryWording>,
     data: PeriodData,
     options: &CompareOptions,
 ) -> Changes<Identity> {
-    let profile = engine.spec();
     let min = options.min_executions.max(1.0);
-    let covered = data.baseline_coverage >= 0.5;
+    let covered = Covered {
+        baseline: data.baseline_coverage >= HALF_RECORDED,
+        recent: data.recent_coverage.is_some_and(|share| share >= HALF_RECORDED),
+    };
     let recent_total_ms = data.recent_total.total_ms;
-    let terminal = terminal_wording.unwrap_or(TerminalHistoryWording {
-        coverage: |share| t!("core.changes.coverage.native_intervals", share = share),
-        incomplete: || t!("core.changes.reason.native_intervals"),
-    });
+    let wording = wording.filter(|_| data.source.is_recorded_by_the_engine());
     let mut judged: Vec<QueryChange> = data
         .queries
         .into_iter()
-        .filter_map(|q| judge(q, profile, data.source, covered, recent_total_ms, options, terminal))
+        .filter_map(|q| judge(q, wording, data.source, covered, recent_total_ms, options))
         .collect();
     judged.sort_by(|a, b| a.status.cmp(&b.status).then(b.impact_ms.total_cmp(&a.impact_ms)));
     let unchanged = judged.iter().filter(|q| q.status == ChangeStatus::Unchanged).count();
@@ -316,23 +358,42 @@ pub fn compare_queries<Identity>(
     let mut notes = data.notes;
     // A comparison that couldn't be made has no coverage to describe: its reason leads the summary instead.
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
-        let share = format::percent(data.baseline_coverage);
-        notes.push(match data.source {
-            source if source.is_complete_interval_history() => profile
-                .retained_interval_coverage(&share)
-                .unwrap_or_else(|| t!("core.changes.coverage.native_intervals", share = share)),
-            TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
-            TimelineSource::TerminalQueryLog => (terminal.coverage)(&share),
-            TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
-            TimelineSource::NativeIntervals => t!("core.changes.coverage.native_intervals", share = share),
-            _ => t!("core.changes.coverage.native_intervals", share = share),
-        });
+        notes.push(ReportText::worded(|| {
+            let share = format::percent(data.baseline_coverage);
+            match (wording, data.source) {
+                (Some(own), _) => (own.coverage)(&share),
+                (None, TimelineSource::Scans) => t!("core.changes.coverage.scans", share = share),
+                (None, TimelineSource::SlowLog) => t!("core.changes.coverage.slow_log", share = share),
+                (None, _) => t!("core.changes.coverage.native_intervals", share = share),
+            }
+        }));
     }
+    if let Some(share) = data.recent_coverage.filter(|share| *share < 0.999)
+        && data.unavailable.is_none()
+        && data.recent.hours() > 0.0
+    {
+        notes.push(ReportText::worded(|| {
+            let share = format::percent(share);
+            match &data.recorded_until {
+                Some(until) => t!("core.changes.coverage.recent_until", share = share, at = dated_time(until)),
+                None => t!("core.changes.coverage.recent", share = share),
+            }
+        }));
+    }
+    let workload = WorkloadChange::between(&data.baseline, &data.baseline_total, &data.recent, &data.recent_total);
     // A comparison that couldn't be made says so first, rather than "no queries ran".
-    let summary = match &data.unavailable {
-        Some(why) => [t!("core.changes.unavailable"), why.clone()].join(" "),
-        None => summarize(&judged, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
-    };
+    let summary = ReportText::worded(|| match &data.unavailable {
+        Some(why) => [t!("core.changes.unavailable"), why.message().render()].join(" "),
+        None => summarize(
+            &judged,
+            workload,
+            &data.baseline,
+            &data.recent,
+            &data.baseline_total,
+            &data.recent_total,
+            covered.recent,
+        ),
+    });
     Changes {
         connection: connection.into(),
         engine: engine.id(),
@@ -342,7 +403,9 @@ pub fn compare_queries<Identity>(
         recent: data.recent,
         baseline_total: data.baseline_total,
         recent_total: data.recent_total,
+        workload,
         baseline_coverage: data.baseline_coverage,
+        recent_recorded: covered.recent,
         min_executions: min,
         threshold: options.threshold,
         summary,
@@ -354,14 +417,23 @@ pub fn compare_queries<Identity>(
     }
 }
 
+/// Below this share of a period, a query missing from it may simply not have been recorded.
+const HALF_RECORDED: f64 = 0.5;
+
+/// Which periods the source recorded well enough for a missing query to mean that it didn't run.
+#[derive(Clone, Copy)]
+struct Covered {
+    baseline: bool,
+    recent: bool,
+}
+
 fn judge(
     q: QueryPeriods,
-    profile: &Profile,
+    wording: Option<HistoryWording>,
     source: TimelineSource,
-    covered: bool,
+    covered: Covered,
     recent_total_ms: Option<f64>,
     options: &CompareOptions,
-    terminal: TerminalHistoryWording,
 ) -> Option<QueryChange> {
     let min = options.min_executions.max(1.0);
     let incomplete = |period: &PeriodStats| {
@@ -391,16 +463,17 @@ fn judge(
     };
     let (plan_switch, same_plan) = plan_switch(&q.plans);
     let reason = match status {
-        ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
-        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
-            source if source.is_complete_interval_history() => {
-                profile.retained_interval_incomplete().unwrap_or_else(|| t!("core.changes.reason.native_intervals"))
-            }
-            TimelineSource::Scans => t!("core.changes.reason.scans"),
-            TimelineSource::TerminalQueryLog => (terminal.incomplete)(),
-            TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
-            TimelineSource::NativeIntervals => t!("core.changes.reason.native_intervals"),
-            _ => t!("core.changes.reason.native_intervals"),
+        ChangeStatus::NotComparable if unknown => Some(message!("core.changes.reason.no_data").into()),
+        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| {
+            let missing_recently = r.is_none();
+            ReportText::worded(|| match (wording, source) {
+                (_, TimelineSource::SlowLog) if missing_recently => t!("core.changes.reason.recent_slow_log"),
+                _ if missing_recently => t!("core.changes.reason.recent"),
+                (Some(own), _) => (own.incomplete)(),
+                (None, TimelineSource::Scans) => t!("core.changes.reason.scans"),
+                (None, TimelineSource::SlowLog) => t!("core.changes.reason.slow_log"),
+                (None, _) => t!("core.changes.reason.native_intervals"),
+            })
         })),
         _ => None,
     };
@@ -416,11 +489,11 @@ fn judge(
         recent_share,
         plan_switch,
         same_plan,
-        headline: String::new(),
+        headline: ReportText::display_only(""),
         reason,
         context: Vec::new(),
     };
-    change.headline = headline_in(&change, profile, source, min);
+    change.describe(wording, source, min);
     Some(change)
 }
 
@@ -428,7 +501,7 @@ fn assess_periods(
     baseline: Option<&PeriodStats>,
     recent: Option<&PeriodStats>,
     untracked: bool,
-    covered: bool,
+    covered: Covered,
     min: f64,
     options: &CompareOptions,
 ) -> Option<(ChangeStatus, Option<f64>, f64)> {
@@ -441,11 +514,12 @@ fn assess_periods(
     };
     let result = match (baseline.and_then(measured), recent.and_then(measured)) {
         (None, None) => return None,
-        (None, Some((_, total, _))) if untracked || !covered => (ChangeStatus::NotComparable, None, total),
+        (None, Some((_, total, _))) if untracked || !covered.baseline => (ChangeStatus::NotComparable, None, total),
         (None, Some((runs, total, _))) if runs >= min => (ChangeStatus::New, None, total),
         (None, Some((_, total, _))) => (ChangeStatus::LowSample, None, total),
         (Some((runs, total, _)), None) if runs >= min => {
-            (if untracked { ChangeStatus::NotComparable } else { ChangeStatus::Stopped }, None, total)
+            let unrecorded = untracked || !covered.recent;
+            (if unrecorded { ChangeStatus::NotComparable } else { ChangeStatus::Stopped }, None, total)
         }
         (Some(_), None) => return None,
         (Some((before_runs, _, _)), Some((runs, total, _))) if before_runs < min || runs < min => {
@@ -506,7 +580,14 @@ pub fn times(ratio: f64) -> String {
     t!("common.factor", n = digits(n))
 }
 
-pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, min: f64) -> String {
+impl QueryChange {
+    /// Say in one line what changed, with the plan switch as it is known by now.
+    pub fn describe(&mut self, wording: Option<HistoryWording>, source: TimelineSource, min: f64) {
+        self.headline = ReportText::worded(|| headline(self, wording, source, min));
+    }
+}
+
+pub fn headline(c: &QueryChange, wording: Option<HistoryWording>, source: TimelineSource, min: f64) -> String {
     use crate::format::{count, percent};
     let measured = |period: &PeriodStats| crate::period::mean_per_execution(period.executions, period.total_ms);
     let per_run = |b: &PeriodStats, r: &PeriodStats| {
@@ -515,12 +596,12 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
             |(before, after)| t!("core.changes.per_run", before = run_time(before), after = run_time(after)),
         )
     };
-    // What switched: an engine with retained numbered plan history supplies its own wording; elsewhere it is the plan Culprit captured.
+    // What switched: an engine whose history numbers its plans says it in its own words; elsewhere it is the plan
+    // Culprit captured.
+    let own_switch = wording.filter(|_| source.is_recorded_by_the_engine()).and_then(|own| own.plan_switch);
     let switch_words = |s: &PlanSwitch| -> String {
-        if source.is_complete_interval_history()
-            && let Some(words) = profile.retained_interval_plan_switch(&s.from, &s.to, s.what.as_deref())
-        {
-            return words;
+        if let Some(words) = own_switch {
+            return words(&s.from, &s.to, s.what.as_deref());
         }
         match s.what.as_deref() {
             None => t!("core.changes.switch.captured"),
@@ -597,7 +678,8 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
             min = count(min)
         ),
         (ChangeStatus::NotComparable, b, r) => {
-            let why = c.reason.clone().unwrap_or_else(|| t!("core.changes.reason.no_data"));
+            let no_data = || t!("core.changes.reason.no_data");
+            let why = c.reason.as_ref().map_or_else(no_data, |reason| reason.message().render());
             match (b.as_ref().and_then(|p| p.executions), r.as_ref().and_then(|p| p.executions)) {
                 (_, Some(runs)) => {
                     t!("core.changes.headline.not_comparable_recent", times = times_word(runs), why = why)
@@ -613,90 +695,86 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
     }
 }
 
+fn per_hour(total_ms: f64, period: &Period) -> f64 {
+    if period.hours() > 0.0 { total_ms / period.hours() } else { 0.0 }
+}
+
 fn summarize(
     queries: &[QueryChange],
+    workload: Option<WorkloadChange>,
     baseline: &Period,
     recent: &Period,
     baseline_total: &PeriodStats,
     recent_total: &PeriodStats,
+    recent_covered: bool,
 ) -> String {
     use crate::format::duration;
-    let per_hour = |total_ms: f64, p: &Period| if p.hours() > 0.0 { total_ms / p.hours() } else { 0.0 };
     // Rates per hour are only honest when the periods are at least that long; otherwise say what was measured.
     let short = baseline.hours() < crate::time::RATE_MIN_HOURS || recent.hours() < crate::time::RATE_MIN_HOURS;
     let count = |status: ChangeStatus| queries.iter().filter(|q| q.status == status).count();
     let (slower, new, faster) =
         (count(ChangeStatus::Regressed), count(ChangeStatus::New), count(ChangeStatus::Improved));
-    let workload = if let (Some(baseline_ms), Some(recent_ms)) = (baseline_total.total_ms, recent_total.total_ms) {
-        let before = per_hour(baseline_ms, baseline);
-        let after = per_hour(recent_ms, recent);
-        if before > 0.0 && after > 0.0 {
-            let ratio = after / before;
-            let (rose, fell) = (ratio >= 1.15, ratio <= 1.0 / 1.15);
-            if short {
-                let (before, before_span) = (duration(baseline_ms), span_words(baseline.hours()));
-                let (after, after_span) = (duration(recent_ms), span_words(recent.hours()));
-                if rose {
-                    t!(
-                        "core.changes.workload.covered_rose",
-                        factor = times(ratio),
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                } else if fell {
-                    t!(
-                        "core.changes.workload.covered_fell",
-                        share = format::percent(ratio),
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                } else {
-                    t!(
-                        "core.changes.workload.covered_same",
-                        before = before,
-                        before_span = before_span,
-                        after = after,
-                        after_span = after_span
-                    )
-                }
-            } else if rose {
-                t!(
-                    "core.changes.workload.per_hour_rose",
+    let workload = match (baseline_total.total_ms, recent_total.total_ms, workload) {
+        (Some(baseline_ms), Some(recent_ms), Some(WorkloadChange { ratio, direction })) => {
+            let (before, after) = if short {
+                (duration(baseline_ms), duration(recent_ms))
+            } else {
+                (duration(per_hour(baseline_ms, baseline)), duration(per_hour(recent_ms, recent)))
+            };
+            let (before_span, after_span) = (span_words(baseline.hours()), span_words(recent.hours()));
+            match (direction, short) {
+                (WorkloadDirection::Rose, true) => t!(
+                    "core.changes.workload.covered_rose",
                     factor = times(ratio),
-                    before = duration(before),
-                    after = duration(after)
-                )
-            } else if fell {
-                t!(
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Fell, true) => t!(
+                    "core.changes.workload.covered_fell",
+                    share = format::percent(ratio),
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Same, true) => t!(
+                    "core.changes.workload.covered_same",
+                    before = before,
+                    before_span = before_span,
+                    after = after,
+                    after_span = after_span
+                ),
+                (WorkloadDirection::Rose, false) => {
+                    t!("core.changes.workload.per_hour_rose", factor = times(ratio), before = before, after = after)
+                }
+                (WorkloadDirection::Fell, false) => t!(
                     "core.changes.workload.per_hour_fell",
                     share = format::percent(ratio),
-                    before = duration(before),
-                    after = duration(after)
-                )
-            } else {
-                t!("core.changes.workload.per_hour_same", before = duration(before), after = duration(after))
+                    before = before,
+                    after = after
+                ),
+                (WorkloadDirection::Same, false) => {
+                    t!("core.changes.workload.per_hour_same", before = before, after = after)
+                }
             }
-        } else if after > 0.0 {
-            t!("core.changes.workload.recent_only", after = duration(after))
-        } else {
-            t!("core.changes.workload.none")
         }
-    } else {
-        [t!("core.changes.unavailable"), t!("core.changes.reason.no_data")].join(" ")
+        (Some(_), Some(recent_ms), None) if per_hour(recent_ms, recent) > 0.0 => {
+            t!("core.changes.workload.recent_only", after = duration(per_hour(recent_ms, recent)))
+        }
+        (Some(_), Some(_), None) if recent_covered => t!("core.changes.workload.none"),
+        _ => t!("core.changes.workload.unrecorded"),
     };
     let mut parts: Vec<String> = Vec::new();
     if slower > 0 {
-        parts.push(t!("core.changes.counts.slower", n = slower, count = slower.to_string()));
+        parts.push(t!("core.changes.counts.slower", n = slower, count = digits(slower.to_string())));
     }
     if new > 0 {
-        parts.push(t!("core.changes.counts.new", n = new, count = new.to_string()));
+        parts.push(t!("core.changes.counts.new", n = new, count = digits(new.to_string())));
     }
     if faster > 0 {
-        parts.push(t!("core.changes.counts.faster", n = faster, count = faster.to_string()));
+        parts.push(t!("core.changes.counts.faster", n = faster, count = digits(faster.to_string())));
     }
     let changed = if parts.is_empty() {
         t!("core.changes.counts.none")
@@ -728,7 +806,9 @@ fn times_word(n: f64) -> String {
 /// "Tue 14:05 UTC".
 pub fn short_time(iso: &str) -> String {
     crate::parse_utc_instant(iso)
-        .map(|t| t!("core.changes.time.short", weekday = weekday(&t), time = t.format("%H:%M").to_string()))
+        .map(|t| {
+            t!("core.changes.time.short", weekday = weekday(&t), time = format::moment(&t.format("%H:%M").to_string()))
+        })
         .unwrap_or_else(|_| iso.to_string())
 }
 
@@ -755,8 +835,8 @@ pub fn dated_time(iso: &str) -> String {
                 "core.changes.time.dated",
                 weekday = weekday(&t),
                 month = month,
-                day = t.day().to_string(),
-                time = t.format("%H:%M").to_string()
+                day = digits(t.day().to_string()),
+                time = format::moment(&t.format("%H:%M").to_string())
             )
         })
         .unwrap_or_else(|_| iso.to_string())
@@ -785,23 +865,15 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
     if long { (dated_time(start), dated_time(end)) } else { (short_time(start), short_time(end)) }
 }
 
-pub fn compare_in<Identity>(
-    connection: &str,
-    engine: crate::Engine,
-    data: PeriodData,
-    options: &CompareOptions,
-) -> Changes<Identity> {
-    compare_queries(connection, engine, None, data, options)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ChangeRequest, default_starts, epoch, range_times, resolve, resolve_native_default};
+    use super::*;
+    use crate::advice_sql::tests::test_engine;
 
     #[test]
     fn native_and_interactive_defaults_share_the_same_period_limits() {
         let until = "2020-01-03T12:00:00Z";
-        let time = |text| chrono::DateTime::parse_from_rfc3339(text).unwrap();
+        let time = |text| crate::parse_utc_instant(text).unwrap();
         for from in [
             "2020-01-03T11:50:00Z",
             "2020-01-03T11:30:00Z",
@@ -852,5 +924,97 @@ mod tests {
         assert_eq!((a.as_str(), b.as_str()), ("Sun Oct 4 18:00 UTC", "Sun Oct 11 18:00 UTC"));
         let (a, b) = range_times("2026-10-11T12:00:00Z", "2026-10-11T18:00:00Z");
         assert_eq!((a.as_str(), b.as_str()), ("Sun 12:00 UTC", "Sun 18:00 UTC"));
+    }
+
+    /// The words, the arrow's colour and the factor beside it all follow this one answer.
+    #[test]
+    fn the_whole_workload_moves_by_its_rate_per_hour_and_only_when_both_periods_did_work() {
+        let hours =
+            |count: u32| Period { start: "2020-01-01T00:00:00Z".into(), end: format!("2020-01-01T{count:02}:00:00Z") };
+        let moved = |before: f64, after: f64| {
+            let (before, after) = (PeriodStats::measured(10.0, before), PeriodStats::measured(10.0, after));
+            WorkloadChange::between(&hours(2), &before, &hours(1), &after)
+        };
+        let change = |ratio, direction| Some(WorkloadChange { ratio, direction });
+        assert_eq!(moved(2000.0, 1000.0), change(1.0, WorkloadDirection::Same), "half the time in half the hours");
+        assert_eq!(moved(2000.0, 1150.0), change(1.15, WorkloadDirection::Rose));
+        assert_eq!(moved(2000.0, 500.0), change(0.5, WorkloadDirection::Fell));
+        assert_eq!(moved(2000.0, 0.0), None, "nothing measured is not a faster workload");
+        assert_eq!(moved(0.0, 1000.0), None);
+    }
+
+    /// An hour before noon against the hour after it, each recorded in full.
+    fn recorded(baseline_ms: f64, recent_ms: f64) -> PeriodData {
+        let period = |start: &str, end: &str| Period { start: start.into(), end: end.into() };
+        PeriodData {
+            baseline: period("2020-01-01T11:00:00Z", "2020-01-01T12:00:00Z"),
+            recent: period("2020-01-01T12:00:00Z", "2020-01-01T13:00:00Z"),
+            baseline_total: PeriodStats::measured(100.0, baseline_ms),
+            recent_total: PeriodStats::measured(100.0, recent_ms),
+            baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            ..Default::default()
+        }
+    }
+
+    fn compared(data: PeriodData) -> Changes<()> {
+        compare_queries("shop", test_engine(), None, data, &CompareOptions::default())
+    }
+
+    /// A query that is missing from a period didn't run in it only if at least half of the period was recorded.
+    #[test]
+    fn a_query_in_one_period_is_new_or_stopped_only_when_the_other_was_recorded() {
+        let judged = |ran_recently: bool, change: &dyn Fn(&mut PeriodData)| {
+            let ran = Some(PeriodStats::measured(100.0, 1000.0));
+            let mut query = QueryPeriods { query_id: "q".into(), ..Default::default() };
+            *(if ran_recently { &mut query.recent } else { &mut query.baseline }) = ran;
+            let mut data = PeriodData { queries: vec![query], ..recorded(1000.0, 1000.0) };
+            change(&mut data);
+            let query = compared(data).queries.remove(0);
+            (query.status, query.reason.map(|reason| reason.to_string()))
+        };
+        let untracked = |data: &mut PeriodData| data.queries[0].untracked = Some(ReportText::display_only("why"));
+
+        assert_eq!(judged(true, &|data| data.baseline_coverage = 0.5), (ChangeStatus::New, None));
+        let unrecorded = (ChangeStatus::NotComparable, Some(t!("core.changes.reason.native_intervals")));
+        assert_eq!(judged(true, &|data| data.baseline_coverage = 0.49), unrecorded);
+        assert_eq!(judged(true, &untracked), (ChangeStatus::NotComparable, Some("why".into())));
+
+        assert_eq!(judged(false, &|data| data.recent_coverage = Some(0.5)), (ChangeStatus::Stopped, None));
+        let unrecorded = (ChangeStatus::NotComparable, Some(t!("core.changes.reason.recent")));
+        for share in [Some(0.49), None] {
+            assert_eq!(judged(false, &|data| data.recent_coverage = share), unrecorded, "{share:?}");
+        }
+        assert_eq!(judged(false, &untracked), (ChangeStatus::NotComparable, Some("why".into())));
+    }
+
+    #[test]
+    fn a_comparison_says_how_much_of_the_recent_period_was_recorded() {
+        let notes = |change: &dyn Fn(&mut PeriodData)| {
+            let mut data = recorded(1000.0, 1000.0);
+            data.recent_coverage = Some(0.75);
+            change(&mut data);
+            compared(data).notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        let share = |share| vec![t!("core.changes.coverage.recent", share = format::percent(share))];
+        assert_eq!(notes(&|_| {}), share(0.75));
+        assert_eq!(notes(&|data| data.recent_coverage = Some(0.998)), share(0.998));
+        for complete in [Some(0.999), Some(1.0), None] {
+            assert!(notes(&|data| data.recent_coverage = complete).is_empty(), "{complete:?}");
+        }
+        assert!(notes(&|data| data.recent.end = data.recent.start.clone()).is_empty(), "a period without a length");
+        assert!(notes(&|data| data.unavailable = Some(ReportText::display_only("why"))).is_empty());
+    }
+
+    #[test]
+    fn the_summary_tells_a_quiet_period_from_one_that_was_not_recorded() {
+        let summary = |recent_ms, recent_coverage| {
+            compared(PeriodData { recent_coverage, ..recorded(0.0, recent_ms) }).summary.to_string()
+        };
+        let begins = |summary: String, words: String| assert!(summary.starts_with(&words), "{summary}");
+        let recent_only = t!("core.changes.workload.recent_only", after = format::duration(1000.0));
+        begins(summary(1000.0, Some(1.0)), recent_only);
+        begins(summary(0.0, Some(1.0)), t!("core.changes.workload.none"));
+        begins(summary(0.0, Some(0.49)), t!("core.changes.workload.unrecorded"));
     }
 }

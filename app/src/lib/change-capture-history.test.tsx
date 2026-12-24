@@ -88,7 +88,7 @@ test("original evidence without an admitted explanation and each source-only out
   }
 });
 
-test("sharing withdrawal keeps missing original scope and has no synthetic native clock", () => {
+test("a history that cannot be read keeps missing original scope and has no synthetic native clock", () => {
   const report = cdcHistoryCase("withdrawn");
   expect(report.context).toBeNull();expect(report.entries).toHaveLength(0);expect(report.read_complete).toBe(false);
   const html = renderToStaticMarkup(<ChangeCaptureHistory title="Saved histories" reports={[report]} />);

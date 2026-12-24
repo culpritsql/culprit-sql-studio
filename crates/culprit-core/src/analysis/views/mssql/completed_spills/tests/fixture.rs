@@ -3,6 +3,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CachedRuntimeRead, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, StateSnapshotDescription,
 };
+use culprit_model::Counter;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::identity::{CaptureRevision, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::time::SourceContinuity;
@@ -36,11 +37,11 @@ pub(crate) struct Evidence {
     pub complete: bool,
 }
 impl Evidence {
-    pub fn runtime(pages: Option<&str>) -> Self {
+    pub fn runtime(pages: Option<u64>) -> Self {
         let mut counters = CachedRuntimeMetric::ALL
             .into_iter()
             .filter(|metric| metric.is_required())
-            .map(|metric| (metric, distribution("17")))
+            .map(|metric| (metric, distribution(17)))
             .collect::<BTreeMap<_, _>>();
         if let Some(pages) = pages {
             counters.insert(CachedRuntimeMetric::SpilledPages, distribution(pages));
@@ -48,7 +49,7 @@ impl Evidence {
         let point = CachedStatementRuntime {
             context: context(),
             query_plan_hash: Some("0x0123456789ABCDEF".into()),
-            executions: Some("17".into()),
+            executions: Some(Counter::new(17)),
             counters,
             last_execution_without_offset: Some("1900-01-01T00:00:00.003".into()),
             reset: culprit_model::time::ResetMarker::Unknown,
@@ -68,7 +69,7 @@ impl Evidence {
             context: context(),
             query_plan_hash: Some("0x0123456789ABCDEF".into()),
             statement: MssqlCachedPayload {
-                source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+                source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
                 native_sha256: Some(digest(raw.as_bytes())),
                 payload: {
                     let engine_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -242,8 +243,13 @@ fn context() -> CachedStatementContext {
         source_text_complete: false,
     }
 }
-fn distribution(value: &str) -> CachedCounterDistribution {
-    CachedCounterDistribution { total: value.into(), last: value.into(), minimum: "0".into(), maximum: value.into() }
+fn distribution(value: u64) -> CachedCounterDistribution {
+    CachedCounterDistribution {
+        total: Counter::new(value),
+        last: Counter::new(value),
+        minimum: Counter::new(0),
+        maximum: Counter::new(value),
+    }
 }
 
 pub(super) fn report(runtime: &Evidence, definitions: Option<&Evidence>) -> CompletedSpillReport {

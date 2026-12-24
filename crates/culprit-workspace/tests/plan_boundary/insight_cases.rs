@@ -1,5 +1,5 @@
 use crate::fixture_admission::granted_advice;
-use culprit_checks::plan_catalog::CatalogColumn;
+use culprit_check_kit::plan_catalog::{CatalogColumn, CatalogIndex, CatalogIndexes};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::PlanPurpose;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
@@ -105,9 +105,9 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
 use super::fixture::apply_changed_columns;
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
-use culprit_checks::plan_catalog::mark_query_with;
+use culprit_checks::plan_catalog::CatalogTable;
+use culprit_checks::plan_catalog::mark_statistics_maintenance;
 use culprit_checks::plan_catalog::statistics_maintenance_note;
-use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, CatalogTable};
 use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
@@ -116,14 +116,25 @@ use culprit_model::{
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
 };
 use culprit_model::{PlanRuleId, Properties};
-use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands, converts_column};
+use culprit_mssql_portable::PLAN_POLICY as MSSQL_POLICY;
+use culprit_mssql_portable::plan::{
+    ConversionEffect, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands,
+    converts_column, mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
+};
 use culprit_plans::insights::{
-    COST_THRESHOLD, ConversionEffect, DATABASE_MAXDOP, InsightArea, MismatchAdvice, PlanInput, PlanInsight,
-    SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, conversion_evidence_in, coverage_note_in,
-    mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
+    COST_THRESHOLD, DATABASE_MAXDOP, InsightArea, PlanInput, PlanInsight, SERVER_MAXDOP, TABLE_INDEXES,
+    associated_insights, coverage_note_in, whole_read_matters_in,
 };
 use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
+
+/// Record the statement a plan ran for, as the analysis of a scan does.
+fn mark_statement(plan: &mut Plan, statement: &str) {
+    let policy = crate::fixture_admission::admit_plan(plan).policy();
+    super::fixture::edit(plan, |plan| {
+        mark_statistics_maintenance(plan, statement, policy, builtin_analysis_policies())
+    });
+}
 
 #[test]
 fn the_admitted_owner_decides_whether_advice_can_target_a_physical_partition() {
@@ -331,15 +342,12 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     };
     seek.props.insert("ColumnsWithNoStatistics".into(), "stale_column".into());
     let original = plan(ids::MSSQL, seek.clone());
-    let context = stale_index_statistics_in(crate::plan_boundary::portable_input(&original)).unwrap();
+    let context = stale_index_statistics(original.portable(), &MSSQL_POLICY).unwrap();
     assert_eq!(context.columns, vec!["tenant_id"]);
     assert_eq!(context.indexes, vec!["ix_orders_tenant"]);
     seek.props.clear();
     let native = plan(ids::MSSQL, seek.clone());
-    let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
-    let view = PlanView::resolve(&native, &roster).unwrap();
-    assert_eq!(stale_index_statistics_in(view.into()), Some(context.clone()));
-    assert_eq!(stale_index_statistics_in(crate::plan_boundary::portable_input(&native)), Some(context.clone()));
+    assert_eq!(stale_index_statistics(native.portable(), &MSSQL_POLICY), Some(context));
 
     let full = culprit_portable_roster::builtin_roster();
 
@@ -362,8 +370,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
 
     seek.facts_mut().columns_without_statistics.clear();
     let without_evidence = plan(ids::MSSQL, seek);
-    let view = PlanView::resolve(&without_evidence, &roster).unwrap();
-    assert!(stale_index_statistics_in(view.into()).is_none());
+    assert!(stale_index_statistics(without_evidence.portable(), &MSSQL_POLICY).is_none());
     assert_foreign_rejected(&without_evidence);
     let mut vacant = without_evidence.portable().clone();
     vacant.engine = ids::POSTGRES;
@@ -471,28 +478,23 @@ fn statistics_sample_sorts_are_maintenance_not_application_tuning() {
         "/* scheduled */ UPDATE STATISTICS [dbo].[orders] WITH SAMPLE 20 PERCENT, MAXDOP = 2",
     ] {
         crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
-        let policy = crate::fixture_admission::admit_plan(&p).policy();
-        mark_query_with(&mut p, sql, policy, builtin_analysis_policies()).unwrap();
+        mark_statement(&mut p, sql);
         assert!(insight_items(&p).is_empty(), "{sql}");
         assert!(coverage_note_in(crate::plan_boundary::portable_input(&p)).unwrap().contains("maintenance work"));
     }
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("UPDATE dbo.statistics SET n = n + 1 WHERE id = @id".into())
     });
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id", policy, builtin_analysis_policies())
-        .unwrap();
+    mark_statement(&mut p, "UPDATE dbo.statistics SET n = n + 1 WHERE id = @id");
     assert!(rules(&p).contains(&"big-sort".to_string()), "a table named statistics is ordinary SQL");
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement =
             Some("SELECT StatMan([SC0]) FROM (SELECT role AS SC0 FROM dbo.orders) AS samples ORDER BY SC0".into())
     });
     assert!(rules(&p).contains(&"big-sort".to_string()), "the outer operation is not yet known");
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies()).unwrap();
+    mark_statement(&mut p, "UPDATE STATISTICS dbo.orders WITH FULLSCAN");
     assert!(insight_items(&p).is_empty(), "the recorded operation identifies internal sample work");
-    let policy = crate::fixture_admission::admit_plan(&p).policy();
-    mark_query_with(&mut p, "SELECT id FROM dbo.orders ORDER BY id", policy, builtin_analysis_policies()).unwrap();
+    mark_statement(&mut p, "SELECT id FROM dbo.orders ORDER BY id");
     assert!(rules(&p).contains(&"big-sort".to_string()), "a stale context mark must clear");
 }
 
@@ -1071,7 +1073,7 @@ fn sqlite_says_when_it_builds_an_index_itself() {
     let mut auto = node(7, "Automatic Index", NodeKind::Other);
     auto.object = Some("visits".into());
     auto.facts_mut().automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
-        on_catalog_table: true,
+        on_catalog_table: Some(true),
         columns: vec!["event_id".into()],
     });
     let p = plan(ids::SQLITE, auto);
@@ -1137,16 +1139,7 @@ fn mysql_guesses_are_not_evidence() {
         let mut j = join.clone();
         j.children[0] = scan("0.50", Some(keys));
         let mut p = plan(ids::MYSQL, j);
-        let policy = crate::fixture_admission::admit_plan(&p).policy();
-        p.edit_portable(|plan| {
-            CatalogIndexes::new("shop", catalog.iter().cloned()).apply_possible_keys(
-                plan,
-                policy,
-                culprit_core::engines::builtin_analysis_policies(),
-            );
-            Ok(())
-        })
-        .unwrap();
+        super::fixture::complete(&mut p, "shop", &[], catalog.iter().cloned());
         rules(&p)
     };
     let promo = [index("idx_a", &["promo_code", "created_at"]), index("fk_orders_customer", &["customer_id"])];
@@ -1916,7 +1909,7 @@ fn a_saved_statistics_warning_does_not_prescribe_a_refresh_from_a_seek() {
     assert!(!warning.title.contains("out of date"));
     assert!(!granted_advice(p.engine_id(), warning.fix_sql.as_ref()).unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(warning.verify.contains("original saved XML"), "{}", warning.verify);
-    let context = stale_index_statistics_in(crate::plan_boundary::portable_input(&p)).unwrap();
+    let context = stale_index_statistics(p.portable(), &MSSQL_POLICY).unwrap();
     let detail =
         stale_index_statistics_detail(&context, Some("The statistics were updated today with no changes since"));
     assert!(detail.contains("Current catalog: The statistics were updated today"), "{detail}");
@@ -1996,7 +1989,7 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
         });
         let generic = scope.open(&p).unwrap();
         assert_eq!(generic.purpose(), PlanPurpose::SchemaChange);
-        assert_eq!(coverage_note_in(generic), Some(culprit_model::t!("insight.note.generic")));
+        assert_eq!(coverage_note_in(generic).as_deref(), Some(culprit_model::t!("insight.note.generic").as_str()));
     }
 }
 
@@ -2022,7 +2015,7 @@ fn redacted_schema_changes_keep_their_purpose_when_saved_with_or_without_advice(
             assert_eq!(shared.insights.is_some(), original.insights.is_some());
             if let Some(recorded) = &shared.insights {
                 assert!(recorded.items.is_empty());
-                assert_eq!(recorded.note.as_ref(), Some(&schema_note));
+                assert_eq!(recorded.note.as_deref(), Some(schema_note.as_str()));
             }
             let saved = shared.encode_wire_pretty().unwrap();
             assert!(!saved.contains("private_text"));
@@ -2031,7 +2024,7 @@ fn redacted_schema_changes_keep_their_purpose_when_saved_with_or_without_advice(
             assert_eq!(scope.open(&replay).unwrap().purpose(), PlanPurpose::SchemaChange);
             let advice = replay.insights.as_ref().unwrap();
             assert!(advice.items.is_empty());
-            assert_eq!(advice.note.as_ref(), Some(&schema_note));
+            assert_eq!(advice.note.as_deref(), Some(schema_note.as_str()));
             assert_eq!(culprit_plans::redact_plan_in(&replay, scope).unwrap().statement, shared.statement);
         }
     }
@@ -2392,7 +2385,7 @@ fn a_cheap_plan_states_no_share() {
         fixed_weight: false,
         index_hint: None,
         nodes: vec![1],
-        title: String::new(),
+        title: ReportText::display_only(""),
         detail: ReportText::display_only(String::new()),
         fix: ReportText::display_only(String::new()),
         fix_sql: None,
@@ -2532,9 +2525,7 @@ fn said_words() -> String {
     super::edit(&mut generic, |plan| plan.kind = PlanKind::Generic);
     notes.push(("generic sqlite", generic));
     let mut stats = noted(ids::MSSQL, false);
-    let policy = crate::fixture_admission::admit_plan(&stats).policy();
-    mark_query_with(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN", policy, builtin_analysis_policies())
-        .unwrap();
+    mark_statement(&mut stats, "UPDATE STATISTICS dbo.orders WITH FULLSCAN");
     notes.push(("statistics maintenance", stats));
     let mut schema = noted(ids::POSTGRES, false);
     super::edit(&mut schema, |plan| plan.statement = Some("CREATE INDEX ix_orders_status ON orders (status)".into()));
@@ -2564,6 +2555,7 @@ fn said_words() -> String {
             "UPDATE STATISTICS dbo.orders WITH FULLSCAN",
             builtin_analysis_policies()
         )
+        .map(|note| note.render())
     );
     for (column, target) in [
         (Some("customers.email"), Some("nvarchar(256)")),
@@ -2626,7 +2618,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
         let mut n = node(1, "SCAN orders", NodeKind::Scan);
         n.object = Some("orders".into());
         n.facts_mut().automatic_index =
-            Some(culprit_model::plan::facts::PlanAutomaticIndex { on_catalog_table: true, columns });
+            Some(culprit_model::plan::facts::PlanAutomaticIndex { on_catalog_table: Some(true), columns });
         let mut p = plan(ids::SQLITE, n);
         crate::plan_boundary::fixture::edit(&mut p, |p| {
             p.statement = Some(statement.into());

@@ -9,6 +9,7 @@ import { NodeResourcesView } from "./NodeResources";
 import { IndexKeyDetail, TableSignalFacts } from "./Placement";
 import { TerminationHistoryView } from "./TerminationHistory";
 import { type ClusterWaits, clusterWaits } from "./health";
+import { storageWork } from "./query-measurements";
 
 type ClusterRow = { waits: ClusterWaits; queries: readonly QueryStat[] | undefined };
 
@@ -32,7 +33,7 @@ function YugabyteHealthPanels({ report, group }: HealthPanelsProps) {
 }
 
 function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdentity | null }) {
-  const docdb = query.costs?.docdb;
+  const docdb = storageWork(query);
   if (!docdb) return null;
   // The viewer displays rounded per-run values. Retained retry counters stay exact on the wire.
   const retries = (value: string | null) => value == null ? null : Number(value);

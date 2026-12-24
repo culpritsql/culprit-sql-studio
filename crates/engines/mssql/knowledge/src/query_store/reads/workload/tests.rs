@@ -13,8 +13,8 @@ fn plan(id: &str, ms: f64, first: &str, last: &str) -> PlanAgg {
         plan_id: id.into(),
         total_ms: ms,
         executions: 1.0,
-        first_seen: Some(first.into()),
-        last_seen: Some(last.into()),
+        first_seen: UtcInstant::parse(first).ok(),
+        last_seen: UtcInstant::parse(last).ok(),
         ..PlanAgg::default()
     }
 }

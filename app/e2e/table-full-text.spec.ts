@@ -9,18 +9,14 @@ async function setCatalog(page: Page, enabled: boolean | null) {
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
     const table = report.snapshot.tables[0]!;
-    table.mssql = {
-      storage_configuration: null,
-      tracked_by_cdc: null,
-      temporal_configuration: null,
-      heap_configuration: null,
+    table.native = { engine: "mssql", facts: {
       full_text: {
         availability: "available",
         index: enabled === null ? null : {
           unique_index_id: 1, catalog_id: 3, enabled, change_tracking: "manual", last_crawl_completed: null,
         },
       },
-    };
+    } };
     setNative(report, { kind: "table_full_text", body: {
       title: words["view.table_full_text.title"], summary: "One owned catalog entry",
       source_state: "collected", source_reason: null,

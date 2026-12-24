@@ -156,6 +156,7 @@ fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::
             reason: None,
             missing: vec![],
             assessed_queries: 0,
+            unlisted: 0,
         }],
         assessments: vec![],
         assessment_count: 1,
@@ -257,10 +258,10 @@ fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_with
     let mut report = incident_report();
     let mut query = native_owner(&report);
     let role = "native\n\u{1b} role ".repeat(300);
-    query.causal_role.as_mut().unwrap().explanation = culprit_model::LocalizedText::raw(role.clone());
+    query.causal_role.as_mut().unwrap().explanation = culprit_model::LocalizedText::engine(role.clone());
     let caller = query.caller.as_mut().unwrap();
     let application = format!("{}\n\u{1b}end-native-application", "界".repeat(120));
-    caller.client.as_mut().unwrap().application = Some(application.clone());
+    caller.client.as_mut().unwrap().application = Some(application.clone().into());
     caller.client.as_mut().unwrap().host = Some("host\n\u{1b}label".into());
     caller.session_context.as_deref_mut().unwrap().client_library = None;
     report.incidents[0].culprit_queries = vec![query];

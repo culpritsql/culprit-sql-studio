@@ -5,16 +5,16 @@ pub(crate) mod findings;
 pub mod workload;
 
 use self::findings::{FindingSummary, MIN_HEADLINE_SHARE};
-use crate::plan_catalog::{CatalogIndex, CatalogIndexes};
+use culprit_check_kit::plan_catalog::{CatalogIndex, CatalogIndexes};
 use culprit_check_kit::workload_finding::summary_window_with;
 use culprit_model::catalog::{IndexStat, TableDdl};
 use culprit_model::finding::{
-    CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, SeverityCount, Summary,
+    CategoryCount, Finding, ForeignKeyIndex, IndexNote, NewPlan, PlanIndexUse, SeverityCount, StorageReading, Summary,
 };
 use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryPositions, QueryStat, StatementCost, Workload};
+use culprit_model::workload::{QueryPositions, QueryStat, Workload};
 use culprit_model::{Capability, EngineAccess, Profile, message};
 use std::collections::HashMap;
 
@@ -31,6 +31,8 @@ pub struct SummaryInput<'a, P, C, V, W> {
     pub index_notes: Vec<IndexNote>,
     pub index_counting: String,
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
+    pub storage: Option<StorageReading>,
+    pub new_plans: Vec<NewPlan>,
     pub table_ddls: Vec<TableDdl>,
     pub index_usage: Vec<PlanIndexUse>,
 }
@@ -111,12 +113,12 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
         top_share,
         headline,
         no_workload: input.no_workload,
-        runs_said: runs_said(input.workload),
-        over_scans: over_scans(input.workload),
         workload_assessment: input.workload_assessment,
         index_notes: input.index_notes,
         index_counting: input.index_counting,
         foreign_key_indexes: input.foreign_key_indexes,
+        storage: input.storage,
+        new_plans: input.new_plans,
         table_ddls: input.table_ddls,
         index_usage: input.index_usage,
         no_workload_capability: input.no_workload_capability,
@@ -162,12 +164,12 @@ pub fn summarize_lint<'a, Facts: 'a>(
         top_share: None,
         headline,
         no_workload: None,
-        runs_said: Vec::new(),
-        over_scans: Vec::new(),
         workload_assessment: None,
         index_notes: Vec::new(),
         index_counting: String::new(),
         foreign_key_indexes: Vec::new(),
+        storage: None,
+        new_plans: Vec::new(),
         table_ddls: Vec::new(),
         index_usage: Vec::new(),
         no_workload_capability: None,
@@ -238,27 +240,5 @@ pub fn index_usage<'a, F: NativePlanFacts, C, V, W>(
     uses
 }
 
-/// What Culprit's scans measured of the statements they did (`Summary::over_scans`), as every surface states it.
-pub fn over_scans<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> Vec<StatementCost> {
-    let Some(w) = workload else { return Vec::new() };
-    w.queries
-        .iter()
-        .filter(|q| w.scans_of(q).is_some() || w.observed_activity(q).is_some())
-        .map(|q| w.cost_of(q))
-        .collect()
-}
-
-/// The statements whose runs a rate a day would misstate (`Summary::runs_said`), said as the brief says them: a burst
-/// by when it ran, fewer runs than the window has days as a count.
-pub fn runs_said<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> Vec<RunsSaid> {
-    let Some(w) = workload else { return Vec::new() };
-    w.queries
-        .iter()
-        .filter(|q| {
-            w.cadence(q).is_burst()
-                || (w.measurement_hours().is_some_and(|hours| hours >= PER_DAY_MIN_HOURS)
-                    && w.runs_per_day_of(q).is_none())
-        })
-        .map(|q| RunsSaid { query: q.id.clone(), runs: w.cost_of(q).runs })
-        .collect()
-}
+#[cfg(test)]
+mod tests;

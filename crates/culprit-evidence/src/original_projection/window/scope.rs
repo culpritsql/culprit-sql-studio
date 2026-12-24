@@ -21,11 +21,7 @@ impl QuerySource<'_> {
     /// Only a stable database incarnation or a fully qualified local epoch can
     /// authorize merging observations under the same captured name.
     pub fn qualified(self) -> bool {
-        self.target.database().is_some_and(|database| {
-            self.partition.qualifies_database(database)
-                && (database.incarnation.is_some()
-                    || matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }))
-        })
+        self.partition.identifies_database(self.target)
     }
 
     pub fn qualifies_population(self, population: &CollectedQueryPopulation) -> bool {

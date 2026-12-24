@@ -18,11 +18,6 @@ use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
-#[cfg(any(test, feature = "native-test-support"))]
-const MEMBERS: &str = "replication_group_members";
-#[cfg(any(test, feature = "native-test-support"))]
-const STATISTICS: &str = "replication_group_member_stats";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout(GroupLayout);
 impl Layout {
@@ -132,6 +127,8 @@ fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
         complete_scope: false,
         error_code: Some(error),
         stopped: None,
+        unread_counts: Vec::new(),
+        part: None,
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]

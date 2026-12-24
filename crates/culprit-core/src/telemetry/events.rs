@@ -11,7 +11,7 @@ mod tests {
     #[test]
     fn scoped_deadlock_event_redaction_matches_saved_for_each_engine() {
         let mut expected = std::iter::repeat_n(
-            r#"DeadlockEvent { position: "ed6328f29f59383652a9175656c8f9b86e543b537afec8294c57de48adfaf0b2", file_id: "44434769a1bae9da9d0a4764cfa54801e226209b4fd26c8d6759810b9435f2ed", file_offset: "1", graph_ordinal: 0, at: "2026-10-11T12:00:00Z", processes: [DeadlockProcess { id: "p1", session: None, victim: false, statement: Some("SELECT '?'"), procedure: None, login: None, host: None, application: None, database: None, isolation: None, wait_mode: None, log_used: None }], resources: [], pattern: Cycle }"#,
+            r#"DeadlockEvent { position: "ed6328f29f59383652a9175656c8f9b86e543b537afec8294c57de48adfaf0b2", file_id: "44434769a1bae9da9d0a4764cfa54801e226209b4fd26c8d6759810b9435f2ed", file_offset: "1", graph_ordinal: 0, at: "2026-10-11T12:00:00Z", processes: [DeadlockProcess { id: "p1", session: None, victim: false, statement: Some("SELECT '?'"), procedure: None, login: Some(ClientName("sample-user")), host: None, application: None, database: None, isolation: None, wait_mode: None, log_used: None }], resources: [], pattern: Cycle }"#,
             6,
         );
         let event = DeadlockEvent {
@@ -33,7 +33,6 @@ mod tests {
             let mut scoped = event.clone();
             scoped.redact_in(owner.spec());
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap(), "{owner:?}");
-            assert!(scoped.processes[0].login.is_none());
         }
         assert!(expected.next().is_none());
     }

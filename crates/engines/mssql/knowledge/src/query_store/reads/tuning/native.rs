@@ -1,12 +1,13 @@
 use super::Kind;
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_signed_integer, optional_text, text,
+    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer,
+    optional_signed_integer, optional_text, optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use crate::workload_advice::AutomaticTuningOption;
-use crate::workload_advice::capture::TuningRow;
+use crate::workload_advice::capture::{TuningRow, TuningRows};
 use crate::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
@@ -25,6 +26,7 @@ pub const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
+const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
 #[derive(Clone)]
@@ -95,18 +97,18 @@ pub async fn read_kind<R: SqlServerSession>(
     kind: Kind,
     layout: &Layout,
     limit: usize,
-) -> Result<Option<Vec<TuningRow>>> {
+) -> Result<Option<TuningRows>> {
     if !layout.available(kind)? {
         return Ok(None);
     }
     if limit == 0 || limit > 10_000 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let sql=match kind {
-        Kind::Options=>"SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)".into(),
-        Kind::Recommendations=>recommendations_sql(),
-        Kind::ForcedPlans=>forced_plans_sql(layout.forcing_type),
-        Kind::Hints=>hints_sql(layout),
+    let sql = match kind {
+        Kind::Options => OPTIONS.into(),
+        Kind::Recommendations => recommendations_sql(),
+        Kind::ForcedPlans => forced_plans_sql(layout.forcing_type),
+        Kind::Hints => hints_sql(layout.hint_replica, layout.hint_source),
     };
     let mut parameters = vec![SqlParameter::Integer((limit + 1) as i64)];
     if matches!(kind, Kind::Hints) {
@@ -117,33 +119,42 @@ pub async fn read_kind<R: SqlServerSession>(
         return Err(CollectionStop::RowLimit.error());
     }
     let mut keys = std::collections::BTreeSet::new();
-    let facts = rows
-        .iter()
-        .map(|row| {
-            let fact = decode(row, kind, layout)?;
-            if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
-                return Err(invalid_data());
-            }
-            Ok(fact)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Some(facts))
+    let mut unread_counts = Vec::new();
+    let rows = decode_rows(&rows, &mut unread_counts, |row| {
+        let fact = decode(row, kind, layout)?;
+        if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
+            return Err(invalid_data().into());
+        }
+        Ok(fact)
+    })?;
+    Ok(Some(TuningRows { rows, unread_counts }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 
-pub fn hints_sql(layout: &Layout) -> String {
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
+pub fn hints_sql(replica: bool, source: bool) -> String {
     format!(
         "SELECT TOP (@P1) query_hint_id,query_id,{replica} AS replica_group_id,DATALENGTH(query_hint_text) AS source_bytes,CASE WHEN DATALENGTH(query_hint_text)<=@P2 THEN query_hint_text END AS query_hint_text,query_hint_failure_count,last_query_hint_failure_reason_desc,{source} FROM sys.query_store_query_hints ORDER BY query_hint_id{order} OPTION(MAXDOP 1)",
-        replica = if layout.hint_replica { "replica_group_id" } else { "CAST(NULL AS bigint)" },
-        source = if layout.hint_source {
+        replica = if replica { "replica_group_id" } else { "CAST(NULL AS bigint)" },
+        source = if source {
             "source AS native_source,source_desc AS native_source_name"
         } else {
             "CAST(NULL AS int) AS native_source,CAST(NULL AS nvarchar(128)) AS native_source_name"
         },
-        order = if layout.hint_replica { ",replica_group_id" } else { "" }
+        order = if replica { ",replica_group_id" } else { "" }
     )
 }
-fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
+/// The layout, and what each layout that a server can have selects.
+#[cfg(feature = "native-reads")]
+pub(crate) fn templates() -> Vec<String> {
+    let mut statements = vec![LAYOUT.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
+    statements.extend([false, true].map(forced_plans_sql));
+    statements.extend([(false, false), (false, true), (true, false), (true, true)].map(|(r, s)| hints_sql(r, s)));
+    statements
+}
+fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow, RowError> {
     let fact = match kind {
         Kind::Options => TuningRow::Option(AutomaticTuningOption {
             name: text(row, "name")?,
@@ -156,7 +167,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
             plan_scope: layout.plan_scope(),
             query_id: integer(row, "query_id")?.to_string(),
             plan_id: integer(row, "plan_id")?.to_string(),
-            failures: integer(row, "force_failure_count")?.to_string(),
+            failures: count(row, "force_failure_count")?,
             last_failure_reason: optional_text(row, "last_force_failure_reason_desc")?,
             last_execution_at: instant(row, "last_execution")?,
             forcing: optional_text(row, "forcing")?,
@@ -167,7 +178,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
             query_id: integer(row, "query_id")?.to_string(),
             scope: hint_scope(row, layout)?,
             hint: hint_payload(row)?,
-            failures: integer(row, "query_hint_failure_count")?.to_string(),
+            failures: count(row, "query_hint_failure_count")?,
             last_failure_reason: optional_text(row, "last_query_hint_failure_reason_desc")?,
             native_source: optional_signed_integer(row, "native_source")?.map(crate::row::narrow::<i32>).transpose()?,
             native_source_name: optional_text(row, "native_source_name")?,
@@ -185,7 +196,7 @@ fn hint_scope(row: &NativeRow, layout: &Layout) -> Result<crate::workload_advice
         _ => QueryStoreScope::Unknown,
     })
 }
-fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecommendation> {
+fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecommendation, RowError> {
     let kind = text(row, "type")?;
     let script = optional_text(row, "script")?;
     let index =
@@ -198,7 +209,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         state: optional_text(row, "state")?,
         state_reason: optional_text(row, "state_reason")?,
         score: optional_integer(row, "score")?.map(crate::row::narrow::<u8>).transpose()?,
-        query_id: json_counter(row, "query_id")?,
+        query_id: native_id(row, "query_id")?,
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,
         script: script
@@ -215,17 +226,18 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         is_revertable: optional_boolean(row, "is_revertable_action")?,
     })
 }
-fn plan_statistics(row: &NativeRow, prefix: &str) -> Result<TuningPlanStatistics> {
+fn plan_statistics(row: &NativeRow, prefix: &str) -> Result<TuningPlanStatistics, RowError> {
     Ok(TuningPlanStatistics {
-        plan_id: json_counter(row, &format!("{prefix}_plan_id"))?,
-        executions: json_counter(row, &format!("{prefix}_executions"))?,
-        aborted: json_counter(row, &format!("{prefix}_aborted"))?,
+        plan_id: native_id(row, &format!("{prefix}_plan_id"))?,
+        executions: optional_text_count(row, &format!("{prefix}_executions"))?,
+        aborted: optional_text_count(row, &format!("{prefix}_aborted"))?,
         avg_cpu_us: json_number(row, &format!("{prefix}_cpu"))?,
         stdev_cpu_us: json_number(row, &format!("{prefix}_cpu_stdev"))?,
     })
 }
-fn json_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    optional_text(row, name)?.map(|v| v.parse::<u64>().map(|v| v.to_string()).map_err(|_| invalid_data())).transpose()
+/// An ID that can't be read says nothing about which plan the row means, so unlike a count it fails the read.
+fn native_id(row: &NativeRow, name: &str) -> Result<Option<String>> {
+    Ok(optional_text_count(row, name)?.map(String::from))
 }
 fn json_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
     optional_text(row, name)?
@@ -252,3 +264,9 @@ fn hint_payload(row: &NativeRow) -> Result<DefinitionPayload> {
         _ => Err(invalid_data()),
     }
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod read_tests;

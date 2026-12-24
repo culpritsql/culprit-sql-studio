@@ -17,7 +17,7 @@ pub(crate) fn bind(
     let snapshot = source.wire();
     let evidence = EscalationRead::observe(
         counters,
-        snapshot.escalations_before.as_ref(),
+        snapshot.mssql().and_then(|facts| facts.escalations_before.as_ref()),
         snapshot.options.as_ref().map(|options| options.window_in_minutes()),
         workload,
         |fk| crate::analysis::indexes::fk_is_indexed(snapshot, fk),
@@ -50,13 +50,16 @@ mod unindexed_fk_escalation_tests {
                 && idx.columns.first().is_some_and(|c| c == "order_id"))
         });
         let target_idx = s.indexes.iter_mut().find(|idx| idx.schema == "shop" && idx.table == "order_items").unwrap();
-        target_idx.contention = Some(IndexContention {
-            lock_escalations: 12.0,
-            row_lock_waits: 40.0,
-            row_lock_wait_ms: 8_000.0,
-            reset: ResetMarker::Unknown,
-            ..Default::default()
-        });
+        target_idx.native = Some(
+            IndexContention {
+                lock_escalations: 12.0,
+                row_lock_waits: 40.0,
+                row_lock_wait_ms: 8_000.0,
+                reset: ResetMarker::Unknown,
+                ..Default::default()
+            }
+            .into(),
+        );
         if !s.foreign_keys.iter().any(|fk| fk.table == "order_items" && fk.columns == vec!["order_id".to_string()]) {
             s.foreign_keys.push(ForeignKey {
                 name: "fk_order_items_order".into(),

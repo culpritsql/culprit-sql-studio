@@ -2,6 +2,8 @@ use super::{NativeDetail, ReportSection, SectionSet, SharedDetail};
 use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, message};
 use serde_json::{Value, json};
 
+mod own_screens;
+
 fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
     let source = SourceOutcome {
         source: SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS).unwrap(),
@@ -97,7 +99,7 @@ fn a_title_cannot_gain_an_identity_argument_or_a_foreign_source() {
 
 #[test]
 fn a_saved_declared_section_requires_its_recorded_title_even_if_the_words_match() {
-    let source = LocalizedText::raw("original native wording");
+    let source = LocalizedText::engine("original native wording");
     let mut saved = serde_json::to_value(counters(SourceState::Partial, source)).unwrap();
     let reloaded = reload(saved.clone()).unwrap();
     let section = reloaded.iter().next().unwrap();
@@ -110,7 +112,7 @@ fn a_saved_declared_section_requires_its_recorded_title_even_if_the_words_match(
 fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
     use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
     let first = message!("view.performance_counters.summary.unavailable");
-    let second = message!("view.performance_counters.sharing_withheld");
+    let second = message!("view.performance_counters.invalid");
     let reports = vec![
         culprit_mssql::resources::performance::report::unavailable(PerformanceCounterPopulation::SharedServer, &first),
         culprit_mssql::resources::performance::report::unavailable(
@@ -208,7 +210,7 @@ fn coverage_rejects_stale_words_hidden_arguments_and_mismatched_metadata() {
 #[test]
 fn a_native_reason_with_identical_words_never_gains_a_catalog_recipe() {
     let displayed = message!("view.performance_counters.summary.unavailable").render();
-    let raw = counters(SourceState::Unavailable, LocalizedText::raw(&displayed));
+    let raw = counters(SourceState::Unavailable, LocalizedText::engine(&displayed));
     let restored = reload(serde_json::to_value(raw).unwrap()).unwrap();
     let reason = &restored.iter().next().unwrap().header().unavailable_reasons[0].message;
     assert_eq!(reason.text(), displayed);

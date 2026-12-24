@@ -6,9 +6,9 @@ use crate::{
 };
 use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
-    CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
-    ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile, RefusalKeys,
-    ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
+    CapabilityProfile, CatalogProfile, ClassifiedLockKind, ConnectValues, ConnectionProfile, DateCastIndexUse,
+    EvidenceValues, LockScope, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording, PlanProfile,
+    RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
     validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
@@ -17,12 +17,12 @@ use culprit_model::profile::{
     no_storage_latency_samples, wait_per_unit,
 };
 use culprit_model::{
-    Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
-    ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, Platform, ProductDescriptor, Profile,
-    QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionAction,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key, key, t,
+    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
+    Platform, ProductDescriptor, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
@@ -58,9 +58,6 @@ fn parse_mssql_server_endpoint(server: &str) -> Option<(String, Option<u16>)> {
     let host = host.split('\\').next().unwrap_or(host).trim();
     (!host.is_empty()).then(|| (host.to_owned(), port))
 }
-
-const MSSQL_SESSION_STATES: &[&str] =
-    &["running", "suspended", "runnable", "sleeping", "background", "dormant", "pending", "rollback", "preconnect"];
 
 const MSSQL_PUBLIC_WAITS: &[&str] = &[
     "ASYNC_IO_COMPLETION",
@@ -157,22 +154,6 @@ fn is_public_mssql_progress_wait(wait: &str) -> bool {
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[
-            "Developer",
-            "Developer Edition",
-            "Developer Edition (64-bit)",
-            "Enterprise",
-            "Enterprise Edition",
-            "Enterprise Edition (64-bit)",
-            "Enterprise Edition: Core-based Licensing (64-bit)",
-            "Standard",
-            "Standard Edition",
-            "Standard Edition (64-bit)",
-            "Express Edition (64-bit)",
-            "Web Edition (64-bit)",
-            "SQL Azure",
-        ],
-        compatibility_label: None,
         check_family: None,
         saved_product: None,
         external_history_hint: None,
@@ -378,26 +359,12 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     read_safety: &READ_SAFETY,
 };
 
-#[cfg(feature = "native-profile")]
-fn keeps_deadlock_collection_sentence(line: &str) -> bool {
-    line == t!("provider.mssql.deadlocks.configured_file_unavailable")
-        || line == t!("provider.mssql.deadlocks.configured_file_recent")
-        || line == t!("provider.mssql.deadlocks.database_session_recent")
-}
-
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |catalog, schema, _| {
         catalog.is_some_and(|name| name.eq_ignore_ascii_case("mssqlsystemresource"))
             || schema.is_some_and(|name| name.eq_ignore_ascii_case("sys"))
     },
-    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
-        logical_table_row_estimates: false,
-        parallel_settings: Some(culprit_model::profile::ParallelCatalogSettings {
-            cost_threshold: "cost threshold for parallelism",
-            server_max_degree: "max degree of parallelism",
-            database_max_degree: "MAXDOP",
-        }),
-    },
+    logical_table_row_estimates: false,
     plan_work_threshold,
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,
@@ -415,14 +382,8 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
-        args: &[("error", "1205")],
+        args: &[("code", "1205")],
     }),
-    deadlock_limitation: None,
-    #[cfg(feature = "native-profile")]
-    keeps_deadlock_collection_sentence,
-    // Standalone plan parsing has no collector to vouch for a source note.
-    #[cfg(not(feature = "native-profile"))]
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mssql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -440,9 +401,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: true,
     nested_loop_conditions_support_cross_join_inference: false,
-    redact_database_qualifiers: true,
     preserve_subplan_references: false,
-    redact_function_to_two_parts: true,
     redact_parameter_type: Some(crate::plan::redact_parameter_type),
     xml_plan_redaction: Some(&crate::plan::showplan::REDACTION),
     plan_operators: crate::plan::redaction::OPERATORS,
@@ -455,8 +414,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_NONE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -470,32 +428,6 @@ static CATALOG: CatalogProfile = CatalogProfile {
     hide_index,
     unused_index_advice,
     change_setting,
-    public_setting_states: &[
-        "readable-secondary",
-        "DISABLED",
-        "ALLOWED",
-        "FORCED",
-        "PARTIAL",
-        "SIMPLE",
-        "BULK_LOGGED",
-        "FULL",
-        "CHECKSUM",
-        "TORN_PAGE_DETECTION",
-        "NONE",
-        "READ_WRITE",
-        "READ_ONLY",
-        "ERROR",
-        "AUTO",
-        "ALL",
-        "CUSTOM",
-        "FAIL_UNSUPPORTED",
-        "WHEN_SUPPORTED",
-        "IN_TRANSITION_TO_ON",
-        "IN_TRANSITION_TO_OFF",
-        "PRIMARY",
-        "SECONDARY",
-        "FORCE_LAST_GOOD_PLAN",
-    ],
     default_setting_values: &[
         ("cost threshold for parallelism", "5"),
         ("max degree of parallelism", "0"),
@@ -523,7 +455,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerObject,
@@ -556,35 +487,9 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
-    check_support: CheckSupport {
-        deadlocks: true,
-        over_indexed: true,
-        index_usage: true,
-        filtered_scan: true,
-        scan_heavy: false,
-        duplicate_index: true,
-        unindexed_foreign_key: true,
-        plan_insights: true,
-        repeated_request: true,
-        stale_stats: true,
-        config: true,
-        server_posture: true,
-        network_posture: true,
-        backup_posture: true,
-        operational_signals: true,
-        chatty_query: true,
-        plan_warnings: true,
-        regression: true,
-        big_result: true,
-        failing_query: true,
-        large_rows: true,
-        log_volume: true,
-        planning_time: true,
-    },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: true,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: true,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
@@ -637,9 +542,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason: no_storage_latency_samples,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
-        retained_interval_coverage,
-        retained_interval_incomplete,
-        retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -665,11 +567,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: true,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::DatabaseFiles,
@@ -689,7 +589,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: MSSQL_SESSION_STATES,
     is_public_progress_phase: culprit_model::profile::no_public_progress_text,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: is_public_mssql_progress_wait,
@@ -747,9 +646,9 @@ fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) 
     let mut statement = culprit_model::AdviceSql::builder();
     statement
         .fragment(frag::ALTER_INDEX)
-        .schema_object(index, Engine)
+        .identifier(index, Engine)
         .fragment(frag::ON_INLINE)
-        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, Engine)
         .fragment(frag::DISABLE_INDEX);
     Some(statement.build())
 }
@@ -764,7 +663,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
 
     let mut sql = AdviceSql::builder();
     sql.fragment(frag::EXEC_SP_CONFIGURE)
-        .schema_object(name, AdviceIdentifierQuote::StringLiteral)
+        .identifier(name, AdviceIdentifierQuote::StringLiteral)
         .fragment(frag::COMMA_SPACE)
         .setting_value_literal(value, &frag::ADVICE_SYNTAX)
         .fragment(frag::RECONFIGURE);
@@ -802,40 +701,33 @@ fn classify_mssql_lock(
     wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::*;
-    let mode_code = |strength: &str| match strength {
-        "X" => Some(LOCK_EXCLUSIVE),
-        "S" => Some(LOCK_SHARED),
-        "IX" => Some(LOCK_INTENT_EXCLUSIVE),
-        "IS" => Some(LOCK_INTENT_SHARED),
-        "U" => Some(LOCK_UPDATE),
+) -> Option<ClassifiedLockKind> {
+    let of_strength = |strength: &str, scope| match strength {
+        "X" => Some(ClassifiedLockKind::Exclusive(scope)),
+        "S" => Some(ClassifiedLockKind::Shared(scope)),
+        "IX" => Some(ClassifiedLockKind::IntentExclusive(scope)),
+        "IS" => Some(ClassifiedLockKind::IntentShared(scope)),
+        "U" => Some(ClassifiedLockKind::Update(scope)),
         _ => None,
     };
-    if let Some(wait) = wait_type.filter(|w| w.starts_with("LCK_M_")) {
-        let suffix = &wait["LCK_M_".len()..];
-        let kind = match suffix {
-            "S" | "U" | "X" | "IS" | "IX" => mode_code(suffix).unwrap_or(LOCK_ANY),
-            "IU" => LOCK_INTENT_UPDATE,
-            "SIX" | "SIU" | "UIX" => LOCK_SHARED_AND_INTENT,
-            "SCH_S" => LOCK_SCHEMA_STABILITY,
-            "SCH_M" => LOCK_SCHEMA_CHANGE,
-            "BU" => LOCK_BULK_LOAD,
-            m if m.starts_with('R') => LOCK_KEY_RANGE,
-            _ => LOCK_ANY,
-        };
-        return Some((kind, SCOPE_NONE, None));
+    if let Some(suffix) = wait_type.and_then(|wait| wait.strip_prefix("LCK_M_")) {
+        return Some(of_strength(suffix, LockScope::None).unwrap_or_else(|| match suffix {
+            "IU" => ClassifiedLockKind::IntentUpdate,
+            "SIX" | "SIU" | "UIX" => ClassifiedLockKind::SharedAndIntent,
+            "SCH_S" => ClassifiedLockKind::SchemaStability,
+            "SCH_M" => ClassifiedLockKind::SchemaChange,
+            "BU" => ClassifiedLockKind::BulkLoad,
+            m if m.starts_with('R') => ClassifiedLockKind::KeyRange,
+            _ => ClassifiedLockKind::Any,
+        }));
     }
     let mode = mode?;
     let scope = if resource.is_some_and(|r| r.eq_ignore_ascii_case("OBJECT") || r.eq_ignore_ascii_case("TABLE")) {
-        SCOPE_TABLE
+        LockScope::Table
     } else {
-        SCOPE_NONE
+        LockScope::None
     };
-    Some(match mode_code(mode) {
-        Some(kind) => (kind, scope, None),
-        None => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
-    })
+    Some(of_strength(mode, scope).unwrap_or_else(|| ClassifiedLockKind::NamedMode(mode.to_string())))
 }
 
 fn supports_online_rebuild(server: ServerPolicyInput<'_>) -> bool {
@@ -1007,44 +899,12 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
     )
 }
 
-#[cfg(feature = "native-profile")]
-fn retained_interval_coverage(share: &str) -> Option<String> {
-    Some(t!("core.changes.coverage.query_store", share = share))
-}
-
-#[cfg(feature = "native-profile")]
-fn retained_interval_incomplete() -> Option<String> {
-    Some(t!("core.changes.reason.query_store"))
-}
-
-#[cfg(feature = "native-profile")]
-fn retained_interval_plan_switch(from: &str, to: &str, what: Option<&str>) -> Option<String> {
-    Some(match what {
-        None => t!("core.changes.switch.query_store", from = from, to = to),
-        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
-    })
-}
-
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mssql", verb = verb)
+    t!("queries.many_keys.mssql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.mssql"))
-}
-
-fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    if server.on(Platform::AzureSqlDatabase) {
-        return None;
-    }
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: true,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::PooledReuse { fallback: key!("check.connection_churn.detail.mssql") },
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
-    })
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
@@ -1060,7 +920,7 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::AntiJoin,
         repeated_nodes: not_in_spools,
-        title: catalog_key!("insight.not_in.title.mssql"),
+        title: || culprit_model::message!("insight.not_in.title.mssql"),
         detail: |op| culprit_model::message!("insight.not_in.detail.mssql", op = op),
     }),
     correlated_subquery: None,
@@ -1107,13 +967,12 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
-        b.fragment(sql::UPDATE_STATISTICS).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(sql::FULLSCAN);
+        b.fragment(sql::UPDATE_STATISTICS).relation(target, syntax, Engine).fragment(sql::FULLSCAN);
         if combined {
             b.fragment(sql::CREATE_STATISTICS)
-                .schema_object(input.statistic_name("st_", ""), culprit_model::AdviceIdentifierQuote::Regular)
+                .identifier(input.statistic_name("st_", ""), culprit_model::AdviceIdentifierQuote::Regular)
                 .fragment(sql::ON_INLINE)
-                .relation(target, syntax, &GRAMMAR, keep, Engine)
+                .relation(target, syntax, Engine)
                 .fragment(syntax.space_open_paren);
             input.write_columns(&mut b, syntax);
             b.fragment(syntax.close_paren).fragment(syntax.semicolon);

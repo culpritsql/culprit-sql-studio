@@ -72,9 +72,7 @@ mod tests {
         let mut summary = first_summary(&original()).clone();
         assert!(summary.is_valid());
         assert!(portable.snapshot_redaction().page_server_reads(&mut summary).is_err());
-        assert!(!portable.source_vocabulary().recognizes_public_setting("database", "compatibility_level"));
         let registered = crate::native_spec(sql);
-        assert!(registered.source_vocabulary().recognizes_public_setting("database", "compatibility_level"));
         registered.snapshot_redaction().page_server_reads(&mut summary).unwrap();
         assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
     }

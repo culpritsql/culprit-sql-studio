@@ -10,11 +10,11 @@ use culprit_protocol::{
 use culprit_core::read_adapter::{PageBinding, SnapshotRecheck, SnapshotRecord};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
+use culprit_native_collector::collector::outbox::{CapturePublication, Outbox};
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::SnapshotScope;
 use culprit_read::{NativePagedCapture, ReadBatch, SnapshotSource};
-use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
-use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -323,5 +323,5 @@ async fn revoked_capture_authority_prevents_native_start_or_publication_without_
     assert_eq!(capture_at_close.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture_at_close.ready, Some(0));
     let outbox = Outbox::open(fixture_admission(), &capture_at_close._root.path().join("outbox")).unwrap();
-    assert!(ArchiveOutbox::next_archive(&outbox.delivery()).await.unwrap().is_none());
+    assert!(ArchiveOutbox::next_archive(&outbox.delivery(), 1).await.unwrap().is_empty());
 }

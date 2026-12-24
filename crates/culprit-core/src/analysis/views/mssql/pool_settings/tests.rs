@@ -1,17 +1,18 @@
-use super::{PoolSettingsEvidence, PoolSettingsReport, explain, explain_captured};
+use crate::analysis::labelled::{explain_captured, explain_recorded};
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
-use culprit_model::coverage::SourceState;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_model::{MeasurementScope, Result, format, t};
+use culprit_model::{Counter, GenericSection, MeasurementScope, Result, SectionCell, SectionStatus, Unit, message};
 use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
     MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream};
@@ -82,8 +83,16 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
         .collect();
     (source, rows)
 }
-fn report(source: &CollectionDescription, rows: &[SettingObservation], complete: bool) -> Result<PoolSettingsReport> {
-    explain(PoolSettingsEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete: complete })
+fn report(source: &CollectionDescription, rows: &[SettingObservation], complete: bool) -> Result<GenericSection> {
+    let rows = SnapshotEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete: complete };
+    explain_recorded(LabelledSection::PoolSettings, rows)
+}
+/// The six settings that the read has, in the order of the engine's own columns.
+fn settings(report: &GenericSection) -> Vec<&SectionCell> {
+    MSSQL_POOL_SETTING_NAMES.iter().filter_map(|name| report.value(name)).collect()
+}
+fn percent(value: f64) -> SectionCell {
+    SectionCell::Number { value, unit: Unit::Ratio }
 }
 fn captured() -> CapturedPoolSettingsRead {
     let (source, rows) = evidence();
@@ -126,15 +135,20 @@ fn captured() -> CapturedPoolSettingsRead {
 fn current_configuration_keeps_native_units_zero_unknown_and_pool_scope_without_a_fault_verdict() {
     let (source, rows) = evidence();
     let report = report(&source, &rows, true).unwrap();
-    assert_eq!(report.elastic_pool.as_ref().unwrap().kind, SharedResourceKind::Pool);
-    assert_eq!(report.native_rows, 6);
-    assert_eq!(report.fields.len(), 6);
-    assert_eq!(report.fields[0].native_value.as_deref(), Some("0"));
-    assert_eq!(report.fields[0].value, Some(format::percent_value(0.0)));
-    assert_eq!(report.fields[3].native_value, None);
-    assert_eq!(report.fields[3].value, None);
-    assert_eq!(report.fields[5].unit, "io-operations-per-second");
-    assert_eq!(report.observed_at.as_deref(), Some("2020-01-01T00:00:02Z"));
+    assert_eq!(report.value("elastic_pool").unwrap().shown(), "recorded-pool");
+    assert_eq!(report.value("source_rows"), Some(&Counter::new(6).into()));
+    assert_eq!(
+        settings(&report),
+        [
+            &percent(0.0),
+            &percent(0.8),
+            &percent(1.0),
+            &SectionCell::Missing,
+            &percent(0.75),
+            &Counter::new(2048).into()
+        ]
+    );
+    assert_eq!(report.value("observed_at").unwrap().shown(), "2020-01-01T00:00:02Z");
     let value = serde_json::to_value(report).unwrap();
     assert!(value.get("severity").is_none());
     assert!(!value.to_string().contains("d0e01675-5323-4923-9c60-13eb0f9f7abc"));
@@ -145,12 +159,10 @@ fn archive_gaps_preserve_six_native_rows_and_membership_without_inventing_the_mi
     rows.pop();
     assert!(report(&source, &rows, true).is_err());
     let report = report(&source, &rows, false).unwrap();
-    assert_eq!(report.native_rows, 6);
-    assert_eq!(report.observed_rows, 5);
-    assert_eq!(report.source_state, SourceState::Partial);
-    assert_eq!(report.native_source.as_ref().unwrap().state, SourceState::Collected);
-    assert!(!report.fields.iter().any(|field| field.key == "pool_max_io"));
-    assert!(!report.read_complete);
+    assert_eq!(report.value("source_rows"), Some(&Counter::new(6).into()));
+    assert_eq!(report.header.observed_rows, Some(5));
+    assert_eq!(report.header.status, SectionStatus::Partial);
+    assert_eq!(report.value("pool_max_io"), None);
 }
 #[test]
 fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_are_refused() {
@@ -172,7 +184,7 @@ fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_
     }
 }
 #[test]
-fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a_current_catalog_repair() {
+fn original_receipts_reject_tampering_and_a_shared_copy_keeps_them() {
     let original = captured();
     assert!(original.is_valid());
     let refs = original.captured_references().unwrap();
@@ -181,7 +193,8 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     let mut changed = original.clone();
     changed.observations[0].value = Some("1".into());
     assert!(!changed.is_valid());
-    assert!(explain_captured(&changed).is_err());
+    assert!(explain_captured(LabelledSection::PoolSettings, &original).is_ok());
+    assert!(explain_captured(LabelledSection::PoolSettings, &changed).is_err());
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -190,26 +203,8 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(matches!(crate::facts::mssql::pool_settings(&shared), Some(RecordedPoolSettingsRead::Unavailable { .. })));
-    let rendered = {
-        let snapshot = shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    }
-    .sections
-    .pool_settings()
-    .unwrap()
-    .clone();
-    assert_eq!(rendered.source_state, SourceState::Unavailable);
-    assert!(rendered.target.is_none() && rendered.fields.is_empty() && rendered.context.is_none());
-    let serialized = serde_json::to_string(&snapshot).unwrap();
-    assert!(serialized.contains("d0e01675-5323-4923-9c60-13eb0f9f7abc"));
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::pool_settings(&shared), crate::facts::mssql::pool_settings(&snapshot));
 }
 
 fn member_database(server: &str) -> culprit_model::identity::DatabaseIdentity {
@@ -242,14 +237,14 @@ fn a_single_database_retains_six_native_pool_meanings_without_elastic_entitlemen
         }
         source.target = membership.database.clone().into();
         let report = report(&source, &rows, true).unwrap();
-        assert_eq!(report.target.as_ref(), Some(&source.target));
-        assert_eq!(report.member_database.as_deref(), Some("recorded-member"));
-        assert_eq!(report.logical_server.as_deref(), Some("recorded-server"));
-        assert_eq!(report.elastic_pool.is_some(), pooled);
-        assert_eq!(report.fields.len(), 6);
-        assert_eq!(report.fields[0].native_value.as_deref(), Some("0"));
-        assert!(report.fields[3].native_value.is_none());
-        assert!(report.limitations.iter().any(|value| value == &t!("view.pool_settings.limit.scope")));
+        assert_eq!(report.header.provenance.database.as_ref(), source.target.database());
+        assert_eq!(report.value("member_database").unwrap().shown(), "recorded-member");
+        assert_eq!(report.value("logical_server").unwrap().shown(), "recorded-server");
+        assert_eq!(report.value("elastic_pool").is_some(), pooled);
+        assert_eq!(settings(&report).len(), 6);
+        assert_eq!(settings(&report)[0], &percent(0.0));
+        assert_eq!(settings(&report)[3], &SectionCell::Missing);
+        assert!(report.header.limitations.contains(&message!("view.pool_settings.limit.scope").into()));
         assert!(rows.iter().all(|row| row.scope == MeasurementScope::Pool));
     }
 }
@@ -269,9 +264,7 @@ fn missing_elastic_metadata_preserves_settings_and_words_unknown_membership_inst
     membership.elastic_pool_error = Some(culprit_model::error::ErrorCode::PermissionDenied);
     source.target = membership.database.clone().into();
     let report = report(&source, &rows, true).unwrap();
-    assert_eq!(report.source_state, SourceState::Collected);
-    assert_eq!(report.fields.len(), 6);
-    assert_eq!(report.elastic_pool_error, Some(culprit_model::error::ErrorCode::PermissionDenied));
-    assert_eq!(report.summary, t!("view.pool_settings.summary.membership_unavailable"));
-    assert_ne!(report.summary, t!("view.pool_settings.summary.unpooled"));
+    assert_eq!(report.header.status, SectionStatus::Collected);
+    assert_eq!(settings(&report).len(), 6);
+    assert_eq!(report.body.summary, Some(message!("view.pool_settings.summary.membership_unavailable").into()));
 }

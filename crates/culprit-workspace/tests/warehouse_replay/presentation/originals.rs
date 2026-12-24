@@ -61,14 +61,10 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::CurrentRequestWork => current_request_work_evidence_cases().remove(0),
         Analysis::Replication => replication_original(),
         Analysis::ConnectionOutcomes => connection_outcome_original(),
-        Analysis::ConfiguredLogRates => configured_log_rate_original(),
-        Analysis::HyperscaleLogComponents => hyperscale_log_component_evidence_cases().remove(0),
         Analysis::CounterRatios => {
             cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
         }
         Analysis::PerformanceCounters => performance_counter_evidence(PerformanceCounterCase::Exact),
-        Analysis::MemoryClerks => memory_clerk_evidence(MemoryClerkCase::SharedInstance),
-        Analysis::TempdbMetadataMemory => tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved),
         Analysis::DatabaseProperties => database_properties_evidence(DatabasePropertiesCase::Exact),
         Analysis::TableFullText => table_full_text_evidence(TableFullTextCase::Enabled),
         Analysis::TableTemporal => table_temporal_evidence(TableTemporalCase::Ordinary),
@@ -86,9 +82,16 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::TableMemory => table_memory_evidence(TableMemoryCase::Exact),
         Analysis::GroupReplication => group_replication_evidence(GroupReplicationCase::Queued),
         Analysis::Galera => galera_evidence(GaleraCase::Queued),
-        Analysis::PoolSettings => pool_settings_evidence(PoolSettingsCase::Exact),
         Analysis::BackupHistory => backup_history_evidence(BackupHistoryCase::AzureNative),
         Analysis::Tuning => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
+        Analysis::Section(section) => match section.name {
+            "configured-log-rates" => configured_log_rate_original(),
+            "hyperscale-log-components" => hyperscale_log_component_evidence_cases().remove(0),
+            "memory-clerks" => memory_clerk_evidence(MemoryClerkCase::SharedInstance),
+            "pool-settings" => pool_settings_evidence(PoolSettingsCase::Exact),
+            "tempdb-metadata-memory" => tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved),
+            other => panic!("choose an original for {other}"),
+        },
     };
     (primary, None)
 }

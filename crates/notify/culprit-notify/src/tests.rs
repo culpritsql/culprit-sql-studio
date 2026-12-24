@@ -5,7 +5,7 @@ use super::{
     NotificationRoute, NotificationSink, NotificationTransport, Notifier, ObservedHttpResponse, OutboundHttpRequest,
     OutboundHttpResponse, PendingRouteDelivery, RecordedCall, RecordedTransport, RedactedAlertEvent,
     RegressionAlertInput, ResponseBodyError, SanitizedAlertEvent, SinkDeliveryReceipt, deterministic_dedup_key,
-    resolve_secret_endpoint, sanitize_text, store, test_support::StaticSecretCredentials,
+    resolve_secret_endpoint, store, test_support::StaticSecretCredentials,
 };
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
@@ -557,14 +557,6 @@ fn secret_endpoint_resolution_enforces_https_origin_pinning_and_rejects_host_red
 }
 
 #[test]
-fn the_preview_adds_another_escape_to_quotes_and_backslashes_on_a_second_pass() {
-    for (input, once, twice) in [("'", r"\'", r"\\\'"), (r#"""#, r#"\""#, r#"\\\""#), (r"\", r"\\", r"\\\\")] {
-        assert_eq!(sanitize_text(input, 32), once);
-        assert_eq!(sanitize_text(once, 32), twice);
-    }
-}
-
-#[test]
 fn a_pending_delivery_waits_for_its_unavailable_engine_without_replacing_the_journal() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("notify-dedup.json");
@@ -791,7 +783,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     let max_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(43));
     let long_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
     let batch = AlertBatchInput {
-        evaluated_at: long_stamp.clone(),
+        evaluated_at: max_stamp.clone(),
         incidents: vec![sample_incident("1", "active", &max_stamp, &max_stamp)],
         ..Default::default()
     };
@@ -811,7 +803,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     assert_eq!(state.pending_deliveries[0].queued_at, max_stamp);
     let before = state.clone();
     let other_route = [NotificationRoute { name: "new-ops".into(), ..route.clone() }];
-    for rejected in [batch.evaluated_at.as_str(), "2026-11-25T12:00:00−01:00"] {
+    for rejected in [long_stamp.as_str(), "2026-11-25T12:00:00−01:00"] {
         let error = notifier.enqueue_events(&events, &other_route, rejected, &mut state).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(state, before);
@@ -1136,38 +1128,32 @@ fn throttle_observations_bound_both_delays_at_construction() {
 }
 
 #[test]
-fn sanitized_alert_replaces_the_database_name_with_the_shared_placeholder() {
+fn an_alert_names_its_resource_and_its_database_on_one_short_line() {
     let roster = culprit_portable_roster::builtin_roster();
-    let planted = "QqDbName7kLp2";
-    let event = |engine: Option<culprit_model::EngineId>, database_name: Option<&str>| {
-        RedactedAlertEvent {
-            dedup_key: "leak-database-name".into(),
-            category: AlertCategory::HighFinding,
-            transition: AlertTransition::Triggered,
-            severity: AlertSeverity::High,
-            engine,
-            resource_alias: "shop".into(),
-            database_name: database_name.map(str::to_owned),
-            environment: Some("production".into()),
-            headline: "headline".into(),
-            summary: "summary".into(),
-            culprit_query: None,
-            victim_summary: None,
-            developer_action: None,
-            verification: None,
-            proximity_marks: Vec::new(),
-            observed_at: "2026-01-01T00:00:00Z".into(),
-            deep_link: None,
-        }
-        .sanitized_in(&roster)
+    let named = |resource: &str, database: Option<&str>| {
+        let event: RedactedAlertEvent = serde_json::from_value(serde_json::json!({
+            "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
+            "engine": "postgres", "resource_alias": resource, "database_name": database, "environment": null,
+            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "verification": null, "observed_at": "2026-01-01T00:00:00Z", "deep_link": null,
+        }))
+        .unwrap();
+        event.sanitized_in(&roster)
     };
-    for engine in [Some(culprit_model::EngineId::from_static("postgres")), None] {
-        let sanitized = event(engine, Some(planted));
-        assert_eq!(sanitized.database_name.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-        let json = serde_json::to_string(&sanitized).unwrap();
-        assert!(!json.contains(planted), "{json}");
+    let event = named("orders-prod", Some("orders"));
+    assert_eq!((&*event.resource_alias, event.database_name.as_deref()), ("orders-prod", Some("orders")));
+    assert_eq!(event.summary, "The active incident episode on orders-prod has resolved.");
+    assert_eq!(named("orders-prod", None).database_name, None);
+    for (raw, shown) in [
+        ("shop\nprod\u{202e}", "shop prod".into()),
+        ("Server=shop;Password=PRIVATE", "Server=shop;Password=…".into()),
+        (&*"é".repeat(200), "é".repeat(128) + "…"),
+        ("\n", culprit_model::REDACTED_PLACEHOLDER.into()),
+    ] {
+        let event = named(raw, Some(raw));
+        assert_eq!((&event.resource_alias, event.database_name.as_ref()), (&shown, Some(&shown)));
+        assert_eq!(named(&shown, None).resource_alias, shown, "a queued alert reads back as it was");
     }
-    assert_eq!(event(Some(culprit_model::EngineId::from_static("postgres")), None).database_name, None);
 }
 
 #[test]
@@ -1311,13 +1297,78 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     assert!(loaded.requires_replacement, "engine=null journal event with unwithheld prose must be rejected");
 }
 
+/// Most statements have more than one line, and an alert has one for them.
 #[test]
-fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_replay() {
+fn an_alert_shows_a_statement_of_several_lines_on_one() {
+    let at = "2026-11-25T12:00:00Z";
+    let shown = |statement: &str| {
+        let mut incident = sample_incident("1", "active", at, at);
+        incident.culprit_query = Some(statement.into());
+        let batch = AlertBatchInput { evaluated_at: at.into(), incidents: vec![incident], ..Default::default() };
+        let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+        let event = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap().remove(0);
+        // A waiting alert is read back only when its words are still what the facts give.
+        let saved = serde_json::to_string(&event).unwrap();
+        let again: RedactedAlertEvent = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            serde_json::to_string(&again.sanitized_in(&culprit_portable_roster::builtin_roster())).unwrap(),
+            saved
+        );
+        event.culprit_query.clone().unwrap()
+    };
+    assert_eq!(
+        shown("UPDATE dbo.Orders\n   SET Status = 'PAID'\n WHERE CustomerId = 99812"),
+        "UPDATE dbo.Orders SET Status = '?' WHERE CustomerId = ?"
+    );
+    let long = shown(&format!("SELECT Id\n  FROM dbo.Orders\n WHERE Id IN ({})", "99812,\n".repeat(2_000)));
+    assert!(long.starts_with("SELECT Id FROM dbo.Orders WHERE Id IN (?,") && long.ends_with('…'), "{long}");
+    assert!(long.chars().count() <= 2_048 && !long.contains("99812"), "{long}");
+}
+
+#[test]
+fn an_availability_alert_says_the_state_and_no_other_word_of_the_batch() {
+    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
+    let headline = |state: &str| {
+        let mut availability = sample_availability("2026-11-25T12:00:00Z");
+        availability.state = state.into();
+        availability.context_issues = ["login-alice", "tenant-4217", "host-web-2"].map(String::from).to_vec();
+        let batch = AlertBatchInput {
+            evaluated_at: "2026-11-25T12:00:00Z".into(),
+            availability: vec![availability],
+            ..Default::default()
+        };
+        let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
+        let wire = serde_json::to_string(&events).unwrap();
+        for private in ["alice", "4217", "web-2"] {
+            assert!(!wire.contains(private), "{wire}");
+        }
+        events[0].headline.clone()
+    };
+    let title = |state: &str| format!("Evidence availability degraded on billing-prod ({state})");
+    assert_eq!(headline("stale"), title("stale"));
+    assert_eq!(headline("collector-failing"), title("collector-failing"));
+    assert_eq!(headline("observed"), title("partial"), "current evidence with a gap");
+    assert_eq!(headline("stale for alice"), title(culprit_model::REDACTED_PLACEHOLDER));
+
+    // The words are written again from the facts when a waiting alert is read back.
+    let batch = AlertBatchInput {
+        evaluated_at: "2026-11-25T12:00:00Z".into(),
+        availability: vec![sample_availability("2026-11-25T12:00:00Z")],
+        ..Default::default()
+    };
+    let state = stage_routed_batch(batch);
+    assert_eq!(state.pending_deliveries[0].event.headline, title("stale"));
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
+    store.save(&state).unwrap();
+    assert_eq!(store.load().unwrap().state, state);
+}
+
+#[test]
+fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_journal_replay() {
     const PRIVATE: &str = "QqPrivateAlert7cX2";
     let at = "2026-11-25T12:00:00Z";
     let mut incident = sample_incident("1", "active", at, at);
-    incident.connection_alias = PRIVATE.into();
-    incident.database_name = Some(PRIVATE.into());
     incident.environment = Some(PRIVATE.into());
     incident.title = PRIVATE.into();
     incident.victim_summary = PRIVATE.into();
@@ -1325,7 +1376,6 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
     incident.verification = PRIVATE.into();
     incident.culprit_query = Some(format!("SELECT id FROM orders WHERE token = '{PRIVATE}'"));
     let mut availability = sample_availability(at);
-    availability.connection_alias = PRIVATE.into();
     availability.context_issues = vec![PRIVATE.into()];
     availability.state = PRIVATE.into();
     let mut regression = sample_regression(at);
@@ -1344,6 +1394,8 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
     .unwrap();
     let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
     assert_eq!(events.len(), 3);
+    assert_eq!(events[0].resource_alias, "orders-prod");
+    assert!(events[2].headline.contains(&events[2].resource_alias));
     for event in &events {
         let wire = serde_json::to_string(event).unwrap();
         assert!(!wire.contains(PRIVATE), "{wire}");
@@ -1367,7 +1419,7 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
         ("headline", PRIVATE.into()),
         ("summary", PRIVATE.into()),
         ("developer_action", PRIVATE.into()),
-        ("resource_alias", PRIVATE.into()),
+        ("resource_alias", format!("orders;Pwd={PRIVATE}")),
         ("culprit_query", format!("SELECT '{PRIVATE}'")),
         ("deep_link", format!("https://archive.example.org/?resource={PRIVATE}")),
     ] {

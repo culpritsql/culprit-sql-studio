@@ -2,18 +2,23 @@
 
 use std::collections::BTreeSet;
 
-use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
+use culprit_check_kit::{Check, CheckDecl, Contributions, Findings, Scan, engine_policy::AnalysisPolicies};
 use culprit_model::{CheckId, Result, Roster, SnapshotBase, finding::Finding, roster::collect_claims};
 
 /// The host authenticates the original, reconstructs the base, and attaches only proven contributions.
-pub fn open_scan<'s>(roster: &Roster, base: &'s SnapshotBase, contributions: &'s Contributions) -> Result<Scan<'s>> {
+pub fn open_scan<'s>(
+    roster: &Roster,
+    base: &'s SnapshotBase,
+    contributions: &'s Contributions,
+    policies: &AnalysisPolicies,
+) -> Result<Scan<'s>> {
     // Preflight both typed inputs before any roster lookup. Scan checks each contribution's exact origin.
     let claims = collect_claims(base)?;
     collect_claims(contributions)?;
     Scan::check_origins(base, contributions)?;
     let owner = roster.require(&base.fields().server.engine)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(drop))?;
-    Scan::open(base, owner, contributions)
+    Scan::open(base, owner, contributions, policies)
 }
 
 /// A complete scan admitted against the roster that will validate each diagnosis.
@@ -38,7 +43,7 @@ impl<'s> AdmittedScan<'s> {
     }
 
     /// Check the owner before running foreign code and its findings before another check starts.
-    pub fn evaluate(&self, check: &dyn Check) -> Result<Vec<Finding>> {
+    pub fn evaluate(&self, check: &dyn Check) -> Result<Findings> {
         self.evaluate_declared(check, check.declaration())
     }
 
@@ -47,8 +52,8 @@ impl<'s> AdmittedScan<'s> {
         &self,
         checks: &[&'c dyn Check],
         mut claimed: BTreeSet<&'c CheckId>,
-    ) -> Result<Vec<Finding>> {
-        let mut findings = Vec::new();
+    ) -> Result<Findings> {
+        let mut findings = Findings::default();
         for &check in checks {
             let declaration = check.declaration();
             if claimed.insert(&declaration.id) {
@@ -58,19 +63,19 @@ impl<'s> AdmittedScan<'s> {
         Ok(findings)
     }
 
-    fn evaluate_declared(&self, check: &dyn Check, declaration: &CheckDecl) -> Result<Vec<Finding>> {
-        if !declaration.applies(self.scan.engine()) {
-            return Ok(Vec::new());
+    fn evaluate_declared(&self, check: &dyn Check, declaration: &CheckDecl) -> Result<Findings> {
+        if !self.scan.runs(declaration) {
+            return Ok(Findings::default());
         }
         let returned = check.run(self.scan)?;
-        self.roster.admit_value(&returned)?;
-        crate::pipeline::verify_finding_owners(&declaration.id, &returned)?;
+        self.roster.admit_value(&returned.listed)?;
+        crate::pipeline::verify_finding_owners(&declaration.id, &returned.listed)?;
         Ok(returned)
     }
 }
 
 /// Run the composition's ordered registry for a portable scan. The first registration of each ID owns its slot.
-pub fn analyze(scan: &Scan<'_>, roster: &Roster, checks: &[&dyn Check]) -> Result<Vec<Finding>> {
+pub fn analyze(scan: &Scan<'_>, roster: &Roster, checks: &[&dyn Check]) -> Result<Findings> {
     AdmittedScan::open(scan, roster)?.evaluate_extensions(checks, BTreeSet::new())
 }
 

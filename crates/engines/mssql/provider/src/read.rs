@@ -11,18 +11,21 @@ pub(crate) mod measurement;
 mod native_tests;
 mod output;
 pub(crate) mod qualification;
+#[cfg(test)]
+mod refusal_tests;
 pub(crate) mod session_work;
 use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
 use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
-use culprit_model::Result;
 #[cfg(test)]
-use culprit_model::{Error, ErrorCode};
+use culprit_model::ErrorCode;
+use culprit_model::{Error, Result, error::DatabaseFailure};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
+use culprit_mssql_knowledge::session::stops_remaining_reads;
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
@@ -30,7 +33,9 @@ use tiberius::{Query, QueryItem};
 use tokio::time::Instant;
 
 use crate::{
-    conn::{MsClient, Pool, map_error},
+    conn::{MsClient, Pool},
+    failure::Failure,
+    stop::{self, Ended},
     value::Rec,
 };
 
@@ -47,7 +52,8 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
     }
 }
 
-type OwnedRead = tokio::task::JoinHandle<ReadResult<(MsClient, Vec<Rec>)>>;
+/// The connection comes back with the answer whenever it can serve another statement.
+type OwnedRead = tokio::task::JoinHandle<(Option<MsClient>, ReadResult<Vec<Rec>>)>;
 
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
@@ -113,9 +119,13 @@ pub(crate) trait NativeStreamRead: NativeRead {
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod scripted_input;
+impl NativeRead for culprit_mssql_knowledge::session::scripted::FakeRead {}
+#[cfg(any(test, feature = "native-test-support"))]
+impl NativeRead for culprit_mssql_knowledge::session::scripted::traced::TracedRead {}
 
 pub(crate) struct ReadSession {
+    /// Kept after the connection is lost.
+    identity: Option<culprit_mssql_knowledge::lost_read::SessionIdentity>,
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     script: Option<scripted::Session>,
     pool: Arc<Pool>,
@@ -152,17 +162,14 @@ impl ReadSession {
         Ok(budget)
     }
 
-    /// Profile approval binds the exact limits. Manual readers may request a wider budget and use the native cap.
     pub(crate) fn bounded_collection(
         pool: Arc<Pool>,
         requested: &CollectionBudget,
         bounded: CollectionBudget,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<Self> {
-        if profile.is_some() && bounded != *requested {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Self::collection_with_profile(pool, bounded, profile)
+        let budget = crate::capture_budgets::approved(profile.is_some(), requested, bounded)?;
+        Self::collection_with_profile(pool, budget, profile)
     }
 
     /// Collection limits include the held session's possible initial SET batch. This reservation is not a
@@ -211,6 +218,7 @@ impl ReadSession {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: pool.script.as_ref().map(scripted::Slot::claim),
             pool,
+            identity: None,
             client: None,
             budget,
             deadline,
@@ -390,17 +398,29 @@ impl ReadSession {
         if self.script.as_ref().is_some_and(scripted::Session::has_active) {
             return self.finish_scripted_active().await;
         }
-        let result = self.active.as_mut().expect("the session owns its task").await;
+        let joined = self.active.as_mut().expect("the session owns its task").await;
         self.active.take();
-        if matches!(&result, Err(_) | Ok(Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)))) {
+        let (client, result) =
+            joined.unwrap_or_else(|_| (None, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))));
+        if result.as_ref().is_err_and(ReadError::is_unconfirmed) {
             self.cancellation_confirmed = false;
             self.pool.mark_uncertain();
         }
-        let result = result.map_err(|_| ReadError::Stopped(CollectionStop::CancellationUnconfirmed))?;
-        let (client, rows) = result?;
-        self.client = Some(client);
+        self.client = client;
+        if self.client.is_none() {
+            self.session_ended(&result);
+        }
         self.observe_work();
-        Ok(rows)
+        result
+    }
+
+    fn session_ended<T>(&self, result: &ReadResult<T>) {
+        if let (Some(profile), Err(cause)) = (&self.profile, result) {
+            match cause {
+                ReadError::Source(error) => profile.session_ended(error),
+                ReadError::Stopped(reason) => profile.session_ended(&reason.error()),
+            }
+        }
     }
 
     fn admit(&mut self) -> ReadResult<Duration> {
@@ -449,6 +469,7 @@ impl ReadSession {
         self.acquiring = false;
         let result = match result {
             Ok(Ok(client)) => {
+                self.identity = client.identity().cloned();
                 self.connection_generation = generation;
                 self.native_work.generation(generation);
                 if let Some(attempt) = &attempt {
@@ -481,6 +502,10 @@ impl ReadSession {
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
         if timeout.is_zero() { Err(ReadError::Stopped(CollectionStop::TimedOut)) } else { Ok(timeout) }
+    }
+
+    pub(crate) fn session_identity(&self) -> Option<&culprit_mssql_knowledge::lost_read::SessionIdentity> {
+        self.identity.as_ref()
     }
 
     pub(crate) async fn close(&mut self) -> culprit_protocol::SourceShutdown {
@@ -591,55 +616,47 @@ impl NativeStreamRead for ReadSession {
     }
 }
 
-const CANCELLATION_DRAIN_GRACE: Duration = Duration::from_millis(250);
-// A response already delivering rows can span several network packets. Preserve
-// the decoder long enough to finish the current stream before sending Attention.
-// Drain plus acknowledgement must fit the collector's two-second shutdown bound.
-const STREAMING_DRAIN_GRACE: Duration = Duration::from_millis(750);
-const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
-
 pub(crate) enum ReadOutcome {
     Completed(Vec<Rec>),
     QuiescentStop(CollectionStop),
+    /// SQL Server's complete answer is this error.
+    Refused(Error),
     NeedsAttention(ReadError),
 }
 
-async fn finish_or_interrupt(
-    work: impl std::future::Future<Output = ReadResult<Vec<Rec>>>,
+async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
+    work: impl std::future::Future<Output = std::result::Result<Vec<Rec>, E>>,
     timeout: Duration,
-    cancelled: tokio::sync::oneshot::Receiver<()>,
+    mut cancelled: tokio::sync::oneshot::Receiver<()>,
     retention: RetentionControl,
     progress: &crate::read_metrics::Progress,
 ) -> ReadOutcome {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let started = AtomicBool::new(false);
-    tokio::pin!(work);
-    let tracked = std::future::poll_fn(|context| {
-        started.store(true, Ordering::Relaxed);
-        work.as_mut().poll(context)
-    });
-    tokio::pin!(tracked);
-    let reason = tokio::select! {
-        biased;
-        _ = cancelled => CollectionStop::Cancelled,
-        _ = tokio::time::sleep(timeout) => CollectionStop::TimedOut,
-        result = &mut tracked => return match result {
-            Ok(rows) => ReadOutcome::Completed(rows),
-            Err(error) => ReadOutcome::NeedsAttention(error),
-        },
+    let stopping = || {
+        retention.discard();
+        progress.rows.load(std::sync::atomic::Ordering::Relaxed) > 0
     };
-    if !started.load(Ordering::Relaxed) {
-        return ReadOutcome::QuiescentStop(reason);
+    match stop::until_ended(work, timeout, &mut cancelled, stopping).await {
+        Ended::Itself(Ok(rows)) => ReadOutcome::Completed(rows),
+        Ended::Itself(Err(failure)) => match failure.into() {
+            Failure::Refused(error) => ReadOutcome::Refused(error),
+            Failure::Unsettled(error) => ReadOutcome::NeedsAttention(error),
+        },
+        // No new request starts, and cancelled rows are never accepted as a page.
+        Ended::Unsent(reason) | Ended::Stopped(reason, Some(Ok(_))) => ReadOutcome::QuiescentStop(reason),
+        Ended::Stopped(reason, _) => ReadOutcome::NeedsAttention(ReadError::Stopped(reason)),
     }
-    retention.discard();
-    // Keep the existing decoder alive briefly: dropping it mid-token can desynchronize the driver and prevent
-    // Attention acknowledgement. No new request starts, and cancelled rows are never accepted as a page.
-    let grace =
-        if progress.rows.load(Ordering::Relaxed) == 0 { CANCELLATION_DRAIN_GRACE } else { STREAMING_DRAIN_GRACE };
-    match tokio::time::timeout(grace, &mut tracked).await {
-        Ok(Ok(_)) => ReadOutcome::QuiescentStop(reason),
-        _ => ReadOutcome::NeedsAttention(ReadError::Stopped(reason)),
-    }
+}
+
+/// Nobody confirmed that the statement stopped. The record still says what went wrong first.
+fn unconfirmed(cause: ReadError) -> ReadError {
+    let error = CollectionStop::CancellationUnconfirmed.error();
+    let database = |kind| culprit_model::error::FailureClass::Database { kind, code: None };
+    ReadError::Source(match cause {
+        ReadError::Source(cause) => error.with_diagnostic_from(&cause),
+        ReadError::Stopped(CollectionStop::TimedOut) => error.with_class(database(DatabaseFailure::Timeout)),
+        ReadError::Stopped(CollectionStop::Cancelled) => error.with_class(database(DatabaseFailure::Cancelled)),
+        ReadError::Stopped(_) => error,
+    })
 }
 
 async fn read_owned(
@@ -649,7 +666,7 @@ async fn read_owned(
     cancelled: tokio::sync::oneshot::Receiver<()>,
     transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>,
     observations: ReadObservations,
-) -> ReadResult<(MsClient, Vec<Rec>)> {
+) -> (Option<MsClient>, ReadResult<Vec<Rec>>) {
     // An SSH route must outlive the caller until Attention acknowledgement or disconnect.
     let _transport = transport;
     let ReadObservations { metrics, template, connection_phase } = observations;
@@ -662,72 +679,65 @@ async fn read_owned(
         finish_or_interrupt(read(&mut client, query, progress.clone()), timeout, cancelled, retention, &progress).await
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
-    let result = match outcome {
-        ReadOutcome::Completed(rows) => Ok((client, rows)),
-        ReadOutcome::QuiescentStop(reason) => {
-            drop(client);
-            Err(ReadError::Stopped(reason))
-        }
+    let (client, result) = match outcome {
+        ReadOutcome::Completed(rows) => (Some(client), Ok(rows)),
+        ReadOutcome::QuiescentStop(reason) => (None, Err(ReadError::Stopped(reason))),
         ReadOutcome::NeedsAttention(error) if progress.drained.load(std::sync::atomic::Ordering::Relaxed) => {
-            drop(client);
-            Err(error)
+            (None, Err(error))
+        }
+        ReadOutcome::Refused(error) => {
+            // The answer proves that the statement ended. The connection serves the next one only once it also
+            // confirms the stop.
+            let keep = !stops_remaining_reads(&error) && stop::confirmed(&mut client).await;
+            (keep.then_some(client), Err(ReadError::Source(error)))
         }
         ReadOutcome::NeedsAttention(error) => {
-            // DONE_ATTN may be in a separate message. Only a positive acknowledgement proves
-            // native shutdown here. A timeout, protocol error or closed socket fences the pool.
-            let acknowledgement = tokio::time::timeout(CANCELLATION_ACK_TIMEOUT, client.cancel_query()).await;
-            #[cfg(test)]
-            match &acknowledgement {
-                Ok(Err(error)) => eprintln!("Native cancellation acknowledgement failed: {error}"),
-                Err(_) => {
-                    eprintln!("Native cancellation acknowledgement exceeded its bounded deadline")
-                }
-                _ => {}
+            if stop::confirmed(&mut client).await {
+                (None, Err(error))
+            } else {
+                (None, Err(unconfirmed(error)))
             }
-            let acknowledged = matches!(acknowledgement, Ok(Ok(())));
-            drop(client);
-            Err(if acknowledged { error } else { ReadError::Stopped(CollectionStop::CancellationUnconfirmed) })
         }
     };
     accounting.failed = result.is_err();
-    accounting.unconfirmed = matches!(&result, Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)));
+    accounting.unconfirmed = result.as_ref().is_err_and(ReadError::is_unconfirmed);
     metrics.finish(template.as_deref(), started.elapsed(), &progress, &accounting);
     if let Some(phase) = connection_phase {
         phase.finish(connection_work::outcome(&result));
     }
-    result
+    (client, result)
 }
 
 async fn read(
     client: &mut MsClient,
     request: ReadQuery,
     progress: Arc<crate::read_metrics::Progress>,
-) -> ReadResult<Vec<Rec>> {
+) -> std::result::Result<Vec<Rec>, Failure<ReadError>> {
     let ReadQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
     let mut query = Query::new(&sql);
     for parameter in &parameters {
         bind_parameter(&mut query, parameter);
     }
-    let mut stream = query.query(&mut **client).await.map_err(map_error)?;
+    let mut stream = query.query(&mut **client).await?;
     let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
-    while let Some(item) = stream.try_next().await.map_err(map_error)? {
+    while let Some(item) = stream.try_next().await? {
         match item {
             QueryItem::Metadata(_) => {
                 sets += 1;
                 if sets > 1 {
-                    return Err(ReadError::Stopped(CollectionStop::InvalidPage));
+                    return Err(ReadError::Stopped(CollectionStop::InvalidPage).into());
                 }
             }
             QueryItem::Row(row) => {
                 // Hand the socket to Attention at a complete row boundary. Reading on until
                 // the grace timer expires can drop the decoder partway through the next row.
                 if output.discarding() {
-                    return Err(ReadError::Stopped(CollectionStop::Cancelled));
+                    return Err(ReadError::Stopped(CollectionStop::Cancelled).into());
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
                 let row = crate::value::from_tds(&row);
-                progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                progress.row_arrived();
                 let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
                 if let Some(admission) = &admission {
@@ -755,6 +765,7 @@ pub(crate) use culprit_mssql_knowledge::row::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stop::{DRAIN_GRACE, STREAMING_DRAIN_GRACE};
 
     #[test]
     fn live_scan_sessions_share_query_store_limits_and_bound_resource_history_independently() {
@@ -974,7 +985,7 @@ mod tests {
             let (release, waiting) = tokio::sync::oneshot::channel::<()>();
             session.active = Some(tokio::spawn(async move {
                 waiting.await.unwrap();
-                Err(ReadError::Stopped(stop))
+                (None, Err(ReadError::Stopped(stop)))
             }));
             let mut closing = Box::pin(session.close());
             assert!(matches!(futures_util::poll!(closing.as_mut()), std::task::Poll::Pending));
@@ -1034,7 +1045,7 @@ mod tests {
     async fn cancellation_before_start_never_polls_the_native_request() {
         let (owner, cancelled) = tokio::sync::oneshot::channel();
         drop(owner);
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             async { panic!("a cancelled request must never start") },
             Duration::from_secs(5),
             cancelled,
@@ -1059,7 +1070,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
             drop(owner);
         });
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             work,
             Duration::from_secs(5),
             cancelled,
@@ -1079,7 +1090,7 @@ mod tests {
             drop(owner);
         });
         let started = Instant::now();
-        let outcome = finish_or_interrupt(
+        let outcome = finish_or_interrupt::<ReadError>(
             std::future::pending(),
             Duration::from_secs(5),
             cancelled,
@@ -1088,7 +1099,7 @@ mod tests {
         )
         .await;
         assert!(matches!(outcome, ReadOutcome::NeedsAttention(ReadError::Stopped(CollectionStop::Cancelled))));
-        assert_eq!(started.elapsed(), Duration::from_millis(10) + CANCELLATION_DRAIN_GRACE);
+        assert_eq!(started.elapsed(), Duration::from_millis(10) + DRAIN_GRACE);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1103,7 +1114,9 @@ mod tests {
                 Ok(vec![])
             };
             let start = Instant::now();
-            let outcome = finish_or_interrupt(work, timeout, cancelled, RetentionControl::default(), &progress).await;
+            let outcome =
+                finish_or_interrupt::<ReadError>(work, timeout, cancelled, RetentionControl::default(), &progress)
+                    .await;
             assert_eq!(start.elapsed(), timeout + remaining.min(STREAMING_DRAIN_GRACE));
             if remaining < STREAMING_DRAIN_GRACE {
                 assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::TimedOut)));

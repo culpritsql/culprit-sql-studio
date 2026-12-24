@@ -11,17 +11,16 @@ use culprit_check_kit::statement_handle::{TableTarget, first_verb};
 use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
-    statistics::StaleStatistics,
+    Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement,
+    severity_score, statistics::StaleStatistics,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
 };
 use culprit_model::plan::{NodeKind, PortablePlan};
-use culprit_model::sql::main_statement;
 use culprit_model::{
-    Capability, CheckId, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit,
-    format, key, t,
+    Capability, CheckPlans, FindingFacts, Fix, MetricKey, PlanRelationName, Result, Severity, SqlIdent, Unit, format,
+    key, t,
 };
 use std::collections::BTreeMap;
 
@@ -67,23 +66,20 @@ fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: 
 }
 
 pub const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
-const MAX_TABLES: usize = 8;
 
 /// Only the selected native compilation can supply statistic names. Positions
 /// refer to the unfiltered workload and are checked before considering any row.
 pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("stale-stats").expect("declared check ID"),
-        Category::Maintenance,
-        &[Requirement::Statistics],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.stale_stats.info.title"),
-            description: culprit_model::t!("check.stale_stats.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::StaleStatistics, Category::Maintenance, &[Requirement::Statistics], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.stale_stats.info.title"),
+                description: culprit_model::t!("check.stale_stats.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::Statistics];
     declaration.refine_role = Some(FindingRole::StaleStats);
     declaration
@@ -138,7 +134,7 @@ impl<'a> StaleStatsDiagnosis<'a> {
             let Some(impact) = query_impact(workload, &[query]) else { return false };
             let material = impact.share >= crate::plan_insights::MIN_SHARE
                 && amount_severity_of(Some(workload), &[query], impact.share) >= Severity::Medium;
-            if !material || !matches!(first_verb(main_statement(&query.text)), Some((_, "select"))) {
+            if !material || !matches!(first_verb(&query.text, scan.engine().grammar()), Some((_, "select"))) {
                 return false;
             }
             let plan = admitted_query_plan(query, Some(self.plans));
@@ -151,9 +147,9 @@ fn change_ratio(statistic: &StaleStatistics) -> f64 {
     statistic.modifications / statistic.rows.max(1.0)
 }
 
-fn highest_change_ratios(mut candidates: Vec<StaleStatistics>) -> impl Iterator<Item = StaleStatistics> {
-    candidates.sort_by(|a, b| change_ratio(b).total_cmp(&change_ratio(a)));
-    candidates.into_iter().take(MAX_TABLES)
+fn most_changed_first(mut stale: Vec<StaleStatistics>) -> Vec<StaleStatistics> {
+    stale.sort_by(|a, b| change_ratio(b).total_cmp(&change_ratio(a)));
+    stale
 }
 
 pub struct StaleTable {
@@ -171,13 +167,18 @@ impl Diagnosis for StaleStatsDiagnosis<'_> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(8))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         self.catalog.require_scan(scan)?;
         let captured = scan.statement_contributions(&self.captured)?;
         let fields = scan.base().fields();
         let assessment = self.policies.assess_statistics(scan.engine(), scan.base());
         let auto_update = assessment.automatic_updates;
-        highest_change_ratios(assessment.stale)
+        most_changed_first(assessment.stale)
+            .into_iter()
             .map(|statistic| {
                 let target = TableTarget::from_catalog(
                     &fields.server.database,
@@ -256,7 +257,11 @@ fn decision(case: StaleTable) -> Result<Decision<StaleTable>> {
 
 fn judge(case: &StaleTable) -> Verdict {
     Verdict {
-        severity: if case.heavy_reads && case.ratio >= 0.5 { Severity::Medium } else { Severity::Low },
+        severity: if case.heavy_reads && case.ratio >= 0.5 && !case.statistic.threshold_assumed {
+            Severity::Medium
+        } else {
+            Severity::Low
+        },
         actionability: if case.auto_update { Actionability::Information } else { Actionability::OptionalImprovement },
         confidence: Confidence::Medium,
         category: Category::Maintenance,
@@ -327,7 +332,7 @@ fn words(wording: &Wording<'_>, case: &StaleTable) -> Words {
 /// Since when the changes were counted: the count and the date said together are one statistic's, the most changed
 /// one, with the others' beside it.
 fn since_updated(s: &StaleStatistics) -> String {
-    let date = |at: &Option<String>| at.as_deref().map(|iso| iso.get(..10).unwrap_or(iso).to_owned());
+    let date = |at: &Option<String>| at.as_deref().map(|iso| format::moment(iso.get(..10).unwrap_or(iso)));
     match s.each.as_slice() {
         [] | [_] => match date(&s.last_updated) {
             Some(date) => t!("check.stale_stats.since.table_on", date = date),
@@ -359,9 +364,17 @@ fn since_updated(s: &StaleStatistics) -> String {
         }
         [(name, _, at), rest @ ..] => match date(at) {
             Some(date) => {
-                t!("check.stale_stats.since.many_on", name = name, date = date, others = rest.len().to_string())
+                t!(
+                    "check.stale_stats.since.many_on",
+                    name = name,
+                    date = date,
+                    others = format::digits(rest.len().to_string())
+                )
             }
-            None => t!("check.stale_stats.since.many", name = name, others = rest.len().to_string()),
+            None => t!("check.stale_stats.since.many", name = name, others = format::digits(rest.len().to_string())),
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

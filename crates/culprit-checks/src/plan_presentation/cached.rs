@@ -199,3 +199,6 @@ fn payload_reason(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::SourceUnavailable => message!("engine.cached_plans.reason.source"),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -16,7 +16,8 @@ pub enum WriteCondition<'a> {
 }
 
 pub enum ObjectWrite {
-    Written,
+    /// With the object's new ETag, if the service named one.
+    Written(Option<String>),
     ConditionNotMet,
 }
 

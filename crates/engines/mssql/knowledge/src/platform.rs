@@ -170,6 +170,10 @@ impl SqlServerVersion {
         self.engine_edition().is_managed() || self.is_boxed_since(16)
     }
 
+    pub const fn supports_worker_starvation(self) -> bool {
+        self.engine_edition().is_managed() || self.is_boxed_since(13)
+    }
+
     pub const fn supports_current_request_work(self) -> bool {
         self.engine_edition().supports_instance() && self.major.get() >= 16
             || self.is_azure_database() && self.major.get() >= 12
@@ -422,18 +426,21 @@ mod tests {
 
     #[test]
     fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
-        for (edition, major, catalog, census, table_memory, task_space, work) in [
-            (3, 10, false, false, false, false, false),
-            (3, 11, true, false, false, false, false),
-            (3, 16, true, true, true, true, true),
-            (4, 17, true, false, true, true, true),
-            (5, 11, true, false, true, true, false),
-            (5, 12, true, true, true, true, true),
-            (8, 15, true, true, true, false, false),
-            (8, 16, true, true, true, false, true),
-            (8, 18, true, false, true, false, true),
-            (6, 16, false, false, false, false, false),
-            (73, 16, false, false, false, false, false),
+        for (edition, major, catalog, census, table_memory, task_space, work, workers) in [
+            (3, 10, false, false, false, false, false, false),
+            (3, 11, true, false, false, false, false, false),
+            (3, 12, true, false, false, false, false, false),
+            (3, 13, true, false, false, false, false, true),
+            (3, 16, true, true, true, true, true, true),
+            (4, 17, true, false, true, true, true, true),
+            (5, 11, true, false, true, true, false, true),
+            (5, 12, true, true, true, true, true, true),
+            (8, 12, true, true, true, false, false, true),
+            (8, 15, true, true, true, false, false, true),
+            (8, 16, true, true, true, false, true, true),
+            (8, 18, true, false, true, false, true, true),
+            (6, 16, false, false, false, false, false, false),
+            (73, 16, false, false, false, false, false, false),
         ] {
             let version = SqlServerVersion::from_native(edition, major).unwrap();
             assert_eq!(version.supports_catalog(), catalog, "{version:?}");
@@ -441,6 +448,7 @@ mod tests {
             assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
             assert_eq!(version.supports_task_space(), task_space, "{version:?}");
             assert_eq!(version.supports_current_request_work(), work, "{version:?}");
+            assert_eq!(version.supports_worker_starvation(), workers, "{version:?}");
             assert_eq!(version.is_local_instance(), crate::instance::supports_profile(edition, major));
             assert_eq!(version.engine_edition().supports_catalog(), CATALOG_EDITIONS.contains(&edition));
         }

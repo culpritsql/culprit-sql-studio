@@ -381,7 +381,7 @@ fn findings_say_what_they_said() {
             let mut r = base.clone();
             for &k in actionable.iter().take(stopped) {
                 r.findings[k].inactive = true;
-                r.findings[k].last_seen = Some(last_seen.clone());
+                r.findings[k].last_seen = Some(culprit_model::UtcInstant::parse(&last_seen).unwrap());
             }
             out.push(board(&r));
         }
@@ -699,7 +699,7 @@ fn indexes_and_plans_say_what_they_said() {
         s.server.missing.push(culprit_model::MissingCapability {
             action: None,
             capability: culprit_model::Capability::QueryPlans,
-            reason: culprit_model::LocalizedText::raw("The login can't read plans."),
+            reason: culprit_model::LocalizedText::engine("The login can't read plans."),
             fix: None,
         });
         out.push(said(s, TileKey::Plans));
@@ -723,7 +723,7 @@ fn indexes_and_plans_say_what_they_said() {
     same(&out.join("\n"), INDEXES_PLANS);
 }
 
-const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a look; 2 indexes can go (27.1 MB).
+const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a look; 2 indexes could go (27.1 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
@@ -732,7 +732,7 @@ const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a lo
   item ticket_events (ticket_id): -
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
-Indexes Info Indexes: One new index would help queries that take 6% of database time; 2 indexes can go (27.1 MB).
+Indexes Info Indexes: One new index would help queries that take 6% of database time; 2 indexes could go (27.1 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
@@ -741,7 +741,7 @@ Indexes Info Indexes: One new index would help queries that take 6% of database 
   item order_items (order_id): 6%
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
-Indexes Info Indexes: One new index is worth a look; 1 index can go (26.5 MB).
+Indexes Info Indexes: One new index is worth a look; 1 index could go (26.5 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 1
@@ -749,7 +749,7 @@ Indexes Info Indexes: One new index is worth a look; 1 index can go (26.5 MB).
   metric Tables to look at: 0
   item ticket_events (ticket_id): -
   item ix_orders_status on orders: 26.5 MB
-Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes can go (13.6 MB).
+Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes could go (13.6 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 3
   metric To clean up: 2
@@ -760,7 +760,7 @@ Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes can go (13.6 MB)
   item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
   item products_sku_idx on products: 328 KB
-Indexes Watch Indexes: One new index would help queries that take 23% of database time; 2 indexes can go (13.6 MB).
+Indexes Watch Indexes: One new index would help queries that take 23% of database time; 2 indexes could go (13.6 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 1
   metric To clean up: 2
@@ -769,7 +769,7 @@ Indexes Watch Indexes: One new index would help queries that take 23% of databas
   item orders (customer_id): 23%
   item orders_status_idx on orders: 13.3 MB
   item products_sku_idx on products: 328 KB
-Indexes Info Indexes: 3 new indexes are worth a look; 1 index can go (13.3 MB).
+Indexes Info Indexes: 3 new indexes are worth a look; 1 index could go (13.3 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 3
   metric To clean up: 1
@@ -779,7 +779,7 @@ Indexes Info Indexes: 3 new indexes are worth a look; 1 index can go (13.3 MB).
   item order_items (order_id): -
   item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
-Indexes Info Indexes: No query history to suggest new indexes from; 2 existing indexes can go (10.9 MB).
+Indexes Info Indexes: No query history to suggest new indexes from; 2 existing indexes could go (10.9 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 2
@@ -787,7 +787,7 @@ Indexes Info Indexes: No query history to suggest new indexes from; 2 existing i
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
   item ix_products_sku on products: 432 KB
-Indexes Info Indexes: No new indexes needed; 2 existing indexes can go (10.9 MB).
+Indexes Info Indexes: No new indexes needed; 2 existing indexes could go (10.9 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 2
@@ -795,14 +795,14 @@ Indexes Info Indexes: No new indexes needed; 2 existing indexes can go (10.9 MB)
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
   item ix_products_sku on products: 432 KB
-Indexes Info Indexes: No query history to suggest new indexes from; 1 existing index can go (10.5 MB).
+Indexes Info Indexes: No query history to suggest new indexes from; 1 existing index could go (10.5 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 1
   metric Space back: 10.5 MB
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
-Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
+Indexes Info Indexes: 2 new indexes are worth a look; 1 index could go (3.5 MB).
   detail: SQLite keeps no history of the statements it ran, so candidates come from foreign keys only. With the application's query log on the connection, the indexes SQLite builds for itself on every run join them.
   metric To add: 2
   metric To clean up: 1
@@ -811,7 +811,7 @@ Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
   item order_items (product_id): -
   item orders (customer_id): -
   item ix_orders_status_again on orders: 3.5 MB
-Indexes Watch Indexes: One new index would help queries that take 99% of database time; 1 index can go (3.5 MB).
+Indexes Watch Indexes: One new index would help queries that take 99% of database time; 1 index could go (3.5 MB).
   detail: SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.
   metric To add: 1
   metric To clean up: 1
@@ -819,7 +819,7 @@ Indexes Watch Indexes: One new index would help queries that take 99% of databas
   metric Tables to look at: 0
   item orders (customer_id): 99%
   item ix_orders_status_again on orders: 3.5 MB
-Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
+Indexes Info Indexes: 2 new indexes are worth a look; 1 index could go (3.5 MB).
   detail: SQLite keeps no history of the statements it ran, so candidates come from foreign keys only. With the application's query log on the connection, the indexes SQLite builds for itself on every run join them.
   metric To add: 2
   metric To clean up: 1
@@ -965,17 +965,13 @@ fn session(id: &str, state: &str) -> Session {
     })
 }
 
-fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
-    let blocking = chains
-        .then(|| {
-            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
-        })
-        .flatten();
+fn live(sessions: Vec<Session>) -> LiveState {
+    let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    let blocking = culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[]);
     LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: None,
         session_census: None,
         session_action_route: None,
@@ -1010,15 +1006,14 @@ fn sessions_and_the_headline_say_what_they_said() {
     (waiting.blocked_by, waiting.wait_ms, waiting.elapsed_ms) = (Some("52".into()), Some(2_000.0), Some(2_000.0));
     let mut other = waiting.clone();
     other.id = "54".into();
-    for (sessions, chains) in [
-        (vec![quick.clone()], false),
-        (vec![quick.clone(), slow.clone()], false),
-        (vec![], false),
-        (vec![slow.clone(), waiting.clone()], true),
-        (vec![slow.clone(), waiting.clone()], false),
-        (vec![slow.clone(), waiting.clone(), other.clone()], false),
+    for sessions in [
+        vec![quick.clone()],
+        vec![quick.clone(), slow.clone()],
+        vec![],
+        vec![slow.clone(), waiting.clone()],
+        vec![slow.clone(), waiting.clone(), other.clone()],
     ] {
-        let now = refresh(profile, board.clone(), Ok(live(sessions, chains)));
+        let now = refresh(profile, board.clone(), Ok(live(sessions)));
         out.push(tile(&now.dashboard, TileKey::Now));
     }
     let failed = refresh(
@@ -1037,14 +1032,14 @@ fn sessions_and_the_headline_say_what_they_said() {
         for (k, t) in d.tiles.iter_mut().enumerate() {
             t.status = if k > 0 && k <= missing { TileStatus::Unavailable } else { TileStatus::Good };
         }
-        with_now(profile, &mut d, &live(vec![], true));
+        with_now(profile, &mut d, &live(vec![]));
         out.push(format!("headline: {}", d.headline));
     }
     same(&out.join("\n"), SESSIONS);
 }
 
 const SESSIONS: &str = r#"Now Good Right now: 1 session running, none blocked.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 1
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
@@ -1052,7 +1047,7 @@ const SESSIONS: &str = r#"Now Good Right now: 1 session running, none blocked.
   metric Sessions: 1
   item Session 51 · SELECT: 200 ms
 Now Good Right now: 2 sessions running, none blocked; the longest has run 4.0 s.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 2
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
@@ -1061,14 +1056,14 @@ Now Good Right now: 2 sessions running, none blocked; the longest has run 4.0 s.
   item Session 52 · a read from orders: 4.0 s
   item Session 51 · SELECT: 200 ms
 Now Good Right now: Nothing is running right now.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 0
   metric Identified blocked sessions: 0
   metric Idle in transaction: 0
   metric Long open idle transactions: 0
   metric Sessions: 0
 Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s while holding locks; 1 session waits behind it.
-  detail: Read Sun 12:00 UTC. 
+  detail: Read Sun 12:00 UTC.
   metric Running: 2
   metric Identified blocked sessions: 1
   metric Idle in transaction: 0
@@ -1076,23 +1071,14 @@ Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s wh
   metric Sessions: 2
   item Session 52 has been running a SELECT statement for 4.0 s while holding locks; 1 session waits behind it.: 1 waiting
   item Session 53 · active: 2.0 s
-Now Watch Right now: 1 session is waiting on another session's lock.
-  detail: Read Sun 12:00 UTC. 
-  metric Running: 2
-  metric Identified blocked sessions: 1
-  metric Idle in transaction: 0
-  metric Long open idle transactions: 0
-  metric Sessions: 2
-  item Session 52 · a read from orders: 4.0 s
-  item Session 53 · active: 2.0 s
-Now Watch Right now: 2 sessions are waiting on another session's lock.
-  detail: Read Sun 12:00 UTC. 
+Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s while holding locks; 2 sessions wait behind it.
+  detail: Read Sun 12:00 UTC.
   metric Running: 3
   metric Identified blocked sessions: 2
   metric Idle in transaction: 0
   metric Long open idle transactions: 0
   metric Sessions: 3
-  item Session 52 · a read from orders: 4.0 s
+  item Session 52 has been running a SELECT statement for 4.0 s while holding locks; 2 sessions wait behind it.: 2 waiting
   item Session 53 · active: 2.0 s
   item Session 54 · active: 2.0 s
 Now Unavailable Right now: Couldn't read sessions: Permission denied for pg_stat_activity
@@ -1171,6 +1157,8 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
             let mut r = slot.clone();
             (r["name"], r["role"], r["lag_seconds"], r["lag_bytes"], r["state"], r["condition"]) =
                 (json!(name), json!(role), seconds, bytes, state, json!(condition));
+            // A sender that feeds a copy of the whole server.
+            r["logical"] = if role == "replica" { json!(false) } else { r["logical"].clone() };
             all.push(r);
         }
         v["pressure"]["replicas"] = json!(all);
@@ -1180,7 +1168,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     s.pressure.as_mut().unwrap().replicas.clear();
     s.notes.push(culprit_model::CollectorNote {
         collector: culprit_core::source_id::REPLICATION.into(),
-        message: culprit_model::LocalizedText::raw("The login can't read pg_stat_replication."),
+        message: culprit_model::LocalizedText::engine("The login can't read pg_stat_replication."),
         table: None,
     });
     out.push(said(s, TileKey::Replication));
@@ -1498,8 +1486,8 @@ fn top_queries_and_waits_say_what_they_said() {
     s.server.missing.push(culprit_model::MissingCapability {
         action: None,
         capability: culprit_model::Capability::WaitStats,
-        reason: culprit_model::LocalizedText::raw("The login lacks VIEW SERVER STATE"),
-        fix: Some(culprit_model::LocalizedText::raw("GRANT VIEW SERVER STATE TO culprit;")),
+        reason: culprit_model::LocalizedText::engine("The login lacks VIEW SERVER STATE"),
+        fix: Some(culprit_model::LocalizedText::engine("GRANT VIEW SERVER STATE TO culprit;")),
     });
     out.push(said(s, TileKey::Waits));
     for name in ["pg-demo.report.json", "mysql-demo.report.json", "mariadb-demo.report.json"] {

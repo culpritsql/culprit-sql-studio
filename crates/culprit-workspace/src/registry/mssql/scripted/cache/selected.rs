@@ -181,7 +181,7 @@ async fn retained_question_rejects_foreign_questions_and_lost_execution_authorit
     let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!("selected read") };
     focus.question = wrong;
     let (driver, wrong_trace) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
-    assert!(MssqlBinding(driver).cache_source(CacheRead::RetainedPlans, &request, None).is_err());
+    assert!(MssqlBinding(driver).declared_source(row("mssql.retained-plans"), &request, None).is_err());
     assert!(wrong_trace.calls().is_empty());
     let (driver, wrong_trace) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(crate::TelemetryRequest::Ordinary(&request)).is_err());

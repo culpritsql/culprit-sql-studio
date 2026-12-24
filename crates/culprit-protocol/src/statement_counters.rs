@@ -115,3 +115,6 @@ fn valid_totals(counters: &[StatementCounter]) -> bool {
     counters.len() <= MAX_STATEMENT_METRICS
         && counters.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
 }
+
+#[cfg(test)]
+mod tests;

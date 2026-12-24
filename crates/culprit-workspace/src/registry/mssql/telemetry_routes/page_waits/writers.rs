@@ -106,7 +106,7 @@ async fn writer_request() -> CollectionRequest {
         candidates: vec![PageWaitWriterRequest {
             parent,
             key: candidate_focus.original.key,
-            statement_identity: candidate_focus.statement_identity,
+            statement_identity: candidate_focus.statement_identity.unwrap(),
         }],
     };
     assert!(focus.is_valid());

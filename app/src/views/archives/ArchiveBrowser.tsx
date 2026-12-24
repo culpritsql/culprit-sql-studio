@@ -12,6 +12,7 @@ import { admitEngine } from "../../lib/engines";
 import { key, t } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
 import { ArchiveFleet } from "./ArchiveFleet";
+import { ArchiveGaps } from "./ArchiveGaps";
 import { ArchiveInvestigation } from "./ArchiveInvestigation";
 import { ArchiveRange } from "./ArchiveRange";
 import { TimedText, When } from "../../components/ui/When";
@@ -101,7 +102,7 @@ function Publications({ page, select, onNext }: {
   return (
     <>
       <p className="muted"><TimedText message={key("ui.archives.as_of")} times={{ at: page.as_of }} /></p>
-      {!page.discovery_complete && <p className="muted" role="status">{t("ui.archives.partial")}</p>}
+      {!page.discovery_complete && <ArchiveGaps gaps={page.gaps} partial={t("ui.archives.partial")} />}
       {page.resources.length === 0 && <p>{t("ui.archives.no_resources")}</p>}
       <div className="conn-grid archive-resources">
         {page.resources.map((original) => (

@@ -70,7 +70,7 @@ impl DatabaseQuery for RuntimeDistributions {
                 points.push(StatementRuntimeDistribution {
                     identity: NativeIdentity::new(typed.digest).qualified("schema", &before.database_name),
                     scope: MeasurementScope::Database,
-                    observed_at: culprit_model::UtcInstant::parse(&typed.observed_at).map_err(|_| native::invalid())?,
+                    observed_at: typed.observed_at,
                     reset: ResetMarker::Unknown,
                     distribution: distributions::valid_observation(distribution),
                 });
@@ -81,8 +81,6 @@ impl DatabaseQuery for RuntimeDistributions {
             flavor: before.flavor,
             version: &before.version,
             performance_schema: before.performance_schema,
-            slow_log_table: false,
-            quantile_columns: summary_supported,
         };
         use crate::reads::{Availability, AvailabilityRule};
         let histogram_supported = AvailabilityRule::StatementHistogram.available(features) == Availability::Available;
@@ -123,7 +121,7 @@ impl DatabaseQuery for RuntimeDistributions {
             return Err(CollectionStop::SourceChanged.error());
         }
         let bounds = ObservationBounds::new(&before.at, &after.at).ok_or_else(native::invalid)?;
-        if points.iter().any(|point| !point.is_valid() || !bounds.contains(&point.observed_at)) {
+        if points.iter().any(|point| !point.is_valid() || !bounds.contains(point.observed_at.as_str())) {
             return Err(native::invalid());
         }
         let mut sources = Vec::new();

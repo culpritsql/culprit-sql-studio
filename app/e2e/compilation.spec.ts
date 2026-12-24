@@ -198,10 +198,10 @@ test("Query details show individual compilation memory without multiplying it by
     const report = structuredClone(state.report.report);
     const query = report.snapshot.workload?.queries[0];
     if (!query?.costs) throw new Error("The fixture must contain a query with recorded costs");
-    query.costs = { ...query.costs, compile_history: {
+    query.costs = { ...query.costs, native: { engine: "mssql", facts: {
       count: 300, total_ms: 6000, first_at: "2026-11-13T09:00:00Z", last_at: "2026-11-13T09:59:00Z",
       within_window: true, memory,
-    } };
+    } } };
     setState({ report: { ...state.report, report }, view: "queries", query: query.id });
   }, { path: "/src/lib/store.ts", memory });
   const row = page.locator(".beyond-row").filter({ has: page.getByText("Average compile memory", { exact: true }) });
@@ -221,7 +221,7 @@ test("Query details show individual compilation memory without multiplying it by
     if (state.report.status !== "ready") throw new Error("The fixture report must be loaded");
     const report = structuredClone(state.report.report);
     for (const query of report.snapshot.workload?.queries ?? []) {
-      if (query.costs?.compile_history) query.costs.compile_history.memory = undefined;
+      if (query.costs?.native?.engine === "mssql") query.costs.native.facts.memory = undefined;
     }
     setState({ report: { ...state.report, report } });
   }, "/src/lib/store.ts");

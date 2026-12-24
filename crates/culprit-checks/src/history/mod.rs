@@ -54,3 +54,6 @@ impl HistoryWindow {
         epoch(taken_at).is_some_and(|at| (self.since..self.before).contains(&at))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -149,7 +149,7 @@ async fn verify_native_rows(io: &mut MeasuredRead, target: &CollectionTarget) ->
                     keys.push(row.key.clone());
                 }
             }
-            Facts::Files { spaces, files } => {
+            Facts::Files { spaces, files, .. } => {
                 for row in spaces {
                     if row.key.is_empty() || !row.space.is_valid() {
                         return Err(invalid_data());

@@ -151,6 +151,12 @@ async fn custom_names_and_partial_or_ambiguous_current_definitions_never_select_
     }
 }
 
+/// The sentence as a shared copy shows it. A time is no value of a customer.
+fn shared(sentence: &culprit_model::i18n::Message) -> String {
+    let owner = crate::fixture_admission::fixture_engine(&culprit_portable_roster::engine_ids::POSTGRES);
+    sentence.shared(owner.grammar()).unwrap().render()
+}
+
 #[tokio::test]
 async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_receipt() {
     for matches_target in [true, false] {
@@ -173,7 +179,9 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
         }
         let answer = archived_explanation(source, records).await;
         assert_eq!(answer.context_evidence.len(), if matches_target { 2 } else { 1 });
-        assert_eq!(answer.mechanism.unwrap().render().contains("2026-11-14T01:59:59Z"), matches_target);
+        let mechanism = answer.mechanism.unwrap();
+        assert_eq!(mechanism.render().contains("2026-11-14T01:59:59Z"), matches_target);
+        assert_eq!(shared(&mechanism), mechanism.render());
     }
 }
 
@@ -181,7 +189,9 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
 async fn a_materialization_deadline_replays_the_measured_boundary_and_objective_without_a_source_read() {
     let (source, records) = jobs_evidence(JobsCase::MaterializationDeadline);
     let report = archived_explanation(source, records).await;
-    let mechanism = report.mechanism.unwrap().render();
+    let mechanism = report.mechanism.unwrap();
+    assert_eq!(shared(&mechanism), mechanism.render());
+    let mechanism = mechanism.render();
     assert!(mechanism.contains("public.hourly readings"));
     assert!(mechanism.contains("2026-11-15T07:00:00Z"));
     assert!(mechanism.contains("180-minute"));

@@ -31,4 +31,4 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

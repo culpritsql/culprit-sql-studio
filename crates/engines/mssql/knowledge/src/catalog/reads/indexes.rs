@@ -1,21 +1,25 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
-pub mod lifetime;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::CatalogWindow;
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_boolean, optional_counter, optional_text, text};
+use crate::row::{
+    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_boolean, optional_count, optional_text,
+    optional_text_count, text,
+};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::{ErrorCode, ResetMarker, Result};
+use culprit_model::{ErrorCode, ResetMarker, Result, coverage::UnreadCount};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::CollectionStop;
 
 mod columnstore;
 pub(super) mod configuration;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub const APPLICATION_INDEXES: usize = MAX_CURRENT_MSSQL_INDEX_ROWS;
 pub struct Layout {
     pub with_dmvs: bool,
@@ -39,14 +43,15 @@ pub struct NativeIndex {
     pub snapshot: MssqlIndexSnapshot,
     raw_filter: Option<String>,
     display_last_read: Option<String>,
+    counted_since: Option<String>,
 }
-pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex> {
+pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex, RowError> {
     let narrow = |field| crate::row::narrow(integer(row, field)?);
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
         "U" => MssqlIndexParentKind::Table,
         "V" => MssqlIndexParentKind::IndexedView,
-        _ => return Err(invalid_data()),
+        _ => return Err(invalid_data().into()),
     };
     let parent_memory_optimized = optional_boolean(row, "parent_memory_optimized")?;
     // The DMV excludes spatial and memory-optimized indexes. Their missing rows cannot establish zero use.
@@ -58,10 +63,10 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
     } else {
         MssqlIndexUsage::Observed(Box::new(MssqlIndexUsageCounters {
             row_present: optional_boolean(row, "usage_row_present")?.ok_or_else(invalid_data)?,
-            user_seeks: optional_counter(row, "user_seeks")?,
-            user_scans: optional_counter(row, "user_scans")?,
-            user_lookups: optional_counter(row, "user_lookups")?,
-            user_updates: optional_counter(row, "user_updates")?,
+            user_seeks: optional_count(row, "user_seeks")?,
+            user_scans: optional_count(row, "user_scans")?,
+            user_lookups: optional_count(row, "user_lookups")?,
+            user_updates: optional_count(row, "user_updates")?,
             last_user_seek_without_offset: optional_text(row, "last_user_seek")?,
             last_user_scan_without_offset: optional_text(row, "last_user_scan")?,
             last_user_lookup_without_offset: optional_text(row, "last_user_lookup")?,
@@ -94,26 +99,30 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
             layout.expression_limit,
             grammar,
         )?,
-        reserved_bytes: optional_text(row, "reserved_bytes")?,
+        reserved_bytes: optional_text_count(row, "reserved_bytes")?,
         usage,
     };
     snapshot.columnstore = columnstore::configuration(row, &snapshot, columns.columnstore)?;
     snapshot.configuration = Some(configuration::index(row, &snapshot)?);
     if !snapshot.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(NativeIndex {
         snapshot,
         raw_filter: optional_text(row, "filter_value")?,
         display_last_read: optional_text(row, "display_last_read")?,
+        counted_since: optional_text(row, "counted_since")?,
     })
 }
 pub struct IndexRead {
     pub table_indexes: Vec<ProjectedIndex>,
     pub indexed_views: Vec<MssqlIndexSnapshot>,
     pub retained_index_rows: usize,
+    pub unread_counts: Vec<UnreadCount>,
     pub parent_prefix_complete: bool,
     pub with_usage: bool,
+    /// Every counter has counted since then at least (UTC). `None` when no index shows any use.
+    pub counted_since: Option<String>,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -> Result<IndexRead> {
     let mut layout = Layout { with_dmvs, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
@@ -133,11 +142,14 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
     }
     let parent_prefix_complete = rows.len() <= APPLICATION_INDEXES;
     // Even the unretained lookahead must satisfy the original kind, identity, value and scope contract.
-    let mut native =
-        rows.iter().map(|row| decode_in(row, &layout, reader.engine().grammar())).collect::<Result<Vec<_>>>()?;
+    let mut unread_counts = Vec::new();
+    let grammar = reader.engine().grammar();
+    let mut native = decode_rows(&rows, &mut unread_counts, |row| decode_in(row, &layout, grammar))?;
     if !mssql_index_rows_are_consistent(native.iter().map(|index| &index.snapshot)) {
         return Err(CollectionStop::SourceChanged.error());
     }
+    // The database loses all its rows at once, so the oldest use of any index dates the counters of each.
+    let counted_since = native.iter().filter_map(|index| index.counted_since.clone()).min();
     native.truncate(APPLICATION_INDEXES);
     let retained_index_rows = native.len();
     let mut table_indexes = Vec::new();
@@ -152,8 +164,10 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_dmvs: bool) -
         table_indexes,
         indexed_views,
         retained_index_rows,
+        unread_counts,
         parent_prefix_complete,
         with_usage: layout.with_dmvs,
+        counted_since,
     })
 }
 
@@ -174,3 +188,12 @@ impl NativeIndex {
             .ok_or_else(invalid_data)
     }
 }
+
+#[cfg(test)]
+mod columnstore_tests;
+
+#[cfg(test)]
+mod configuration_tests;
+
+#[cfg(test)]
+mod tests;

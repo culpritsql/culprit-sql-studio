@@ -46,6 +46,11 @@ pub async fn read_publication<D: RangeDomain>(
 #[async_trait]
 pub trait TelemetrySink<D: RangeDomain>: Send + Sync {
     async fn validate_contract(&self, contract: &Contract) -> Result<()>;
+    /// What the destination needs for its rows and doesn't have, as `Table` or `Table.Column`. One without tables
+    /// lacks nothing.
+    async fn missing_columns(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     async fn dispatch(
         &self,
         range: &CommittedRange<D>,
@@ -65,7 +70,6 @@ pub async fn dispatch_range<D: RangeDomain>(
     let mut unknown = false;
     for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
         match sink.dispatch(range, attempt, &batch.batch_id).await? {
-            Submission::Rejected => return Ok(Submission::Rejected),
             Submission::Unknown => unknown = true,
             Submission::Accepted => (),
         }

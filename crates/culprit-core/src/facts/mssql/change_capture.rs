@@ -1,33 +1,30 @@
 //! Attach the selected SQL log capture family to the confirmed original database epoch.
 
+use super::capture_binding::{CaptureBinding, requested};
 use crate::telemetry::NativeDataset;
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 
-use crate::{
-    Observation,
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
     row::invalid_data,
 };
-pub fn prepare_change_capture(
-    request: &CollectionRequest,
-    family: MssqlChangeCaptureFamily,
-) -> Result<FrozenBinding<ChangeCaptureFrame>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(family.dataset())))
-    {
-        return Err(invalid_data());
+impl CaptureBinding for MssqlChangeCaptureFamily {
+    type Frame = ChangeCaptureFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        requested(request, [Self::Cdc, Self::ChangeFeed], ChangeCaptureSource::dataset)
     }
-    Ok(FrozenBinding::new(request.clone(), bind_frame))
+
+    fn bind(frame: ChangeCaptureFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame)
+    }
 }
-fn bind_frame(frame: ChangeCaptureFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+fn bind_frame(frame: ChangeCaptureFrame) -> Result<FrozenObservation> {
     let records = frame
         .records
         .into_iter()

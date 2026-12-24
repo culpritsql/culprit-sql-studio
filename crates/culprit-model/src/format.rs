@@ -3,16 +3,30 @@
 //! Numbers keep the digits they have always had otherwise (no thousands separator: "1277 days", "1023 KB"), so English
 //! reads as it always has. The UI formats from raw values.
 
-use crate::i18n::{self, Arg, CatalogKey};
+use crate::i18n::{self, Arg, CatalogKey, MessageValue};
 use crate::{catalog_key, t};
 
 mod preview;
-pub use preview::{TextPreview, escaped_preview, text_excerpt};
+pub use preview::{TextPreview, escaped_preview, excerpt, terminal_text, text_excerpt};
 
 /// `fixed`, a number as Rust's formatting writes it ("9.5", "-12"), in the current language's decimal separator.
 pub fn digits(fixed: String) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Digits(fixed.clone())) {
+        return token;
+    }
     let lang = i18n::current();
     if lang.decimal == "." { fixed } else { fixed.replace('.', &lang.decimal) }
+}
+
+/// What something is called, for a sentence whose argument doesn't say so by its own name. Never a text from a table or a
+/// statement: a shared copy shows it, like [`MessageValue::name`].
+pub fn name(text: &str) -> String {
+    i18n::token(|| MessageValue::name(text)).unwrap_or_else(|| text.to_owned())
+}
+
+/// A moment as its source wrote it, or a part of it: the day, the minute or the time of day.
+pub fn moment(text: &str) -> String {
+    i18n::token(|| MessageValue::Timestamp(text.to_owned())).unwrap_or_else(|| text.to_owned())
 }
 
 /// [`digits`] without a trailing ".0" ("5.0" is "5").
@@ -38,6 +52,9 @@ pub fn storage_latency(ms: f64) -> String {
 }
 
 pub fn duration(ms: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Duration(ms)) {
+        return token;
+    }
     if !ms.is_finite() {
         return t!("common.duration.ms", n = "0");
     }
@@ -66,7 +83,7 @@ pub fn duration(ms: f64) -> String {
     }
     let m = s / 60.0;
     if m < 60.0 {
-        return t!("common.duration.min", n = format!("{:.0}", m));
+        return t!("common.duration.min", n = digits(format!("{:.0}", m)));
     }
     let h = m / 60.0;
     if h < 48.0 {
@@ -106,49 +123,14 @@ pub fn days(days: f64) -> String {
     t!("common.days", count = count, n = days_counted(days))
 }
 
-/// Seconds since the epoch for an RFC 3339 or query-log timestamp (UTC offsets honoured).
+/// Seconds since the epoch for an RFC 3339 time. A clock without an offset is no moment: read it with
+/// [`crate::time::parse_clock`] and say what it means.
 pub fn epoch_seconds(text: &str) -> Option<f64> {
-    let dt = timestamp(text)?;
-    Some(dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0)
+    timestamp(text).map(crate::time::seconds)
 }
 
 pub(crate) fn timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::Datelike;
-    let t = text.trim();
-    let dt = if let Ok(dt) = crate::parse_utc_instant(t) { dt } else { parse_log_timestamp(t)? };
-    if !(1..=9999).contains(&dt.year()) {
-        return None;
-    }
-    Some(dt)
-}
-
-fn parse_log_timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::{DateTime, NaiveDateTime, Utc};
-    const MAX_STAMP_BYTES: usize = 64;
-    if text.len() > MAX_STAMP_BYTES {
-        return None;
-    }
-    if let Some(stem) = text.strip_suffix(" UTC").or_else(|| text.strip_suffix(" Z")).or_else(|| text.strip_suffix('Z'))
-    {
-        for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-            if let Ok(naive) = NaiveDateTime::parse_from_str(stem.trim_end(), fmt) {
-                return Some(naive.and_utc());
-            }
-        }
-    }
-    for fmt in
-        ["%Y-%m-%d %H:%M:%S%.f %#z", "%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%.f %#z", "%Y-%m-%dT%H:%M:%S%.f%#z"]
-    {
-        if let Ok(dt) = DateTime::parse_from_str(text, fmt) {
-            return Some(dt.with_timezone(&Utc));
-        }
-    }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(text, fmt) {
-            return Some(naive.and_utc());
-        }
-    }
-    None
+    crate::parse_utc_instant(text).ok()
 }
 
 /// An ISO 8601 UTC timestamp (whole seconds) for seconds since 1970: [`epoch_seconds`] the other way.
@@ -165,6 +147,9 @@ pub fn age_between(from: &str, to: &str) -> Option<String> {
 }
 
 pub fn bytes(value: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Bytes(value)) {
+        return token;
+    }
     // Each unit's message: "{n} KB".
     const UNITS: [CatalogKey<'static>; 5] = [
         catalog_key!("common.bytes.b"),
@@ -193,6 +178,9 @@ pub fn plan_rows(rows: f64) -> i18n::MessageValue {
 }
 
 pub fn count(value: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Count(value)) {
+        return token;
+    }
     if !value.is_finite() {
         return "0".to_string();
     }
@@ -224,6 +212,9 @@ pub fn database_time_share(ratio: f64) -> String {
 }
 
 pub fn percent(ratio: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Percent(ratio)) {
+        return token;
+    }
     if !ratio.is_finite() {
         return t!("common.percent", n = "0");
     }
@@ -241,7 +232,7 @@ pub fn percent_value(value: f64) -> String {
         return "—".into();
     }
     if value == 0.0 {
-        return t!("common.percent", n = "0");
+        return t!("common.percent", n = digits("0".into()));
     }
     if value.abs() < 0.01 {
         return if value > 0.0 {
@@ -369,17 +360,12 @@ pub fn friendly_date(iso: &str, now: &str) -> String {
     };
     let (Ok(m), Ok(d)) = (month.parse::<usize>(), day.parse::<u32>()) else { return iso.to_string() };
     let Some(month) = month_name(m) else { return iso.to_string() };
-    let day = d.to_string();
+    let day = digits(d.to_string());
     if now.get(..4) == Some(year) {
         t!("common.date.month_day", month = month, day = day)
     } else {
-        t!("common.date.month_day_year", month = month, day = day, year = year)
+        t!("common.date.month_day_year", month = month, day = day, year = digits(year.to_owned()))
     }
-}
-
-/// [`friendly_date`] relative to today (UTC).
-pub fn friendly_date_today(iso: &str) -> String {
-    friendly_date(iso, &chrono::Utc::now().format("%Y-%m-%d").to_string())
 }
 
 /// Two moments (ISO 8601) as UTC dates and times: (day, time) of each, "Oct 11" and "13:58".
@@ -387,13 +373,16 @@ pub fn friendly_date_today(iso: &str) -> String {
 pub fn moments(from: &str, to: &str) -> Option<((String, String), (String, String))> {
     let (a, b) = (crate::format::epoch_seconds(from)?, crate::format::epoch_seconds(to)?);
     let (a, b) = (crate::format::iso_from_epoch(a), crate::format::iso_from_epoch(b));
-    let at = |iso: &str| (crate::format::friendly_date(iso, iso), iso.get(11..16).unwrap_or_default().to_string());
+    let at = |iso: &str| (crate::format::friendly_date(iso, iso), moment(iso.get(11..16).unwrap_or_default()));
     Some((at(&a), at(&b)))
 }
 
 /// When runs came, from `from` to `to` (ISO 8601): "on Oct 11 at 13:58 UTC" for one moment, "on Oct 11, 15:51–15:55
 /// UTC" within a day, "between Oct 11, 22:10 and Oct 12, 03:10 UTC" across midnight.
 pub fn span_when(from: &str, to: &str) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::DateSpan { from: from.to_owned(), to: to.to_owned() }) {
+        return token;
+    }
     let Some(((day_a, time_a), (day_b, time_b))) = moments(from, to) else {
         return crate::t!("model.when.between", from = from, to = to);
     };
@@ -409,7 +398,9 @@ pub fn span_when(from: &str, to: &str) -> String {
 #[cfg(not(culprit_browser_catalog))]
 mod recorded_date;
 #[cfg(not(culprit_browser_catalog))]
-pub use recorded_date::{friendly_date_value, short_when, short_when_value, when_phrase, when_phrase_message};
+pub use recorded_date::{
+    friendly_date_today, friendly_date_value, short_when, short_when_value, when_phrase, when_phrase_message,
+};
 
 #[cfg(test)]
 mod tests {
@@ -419,15 +410,16 @@ mod tests {
         for t in ["1970-01-01T00:00:00Z", "2026-10-15T12:00:01Z", "2000-02-29T23:59:59Z", "2100-03-01T00:00:00Z"] {
             assert_eq!(iso_from_epoch(epoch_seconds(t).unwrap()), t);
         }
-        // Rails writes the offset after a space.
-        assert_eq!(epoch_seconds("2026-10-15 14:00:01 +0200"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 14:30:01 +0230"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 14:00:01+02"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:01.123456+00"), epoch_seconds("2026-10-15T12:00:01.123456Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:01 UTC"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:05.120"), epoch_seconds("2026-10-15T12:00:05.120Z"));
         assert_eq!(epoch_seconds("2026-02-31T00:00:00Z"), None);
         assert_eq!(epoch_seconds("2026-10-15T24:00:00Z"), None);
+    }
+
+    #[test]
+    fn a_clock_without_its_offset_gives_no_age() {
+        for local in ["2026-10-01 06:00:00", "2026-10-01T06:00:00"] {
+            assert_eq!(epoch_seconds(local), None, "{local}");
+            assert_eq!(age_between("2026-10-01T00:00:00Z", local), None, "{local}");
+        }
     }
 
     use super::*;
@@ -467,38 +459,16 @@ mod tests {
     fn ages_between_timestamps() {
         assert_eq!(epoch_seconds("1970-01-02T00:00:00Z"), Some(86_400.0));
         assert_eq!(epoch_seconds("2026-10-01T02:00:00+02:00"), epoch_seconds("2026-10-01T00:00:00Z"));
-        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01 06:00:00").as_deref(), Some("6 h"));
+        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T06:00:00Z").as_deref(), Some("6 h"));
         assert_eq!(age_between("2026-10-02T00:00:00Z", "2026-10-01T00:00:00Z"), None);
     }
 
     #[test]
-    fn epoch_seconds_and_age_between_cover_log_formats_bounds_and_rejections() {
-        let base = epoch_seconds("2026-10-01T00:00:00Z").unwrap();
-        for same in [
-            " 2026-10-01T00:00:00Z ",
-            "2026-10-01 00:00:00 UTC",
-            "2026-10-01 00:00:00 Z",
-            "2026-10-01 00:00:00Z",
-            "2026-10-01 02:00:00 +0200",
-            "2026-10-01 02:00:00+02:00",
-            "2026-10-01T02:00:00 +0200",
-            "2026-10-01T02:00:00+0200",
-            "2026-10-01 00:00:00",
-            "2026-10-01T00:00:00",
-        ] {
-            assert_eq!(epoch_seconds(same), Some(base), "{same}");
-        }
-        assert_eq!(epoch_seconds("2026-10-01 00:00:00.500 UTC"), Some(base + 0.5));
-        assert_eq!(epoch_seconds("2026-10-01T00:00:00.250"), Some(base + 0.25));
+    fn epoch_seconds_and_age_between_cover_bounds_and_rejections() {
         assert!(epoch_seconds("0001-01-01T00:00:00Z").is_some());
         assert!(epoch_seconds("9999-12-31T23:59:59Z").is_some());
-        for bad in [
-            "",
-            "not-a-timestamp",
-            "2026-02-30T00:00:00Z",
-            "0000-01-01T00:00:00Z",
-            &format!("2026-10-01 00:00:00.{} UTC", "0".repeat(50)),
-        ] {
+        for bad in ["", "not-a-timestamp", "2026-02-30T00:00:00Z", &format!("2026-10-01T00:00:00.{}Z", "0".repeat(50))]
+        {
             assert_eq!(epoch_seconds(bad), None, "{bad}");
         }
         assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z").as_deref(), Some("0 ms"));

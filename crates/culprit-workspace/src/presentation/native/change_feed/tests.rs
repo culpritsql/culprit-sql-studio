@@ -23,7 +23,9 @@ fn change_feed_text_preserves_canonical_native_context_actions_unknowns_and_no_d
             assert!(text.contains(limitation));
         }
         for e in r.entries.iter().take(3) {
-            assert!(text.contains(&e.title) && text.contains(&e.investigation) && text.contains(&e.verify));
+            for words in [&e.title, &e.investigation, &e.verify] {
+                assert!(text.contains(words.as_str()));
+            }
         }
         for private in
             ["error_message", "00000016:00000058:0001", "original-instance", "original.invalid", "source_sha256"]
@@ -56,7 +58,7 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
 #[test]
 fn withdrawn_change_feed_has_no_fabricated_read_window_or_healthy_empty() {
     let r = culprit_mssql::operations::change_feed::unavailable(&culprit_model::message!(
-        "view.change_capture.history.sharing_withheld"
+        "view.change_capture.history.invalid"
     ));
     assert!(r.context.is_none());
     let text = change_feed(&r);

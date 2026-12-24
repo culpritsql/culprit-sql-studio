@@ -14,11 +14,9 @@ use culprit_model::{
     t,
     waits::{SignalScope, WaitsReport},
 };
-use culprit_workspace::presentation::mask::IdentityMasker;
-use culprit_workspace::presentation::query_history::RetainedHistory;
+use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
-use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
-use serde_json::json;
+use culprit_workspace::{Workspace, presentation::waits::wire};
 
 use crate::output::{Format, Out};
 use crate::report_target::ReportTarget;
@@ -28,11 +26,11 @@ pub struct WaitsArgs {
     /// A saved connection name.
     pub connection: Option<String>,
     /// Sample what the server waits on right now instead of reading the latest scan.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["window", "window_days"])]
     pub now: bool,
-    /// Length of the --now sample in seconds (1 to 60).
-    #[arg(long, default_value_t = 30)]
-    pub seconds: u32,
+    /// Length of the --now sample in seconds (1 to 60, 30 without it).
+    #[arg(long, requires = "now")]
+    pub seconds: Option<u32>,
     /// Read the latest scan with this window (SQL Server Query Store days).
     #[arg(long, value_parser = crate::parse_window_days_arg)]
     pub window_days: Option<u32>,
@@ -50,16 +48,16 @@ pub fn run<'a>(ws: &'a Workspace, args: WaitsArgs, out: &'a Out) -> crate::Comma
 
 async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let connection = args.connection.ok_or_else(|| Error::invalid(t!("cli.waits.name_one")))?;
-    let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds)?.seconds();
+    let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds.unwrap_or(30))?.seconds();
     if out.format() == Format::Text {
-        eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
+        out.note(&t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }
-    let sample = ws.execution().wait_sample(&connection, seconds).await?;
+    let sample = ws.execution().wait_sample(&ws.connections().select(&connection)?, seconds).await?;
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
-        Format::Json => out.value(&publication.local_json(&connection)),
-        format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication))),
+        Format::Json => out.value(&records::wait_sample(&publication.shared())?),
+        format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication.shared()))),
     }
     Ok(0)
 }
@@ -92,37 +90,19 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 
 fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
     const TEXT_WIDTH: usize = 70;
-    const JSON_WIDTH: usize = 160;
     let original = admitted.snapshot();
     let name = match target {
         ReportTarget::Saved(name) => name,
         ReportTarget::File(_) => &original.wire().connection,
     };
     let policy = SqlDisclosure::redacted(original.engine());
-    let masker = IdentityMasker::from_snapshot(original.wire());
-    let width = if out.format() == Format::Json { JSON_WIDTH } else { TEXT_WIDTH };
-    let sections = ReportSections::retained(admitted)?.projected(policy, &masker);
     wire::with_retained(admitted, policy, |view| {
-        let waits = view.rows(width);
+        let waits = view.rows(TEXT_WIDTH);
         let pressure = view.pressure();
         let overview = view.overview();
-        let history = RetainedHistory::from_report(admitted);
+        let sections = view.sections()?;
         match out.format() {
-            Format::Json => {
-                let mut value = json!({
-                    "connection": name,
-                    "waits": waits,
-                    "pressure": pressure.map(|p| &p.base),
-                    "operations": overview.operations(),
-                });
-                view.write_json(&mut value, &masker)?;
-                sections.write_json(&mut value, None);
-                let notes = overview.notes().collect::<Vec<_>>();
-                if !notes.is_empty() {
-                    value["notes"] = json!(notes);
-                }
-                out.value(&value);
-            }
+            Format::Json => out.value(&view.record(false)?),
             format => out.document(|writer| {
                 write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {
@@ -130,14 +110,6 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
                         writeln!(writer, "\n{}", section.markdown())?;
                     } else {
                         writeln!(writer, "\n{}", section.text())?;
-                    }
-                }
-                for fragment in history.iter() {
-                    let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
-                    if format == Format::Md {
-                        writeln!(writer, "\n{}", culprit_model::presentation::section::markdown_text_block(&text))?;
-                    } else {
-                        writeln!(writer, "\n{text}")?;
                     }
                 }
                 Ok(())
@@ -267,8 +239,7 @@ fn report_text(
     body
 }
 
-fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
-    let s = publication.shared_sample();
+fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
     let mut body = String::new();
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
     let _ = writeln!(body, "{title} · {}", s.method);
@@ -276,15 +247,15 @@ fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
     if s.categories.is_empty() {
         let _ = writeln!(body, "{}", t!("cli.waits.nothing_waited"));
     }
-    for category in publication.categories() {
+    for category in &s.categories {
         let _ = writeln!(
             body,
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
             category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
             category.share.map(bar).unwrap_or_default(),
             category.label,
-            category.duration_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
-            category.top_wait.unwrap_or("")
+            category.wait_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
+            category.top_wait.as_deref().unwrap_or_default()
         );
     }
     if let Some(a) = s.active_sessions {

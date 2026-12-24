@@ -72,10 +72,15 @@ impl From<LexError> for Error {
 #[engine_owners(api = crate, generic_id)]
 pub enum OutboxProblem {
     Locked,
+    /// One entry is over a fixed limit, so waiting cannot help it.
     Capacity,
+    CapturesFull,
+    BytesFull,
     RecoveryRequired,
     SourceUnconfirmed,
     Integrity,
+    /// The local copy of a capture no longer matches the one in the archive, which is complete.
+    OnlyArchiveIntact,
     UnsupportedFormat,
     MissingCapture,
     Storage,
@@ -83,13 +88,25 @@ pub enum OutboxProblem {
 }
 #[cfg(not(culprit_browser_catalog))]
 impl OutboxProblem {
+    /// Refused for now: delivery or analysis of what is already queued makes room.
+    pub fn is_full(self) -> bool {
+        matches!(self, Self::CapturesFull | Self::BytesFull)
+    }
+
+    pub fn refused_for_room(error: &Error) -> bool {
+        matches!(error.detail, Some(ErrorDetail::Outbox(problem)) if problem.is_full())
+    }
+
     pub fn error(self) -> Error {
         let message = match self {
             Self::Locked => crate::message!("outbox.locked"),
             Self::Capacity => crate::message!("outbox.capacity"),
+            Self::CapturesFull => crate::message!("outbox.captures_full"),
+            Self::BytesFull => crate::message!("outbox.bytes_full"),
             Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
             Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
             Self::Integrity => crate::message!("outbox.integrity"),
+            Self::OnlyArchiveIntact => crate::message!("outbox.only_archive_intact"),
             Self::UnsupportedFormat => crate::message!("outbox.unsupported_format"),
             Self::MissingCapture => crate::message!("outbox.missing_capture"),
             Self::Storage => crate::message!("outbox.storage"),

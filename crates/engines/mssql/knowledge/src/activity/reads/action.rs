@@ -164,3 +164,6 @@ pub fn own_session(id: u64) -> Error {
 pub fn system_session(id: u64) -> Error {
     Error::invalid(culprit_model::t!("provider.mssql.session.system", id = id.to_string()))
 }
+
+#[cfg(test)]
+mod tests;

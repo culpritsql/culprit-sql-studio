@@ -3,13 +3,21 @@ mod client;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 mod execution;
+#[cfg(test)]
+#[path = "../../../../../tests/support/http.rs"]
+mod http_fixture;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
 pub use culprit_clickhouse_knowledge::evidence::{CapturedFact, ClickHouseInvestigation};
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
-    reads::{self, ComparedPeriods, Identity, LiveProcessesRead, Session, WorkloadLog},
+    reads::{self, ComparedPeriods, Identity, Session, WorkloadLog},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
@@ -25,7 +33,9 @@ use culprit_read::{ReadApproval, StatementObserver};
 pub use execution::EstimatedPlan;
 use std::sync::Arc;
 pub type CaptureReader = reads::CaptureReader<client::Client>;
-pub use culprit_clickhouse_knowledge::reads::{ActivityFocus, Capture, CaptureSelection, OperationalCapture};
+pub use culprit_clickhouse_knowledge::reads::{
+    ActivityFocus, Capture, CaptureSelection, LiveProcessesRead, OperationalCapture,
+};
 
 pub fn component_version() -> ComponentVersion {
     ComponentVersion::package(

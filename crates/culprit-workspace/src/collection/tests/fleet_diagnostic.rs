@@ -1,8 +1,3 @@
-use crate::collector::{
-    fleet::{FleetJournal, FleetRunner},
-    health::CollectorHealth,
-    outbox::Outbox,
-};
 use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
     TelemetryRequest, Workspace,
@@ -16,6 +11,11 @@ use culprit_model::{
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
 };
+use culprit_native_collector::collector::{
+    fleet::{FleetJournal, FleetRunner},
+    health::CollectorHealth,
+    outbox::Outbox,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -25,9 +25,16 @@ use culprit_protocol::{
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-struct CursorProvider;
+pub(super) struct CursorProvider;
 
+#[async_trait::async_trait]
 impl TelemetryProvider for CursorProvider {
+    async fn check_lost_read(
+        &self,
+        _: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         let (description, records) = crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);

@@ -56,7 +56,6 @@ pub(super) fn project(relop: Node, operator: Option<Node>) -> Projection {
     let seek_predicate = operator.and_then(seek_predicate_of);
     let predicate = operator.and_then(predicate_of);
 
-    let est_rows = attr_f64(relop, "EstimateRows");
     let est_executions = 1.0 + attr_f64(relop, "EstimateRebinds") + attr_f64(relop, "EstimateRewinds");
     let table_rows = relop.attribute("TableCardinality").and_then(|v| v.parse().ok());
 
@@ -86,7 +85,7 @@ pub(super) fn project(relop: Node, operator: Option<Node>) -> Projection {
     let estimated_read = relop.attribute("EstimatedRowsRead").and_then(|v| v.parse::<f64>().ok());
     facts.access_rows = culprit_model::plan_facts::PlanAccessRows::new(estimated_read, actual_rows_read);
     let id = relop.attribute("NodeId").and_then(|v| v.parse().ok());
-    let node = PlanNode {
+    let mut node = PlanNode {
         facts,
         id: id.unwrap_or(0),
         names,
@@ -97,7 +96,7 @@ pub(super) fn project(relop: Node, operator: Option<Node>) -> Projection {
         index,
         seek_predicate,
         predicate,
-        est_rows,
+        est_rows: 0.0,
         est_executions,
         act_rows,
         act_executions,
@@ -111,6 +110,7 @@ pub(super) fn project(relop: Node, operator: Option<Node>) -> Projection {
         props,
         children: Vec::new(),
     };
+    node.set_stated_rows(relop.attribute("EstimateRows").and_then(|v| v.parse().ok()));
     Projection { node, id, remote_io, rows_read, estimated_read }
 }
 

@@ -11,9 +11,7 @@ mod tests;
 use async_trait::async_trait;
 use config::Endpoint;
 pub use config::S3Config;
-#[cfg(feature = "write")]
-use culprit_auth::AccessKeyCredential;
-use culprit_auth::AccessKeyProvider;
+use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
@@ -25,6 +23,7 @@ use culprit_evidence::delivery::object_store::provider::RecoveryTarget;
 use culprit_evidence::delivery::object_store::transport::ObjectRead;
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
 use std::{
@@ -36,7 +35,8 @@ use tokio::sync::Semaphore;
 pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_PARALLEL_REQUESTS: usize = 4;
+/// The collector archives as many captures side by side.
+const MAX_PARALLEL_REQUESTS: usize = 8;
 pub struct S3Transport {
     endpoint: Arc<Endpoint>,
     credentials: Arc<dyn AccessKeyProvider>,
@@ -50,12 +50,16 @@ impl S3Transport {
             requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
         })
     }
+    async fn access_keys(&self) -> Result<AccessKeyCredential> {
+        self.credentials.access_keys().await.map_err(|cause| SignIn::Archive.failed(cause))
+    }
     #[cfg(feature = "write")]
     async fn upload(&self, key: &str, body: Upload, condition: OwnedCondition) -> Result<ObjectWrite> {
         let path = self.endpoint.path(key)?;
-        let credentials = self.credentials.access_keys().await?;
-        let endpoint = self.endpoint.clone();
+        // The wait for a free slot can outlast the credential, so it comes first.
         let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport())?;
+        let credentials = self.access_keys().await?;
+        let endpoint = self.endpoint.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             write(&endpoint, &path, body, condition, credentials)
@@ -89,9 +93,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
-        let credentials = self.credentials.access_keys().await?;
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| locate_error!(transport()))?;
+        let credentials = self.access_keys().await?;
         let endpoint = self.endpoint.clone();
-        bridge::download(self.requests.clone(), move || {
+        bridge::download(permit, move || {
             let headers =
                 signing::sign("GET", &path, &endpoint, &credentials, &signing::sha256(b""), None, chrono::Utc::now())?;
             let request = headers.apply(
@@ -101,7 +106,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
             );
             let response = request.call().map_err(|_| transport())?;
             match response.status().as_u16() {
-                404 => Ok(None),
+                404 => match names_missing_bucket(response) {
+                    true => Err(locate_error!(transport())),
+                    false => Ok(None),
+                },
                 200 => {
                     let (etag, bytes) = metadata(&response)?;
                     Ok(Some(bridge::Download { etag, bytes, body: Box::new(response.into_body().into_reader()) }))
@@ -111,6 +119,15 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
         })
         .await
     }
+}
+
+/// Without the bucket nothing can be said about one of its objects. Only the body of the answer tells the two apart.
+fn names_missing_bucket(response: ureq::http::Response<ureq::Body>) -> bool {
+    use std::io::Read;
+    const MAX_ERROR_BYTES: u64 = 8 * 1024;
+    let mut body = Vec::new();
+    let _ = response.into_body().into_reader().take(MAX_ERROR_BYTES).read_to_end(&mut body);
+    String::from_utf8_lossy(&body).contains("<Code>NoSuchBucket</Code>")
 }
 
 #[cfg(feature = "write")]
@@ -199,31 +216,31 @@ fn write(
     }
     .map_err(|_| transport())?;
     match response.status().as_u16() {
-        200 => Ok(ObjectWrite::Written),
+        200 => Ok(ObjectWrite::Written(etag(response.headers()))),
         412 => Ok(ObjectWrite::ConditionNotMet),
         // A racing delete/conditional write has no commit proof. The shared protocol reconciles before another attempt.
         409 => Err(locate_error!(DeliveryProblem::Conflict.error()).with_class(rejection_class(&response))),
         _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
     }
 }
+fn etag(headers: &ureq::http::HeaderMap) -> Option<String> {
+    let etag = headers.get("etag")?.to_str().ok()?;
+    (!etag.is_empty() && etag.len() <= 256).then(|| etag.to_owned())
+}
 fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)> {
     let headers = response.headers();
     if headers.contains_key("content-range") || headers.get("content-encoding").is_some_and(|v| v != "identity") {
         return Err(integrity());
     }
-    let etag = headers
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty() && v.len() <= 256)
-        .ok_or_else(integrity)?
-        .to_string();
+    // Without them it isn't the archive's own answer, so it says nothing about the object.
+    let etag = etag(headers).ok_or_else(transport)?;
     let bytes = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
-        .ok_or_else(integrity)?;
+        .ok_or_else(transport)?;
     if bytes > MAX_RANGE_BYTES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(integrity());
     }
     Ok((etag, bytes))
 }

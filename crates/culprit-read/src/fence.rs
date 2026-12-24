@@ -1,5 +1,5 @@
 //! Unconfirmed native work permanently closes admission for this owner. Only a new owner starts healthy.
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error_detail::CollectionStop};
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -9,6 +9,8 @@ use std::sync::{
 pub struct ReadFence(Arc<AtomicBool>);
 
 /// An owned worker must explicitly establish shutdown. Panic, abortion and abandoned setup all retain uncertainty.
+/// Opening a session takes one, so no statement can run that this provider doesn't know about.
+#[must_use = "dropping it closes the provider until a new one is created"]
 pub struct ReadWork {
     fence: ReadFence,
     confirmed: bool,
@@ -25,12 +27,27 @@ impl Drop for ReadWork {
         }
     }
 }
+/// Whether this error leaves open if the statement still runs. A caller that stopped waiting has no proof that it
+/// ended. A timeout with the server's own code is an answer, for example after waiting too long for a lock, and a typed
+/// read timeout keeps its proof. The provider's own state is checked separately.
+pub fn shutdown_unknown(error: &Error) -> bool {
+    let answered = || error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some());
+    CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed
+        || (error.code == ErrorCode::Timeout
+            && !matches!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)))
+            && !answered())
+}
+
 impl ReadFence {
     pub fn ensure_available(&self) -> Result<()> {
         if self.is_uncertain() { Err(CollectionStop::CancellationUnconfirmed.error()) } else { Ok(()) }
     }
     pub fn is_uncertain(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+    /// What the provider can say about all the work it ever started.
+    pub fn shutdown(&self) -> SourceShutdown {
+        if self.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
     pub fn mark_uncertain(&self) {
         self.0.store(true, Ordering::Release);
@@ -51,6 +68,22 @@ mod tests {
         other.mark_uncertain();
         assert!(fence.ensure_available().is_err());
         assert!(other.is_uncertain());
+        assert_eq!(fence.shutdown(), SourceShutdown::Unconfirmed);
+    }
+    #[test]
+    fn a_timeout_is_an_answer_only_when_the_server_gave_it() {
+        use culprit_model::error::{DatabaseCode, DatabaseFailure};
+        let database = |code| Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, code);
+        for (error, unknown) in [
+            (database(None), true),
+            (Error::new(ErrorCode::Timeout, "the caller stopped waiting"), true),
+            (CollectionStop::CancellationUnconfirmed.error(), true),
+            (database(Some(DatabaseCode::Number(1205))), false),
+            (CollectionStop::TimedOut.error(), false),
+            (Error::new(ErrorCode::QueryFailed, "refused"), false),
+        ] {
+            assert_eq!(shutdown_unknown(&error), unknown, "{error:?}");
+        }
     }
     #[test]
     fn abandoned_or_unconfirmed_workers_close_admission() {
@@ -80,5 +113,6 @@ mod tests {
         let fence = ReadFence::default();
         fence.start_work().unwrap().complete(SourceShutdown::Quiescent);
         assert!(fence.ensure_available().is_ok());
+        assert_eq!(fence.shutdown(), SourceShutdown::Quiescent);
     }
 }

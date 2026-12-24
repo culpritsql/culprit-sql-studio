@@ -10,12 +10,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(not(target_family = "wasm"))]
+use super::resolve_raw_mode;
 use super::{
     ConnectionSpec, requires_verified_tls, resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option,
     resolve_single_option, route_default, saved_route_mode, validate_declared_options,
 };
-#[cfg(not(target_family = "wasm"))]
-use super::{exclusive_ca_hint, resolve_raw_mode};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConnectionSecurity {
@@ -168,80 +168,23 @@ pub fn describe_connection_security(
     })
 }
 
-/// Route checks that combine portable TLS metadata with the connection being opened.
-pub trait ConnectionSecuritySpecExt {
-    #[cfg(not(target_family = "wasm"))]
-    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode>;
-
-    /// Explain an exclusive trust set supplied to a native certificate verifier.
-    #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(
-        &self,
-        spec: &ConnectionSpec,
-        verifier_ca_key: Option<&str>,
-    ) -> Option<culprit_model::i18n::Message>;
-
-    #[cfg(not(target_family = "wasm"))]
-    fn validate_route(&self, spec: &ConnectionSpec) -> Result<()>;
-
-    fn validate_certificate_options(
-        &self,
-        mode: Option<&ConnectionSecurityMode>,
-        ca: Option<&str>,
-        hostname: Option<&str>,
-        trust_override: bool,
-    ) -> Result<()>;
-}
-
-impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
-    #[cfg(not(target_family = "wasm"))]
-    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode> {
-        resolve_raw_mode(self, spec)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(
-        &self,
-        spec: &ConnectionSpec,
-        verifier_ca_key: Option<&str>,
-    ) -> Option<culprit_model::i18n::Message> {
-        exclusive_ca_hint(self, spec, verifier_ca_key)
-    }
-
-    /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
-    #[cfg(not(target_family = "wasm"))]
-    fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
-        let mode = resolve_raw_mode(self, spec)?;
-        let trust_override = match self.trust_certificate_option.as_deref() {
-            Some(key) => resolve_flag_option(spec, &[key])?.unwrap_or(false),
-            None => false,
-        };
-        let hostname = match self.hostname_option.as_deref() {
-            Some(key) => resolve_single_option(spec, &[key], true)?.map(|(_, value)| value),
-            None => None,
-        };
-        // A native client can receive a raw path as supplied, including a whitespace-only filename.
-        let ca = resolve_ca_option(self, spec)?.map(|(_, value)| value);
-        self.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;
-        validate_verified_authentication(spec, mode, trust_override)
-    }
-
-    /// Check that the selected mode can honour the supplied certificate options.
-    /// A native connector can pass the mode it decoded into its own configuration.
-    fn validate_certificate_options(
-        &self,
-        mode: Option<&ConnectionSecurityMode>,
-        ca: Option<&str>,
-        hostname: Option<&str>,
-        trust_override: bool,
-    ) -> Result<()> {
-        super::validate_certificate_options(self, mode, ca, hostname, trust_override)
-    }
-}
-
+/// Check the route's effective TLS policy with its raw options.
 #[cfg(not(target_family = "wasm"))]
 fn validate_route(spec: &ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> Result<()> {
-    security.map_or(Ok(()), |security| security.validate_route(spec))
+    let Some(security) = security else { return Ok(()) };
+    let mode = resolve_raw_mode(security, spec)?;
+    let trust_override = match security.trust_certificate_option.as_deref() {
+        Some(key) => resolve_flag_option(spec, &[key])?.unwrap_or(false),
+        None => false,
+    };
+    let hostname = match security.hostname_option.as_deref() {
+        Some(key) => resolve_single_option(spec, &[key], true)?.map(|(_, value)| value),
+        None => None,
+    };
+    // A native client can receive a raw path as supplied, including a whitespace-only filename.
+    let ca = resolve_ca_option(security, spec)?.map(|(_, value)| value);
+    super::validate_certificate_options(security, Some(mode), ca, hostname, trust_override)?;
+    validate_verified_authentication(spec, mode, trust_override)
 }
 
 fn validate_verified_authentication(
@@ -261,7 +204,8 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     let mode = security
         .mode(value)
         .ok_or_else(|| Error::invalid(t!("core.connection_security.unknown_mode", mode = value)))?;
-    security.validate_certificate_options(
+    super::validate_certificate_options(
+        security,
         Some(mode),
         settings.ca_certificate.as_deref().map(str::trim),
         settings.certificate_hostname.as_deref(),

@@ -1,3 +1,4 @@
+use culprit_check_kit::plan_catalog::{CatalogColumn, CatalogIndex, CatalogIndexes, PlanCatalog};
 use culprit_model::plan::PortablePlan;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
@@ -10,6 +11,14 @@ pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R
     let native = (portable.engine == plan.engine).then(|| plan.native().cloned()).flatten();
     *plan = Plan::from_parts(portable, native).expect("coherent test fixture");
     result
+}
+
+/// The ClickHouse plan of the Plans demo. ClickHouse's own demo workload has no captured plan.
+pub(crate) fn clickhouse_sample() -> Plan {
+    let samples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
+    let mut plans = samples.as_array().unwrap().iter().flat_map(|group| group["plans"].as_array().unwrap());
+    serde_json::from_value(plans.find(|plan| plan["engine"] == "clickhouse").unwrap().clone()).unwrap()
 }
 
 /// Decode names explicitly supplied by these synthetic test cases.
@@ -66,18 +75,13 @@ pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_model::Eng
         include_str!("../../../../fixtures/postgres-demo.json")
     };
     let mut snapshot: SnapshotDraft = serde_json::from_str(json).unwrap();
-    let names = crate::fixture_admission::fixture_engine(engine_ids::MSSQL)
-        .plan_policy()
-        .catalog_numbers()
-        .parallel_settings
-        .unwrap();
     snapshot.settings = settings
         .iter()
         .map(|(key, value)| {
             let (name, scope) = match *key {
-                COST_THRESHOLD => (names.cost_threshold, "server"),
-                DATABASE_MAXDOP => (names.database_max_degree, "database"),
-                SERVER_MAXDOP => (names.server_max_degree, "server"),
+                COST_THRESHOLD => ("cost threshold for parallelism", "server"),
+                DATABASE_MAXDOP => ("MAXDOP", "database"),
+                SERVER_MAXDOP => ("max degree of parallelism", "server"),
                 _ => panic!("unknown setting {key}"),
             };
             culprit_model::catalog::Setting {
@@ -106,16 +110,22 @@ pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_model::Eng
 }
 
 /// These conversion fixtures use explicit names in [db] or local aliases.
-pub(super) fn apply_changed_columns(plan: &mut Plan, columns: &[culprit_checks::plan_catalog::CatalogColumn<'_>]) {
+pub(super) fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {
+    complete(plan, "db", columns, []);
+}
+
+/// Let the plan's engine add what this catalog says about it.
+pub(crate) fn complete<'a>(
+    plan: &mut Plan,
+    database: &'a str,
+    columns: &'a [CatalogColumn<'a>],
+    indexes: impl IntoIterator<Item = CatalogIndex<'a>>,
+) {
     let policy = crate::fixture_admission::admit_plan(plan).policy();
+    let complete = culprit_core::engines::builtin_analysis_policies().plan_for_policy(policy).complete_plan;
+    let indexes = CatalogIndexes::new(database, indexes);
     plan.edit_portable(|portable| {
-        culprit_checks::plan_catalog::apply_changed_columns(
-            portable,
-            columns,
-            "db",
-            policy,
-            culprit_core::engines::builtin_analysis_policies(),
-        );
+        complete(portable, policy, &PlanCatalog { database, columns, settings: &[], indexes: &indexes });
         Ok(())
     })
     .unwrap();

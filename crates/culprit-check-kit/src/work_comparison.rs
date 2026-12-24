@@ -67,8 +67,8 @@ impl<'a> WorkComparison<'a> {
     pub fn describe(&self, measure: &str) -> String {
         t!(
             "check.work_comparison.measured",
-            from = &self.before.from,
-            until = &self.before.until,
+            from = format::moment(&self.before.from),
+            until = format::moment(&self.before.until),
             old_ms = format::duration(self.before.mean_time_ms),
             new_ms = format::duration(self.after.mean_time_ms),
             old_calls = format::count(self.before.executions),
@@ -76,22 +76,6 @@ impl<'a> WorkComparison<'a> {
             measure = measure,
             old_rate = format::digits(format!("{:.3}", self.old_rate)),
             new_rate = format::digits(format!("{:.3}", self.new_rate))
-        )
-    }
-
-    pub fn describe_message(&self, measure: culprit_model::i18n::Message) -> culprit_model::i18n::Message {
-        use culprit_model::i18n::MessageValue;
-        culprit_model::message!(
-            "check.work_comparison.measured",
-            from = MessageValue::Timestamp(self.before.from.clone()),
-            until = MessageValue::Timestamp(self.before.until.clone()),
-            old_ms = MessageValue::Duration(self.before.mean_time_ms),
-            new_ms = MessageValue::Duration(self.after.mean_time_ms),
-            old_calls = MessageValue::Count(self.before.executions),
-            new_calls = MessageValue::Count(self.after.executions),
-            measure = measure,
-            old_rate = MessageValue::Digits(format!("{:.3}", self.old_rate)),
-            new_rate = MessageValue::Digits(format!("{:.3}", self.new_rate))
         )
     }
 }
@@ -103,7 +87,7 @@ mod tests {
     use culprit_model::workload::{QueryCosts, QueryStat, StatementTemporaryWork, StatementWorkBaseline};
 
     #[test]
-    fn describe_message_preserves_valid_timestamps_through_redaction_r44b_l4() {
+    fn a_shared_comparison_keeps_its_timestamps() {
         let baseline = StatementWorkBaseline {
             from: "2020-01-01T10:00:00Z".into(),
             until: "2020-01-01T11:00:00Z".into(),
@@ -162,7 +146,7 @@ mod tests {
             plan_history: None,
         };
         let cmp = WorkComparison::written_blocks(&query).expect("comparison");
-        let mut msg = cmp.describe_message(culprit_model::message!("check.work_comparison.blocks"));
+        let mut msg = culprit_model::i18n::recipe(|| cmp.describe(&culprit_model::t!("check.work_comparison.blocks")));
         culprit_model::redact::redact_recorded_message(&mut msg, &|_| "…".into());
         let rendered = msg.render();
         assert!(

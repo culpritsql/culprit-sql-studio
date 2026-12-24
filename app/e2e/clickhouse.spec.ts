@@ -62,7 +62,7 @@ test("resource ranking opens a successful execution from the saved scan", async 
       family:query.id, outcome:"QueryFinish",exception_code:0,query_duration_ms:26,read_rows:1000000,read_bytes:8000000,
       written_rows:0,written_bytes:0,memory_usage:36612254,profile:{SelectedMarks:25}}],
   };
-  Object.assign(query, { costs: { ...query.costs, clickhouse: resources } });
+  Object.assign(query, { costs: { ...query.costs, native: { engine: "clickhouse", facts: resources } } });
   await showSnapshot(page, fromRust<Snapshot>(snapshot), "queries");
   await page.getByRole("button",{name:"Choose the measure column"}).click();
   await page.getByRole("menuitemradio",{name:"Largest execution memory"}).click();

@@ -38,6 +38,8 @@ pub(crate) enum CollectCommand {
     Activity(crate::activity_cmd::ActivityArgs),
     #[command(about=culprit_model::t!("fleet.cli.about"))]
     Fleet(crate::fleet_cmd::FleetArgs),
+    #[command(about=culprit_model::t!("fleet.gaps.about"))]
+    Gaps(crate::gaps_cmd::GapsArgs),
 }
 
 #[derive(Args)]
@@ -266,7 +268,10 @@ pub(crate) fn run(
         CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out, roster)),
         CollectCommand::Service(command) => crate::command_task(|| crate::service_cmd::run(command, out, roster)),
         CollectCommand::Outbox(command) => crate::command_task(|| crate::outbox_cmd::run(command, out, roster)),
-        CollectCommand::Once(args) => crate::command_task(|| once(args, out, roster)),
+        CollectCommand::Once(args) => crate::command_task(|| async move {
+            let ws = args.identity.configure(Workspace::open(roster)?)?;
+            once(&ws, args, out).await
+        }),
         CollectCommand::Activity(args) => crate::command_task(|| async move {
             let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::activity_cmd::run(&ws, args, out).await
@@ -275,6 +280,7 @@ pub(crate) fn run(
             let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::fleet_cmd::run(&ws, args, out).await
         }),
+        CollectCommand::Gaps(args) => crate::command_task(|| async move { crate::gaps_cmd::run(&args, out) }),
         CollectCommand::Admission(command) => {
             crate::command_task(
                 || async move { crate::admission_cmd::run(&Workspace::open(roster)?, command, out).await },
@@ -286,9 +292,10 @@ pub(crate) fn run(
         }
     }
 }
-async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
-    let ws = args.identity.configure(Workspace::open(roster)?)?;
-    let request = args.request(&ws.connections().telemetry_recipes(&args.connection)?)?;
+pub(crate) async fn once(ws: &Workspace, args: OnceArgs, out: &Out) -> Result<u8> {
+    let connections = ws.connections();
+    let connection = connections.select(&args.connection)?;
+    let request = args.request(&connection.telemetry_recipes()?)?;
     let cancellation = CancellationToken::new();
     let directory = args
         .output
@@ -298,12 +305,12 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
     let mut outbox = args
         .outbox
         .as_deref()
-        .map(|path| culprit_workspace::collector::outbox::Outbox::open(ws.shared_roster(), path))
+        .map(|path| culprit_native_collector::collector::outbox::Outbox::open(ws.shared_roster(), path))
         .transpose()?;
     let collecting = async {
         match &mut outbox {
-            Some(outbox) => ws.collect_into_outbox(&args.connection, request, outbox, &cancellation).await,
-            None => ws.collect_once(&args.connection, request, directory, &cancellation).await,
+            Some(outbox) => ws.collect_into_outbox(&connection, request, outbox, &cancellation).await,
+            None => ws.collect_once(&connection, request, directory, &cancellation).await,
         }
     };
     let result = crate::collection_shutdown::run(&cancellation, collecting).await?;
@@ -332,8 +339,8 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
 #[derive(Args)]
 pub(crate) struct SchemaArgs {
     #[arg(long,
-        value_parser = clap::builder::PossibleValuesParser::new(culprit_workspace::collector_service::installed_store_kinds()),
-        default_value = culprit_workspace::collector_service::installed_store_kinds().next(),
+        value_parser = clap::builder::PossibleValuesParser::new(culprit_native_collector::collector_service::installed_store_kinds()),
+        default_value = culprit_native_collector::collector_service::installed_store_kinds().next(),
         help = culprit_model::t!("delivery.cli.store"))]
     store: String,
     #[arg(long, requires="store", help=culprit_model::t!("delivery.cli.replicated"))]
@@ -341,7 +348,7 @@ pub(crate) struct SchemaArgs {
 }
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
     let kind = culprit_model::StoreKind::parse(&args.store)?;
-    let (value, script) = culprit_workspace::collector_service::deployment_assets(&kind, args.replicated)?;
+    let (value, script) = culprit_native_collector::collector_service::deployment_assets(&kind, args.replicated)?;
     if out.format() == Format::Json {
         out.value(&value);
     } else {

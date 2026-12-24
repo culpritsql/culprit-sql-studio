@@ -7,16 +7,17 @@ pub mod incident;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    Tense, Verdict, Wording, Words,
+    SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, StatementQuote, Subject, SubjectKind,
 };
 use culprit_model::format::friendly_date;
+use culprit_model::i18n::Message;
 use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
-use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, t};
+use culprit_model::time::RATE_MIN_HOURS;
+use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
@@ -40,7 +41,7 @@ pub struct Pattern<'s> {
     latest_only: bool,
     /// Retention is a source fact, independent of whether the source supplied an explanation.
     recent_only: bool,
-    note: Option<&'s str>,
+    note: Option<&'s LocalizedText>,
     /// The hours the report covers.
     since_hours: f64,
     severity: Severity,
@@ -60,7 +61,7 @@ pub struct Counted<'s> {
     counted: f64,
     /// When its statistics were last reset: what it counts from. `None` with no reset on record.
     since: Option<&'s str>,
-    note: Option<&'s str>,
+    note: Option<&'s LocalizedText>,
     severity: Severity,
 }
 
@@ -93,10 +94,11 @@ fn occurrence_summary<'a>(graphs: &[&'a Deadlock]) -> (usize, &'a Deadlock) {
     (count, latest)
 }
 
-fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bool) -> Vec<DeadlockCase<'s>> {
+fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profile) -> Vec<DeadlockCase<'s>> {
     let Some(report) = report.filter(|report| report.has_database_scope()) else {
         return Vec::new();
     };
+    let note = report.note.as_ref();
     let mut out = Vec::new();
     let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
     for d in &report.deadlocks {
@@ -122,9 +124,9 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
             who,
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
             // and when it last did, never how many times.
-            latest_only,
+            latest_only: profile.deadlocks_keep_latest_only(),
             recent_only: report.recent_only,
-            note: report.note.as_deref(),
+            note,
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),
             confidence: if n > 0 { Confidence::High } else { Confidence::Medium },
@@ -145,7 +147,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
         out.push(DeadlockCase::Counted(Counted {
             counted,
             since: report.counted_since.as_deref(),
-            note: report.note.as_deref(),
+            note,
             // A count says how many, not when: Medium only for a real rate over a known span (ten a day).
             severity: if per_day.is_some_and(|d| d >= 10.0) { Severity::Medium } else { Severity::Low },
         }));
@@ -154,16 +156,13 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("deadlocks").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Deadlocks],
-        || culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(SharedCheck::Deadlocks, Category::Queries, &[Requirement::Deadlocks], || {
+        culprit_check_kit::CheckText {
             title: culprit_model::t!("check.deadlocks.info.title"),
             description: culprit_model::t!("check.deadlocks.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
+        }
+    });
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
     declaration
 });
@@ -178,14 +177,10 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(
-            scan.base().fields().deadlocks.as_ref(),
-            scan.taken_at().as_str(),
-            scan.engine().spec().deadlocks_keep_latest_only(),
-        )
-        .into_iter()
-        .map(|case| decision(case, &scan.server().database))
-        .collect())
+        Ok(cases(scan.base().fields().deadlocks.as_ref(), scan.taken_at().as_str(), scan.engine().spec())
+            .into_iter()
+            .map(|case| decision(case, &scan.server().database))
+            .collect())
     }
 
     fn verdict(&self, case: &DeadlockCase<'_>) -> Verdict {
@@ -278,7 +273,9 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     let all = dated + undated;
     let who = match p.who {
         Participants::TwoQueries => t!("check.deadlocks.who.two_queries"),
-        Participants::Transactions(n) => t!("check.deadlocks.who.transactions", n = n, count = n.to_string()),
+        Participants::Transactions(n) => {
+            t!("check.deadlocks.who.transactions", n = n, count = format::digits(n.to_string()))
+        }
     };
     let tables = if objects.is_empty() { t!("check.deadlocks.tables.unknown") } else { format::list(objects) };
     let label = pattern.label();
@@ -301,9 +298,9 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
                 "check.deadlocks.title.dated_and_undated",
                 who = who,
                 n = dated,
-                count = dated.to_string(),
+                count = format::digits(dated.to_string()),
                 window = window,
-                undated = undated.to_string(),
+                undated = format::digits(undated.to_string()),
                 pattern = &label,
                 tables = &tables
             )
@@ -312,7 +309,7 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
                 "check.deadlocks.title.dated",
                 who = who,
                 n = dated,
-                count = dated.to_string(),
+                count = format::digits(dated.to_string()),
                 window = window,
                 pattern = &label,
                 tables = &tables
@@ -321,13 +318,16 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     } else {
         t!("check.deadlocks.title.undated", who = who, pattern = &label, tables = &tables)
     };
-    let summary = [latest.headline.as_str(), latest.explanation.as_str()].join(" ");
+    let messages = &latest.messages;
+    let said = [(&latest.headline, &messages.headline), (&latest.explanation, &messages.explanation)];
+    let said = said.into_iter().filter(|(text, _)| !text.is_empty());
+    let summary = said.map(|(text, recipe)| graph_words(text, recipe.as_ref())).collect::<Vec<_>>().join(" ");
     let mut words = Words { title, summary, ..Words::default() };
     // What InnoDB keeps is the latest one: a floor, as the title says ("at least once"), never a count.
     words.impact_label = if latest_only {
-        t!("check.deadlocks.impact_at_least", n = all, count = all.to_string())
+        t!("check.deadlocks.impact_at_least", n = all, count = format::digits(all.to_string()))
     } else {
-        t!("check.deadlocks.impact", n = all, count = all.to_string())
+        t!("check.deadlocks.impact", n = all, count = format::digits(all.to_string()))
     };
     if dated == 0 {
         words.caveats.push(t!("check.deadlocks.caveat.undated"));
@@ -358,16 +358,20 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
             Some((alt, named)) => Fix {
                 summary: t!(
                     "check.deadlocks.fix_or",
-                    title = &primary.title,
-                    detail = &primary.detail,
+                    title = graph_words(&primary.title, primary.messages.title.as_ref()),
+                    detail = graph_words(&primary.detail, primary.messages.detail.as_ref()),
                     alternative = culprit_model::i18n::t(named, &[]),
-                    alternative_detail = &alt.detail
+                    alternative_detail = graph_words(&alt.detail, alt.messages.detail.as_ref())
                 ),
                 sql: alt.sql.clone().map(culprit_model::SuggestedSql::advice),
                 cost: None,
             },
             None => Fix {
-                summary: t!("check.deadlocks.fix", title = &primary.title, detail = &primary.detail),
+                summary: t!(
+                    "check.deadlocks.fix",
+                    title = graph_words(&primary.title, primary.messages.title.as_ref()),
+                    detail = graph_words(&primary.detail, primary.messages.detail.as_ref())
+                ),
                 sql: primary.sql.clone().map(culprit_model::SuggestedSql::advice),
                 cost: None,
             },
@@ -387,26 +391,27 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     words
 }
 
-pub(crate) fn limited_history_note(note: Option<&str>) -> String {
-    note.map(str::to_owned).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
+/// What the graph says, through its recipe while the recipe still says the same.
+fn graph_words(text: &str, recipe: Option<&Message>) -> String {
+    recipe.filter(|recipe| recipe.matches_rendering(text)).map_or_else(|| text.to_owned(), Message::render)
+}
+
+pub(crate) fn limited_history_note(note: Option<&LocalizedText>) -> String {
+    note.map(ToString::to_string).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
 }
 
 fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
-    let count = format!("{:.0}", c.counted);
+    let count = format::digits(format!("{:.0}", c.counted));
     let title = match c.since {
         Some(since) => {
             t!("check.deadlocks.counter.title", n = c.counted, count = &count, since = friendly_date(since, taken_at))
         }
         None => t!("check.deadlocks.counter.title_no_reset", n = c.counted, count = &count),
     };
-    let mut words = Words { title, summary: c.note.unwrap_or_default().to_string(), ..Words::default() };
+    let mut words = Words { title, summary: c.note.map(ToString::to_string).unwrap_or_default(), ..Words::default() };
     words.impact_label = t!("check.deadlocks.impact", n = c.counted, count = &count);
-    let fix_summary = culprit_model::message!("check.deadlocks.counter.fix");
-    let verify_step = culprit_model::message!("check.deadlocks.counter.verify");
-    words.fix = Some(Fix { summary: fix_summary.render(), sql: None, cost: None });
-    words.verify = vec![verify_step.render()];
-    words.messages.fix_summary = Some(fix_summary);
-    words.messages.verify = vec![verify_step];
+    words.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });
+    words.verify = vec![t!("check.deadlocks.counter.verify")];
     words
 }
 
@@ -417,6 +422,7 @@ fn victim_text(victim: &DeadlockProcess) -> Option<String> {
     let by = victim
         .application
         .clone()
+        .map(String::from)
         .or_else(|| victim.login.as_deref().map(|l| t!("check.deadlocks.victim.login", login = l)));
     match (victim.session.as_deref(), by) {
         (Some(session), Some(by)) => Some(t!("check.deadlocks.victim.session_by", session = session, by = by)),
@@ -449,56 +455,4 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Deadlock, DeadlockReport, cases, decision};
-    use culprit_model::MeasurementScope;
-
-    #[test]
-    fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
-        let graph = |at: &str| Deadlock::new("source", Some(at.into()), vec![], vec![]);
-        let newest = "2026-03-25T10:00:00.000000001Z";
-        let report = DeadlockReport {
-            scope: Some(MeasurementScope::Database),
-            deadlocks: vec![
-                graph(newest),
-                graph("2026-03-25T10:00:00Z"),
-                graph("2026-03-25T11:59:59+02:00"),
-                graph("unknown"),
-                Deadlock::new("source", None, vec![], vec![]),
-            ],
-            ..Default::default()
-        };
-        let observed = cases(Some(&report), "2026-03-25T12:00:00Z", false);
-        let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
-        assert_eq!(group.latest.at.as_deref(), Some(newest));
-        assert_eq!((group.dated, group.undated), (3, 2));
-    }
-
-    #[test]
-    fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
-        let graph = |names: &[&str]| {
-            let mut graph = Deadlock::new("source", None, vec![], vec![]);
-            graph.objects = names.iter().map(|name| (*name).to_owned()).collect();
-            graph
-        };
-        let report = DeadlockReport {
-            scope: Some(MeasurementScope::Database),
-            deadlocks: vec![
-                graph(&["shop.a+shop.b"]),
-                graph(&["shop.a", "shop.b"]),
-                graph(&[]),
-                graph(&["unknown"]),
-                graph(&[r"\unknown"]),
-                graph(&[r"shop.a\", "shop.b"]),
-            ],
-            ..Default::default()
-        };
-        let keys = cases(Some(&report), "2026-03-25T12:00:00Z", false)
-            .into_iter()
-            .map(|case| decision(case, "shop").subject_key)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(keys.len(), 6);
-        assert!(keys.contains("cycle:unknown"));
-        assert!(keys.contains("cycle:shop.a+shop.b"));
-    }
-}
+mod tests;

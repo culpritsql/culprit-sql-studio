@@ -10,7 +10,6 @@ use culprit_model::{
     time::canonical_time,
     workload::StatementOrigin,
 };
-use culprit_postgres_provider::capture::{definition_budget, statement_budget};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, StatementCounterSample, TelemetryRange,
     TelemetryStream,
@@ -24,7 +23,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: statement_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -296,7 +295,7 @@ async fn completed_empty_counter_capture_is_a_point_roster_not_a_healthy_workloa
 #[test]
 fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions_or_cost_ready() {
     let upper = CollectionBudget::upper_limits();
-    let bounded = statement_budget(&upper);
+    let bounded = Route::Snapshot(PageRead::Statements).bounded(&upper);
     bounded.validate().unwrap();
     assert_eq!((bounded.max_queries, bounded.max_snapshot_rows), (6, 5000));
     for mut budget in [
@@ -312,7 +311,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
         },
     ] {
         budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
-        let actual = statement_budget(&budget);
+        let actual = Route::Snapshot(PageRead::Statements).bounded(&budget);
         actual.validate().unwrap();
         assert_eq!(actual, actual.intersection(&budget));
     }
@@ -427,7 +426,7 @@ async fn explicit_definitions_reader_binds_the_same_held_owner_and_native_entry_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions),
-        budget: definition_budget(&CollectionBudget::default()),
+        budget: Route::Snapshot(PageRead::Definitions).bounded(&CollectionBudget::default()),
     };
     let (mut reader, _) = reader(&request, true).await;
     reader.select_fixture(Recipe::Definitions, None);

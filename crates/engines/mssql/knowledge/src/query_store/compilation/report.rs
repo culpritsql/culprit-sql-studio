@@ -1,13 +1,12 @@
 //! Query compilation explanations and counter comparisons reference retained native facts independently of execution.
-use culprit_model::i18n::ReportText;
+use culprit_model::i18n::{Message, ReportText};
 use culprit_model::message;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState, format, locate_error,
+    Metric, Result, SourceOutcome, SourceState, UtcInstant, format, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
-    time::canonical_time,
     workload::StatementOrigin,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
@@ -68,7 +67,7 @@ pub(crate) fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
         Ok(BoundCompilationCase {
             observation_key,
             native,
-            count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
+            count: native.compilations.get(),
             first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
             binding,
         })
@@ -181,7 +180,6 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     let row = case.native;
     let explanation = compilation_summary(
         case.count,
-        &row.compilations,
         case.recompile.as_ref().map(|reason| reason.total_milliseconds),
         row.memory.is_none(),
     );
@@ -264,7 +262,7 @@ fn compare_cases(
             report.missing_before += 1;
             continue;
         };
-        let before_count = before_point.compilations.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
+        let before_count = before_point.compilations.get();
         let Some(delta) = case.count.checked_sub(before_count).filter(|_| before_point.reset == case.native.reset)
         else {
             add_issue(&mut report, CompilationComparisonIssue::CounterChanged);
@@ -273,7 +271,7 @@ fn compare_cases(
         let before_compile = instant(&before_point.last_compile_at)?;
         let last_compile = instant(&case.native.last_compile_at)?;
         if before_compile > instant(&before.observed_until)?
-            || before_compile < case.first_compile_at
+            || before_compile < instant(&case.first_compile_at)?
             || last_compile < before_compile
             || last_compile > instant(&after.observed_until)?
             || delta == 0 && last_compile != before_compile
@@ -350,32 +348,32 @@ fn statement_report(
     definition: Option<DiagnosticEvidenceRef>,
 ) -> QueryStoreStatementExplanation {
     let binding_explanation = match binding {
-        QueryStoreStatementBinding::Captured => t!("view.compilation.statement.captured"),
-        QueryStoreStatementBinding::Matched => t!("view.compilation.statement.matched"),
+        QueryStoreStatementBinding::Captured => message!("view.compilation.statement.captured"),
+        QueryStoreStatementBinding::Matched => message!("view.compilation.statement.matched"),
         QueryStoreStatementBinding::IdentityUnavailable | QueryStoreStatementBinding::NotObserved => {
-            t!("view.compilation.statement.not_observed")
+            message!("view.compilation.statement.not_observed")
         }
-        QueryStoreStatementBinding::SourceUnverified => t!("view.compilation.statement.unverified"),
-        QueryStoreStatementBinding::SourceChanged => t!("view.compilation.statement.changed"),
+        QueryStoreStatementBinding::SourceUnverified => message!("view.compilation.statement.unverified"),
+        QueryStoreStatementBinding::SourceChanged => message!("view.compilation.statement.changed"),
     };
     let provenance = match origin {
-        StatementOrigin::Application => t!("view.compilation.statement.origin.application"),
+        StatementOrigin::Application => message!("view.compilation.statement.origin.application"),
         StatementOrigin::CulpritMonitoring | StatementOrigin::Culprit => {
-            t!("view.compilation.statement.origin.culprit")
+            message!("view.compilation.statement.origin.culprit")
         }
-        StatementOrigin::EngineInternal => t!("view.compilation.statement.origin.internal"),
-        StatementOrigin::Unknown => t!("view.compilation.statement.origin.unknown"),
+        StatementOrigin::EngineInternal => message!("view.compilation.statement.origin.internal"),
+        StatementOrigin::Unknown => message!("view.compilation.statement.origin.unknown"),
     };
     StatementEvidence { binding, payload, origin, monitoring_template_id, definition }
-        .explanation(format!("{binding_explanation} {provenance}"))
+        .explanation(Message::append_paragraph(binding_explanation, provenance))
 }
 
 fn readable(state: Option<SourceState>) -> bool {
     matches!(state, Some(SourceState::Collected | SourceState::Empty | SourceState::Partial))
 }
 
-fn instant(value: &str) -> Result<String> {
-    canonical_time(value).map_err(|_| locate_error!(invalid()))
+fn instant(value: &str) -> Result<UtcInstant> {
+    UtcInstant::parse(value).map_err(|_| locate_error!(invalid()))
 }
 
 fn empty_comparison(previous: &CompilationBaseline) -> CompilationComparisonReport {
@@ -481,10 +479,11 @@ fn render_change(
 mod tests {
     use super::*;
     use crate::query_store::compilation::MssqlCompilationTimings;
+    use culprit_model::Counter;
     use culprit_model::identity::NativeQueryIdentity;
     use culprit_model::{ResetMarker, SourceId};
 
-    fn sample(count: &str) -> MssqlQueryCompilation {
+    fn sample(count: u64) -> MssqlQueryCompilation {
         MssqlQueryCompilation {
             identity: NativeQueryIdentity {
                 query_id: "42".into(),
@@ -498,7 +497,7 @@ mod tests {
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             last_compile_at: "2020-01-01T12:00:00Z".into(),
-            compilations: count.into(),
+            compilations: Counter::new(count),
             average_duration_us: 15_000.0,
             timings: MssqlCompilationTimings::default(),
             memory: None,
@@ -517,7 +516,7 @@ mod tests {
         let empty = explain_cases(vec![], Some(&source), None, None);
         assert_eq!(empty.summary, t!("view.compilation.summary.empty"));
 
-        let native = sample("5");
+        let native = sample(5);
         let case = BoundCompilationCase {
             observation_key: "k1",
             native: &native,

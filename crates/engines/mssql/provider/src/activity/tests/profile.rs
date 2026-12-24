@@ -1,4 +1,6 @@
 use super::*;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{FakeRead, baseline_reader, replace};
+use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_read::{NativeProfileApproval, NativeProfileGuard};
@@ -66,11 +68,12 @@ fn context(writable: bool) -> NativeReadContext {
             ("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into())),
         ],
     ));
-    let context = database_context::test_azure_authority(&row).unwrap();
+    let context =
+        culprit_mssql_knowledge::activity::reads::held::database_context::fixture::test_azure_authority(&row).unwrap();
     context.completed(&context).unwrap()
 }
 fn budget() -> CollectionBudget {
-    crate::telemetry::activity::bounded_budget(&CollectionBudget::default())
+    crate::capture_budgets::bounded("mssql.activity", &CollectionBudget::default())
 }
 fn profiled(
     expected: NativeReadContext,

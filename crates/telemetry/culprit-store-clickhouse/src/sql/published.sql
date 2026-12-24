@@ -1,9 +1,9 @@
-CREATE VIEW IF NOT EXISTS CulpritPublished$SCOPEV1 AS
+CREATE VIEW IF NOT EXISTS $VIEW AS
 WITH Observations AS (
     SELECT DISTINCT $COLUMNS FROM CulpritPublishedRangesV1
-    WHERE ContractId={contract:String} AND RecoveryStoreId={store:String} AND $RESOURCE_FILTER
+    WHERE $RANGES
         AND SchemaDigest='$SCHEMA'
-        AND CollectedUntil>={captured_from:DateTime64(9, 'UTC')} AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
+        AND CollectedUntil>=$SINCE AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
 ), Unambiguous AS (
     SELECT RangeId FROM Observations GROUP BY RangeId HAVING count()=1
 )

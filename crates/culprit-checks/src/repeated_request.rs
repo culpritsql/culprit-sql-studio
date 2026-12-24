@@ -4,11 +4,11 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words,
+    SharedCheck, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
+use culprit_model::{Capability, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, t};
 
 const MIN_REPEATED_REQUESTS: u32 = 3;
 
@@ -18,7 +18,7 @@ fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workl
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("repeated-request").expect("declared check ID"),
+        SharedCheck::RepeatedRequest,
         Category::Queries,
         &[Requirement::Observed(Observation::RequestCounts, &[])],
         || culprit_check_kit::CheckText {
@@ -26,7 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.repeated_request.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().repeated_request);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryLog];
     declaration
 });
@@ -131,12 +131,12 @@ fn verdict() -> Verdict {
 
 fn words(case: &RepeatedRequest<'_>) -> Words {
     // Counts as the log reader gives them, every digit.
-    let repeated = case.repeated_requests.to_string();
+    let repeated = format::digits(case.repeated_requests.to_string());
     let mut summary = vec![
         t!(
             "check.repeated_request.summary.correlated",
-            requests = case.requests.to_string(),
-            calls = case.most_calls.to_string()
+            requests = format::digits(case.requests.to_string()),
+            calls = format::digits(case.most_calls.to_string())
         ),
         t!("check.repeated_request.summary.not_proof"),
     ];

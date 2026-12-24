@@ -16,7 +16,7 @@ fn saved_scan_keeps_logical_storage_and_never_treats_parent_counters_as_chunk_us
     assert_eq!(table.rows, Some(120000.0));
     assert_eq!(table.total_bytes, Some(17162240.0));
     assert!(table.dead_rows.is_none() && table.seq_scans.is_none() && table.last_analyze.is_none());
-    let storage = table.storage.as_ref().unwrap().hypertable.as_ref().unwrap();
+    let storage = table.hypertable().unwrap();
     assert_eq!((storage.chunks, storage.compressed_chunks), (Some(14), Some(7)));
     let chunks = storage.chunk_details.as_ref().unwrap();
     assert_eq!(chunks.len(), 14);

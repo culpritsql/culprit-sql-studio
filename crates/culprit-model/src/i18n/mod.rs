@@ -15,6 +15,7 @@ mod localized_text;
 mod message;
 mod plural;
 mod recorded;
+mod recording;
 mod report_text;
 
 use std::cell::RefCell;
@@ -31,10 +32,10 @@ pub use localized_text::LocalizedText;
 pub(crate) use message::parse;
 pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number, select_only_branches};
 pub use plural::PluralRule;
-#[cfg(not(culprit_browser_catalog))]
-pub(crate) use recorded::MessageLeaf;
 pub(crate) use recorded::MessageLeafMut;
-pub use recorded::{Message, MessageKeyword, MessageValue};
+pub use recorded::{Message, MessageKeyword, MessageValue, MessageWord};
+pub(crate) use recording::token;
+pub use recording::{Recording, paused, recipe, record};
 pub use report_text::ReportText;
 
 mod embedded_catalog {
@@ -230,10 +231,6 @@ impl LanguageContext {
         &self.language
     }
 
-    pub fn format_number(&self, number: f64) -> String {
-        format_number(number, &self.language)
-    }
-
     /// Run synchronous work in this language, restoring the thread's previous language on exit.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
         self.with_formatters(f)
@@ -280,6 +277,10 @@ pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
 
 /// Render in the active scoped language (or English). Request boundaries pass a [`LanguageContext`].
 pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+    #[cfg(not(culprit_browser_catalog))]
+    if let Some(token) = recording::message_token(key, args) {
+        return token;
+    }
     LanguageContext::current().t(key, args)
 }
 

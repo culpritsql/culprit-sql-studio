@@ -7,8 +7,9 @@ use crate::query_store::{
 };
 use culprit_model::{
     Error, Metric, Result, SourceOutcome, SourceState, format,
+    i18n::Message,
     identity::{NativePlanIdentity, NativeQueryIdentity},
-    key, locate_error,
+    key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::NativeMeasurementKey,
     t,
@@ -86,12 +87,14 @@ fn render_statement(
     let resolved = index.resolve(identity, recorded_id)?;
     let binding = resolved.state();
     let qualification = match binding {
-        QueryStoreStatementBinding::Captured => t!("view.page_server_reads.statement.captured"),
-        QueryStoreStatementBinding::Matched => t!("view.page_server_reads.statement.matched"),
-        QueryStoreStatementBinding::NotObserved => t!("view.page_server_reads.statement.not_observed"),
-        QueryStoreStatementBinding::SourceUnverified => t!("view.page_server_reads.statement.unverified"),
-        QueryStoreStatementBinding::SourceChanged => t!("view.page_server_reads.statement.changed"),
-        QueryStoreStatementBinding::IdentityUnavailable => t!("view.page_server_reads.statement.identity_unavailable"),
+        QueryStoreStatementBinding::Captured => message!("view.page_server_reads.statement.captured"),
+        QueryStoreStatementBinding::Matched => message!("view.page_server_reads.statement.matched"),
+        QueryStoreStatementBinding::NotObserved => message!("view.page_server_reads.statement.not_observed"),
+        QueryStoreStatementBinding::SourceUnverified => message!("view.page_server_reads.statement.unverified"),
+        QueryStoreStatementBinding::SourceChanged => message!("view.page_server_reads.statement.changed"),
+        QueryStoreStatementBinding::IdentityUnavailable => {
+            message!("view.page_server_reads.statement.identity_unavailable")
+        }
     };
     let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let evidence = match resolved.definition() {
@@ -111,14 +114,14 @@ fn render_statement(
         },
     };
     let origin = match evidence.origin {
-        StatementOrigin::Application => t!("view.page_server_reads.statement.origin.application"),
+        StatementOrigin::Application => message!("view.page_server_reads.statement.origin.application"),
         StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring => {
-            t!("view.page_server_reads.statement.origin.culprit")
+            message!("view.page_server_reads.statement.origin.culprit")
         }
-        StatementOrigin::EngineInternal => t!("view.page_server_reads.statement.origin.internal"),
-        StatementOrigin::Unknown => t!("view.page_server_reads.statement.origin.unknown"),
+        StatementOrigin::EngineInternal => message!("view.page_server_reads.statement.origin.internal"),
+        StatementOrigin::Unknown => message!("view.page_server_reads.statement.origin.unknown"),
     };
-    Ok(Box::new(evidence.explanation(format!("{qualification} {origin}"))))
+    Ok(Box::new(evidence.explanation(Message::append_paragraph(qualification, origin))))
 }
 
 fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: bool, limitations: &mut Vec<String>) {
@@ -240,7 +243,7 @@ fn runtime_entries(
                 reference: Box::new(row.reference.clone()),
                 native: Box::new(runtime.key.clone()),
             },
-            executions: runtime.executions.clone(),
+            executions: runtime.executions.into(),
             explanation,
             statement,
         })
@@ -464,6 +467,7 @@ pub fn invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn request_lifetime_exact_counts_are_informational_and_never_historical_averages() {
@@ -479,5 +483,46 @@ mod tests {
         for invalid in ["-1", "00", "1.5", "9223372036854775808", "18446744073709551615", ""] {
             assert!(explain_request(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn supported_native_null_zero_and_each_unavailable_profile_stay_distinct() {
+        let null = explain_statistics(
+            &PageServerReadStatistics { availability: PageServerReadAvailability::Available, ..Default::default() },
+            None,
+        )
+        .unwrap();
+        assert_eq!(null.metrics.len(), 5);
+        assert!(
+            null.metrics
+                .iter()
+                .all(|metric| metric.text.as_deref() == Some(t!("view.page_server_reads.unknown").as_str()))
+        );
+        let zero = explain_statistics(
+            &PageServerReadStatistics {
+                availability: PageServerReadAvailability::Available,
+                last_pages: Some("0".into()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_ne!(zero.summary, null.summary);
+        assert_eq!(
+            zero.metrics.iter().find(|metric| metric.is("view.page_server_reads.metric.last")).unwrap().text.as_deref(),
+            Some("0")
+        );
+        let summaries = [
+            PageServerReadAvailability::NotApplicable,
+            PageServerReadAvailability::Unavailable,
+            PageServerReadAvailability::Unknown,
+        ]
+        .map(|availability| {
+            let explanation =
+                explain_statistics(&PageServerReadStatistics { availability, ..Default::default() }, None).unwrap();
+            assert!(explanation.metrics.is_empty());
+            explanation.summary
+        });
+        assert_eq!(summaries.iter().collect::<BTreeSet<_>>().len(), 3);
     }
 }

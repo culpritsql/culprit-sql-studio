@@ -12,7 +12,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
     ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
         let origin = lookup.origin.as_origin();
-        if RequestLocator::from_identity(origin.statement_identity).is_none() {
+        if !RequestLocator::accepts(origin.statement_identity) {
             return Err(invalid_data());
         }
         if origin.database_writable.is_none() {

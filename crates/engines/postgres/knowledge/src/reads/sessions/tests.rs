@@ -235,6 +235,21 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     );
 }
 
+/// The server gives the application's text and no command, so only a word of PostgreSQL's own becomes one.
+#[test]
+fn a_command_is_a_word_of_the_engine() {
+    let mut record = native::activity::decode_row(activity(BACKEND, REQUEST, "app"), "16384").unwrap();
+    for (sql, command) in [
+        ("/* job 7 */ update orders set total = 4217", Some("UPDATE")),
+        ("(SELECT 1)", Some("SELECT")),
+        ("alice@example.com owes 4217", None),
+        ("4217", None),
+    ] {
+        record.sql = Some(sql.into());
+        assert_eq!(native::activity::project(&record).command.as_deref(), command, "{sql}");
+    }
+}
+
 #[tokio::test]
 async fn an_out_of_range_native_pid_is_malformed_input_before_any_native_read() {
     let mut target = original().await;

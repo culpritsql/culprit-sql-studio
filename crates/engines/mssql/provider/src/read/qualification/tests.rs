@@ -3,11 +3,12 @@ use super::{
     scripted::{AFTER, PREP, ScriptedSession, authority, login, platform},
     *,
 };
+use crate::resources::test_support::refusal;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_model::{Error, ErrorCode, plan::digest};
+use culprit_model::{ErrorCode, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadWork, NativeReadWorkIssue,
     qualification::{Qualification, SourceReadMetrics},
@@ -159,8 +160,8 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     assert_eq!(interval.latest.as_ref().unwrap().query_ordinal, 1);
     assert_eq!(interval.session.id, "71");
     assert_eq!(interval.reader_generation, "1");
-    assert_eq!(interval.initial.cpu_ms.as_deref(), Some("10"));
-    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms.as_deref(), Some("20"));
+    assert_eq!(interval.initial.cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(20)));
     let paid = work.qualification_work.as_ref().unwrap();
     assert!(metrics.covers_source(1));
     assert_eq!(paid.preparation.queries, 3);
@@ -216,7 +217,7 @@ async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_ori
                 Ok(vec![Rec::of(&[("session_id", Val::Int(71)), ("login_time", Val::Text(login(71)))])]),
                 Ok(vec![platform()]),
                 Ok(vec![authority(PREP, 71, 1)]),
-                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "private-source-error"))),
+                Err(refusal(ErrorCode::PermissionDenied, 300)),
             ]);
         }
         let Err(error) = reader.query("SELECT /* culprit */ original_source", vec![], 1).await else {

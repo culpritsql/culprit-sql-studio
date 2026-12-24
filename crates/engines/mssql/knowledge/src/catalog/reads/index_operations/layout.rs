@@ -86,12 +86,10 @@ impl Layout {
     }
 
     #[cfg(feature = "native-reads")]
+    /// With the option for sequential keys and without it, as on a server before 2019.
     pub(crate) fn declared_layouts() -> [Self; 2] {
-        let columns = Self::column_names().map(str::to_owned).collect();
-        let all = Self { columns, sequential_option: true };
-        let mut application = all.clone().for_application();
-        application.sequential_option = false;
-        [all, application]
+        let columns: BTreeSet<_> = Self::column_names().map(str::to_owned).collect();
+        [true, false].map(|sequential_option| Self { columns: columns.clone(), sequential_option })
     }
 
     fn column_names() -> impl Iterator<Item = &'static str> {

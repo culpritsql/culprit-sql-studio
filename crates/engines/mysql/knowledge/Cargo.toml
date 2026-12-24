@@ -14,6 +14,7 @@ native-test-support = ["dep:async-trait"]
 
 [dev-dependencies]
 async-trait.workspace = true
+culprit-check-kit = { workspace = true, features = ["test-support"] }
 
 [dependencies]
 async-trait = {workspace=true,optional=true}

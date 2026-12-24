@@ -33,7 +33,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         let mut first = true;
         loop {
             let progress = source.query_progress(session, first || !args.watch).await?;
-            out.query_progress(&progress, !first, ws.roster(), || source.identity_masker())?;
+            out.query_progress(&progress, !first, ws.roster())?;
             out.flush()?;
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
@@ -42,7 +42,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
-    out.live(ws.execution().live(&args.connection).await?.view());
+    out.live(ws.execution().live(&ws.connections().select(&args.connection)?).await?.view());
     Ok(0)
 }
 

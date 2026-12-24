@@ -4,7 +4,7 @@ use crate::analytical::{
     payloads::{PayloadInventory, PreparedPayloads},
     schema::{ProjectedRow, cell},
 };
-use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::ActivityClient};
 use culprit_protocol::{DecodedProjection as Decoded, activity::ActivityPoint};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -22,7 +22,8 @@ impl Activity {
         let request = row.key.request.as_ref();
         let counters = row.request_counters.as_ref();
         let wait = row.wait.as_ref();
-        let client = row.client.as_ref();
+        // The facts keep a stored name as it is. People query these columns, so a password in it is left out.
+        let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
         Self {
             activity_facts: payloads.activity_facts(row)?,
             blocking_status: cell(&row.blocking_status)?,
@@ -45,19 +46,19 @@ impl Activity {
             session_logical_reads: cell(&row.session_counters.logical_reads)?,
             session_physical_reads: cell(&row.session_counters.physical_reads)?,
             session_writes: cell(&row.session_counters.writes)?,
-            request_cpu_ms: cell(&counters.and_then(|sample| sample.cpu_ms.as_deref()))?,
-            request_logical_reads: cell(&counters.and_then(|sample| sample.logical_reads.as_deref()))?,
-            request_physical_reads: cell(&counters.and_then(|sample| sample.physical_reads.as_deref()))?,
-            request_writes: cell(&counters.and_then(|sample| sample.writes.as_deref()))?,
+            request_cpu_ms: cell(&counters.and_then(|sample| sample.cpu_ms))?,
+            request_logical_reads: cell(&counters.and_then(|sample| sample.logical_reads))?,
+            request_physical_reads: cell(&counters.and_then(|sample| sample.physical_reads))?,
+            request_writes: cell(&counters.and_then(|sample| sample.writes))?,
             wait_type: cell(&wait.and_then(|sample| sample.native_type.as_deref()))?,
-            wait_elapsed_ms: cell(&wait.and_then(|sample| sample.elapsed_ms.as_deref()))?,
+            wait_elapsed_ms: cell(&wait.and_then(|sample| sample.elapsed_ms))?,
             wait_resources: cell(&wait.map(|sample| &sample.identified_resources))?,
             wait_owners: cell(&wait.map(|sample| &sample.owners))?,
             query_hash: cell(&row.query_hash)?,
             statement_identity: cell(&row.statement_identity)?,
-            client_application: cell(&client.and_then(|client| client.application.as_deref()))?,
-            client_user: cell(&client.and_then(|client| client.user.as_deref()))?,
-            client_host: cell(&client.and_then(|client| client.host.as_deref()))?,
+            client_application: cell(&client.application.as_deref())?,
+            client_user: cell(&client.user.as_deref())?,
+            client_host: cell(&client.host.as_deref())?,
         }
         .append_to(output)
     }

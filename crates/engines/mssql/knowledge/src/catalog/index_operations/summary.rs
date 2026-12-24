@@ -64,8 +64,7 @@ fn sum(rows: &[&MssqlIndexOperations], kind: MssqlIndexCounter) -> Result<Option
     let mut sum = 0u128;
     for row in rows {
         let Some(value) = row.counter(kind) else { return Ok(None) };
-        let value = value.parse::<u64>().map_err(|_| crate::row::invalid_data())?;
-        sum = sum.checked_add(value as u128).ok_or_else(crate::row::invalid_data)?;
+        sum = sum.checked_add(u128::from(value.get())).ok_or_else(crate::row::invalid_data)?;
     }
     Ok(Some(sum))
 }

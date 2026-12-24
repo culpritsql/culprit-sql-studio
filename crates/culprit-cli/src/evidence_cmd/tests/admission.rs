@@ -105,7 +105,7 @@ async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
     let (source, mut diagnosis) = culprit_workspace::fixture_admission::recorded::derived_diagnosis_output();
     let engine = source.target.engine();
     let mut builder = culprit_model::AdviceSql::builder();
-    builder.schema_object("order details", culprit_model::AdviceIdentifierQuote::Strict);
+    builder.identifier("order details", culprit_model::AdviceIdentifierQuote::Strict);
     let advice = builder.build();
     let finding = &mut diagnosis.findings[0];
     finding.advice_engine = Some(engine.clone());
@@ -271,7 +271,7 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
                     assert_eq!(json["report"]["native_rows"], analysis.report.native_rows);
                     assert_eq!(
                         json["report"]["entries"][0]["waiting_tasks_count"],
-                        analysis.report.entries[0].observation.waiting_tasks_count
+                        analysis.report.entries[0].observation.waiting_tasks_count.to_string()
                     );
                     for key in ["capture_manifest_sha256", "recovery_manifest_sha256", "native_payload_sha256"] {
                         assert!(!json.to_string().contains(key), "{json}");
@@ -781,9 +781,9 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                 for private in ["source", "capture", "capture_manifest_sha256", "recovery_manifest_sha256", "records"] {
                     assert!(projected["context"].get(private).is_none());
                 }
-                let entry = &projected["report"]["entries"][0];
-                assert_eq!(entry["observation_key"], culprit_model::REDACTED_PLACEHOLDER);
-                assert_eq!(entry["identity"]["qualifiers"]["query_hash"], culprit_model::REDACTED_PLACEHOLDER);
+                let (entry, own) = (&projected["report"]["entries"][0], &report.report.entries[0]);
+                assert_eq!(entry["observation_key"], own.observation_key);
+                assert_eq!(entry["identity"]["qualifiers"]["query_hash"], own.identity.qualifiers["query_hash"]);
                 saved
                     .for_source(full.roster(), original.source())
                     .emit(&projected, || native::collected_compilation(&report))

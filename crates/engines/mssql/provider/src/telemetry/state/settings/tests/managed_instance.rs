@@ -1,5 +1,6 @@
 //! Native-shaped MI controls reuse the existing Settings script, frame, decoder and capture owner.
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_mssql_knowledge::query_store::options::OptionNature;
 
 const EDITION: i64 = crate::probe::ENGINE_EDITION_MANAGED_INSTANCE;
@@ -30,7 +31,10 @@ fn responses(major: u32) -> Vec<ReadResult<Vec<Rec>>> {
         );
     }
     rows[6] = Ok(vec![framed(replace(&properties(), &[("native_engine_edition", Val::Int(EDITION))]))]);
-    rows[12] = Ok(vec![framed(replace(&crate::settings::tests::options(), &[("engine_edition", Val::Int(EDITION))]))]);
+    rows[12] = Ok(vec![framed(replace(
+        &culprit_mssql_knowledge::catalog::reads::settings::fixture::options(),
+        &[("engine_edition", Val::Int(EDITION))],
+    ))]);
     rows
 }
 fn paid_reader(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> FakeRead {
@@ -120,7 +124,7 @@ async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_se
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = responses(12);
-    rows[2] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native process epoch denied")));
+    rows[2] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = source(rows, &budget());
     assert!(source.observe().await.is_err());
     assert_eq!(source.query_count(), 4, "a completed denied epoch leaves the ordinary authority unqualified");
@@ -133,10 +137,10 @@ async fn mi_native_permission_or_null_family_preserves_independent_raw_values_wi
     for denied in [false, true] {
         let mut rows = responses(12);
         rows[8] = if denied {
-            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native scoped catalog denied")))
+            Err(refusal(ErrorCode::PermissionDenied, 300))
         } else {
             Ok(vec![framed(replace(
-                &crate::settings::tests::scoped(),
+                &culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
                 &[("value_text", Val::Null), ("is_value_default", Val::Null)],
             ))])
         };
@@ -168,7 +172,10 @@ async fn mi_foreign_database_or_changed_role_in_any_catalog_frame_stops_before_s
         ("culprit_settings_updateability", Val::Text("READ_ONLY".into())),
     ] {
         let mut rows = responses(12);
-        rows[8] = Ok(vec![framed_with(crate::settings::tests::scoped(), replace(&control(), &[(field, value)]))]);
+        rows[8] = Ok(vec![framed_with(
+            culprit_mssql_knowledge::catalog::reads::settings::fixture::scoped(),
+            replace(&control(), &[(field, value)]),
+        )]);
         let mut source = source(rows, &budget());
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 9);
@@ -229,7 +236,7 @@ async fn mi_cancellation_and_stricter_query_caps_cannot_skip_final_native_author
 async fn a_settings_family_that_loses_its_socket_preserves_the_error_and_never_dispatches_sibling_pressure() {
     for mi in [false, true] {
         let mut rows = if mi { responses(12) } else { replies() };
-        rows[8] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "original native catalog denial")));
+        rows[8] = Err(refusal(ErrorCode::PermissionDenied, 300));
         let mut source = fixture(paid_reader(rows, &budget()).change_generation_at(9), &budget(), None);
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::PermissionDenied);
         assert_eq!(source.query_count(), 9, "retired original cannot reopen to admit the next catalog");

@@ -4,7 +4,7 @@
 use super::{
     AdviceFragment, AdviceFragmentSet, AdviceIdentifierQuote, AdviceLiteralStyle, AdvicePart, AdviceSizeUnit,
     AdviceSql, MAX_ADVICE_EXPRESSION_BYTES, MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_PARTS, MAX_ADVICE_TOTAL_BYTES,
-    MAX_ADVICE_VALUE_BYTES, SensitiveKind, StatementSqlSource, SuggestedSql, intern_for_active_read,
+    MAX_ADVICE_VALUE_BYTES, StatementSqlSource, SuggestedSql, intern_for_active_read,
 };
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -41,16 +41,9 @@ enum DeferredAdvicePart {
         value: u64,
         unit: AdviceSizeUnit,
     },
-    SchemaObject {
+    Identifier {
         #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_IDENTIFIER_BYTES>")]
         name: String,
-        #[serde(default)]
-        quote: AdviceIdentifierQuote,
-    },
-    SensitiveIdentifier {
-        sensitive: SensitiveKind,
-        #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_IDENTIFIER_BYTES>")]
-        value: String,
         #[serde(default)]
         quote: AdviceIdentifierQuote,
     },
@@ -58,28 +51,26 @@ enum DeferredAdvicePart {
         #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_EXPRESSION_BYTES>")]
         text: String,
     },
-    UserValue {
+    ColumnType {
+        #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_EXPRESSION_BYTES>")]
+        text: String,
+    },
+    ShownValue {
         #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_VALUE_BYTES>")]
         value: String,
         #[serde(default)]
         style: AdviceLiteralStyle,
     },
-    RedactedIdentifier {
-        sensitive: SensitiveKind,
-    },
-    RedactedValue,
+    UnnamedDatabase,
 }
 
 impl DeferredAdvicePart {
     fn byte_len(&self) -> usize {
         match self {
-            Self::Product { text } | Self::UserExpression { text } => text.len(),
-            Self::SchemaObject { name, .. } => name.len(),
-            Self::SensitiveIdentifier { value, .. } | Self::UserValue { value, .. } => value.len(),
-            Self::ProductNumber { .. }
-            | Self::ProductSize { .. }
-            | Self::RedactedIdentifier { .. }
-            | Self::RedactedValue => 0,
+            Self::Product { text } | Self::UserExpression { text } | Self::ColumnType { text } => text.len(),
+            Self::Identifier { name, .. } => name.len(),
+            Self::ShownValue { value, .. } => value.len(),
+            Self::ProductNumber { .. } | Self::ProductSize { .. } | Self::UnnamedDatabase => 0,
         }
     }
 }
@@ -170,14 +161,11 @@ impl BoundedParts {
                 }
                 DeferredAdvicePart::ProductNumber { value } => AdvicePart::ProductNumber { value },
                 DeferredAdvicePart::ProductSize { value, unit } => AdvicePart::ProductSize { value, unit },
-                DeferredAdvicePart::SchemaObject { name, quote } => AdvicePart::SchemaObject { name, quote },
-                DeferredAdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
-                    AdvicePart::SensitiveIdentifier { sensitive, value, quote }
-                }
+                DeferredAdvicePart::Identifier { name, quote } => AdvicePart::Identifier { name, quote },
                 DeferredAdvicePart::UserExpression { text } => AdvicePart::UserExpression { text },
-                DeferredAdvicePart::UserValue { value, style } => AdvicePart::UserValue { value, style },
-                DeferredAdvicePart::RedactedIdentifier { sensitive } => AdvicePart::RedactedIdentifier { sensitive },
-                DeferredAdvicePart::RedactedValue => AdvicePart::RedactedValue,
+                DeferredAdvicePart::ColumnType { text } => AdvicePart::ColumnType { text },
+                DeferredAdvicePart::ShownValue { value, style } => AdvicePart::ShownValue { value, style },
+                DeferredAdvicePart::UnnamedDatabase => AdvicePart::UnnamedDatabase,
             };
             out.push(resolved);
         }

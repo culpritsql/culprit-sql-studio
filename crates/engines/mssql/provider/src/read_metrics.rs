@@ -16,7 +16,7 @@ pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
         ReadOutcome::QuiescentStop(reason) | ReadOutcome::NeedsAttention(ReadError::Stopped(reason)) => {
             ReadTaskOutcome::stopped(*reason)
         }
-        ReadOutcome::NeedsAttention(ReadError::Source(error)) => {
+        ReadOutcome::Refused(error) | ReadOutcome::NeedsAttention(ReadError::Source(error)) => {
             let reason = CollectionStop::from_error(error);
             ReadTaskOutcome {
                 timed_out: reason == CollectionStop::TimedOut,

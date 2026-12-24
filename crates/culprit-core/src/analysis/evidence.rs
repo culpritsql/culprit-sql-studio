@@ -3,7 +3,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
-use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
+use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
 use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 
@@ -21,12 +21,17 @@ pub(super) fn assess_registered(
     culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, contribution, observation)
 }
 
-pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<String> {
+pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<LocalizedText> {
     let contribution = crate::native_spec(engine.resolved()).evidence();
     culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, contribution)
 }
 
-pub fn index_catalog_for_table_in(s: &Snapshot, schema: &str, table: &str, engine: EngineAccess) -> Option<String> {
+pub fn index_catalog_for_table_in(
+    s: &Snapshot,
+    schema: &str,
+    table: &str,
+    engine: EngineAccess,
+) -> Option<LocalizedText> {
     let contribution = crate::native_spec(engine.resolved()).evidence();
     culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, contribution)
 }
@@ -65,16 +70,16 @@ impl ScanEvidenceSource for Snapshot {
         !self.foreign_keys.is_empty()
     }
 
-    fn has_settings(&self) -> bool {
-        !self.settings.is_empty()
+    fn unindexed_foreign_keys_are_sized(&self) -> bool {
+        crate::analysis::indexes::unindexed_foreign_keys_are_sized(self)
     }
 
-    fn has_statistics_evidence(&self) -> bool {
-        !self.statistics.is_empty()
-            || self
-                .source_outcome(culprit_model::coverage::sources::STATISTICS)
-                .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-            || (!self.tables.is_empty() && self.tables.iter().all(|t| t.modifications_since_analyze.is_some()))
+    fn filtered_scans_are_measured(&self, position: usize, engine: EngineAccess) -> bool {
+        crate::analysis::indexes::filtered_scans_are_measured(self, position, engine)
+    }
+
+    fn has_settings(&self) -> bool {
+        !self.settings.is_empty()
     }
 
     fn has_histograms(&self) -> bool {
@@ -82,11 +87,11 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn has_waits(&self) -> bool {
-        !self.waits.is_empty()
+        !self.waits.is_empty() && self.waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
-    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-        self.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()).collect()
+    fn indexes(&self) -> Vec<&culprit_model::catalog::IndexStat> {
+        self.indexes.iter().map(|index| &index.base).collect()
     }
 
     fn tables_empty(&self) -> bool {
@@ -97,6 +102,7 @@ impl ScanEvidenceSource for Snapshot {
         self.tables.iter().all(|t| {
             let facts = TableMeasureFacts {
                 rows: t.rows,
+                planner_rows: t.storage.as_ref().and_then(|v| v.planner_rows),
                 is_heap: t.is_heap,
                 dead_rows: t.dead_rows,
                 xid_age: t.xid_age,
@@ -104,8 +110,10 @@ impl ScanEvidenceSource for Snapshot {
                 bloat_bytes: t.storage.as_ref().and_then(|v| v.bloat_bytes),
                 hot_updates: t.storage.as_ref().and_then(|v| v.hot_updates),
                 lob_bytes: t.lob_bytes,
-                total_bytes: t.total_bytes,
+                row_bytes: t.in_row_bytes.or(t.data_bytes),
                 seq_rows_read: t.seq_rows_read,
+                modifications_since_analyze: t.modifications_since_analyze,
+                has_storage: t.storage.is_some(),
             };
             table_is_measured(facts, measure, || {
                 crate::analysis::indexes::measured_writes(self, &t.schema, &t.name).is_some()
@@ -113,8 +121,8 @@ impl ScanEvidenceSource for Snapshot {
         })
     }
 
-    fn index_usage_covers_all_read_members(&self) -> bool {
-        crate::analysis::indexes::index_usage_covers_all_read_members(self)
+    fn index_usage_scope(&self) -> Option<culprit_model::catalog::IndexUsageScope> {
+        self.index_usage_scope()
     }
 
     fn has_native_observation(&self, observation: Observation) -> bool {
@@ -131,6 +139,6 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn has_plan_cache(&self) -> bool {
-        self.plan_cache.is_some()
+        self.mssql().is_some_and(|facts| facts.plan_cache.is_some())
     }
 }

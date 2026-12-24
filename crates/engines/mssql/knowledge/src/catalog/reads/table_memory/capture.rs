@@ -4,6 +4,8 @@ use crate::catalog::reads::table_memory as native;
 use crate::local_source::Context;
 use crate::operations::table_memory::{TableMemoryCoverage, TableMemoryFrame, TableMemoryOrigin};
 use crate::row::invalid_data;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -33,9 +35,13 @@ pub struct Capture {
     original: Option<(Context, native::TargetPoint, String)>,
 }
 
-impl Capture {
-    pub fn new(target: MssqlObjectIdentity, host: String, port: u16) -> Self {
-        Self { host, port, target, original: None }
+/// The table whose memory is read.
+pub struct TableMemoryRequest(pub MssqlObjectIdentity);
+
+impl FrozenRequest for TableMemoryRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { host, port, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, target: self.0, original: None })
     }
 }
 fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {

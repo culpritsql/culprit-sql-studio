@@ -11,6 +11,7 @@ use crate::{
         StateSnapshotDescription, TelemetryRecord, plan_in,
     },
 };
+use culprit_model::Counter;
 use culprit_model::{
     Engine,
     coverage::StateSourceCoverage,
@@ -88,7 +89,7 @@ fn context() -> CachedStatementContext {
         query_hash: Some(HASH.into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some((SQL.len() * 2).to_string()),
+        source_text_bytes: Some(Counter::new(SQL.len() as u64 * 2)),
         source_text_complete: true,
     }
 }
@@ -123,7 +124,7 @@ fn plan_payload(raw: &str) -> MssqlCachedPayload {
 
 fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     let value = MssqlCachedPayload {
-        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(raw.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(raw.as_bytes())),
         payload,
     };
@@ -262,7 +263,7 @@ fn retained_actual_rows_have_no_borrowed_module_kind_cache_population_or_placeho
         relational_input_proof: None,
         parameter_context_proof: None,
         context: context(),
-        statement_executions: Some(u64::MAX.to_string()),
+        statement_executions: Some(Counter::new(u64::MAX)),
         last_start_without_offset: Some("2026-11-14T11:59:59.997".into()),
         database_last_query_plan_stats: Some(false),
         statement: MssqlCachedPayload {
@@ -313,7 +314,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
         relational_input_proof: None,
         parameter_context_proof: None,
         context: context(),
-        statement_executions: Some("0".into()),
+        statement_executions: Some(Counter::new(0)),
         last_start_without_offset: None,
         database_last_query_plan_stats: None,
         statement: MssqlCachedPayload {

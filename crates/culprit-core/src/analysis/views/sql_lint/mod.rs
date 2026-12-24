@@ -17,7 +17,7 @@ use culprit_model::{
 };
 #[cfg(test)]
 mod alter_table {
-    pub(super) use culprit_checks::sql_lint::normalized_base_type;
+    pub(super) use culprit_checks::sql_lint::normalized_base_type_with;
 }
 #[cfg(test)]
 mod lex {
@@ -25,7 +25,7 @@ mod lex {
 }
 #[cfg(test)]
 mod rewrite {
-    pub(super) use culprit_check_kit::sql_lint::confirmed_statement_spans;
+    pub(super) use culprit_check_kit::sql_lint::try_confirmed_statement_spans;
 }
 use culprit_model::Profile;
 

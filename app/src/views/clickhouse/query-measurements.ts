@@ -1,7 +1,12 @@
 import type { QueryStat } from "../../lib/report-workload";
 
+export function queryResources(query: Pick<QueryStat, "costs">) {
+  const native = query.costs?.native;
+  return native?.engine === "clickhouse" ? native.facts : null;
+}
+
 export function executionWindowMeasurements(query: Pick<QueryStat, "costs">) {
-  const window = query.costs?.clickhouse;
+  const window = queryResources(query);
   if (!window) return null;
   return {
     bytes_read: Number(window.bytes_read),

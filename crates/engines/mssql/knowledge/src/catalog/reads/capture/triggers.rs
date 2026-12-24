@@ -1,7 +1,7 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::triggers;
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
@@ -16,7 +16,7 @@ impl CatalogRecipe for Triggers {
     fn query(&self, _: &()) -> String {
         triggers::select_sql(triggers::Selection::AllDml)
     }
-    fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow> {
+    fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Trigger(Box::new(crate::catalog::triggers::MssqlDmlTrigger::decode(row)?)))
     }
 }

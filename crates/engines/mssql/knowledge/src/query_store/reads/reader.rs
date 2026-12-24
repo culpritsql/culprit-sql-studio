@@ -7,11 +7,13 @@ use crate::row::{integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::workload::RuntimePopulationCatalog;
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 mod authority;
 use authority::{Membership, Profile, Window};
 mod batch;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 mod summaries;
 const MAX_RESULT_ROWS: usize = 10_000;
 // Synapse exposes placeholder count/context/memory values. Only these native SQL Server database profiles
@@ -27,6 +29,7 @@ pub struct Reader<R> {
     stopped: Option<culprit_model::Error>,
     requested_population: Option<NativeIdentity>,
     summaries: Option<Result<Vec<PlanSummary>>>,
+    unread_counts: Vec<UnreadCount>,
     connection_generation: Option<u64>,
     batch: Option<batch::Batch>,
 }
@@ -37,7 +40,7 @@ struct RuntimeLayout {
     mode: crate::query_store::QueryStoreReadMode,
 }
 impl<R: SqlServerSession> Reader<R> {
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn observed_native_layout(&self) -> Result<NativeLayout> {
         self.profile.observed().ok_or_else(invalid_data)
     }
@@ -57,11 +60,12 @@ impl<R: SqlServerSession> Reader<R> {
             stopped: None,
             requested_population: None,
             summaries: None,
+            unread_counts: Vec::new(),
             connection_generation: None,
             batch: None,
         }
     }
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn with_test_layout(io: R, row: &NativeRow) -> Result<Self> {
         let mut reader = Self::new(io);
         reader.profile.observe(row)?;
@@ -406,6 +410,10 @@ impl<R: SqlServerSession> Reader<R> {
         }
         Ok((self.window.current().ok_or_else(invalid_data)?.clone(), verification))
     }
+    /// What the summaries lack. A plan that was left out counts for every replica group, because its row wasn't read.
+    pub fn unread_counts(&self) -> &[UnreadCount] {
+        &self.unread_counts
+    }
     pub async fn summary(&mut self, window_minutes: u32) -> Result<Vec<PlanSummary>> {
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
@@ -531,7 +539,7 @@ pub fn ids_parameter(ids: &[String]) -> Result<SqlParameter> {
     Ok(SqlParameter::Text(xml))
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R: SqlServerSession> Reader<R> {
     pub fn fixture_session_mut(&mut self) -> &mut R {
         &mut self.io
@@ -553,3 +561,36 @@ impl<R: SqlServerSession> Reader<R> {
         self.summaries.is_some()
     }
 }
+
+#[cfg(test)]
+mod datasets_tests;
+
+#[cfg(test)]
+mod batch_tests;
+
+#[cfg(test)]
+mod compilation_profile_tests;
+
+#[cfg(test)]
+mod configured_log_rate_tests;
+
+#[cfg(test)]
+mod interval_filter_tests;
+
+#[cfg(test)]
+mod observed_tests;
+
+#[cfg(test)]
+mod replica_tests;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
+mod profile_failure_tests;
+
+#[cfg(test)]
+mod native_population_profile_tests;

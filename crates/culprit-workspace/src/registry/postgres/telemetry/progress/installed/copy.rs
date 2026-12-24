@@ -2,6 +2,7 @@ use super::*;
 use super::{self as progress, test_support::*};
 use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_core::telemetry::{ActivityRequestFocus, CurrentRequestWorkSnapshot, SourceObservation};
+use culprit_model::Counter;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_model::{
     coverage::SourceState,
@@ -17,7 +18,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
         ("fixture.invalid", 9),
         42,
         Some(focus),
-        &progress::current_work_budget(&CollectionBudget::default()),
+        &Route::CurrentRequestWork.bounded(&CollectionBudget::default()),
         progress::reader::Mode::CurrentWork,
         inspection::owner().grammar(),
     )
@@ -62,7 +63,10 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
             7,
             "six actor/context points plus one COPY view; shared ReadSession setup consumes the eighth query"
         );
-        assert_eq!(current_work_budget(&CollectionBudget::upper_limits()).max_queries, io.calls.len() as u32 + 1);
+        assert_eq!(
+            Route::CurrentRequestWork.bounded(&CollectionBudget::upper_limits()).max_queries,
+            io.calls.len() as u32 + 1
+        );
         assert_eq!(io.calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_copy")).count(), 1);
         assert!(
             !io.calls
@@ -81,13 +85,13 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
         assert!(!query.contains("p.phase") && !io.calls[2].contains("current_sql"));
         let point = copy_point(&input);
         assert_eq!(point.actor, original_focus().original.key);
-        assert_eq!(point.statement_identity, original_focus().statement_identity);
+        assert_eq!(Some(&point.statement_identity), original_focus().statement_identity.as_ref());
         assert_eq!(point.scope, ActivityScopeBasis::SessionDatabase);
         assert!(matches!(point.statement, DefinitionPayload::Unavailable { .. }));
-        assert_eq!(native(&input).bytes_processed.as_deref(), Some("9007199254740993"));
-        assert_eq!(native(&input).bytes_total.as_deref(), Some("0"));
-        assert_eq!(native(&input).tuples_processed.as_deref(), Some("9007199254740993"));
-        assert_eq!(native(&input).tuples_skipped.as_deref(), skipped);
+        assert_eq!(native(&input).bytes_processed, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(native(&input).bytes_total, Some(Counter::new(0)));
+        assert_eq!(native(&input).tuples_processed, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(native(&input).tuples_skipped.map(String::from).as_deref(), skipped);
         assert_eq!(native(&input).relation_oid, "0");
         assert_eq!(input.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     }
@@ -213,7 +217,7 @@ async fn live_copy_uses_the_same_typed_point_without_a_fake_phase_or_completion_
     let live = progress::project("42", captured);
     assert_eq!(live.running, Some(true));
     assert!(live.current_work.as_ref().unwrap().is_valid());
-    assert!(live.phase.is_none() && live.phase_percent.is_none() && live.estimate.is_none());
+    assert!(live.phase.is_none() && live.phase_fraction.is_none() && live.estimate.is_none());
     assert!(live.note.as_ref().is_some_and(|caption| caption.contains("9007199254740993")));
     assert!(live.request_key.is_some());
 }

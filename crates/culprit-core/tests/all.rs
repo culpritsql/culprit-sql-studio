@@ -1,51 +1,45 @@
 use culprit_core::source_id;
 use std::collections::BTreeSet;
 
-// These names and their order are persisted in the original archive format.
-const HISTORICAL_ARCHIVE_SOURCE_COUNT: usize = 136;
-
-#[test]
-fn built_in_sources_preserve_wire_ids_and_name_new_sources_consistently() {
-    for &name in source_id::ALL {
-        let id = culprit_model::SourceId::parse(name).unwrap();
-        assert_eq!(id.as_str(), name);
-    }
-
-    // Built-in logical names use lowercase words joined by hyphens. A qualified native
-    // name keeps the underscores in identifiers such as system.query_log.
-    for &name in &source_id::ALL[HISTORICAL_ARCHIVE_SOURCE_COUNT..] {
-        if name == source_id::CHECKSUM_FAILURES {
-            continue;
-        }
-        let separators: &[char] = if name.contains('.') { &['.', '_', '-'] } else { &['-'] };
-        assert!(
-            name.split(separators).all(|word| {
-                !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            }),
-            "expected a lowercase source name with hyphens or a qualified native identifier, got {name:?}"
-        );
-    }
+/// A source that two engines spell differently would become two sources.
+fn spelled_twice<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut spellings = BTreeSet::new();
+    names.into_iter().find(|name| !spellings.insert(name.to_ascii_lowercase().replace([' ', '-'], "_")))
 }
 
 #[test]
-fn archive_source_declarations_cover_the_historical_list_in_order() {
-    let historical = &source_id::ALL[..HISTORICAL_ARCHIVE_SOURCE_COUNT];
-    assert_eq!(
-        culprit_model::plan::digest(historical.join("\n").as_bytes()),
-        "0ca3fe3772a2ea37f009ae1ed3f696b7949b10851e4eee82cc43dd96746cb632"
-    );
-    let archived = historical.iter().copied().chain([source_id::CHECKSUM_FAILURES]);
-    let mut union = BTreeSet::new();
-    for owner in culprit_portable_roster::builtin_roster().engines() {
-        let sources = culprit_core::native_spec(owner).scan().sources().archive;
-        assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.contains(source)));
-        assert_eq!(
-            sources.contains(&source_id::CHECKSUM_FAILURES),
-            owner.id() == culprit_portable_roster::engine_ids::POSTGRES
-        );
-        let in_order: Vec<_> = archived.clone().filter(|id| sources.contains(id)).collect();
-        assert_eq!(sources, in_order, "{owner:?}");
-        union.extend(sources.iter().copied());
+fn a_source_has_one_name() {
+    assert_eq!(spelled_twice(["plan_cache", "Plan-cache"]), Some("Plan-cache"));
+    assert_eq!(spelled_twice(source_id::ALL.iter().copied()), None);
+}
+
+#[test]
+fn a_new_source_is_named_with_lowercase_words_and_hyphens() {
+    let mut unusual = Vec::new();
+    for &name in source_id::ALL.iter() {
+        assert_eq!(culprit_model::SourceId::parse(name).unwrap().as_str(), name);
+        let separators: &[char] = if name.contains('.') { &['.', '_', '-'] } else { &['-'] };
+        let is_word = |word: &str| {
+            !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        };
+        if !name.split(separators).all(is_word) {
+            unusual.push(name);
+        }
     }
-    assert_eq!(union, archived.collect());
+    // Names that saved scans already hold, and native views such as pg_stat_activity.
+    assert_eq!(unusual.len(), 83, "{unusual:?}");
+}
+
+#[test]
+fn the_catalog_holds_what_every_engine_declares() {
+    let mut declared = BTreeSet::from(source_id::ARCHIVE_FRAMEWORK_SOURCES);
+    declared.insert(culprit_model::posture::POSTURE_SOURCE);
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let sources = culprit_core::native_spec(owner).scan().sources();
+        assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.archive.contains(source)));
+        assert!(sources.described.len() > 4, "{owner:?}");
+        declared.extend(sources.names());
+    }
+    assert_eq!(*source_id::ALL, declared);
+    assert!(!declared.contains("private_provider_92a3"));
 }

@@ -215,7 +215,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
             &frame.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
-            &unqualified_owner_ids(&frame),
+            &unresolved_owners(&frame),
         )
         .unwrap();
         assert_eq!(blocking.waiting, 1);
@@ -374,6 +374,31 @@ async fn closure_depth_is_bounded_and_prepared_owners_need_no_backend_lookup() {
         &[ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }]
     );
     assert_eq!(reader.calls.len(), 2);
+}
+
+/// PostgreSQL reports a prepared transaction as backend 0, before every real one.
+#[tokio::test]
+async fn a_prepared_transaction_blocks_a_live_session_and_hides_no_session_beside_it() {
+    let roster = inspection::roster();
+    let engine = roster.require(&culprit_postgres_portable::ID).unwrap();
+    for (owners, head) in [(vec![0], "0"), (vec![0, 20], "20")] {
+        let mut frame = activity_frame(vec![metadata(10, "42", true)]);
+        let mut replies = vec![Ok(vec![edges(10, &owners)])];
+        if owners.contains(&20) {
+            replies.push(Ok(vec![context(metadata(20, "42", false), &[10])]));
+        }
+        replies.push(Ok(vec![lock(10)]));
+        blockers(&mut Reader::new(replies), &mut frame, options()).await.unwrap();
+        let sessions = frame.records.iter().map(project).collect::<Vec<_>>();
+        let blocking =
+            culprit_core::blocking::analyze_in(engine.spec(), &sessions, &[], &unresolved_owners(&frame)).unwrap();
+        assert_eq!((blocking.waiting, blocking.chains[0].head.as_str()), (1, head));
+        let prepared = matches!(
+            blocking.chains[0].tree.owner,
+            Some(ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, .. })
+        );
+        assert_eq!(prepared, head == "0", "{}", blocking.chains[0].headline);
+    }
 }
 
 #[tokio::test]

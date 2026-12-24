@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
@@ -65,9 +66,9 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
     else {
         panic!("compilation")
     };
-    assert_eq!(native.timings.last_duration_us.as_deref(), Some("9007199254740993"));
+    assert_eq!(native.timings.last_duration_us, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.timings.binding.average_cpu_us, None);
-    assert_eq!(native.timings.binding.last_duration_us.as_deref(), Some("0"));
+    assert_eq!(native.timings.binding.last_duration_us, Some(Counter::new(0)));
     assert_eq!(capture.metrics().recovery_objects, 1);
     assert!(!serde_json::to_string(&capture).unwrap().contains("private-compilation-value"));
 

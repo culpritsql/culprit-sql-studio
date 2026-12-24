@@ -6,6 +6,7 @@ use culprit_core::telemetry::{
     CachedRuntimeRead, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::{SourceOutcome, StateSourceCoverage},
@@ -67,17 +68,17 @@ fn data(count: usize) -> Box<Report> {
                     source_text_complete: false,
                 },
                 query_plan_hash: None,
-                executions: Some("17".into()),
+                executions: Some(Counter::new(17)),
                 counters: CachedRuntimeMetric::ALL
                     .into_iter()
                     .map(|metric| {
                         (
                             metric,
                             CachedCounterDistribution {
-                                total: EXACT_COUNT.into(),
-                                last: "3".into(),
-                                minimum: "0".into(),
-                                maximum: "4".into(),
+                                total: Counter::parse(EXACT_COUNT).unwrap(),
+                                last: Counter::new(3),
+                                minimum: Counter::new(0),
+                                maximum: Counter::new(4),
                             },
                         )
                     })
@@ -136,7 +137,7 @@ fn redacted_policy() -> SqlDisclosure {
 
 fn compact(data: &Report) -> Value {
     let mut response = json!({});
-    attach(&mut response, data, redacted_policy(), &IdentityMasker::unstamped());
+    attach(&mut response, data, redacted_policy());
     response
 }
 
@@ -228,7 +229,12 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
     };
     sample.counters.insert(
         CachedRuntimeMetric::SpilledPages,
-        CachedCounterDistribution { total: "0".into(), last: "0".into(), minimum: "0".into(), maximum: "0".into() },
+        CachedCounterDistribution {
+            total: Counter::new(0),
+            last: Counter::new(0),
+            minimum: Counter::new(0),
+            maximum: Counter::new(0),
+        },
     );
     let value = compact(&zero);
     assert_eq!(value["completed_spills"]["entries"][0]["state"], "no-recorded-spills");
@@ -298,7 +304,7 @@ fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     data.snapshot.sources = vec![SourceOutcome {
         source: culprit_model::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("private-permission-query-canary")),
+        reason: Some(culprit_model::LocalizedText::engine("private-permission-query-canary")),
     }];
     let value = compact(&data);
     assert_eq!(value["completed_spills_unavailable"]["sources"][0]["state"], "unavailable");
@@ -323,11 +329,10 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
     let mut entry =
         culprit_core::analysis::completed_spills::explain_snapshot(&data.snapshot).unwrap().unwrap().entries.remove(0);
     let policy = redacted_policy();
-    let masker = IdentityMasker::unstamped();
-    let native = point(&entry, policy, &masker).unwrap();
+    let native = point(&entry, policy).unwrap();
     entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
     entry.statement_preview = Some("SELECT private_spill_sql_canary".into());
-    let captured = point(&entry, policy, &masker).unwrap();
+    let captured = point(&entry, policy).unwrap();
     assert_eq!(captured["reference"], json!({ "kind": "captured", "reference": receipt.key().unwrap() }));
     assert_ne!(captured["reference"], native["reference"]);
     let body = serde_json::to_string(&captured).unwrap();
@@ -337,7 +342,7 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
     let mut changed = receipt;
     changed.manifest_sha256 = digest(b"another-original-manifest");
     assert_ne!(
-        reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }, policy, &masker).unwrap(),
+        reference(&CompletedSpillReference::Captured { reference: Box::new(changed) }, policy).unwrap(),
         captured["reference"]
     );
 }

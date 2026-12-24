@@ -90,7 +90,7 @@ fn point(
         waiter_settled: last.complete()
             && last.locks().any(|candidate| candidate.same_native_lock(lock))
             && last.actors.get(&ordinal).is_some_and(|actor| actor.matches_transaction(row, lock)),
-        waiter_current_requests: actor.requests.clone(),
+        waiter_current_requests: actor.requests,
         waiter_complete_request_population: first.visible
             && actor.session.as_ref() == Some(&row.facts.key.session)
             && actor.requests.is_some(),

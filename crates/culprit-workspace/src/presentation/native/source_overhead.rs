@@ -64,6 +64,16 @@ pub fn historical_source_overhead(reports: &[culprit_core::HistoricalSourceOverh
     text
 }
 
+/// A statement that finished without a row has nothing to add to the time that is already shown.
+fn slowest(timing: &culprit_protocol::StatementTiming) -> Option<String> {
+    match (timing.first_row_ms.map(format::duration), timing.last_row_ms.map(format::duration)) {
+        (Some(first), Some(last)) => Some(t!("view.source_overhead.cli.slowest", first = first, last = last)),
+        (Some(first), None) => Some(t!("view.source_overhead.cli.slowest_unfinished", first = first)),
+        (None, None) => Some(t!("view.source_overhead.cli.slowest_without_rows")),
+        (None, Some(_)) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -89,12 +99,16 @@ pub(super) fn append_work(
             text.push('\n');
             text.push_str(&t!(
                 "view.source_overhead.cli.values",
-                rows = format::digits(metric.rows_decoded.clone()),
-                bytes = format::digits(metric.charged_value_bytes.clone()),
+                rows = format::digits(metric.rows_decoded.into()),
+                bytes = format::digits(metric.charged_value_bytes.into()),
                 timeouts = format::digits(metric.timeouts.to_string()),
                 cancellations = format::digits(metric.cancellations.to_string()),
                 unconfirmed = format::digits(metric.unconfirmed_cancellations.to_string())
             ));
+            if let Some(slowest) = metric.slowest.as_ref().and_then(slowest) {
+                text.push('\n');
+                text.push_str(&slowest);
+            }
         }
         if order.len() > TEMPLATE_LIMIT {
             text.push('\n');

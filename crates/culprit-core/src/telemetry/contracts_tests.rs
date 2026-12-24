@@ -25,7 +25,7 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DeadlockEvent, EventHistoryDescription, NativeReadContext, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition, StatementCounter, StatementCounterSample,
+    QueryHistoryPopulationBinding, SampleHistoryDescription, SourcePartition,
 };
 
 fn reference(id: &str) -> NativeDefinitionReference {
@@ -38,7 +38,7 @@ fn runtime() -> RuntimeMeasurement {
             native: NativeIdentity::new("native-row"),
             references: StatementReferences { query: Some(reference("query")), plan: None },
         },
-        executions: "9007199254740993".into(),
+        executions: culprit_model::Counter::new(9_007_199_254_740_993),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.25)],
         page_server_reads: None,
         first_execution_at: None,
@@ -81,15 +81,6 @@ fn invalid_or_ambiguous_metrics_cannot_enter_an_export() {
     let mut resolved_plan_without_query = row;
     resolved_plan_without_query.key.references = StatementReferences { query: None, plan: Some(reference("plan")) };
     assert!(!resolved_plan_without_query.is_valid());
-}
-#[test]
-fn native_identity_is_canonical_but_its_qualifiers_are_not_interpreted() {
-    let a = NativeIdentity::new("opaque").qualified("userid", "17").qualified("dbid", "42");
-    let b = NativeIdentity::new("opaque").qualified("dbid", "42").qualified("userid", "17");
-    assert_eq!(serde_json::to_vec(&a).unwrap(), serde_json::to_vec(&b).unwrap());
-    assert!(a.is_valid());
-    assert!(!a.qualified("dbid", "").is_valid());
-    assert!(!NativeIdentity::new("id").qualified("bad\nname", "value").is_valid());
 }
 #[test]
 fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
@@ -171,7 +162,7 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
     .unwrap();
     assert!(first.record_id.is_some());
     let mut correction = row.clone();
-    correction.executions = "19".into();
+    correction.executions = culprit_model::Counter::new(19);
     correction.key.references.query.as_mut().unwrap().definition_id = Some(digest(b"another-definition"));
     let second = ExportedRecord::new_in(
         &source,
@@ -198,66 +189,6 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
         .is_none()
     );
 }
-#[test]
-fn cumulative_statement_counters_preserve_exact_values_and_reset_uncertainty() {
-    let sample = StatementCounterSample {
-        member: None,
-        scope: culprit_model::MeasurementScope::Database,
-        distributions: vec![],
-        identity: NativeQueryIdentity {
-            query_id: "fingerprint".into(),
-            qualifiers: [("userid".into(), "17".into())].into(),
-        },
-        observed_at: culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
-        reset: culprit_model::time::ResetMarker::Unknown,
-        totals: vec![
-            StatementCounter {
-                key: RuntimeMetricKey::Executions,
-                unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::count(9_007_199_254_740_993),
-            },
-            StatementCounter {
-                key: RuntimeMetricKey::Duration,
-                unit: RuntimeMetricUnit::Milliseconds,
-                total: MeasurementValue::Real(1.25),
-            },
-        ],
-    };
-    assert!(sample.is_valid());
-    let encoded = serde_json::to_value(&sample).unwrap();
-    assert_eq!(encoded["totals"][0]["total"]["value"], "9007199254740993");
-    assert_eq!(serde_json::from_value::<StatementCounterSample>(encoded).unwrap(), sample);
-    let mut reset = sample.clone();
-    reset.reset = culprit_model::time::ResetMarker::Generation("new-epoch".into());
-    assert!(reset.is_valid());
-    assert_eq!(sample.key().unwrap(), reset.key().unwrap(), "reset evidence changes the sample, not its native query");
-    reset.totals[0].total = MeasurementValue::Real(1.5);
-    assert!(!reset.is_valid(), "execution counts must stay exact integers");
-}
-
-#[test]
-fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
-    let sample = StatementCounterSample {
-        member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
-        identity: NativeQueryIdentity { query_id: "digest".into(), qualifiers: Default::default() },
-        scope: culprit_model::MeasurementScope::Node,
-        observed_at: culprit_model::UtcInstant::parse("2026-11-11T00:00:00Z").unwrap(),
-        reset: culprit_model::time::ResetMarker::Unknown,
-        totals: vec![StatementCounter {
-            key: RuntimeMetricKey::Duration,
-            unit: RuntimeMetricUnit::Picoseconds,
-            total: MeasurementValue::count(u64::MAX),
-        }],
-        distributions: vec![],
-    };
-    assert!(sample.is_valid());
-    let encoded = serde_json::to_value(&sample).unwrap();
-    assert_eq!(encoded["scope"], "node");
-    assert_eq!(encoded["totals"][0]["unit"]["kind"], "picoseconds");
-    assert_eq!(encoded["totals"][0]["total"]["value"], u64::MAX.to_string());
-    assert_eq!(serde_json::from_value::<StatementCounterSample>(encoded).unwrap(), sample);
-}
-
 #[test]
 fn sql_markers_in_literals_never_change_statement_provenance() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -337,7 +268,6 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     };
     let mut row = runtime();
     row.first_execution_at = Some("invalid instant".into());
-    row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
     let error = TelemetryRecord::QueryRuntime(row)
         .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
@@ -353,8 +283,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     let postgres = crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::POSTGRES);
     let mut expected = [
-        "e95eab078fcdcc250600d6d95fbbd367dfdfe8c90857effbca8357c319242fa7",
-        "93066cec23b0f7d9dedc98eda15e1a7b3790096aed44be4eb0d53f8752b9f93d",
+        "ac47acb35b11332bc3837581c4fb0d1f9cb98876e622f0f4ee89edf22565b89a",
+        "6a64f0fbab3766e2e0d1b0bacbd351af31a48a694b5d63c4829a497e940793cc",
     ]
     .into_iter();
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
@@ -607,7 +537,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);
     let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
-    assert_eq!(exported.payload_sha256().unwrap(), "1d47e247bb7fc1cd3304ecd1c05486e248ab9c5c3f91f44502e4476d8cc985fd");
+    assert_eq!(exported.payload_sha256().unwrap(), "2f4583d8233fbfa92fe41026a4ea3db4e4cad558c6319cc05b67126f369aa619");
 
     for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
         broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };

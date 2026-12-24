@@ -1,5 +1,6 @@
 //! Point-only association of native operator work and its checked task's independent final-endpoint wait.
 //! A task can serve several operators; no endpoint state identifies an exclusive active RelOp or data skew.
+use super::input_rows::nonnegative;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +38,7 @@ pub struct ParallelOperatorObservation {
     pub kind: ExecutionTaskWaitKind,
     pub native_wait: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub wait_ms: Option<String>,
+    pub wait_ms: Option<Counter>,
     pub task_observed_at: String,
     pub profile_observed_from: String,
     pub profile_observed_until: String,
@@ -47,18 +48,16 @@ pub struct ParallelOperatorObservation {
     pub checked_tasks_at_node: u32,
     pub operator: MssqlExecutionOperator,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub physical_reads: Option<String>,
+    pub physical_reads: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_read: Option<String>,
+    pub rows_read: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_returned: Option<String>,
+    pub rows_returned: Option<Counter>,
 }
 impl ParallelOperatorObservation {
     /// This is a difference between native counters at one operator, never a workload selectivity/health verdict.
     pub fn read_more_than_returned(&self) -> bool {
-        nonnegative(self.rows_read.as_deref())
-            .zip(nonnegative(self.rows_returned.as_deref()))
-            .is_some_and(|(read, returned)| read > returned)
+        self.rows_read.zip(self.rows_returned).is_some_and(|(read, returned)| read > returned)
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -143,10 +142,9 @@ impl ParallelOperatorContext {
             self.add_gap(ParallelOperatorContextGap::ExchangeCauseUnavailable);
             return;
         }
-        if kind == ExecutionTaskWaitKind::BufferRead
-            && !nonnegative(row.counters.physical_reads.as_deref()).is_some_and(|reads| reads > 0)
-        {
-            self.add_gap(if nonnegative(row.counters.physical_reads.as_deref()).is_none() {
+        let physical_reads = row.counters.physical_reads.as_deref().and_then(nonnegative);
+        if kind == ExecutionTaskWaitKind::BufferRead && !physical_reads.is_some_and(|reads| reads.get() > 0) {
+            self.add_gap(if physical_reads.is_none() {
                 ParallelOperatorContextGap::UnknownWorkCounters
             } else {
                 ParallelOperatorContextGap::NoObservedPhysicalReads
@@ -170,16 +168,16 @@ impl ParallelOperatorContext {
             thread_id: row.thread_id,
             kind,
             native_wait: wait.native_type.clone(),
-            wait_ms: wait.elapsed_ms.clone(),
+            wait_ms: wait.elapsed_ms,
             task_observed_at: after.observed_at.clone(),
             profile_observed_from: from.into(),
             profile_observed_until: until.into(),
             profiled_nodes_for_task: node_count,
             checked_tasks_at_node: checked_tasks,
             operator: operator.clone(),
-            physical_reads: available(&row.counters.physical_reads),
-            rows_read: available(&row.counters.rows_read),
-            rows_returned: available(&row.counters.rows_returned),
+            physical_reads,
+            rows_read: row.counters.rows_read.as_deref().and_then(nonnegative),
+            rows_returned: row.counters.rows_returned.as_deref().and_then(nonnegative),
         });
     }
     fn add_gap(&mut self, gap: ParallelOperatorContextGap) {
@@ -236,13 +234,6 @@ impl<'a> ProfileContext<'a> {
     }
 }
 
-fn nonnegative(value: Option<&str>) -> Option<i64> {
-    value?.parse::<i64>().ok().filter(|value| *value >= 0)
-}
-fn available(value: &Option<String>) -> Option<String> {
-    value.as_ref().filter(|value| nonnegative(Some(value)).is_some()).cloned()
-}
-
 fn wait_kind(native: &str) -> Option<ExecutionTaskWaitKind> {
     if MssqlParallelExchangeWait::from_native(native).is_some() {
         return Some(ExecutionTaskWaitKind::ExchangeSynchronization);
@@ -267,5 +258,90 @@ mod tests {
         for unknown in ["PAGEIOLATCH_EX", "PAGEIOLATCH_NL", "PAGELATCH_SH", "LCK_M_future", ""] {
             assert_eq!(wait_kind(unknown), None);
         }
+    }
+
+    const AT: &str = "2020-01-01T12:00:00Z";
+
+    /// A scan that reads from disk in every one of these threads, each with its own checked task.
+    fn scan_with(threads: u32) -> ParallelOperatorContext {
+        use crate::{plan_cache::reads, test_support::workers::native_point};
+        let unread = DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected };
+        let operator = "Clustered Index Scan";
+        let operators = MssqlExecutionOperators::Observed {
+            context: Box::new(reads::cached_statements::context(&reads::grants::fixture::row()).unwrap()),
+            plan_sha256: digest(b"plan"),
+            nodes: vec![MssqlExecutionOperator {
+                node_id: 3,
+                parent_node_id: None,
+                kind: NodeKind::Scan,
+                parallel: Some(true),
+                inner_join: None,
+                hash_build_input: None,
+                relational_input: None,
+                native_operator: operator.into(),
+                object: None,
+                index: None,
+                predicate: unread.clone(),
+                seek_predicate: unread,
+            }],
+        };
+        let reading = |thread: u32| {
+            let mut task = native_point().tasks.remove(0);
+            task.address = format!("A{thread:015}");
+            task.wait = Some(MssqlWorkerWait {
+                task_address: task.address.clone(),
+                session_id: task.session_id,
+                execution_context_id: task.execution_context_id,
+                native_type: "PAGEIOLATCH_SH".into(),
+                elapsed_ms: Some(Counter::new(4)),
+                request_id: task.request_id,
+                scheduler_id: task.scheduler_id,
+                parent_node_id: task.parent_node_id,
+                request: task.request.clone(),
+                blocking_task_address: None,
+                blocking_session_id: None,
+                blocking_execution_context_id: None,
+            });
+            task
+        };
+        let after = MssqlSelectedWorkerPoint {
+            observed_at: AT.into(),
+            tasks: (1..=threads).map(reading).collect(),
+            limited: false,
+        };
+        let tasks = || after.tasks.iter().map(|task| task.address.as_str());
+        let profile = ProfileContext {
+            operators: &operators,
+            after: &after,
+            from: AT,
+            until: AT,
+            checked_tasks: tasks().zip(&after.tasks).collect(),
+            node_task_counts: BTreeMap::from([(3, threads)]),
+            task_node_counts: tasks().map(|address| (address, 1)).collect(),
+        };
+        let mut shown = ParallelOperatorContext { examined_profile_rows: threads, observations: vec![], gaps: vec![] };
+        for (thread_id, address) in (1..).zip(tasks()) {
+            let row = serde_json::json!({
+                "node_id": 3, "thread_id": thread_id, "task_address": address, "physical_operator": operator,
+                "counters": {
+                    "rows_returned": null, "rows_read": null, "estimated_rows": null, "elapsed_ms": null, "cpu_ms": null,
+                    "logical_reads": null, "physical_reads": "8", "read_ahead_reads": null, "spill_write_pages": null,
+                    "end_of_scans": null, "scans": null, "rebinds": null, "rewinds": null
+                },
+                "open_ticks": null, "close_ticks": null, "database_id": null, "object_id": null, "index_id": null
+            });
+            shown.observe(&serde_json::from_value(row).unwrap(), &profile);
+        }
+        shown
+    }
+
+    #[test]
+    fn one_checked_task_is_not_shown_as_parallel_work() {
+        let one = scan_with(1);
+        assert!(one.observations.is_empty());
+        assert_eq!(one.gaps, [ParallelOperatorContextGap::InsufficientCheckedTasks]);
+        let two = scan_with(2);
+        assert_eq!(two.observations.iter().map(|shown| shown.checked_tasks_at_node).collect::<Vec<_>>(), [2, 2]);
+        assert!(two.gaps.is_empty());
     }
 }

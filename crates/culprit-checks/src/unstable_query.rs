@@ -6,7 +6,7 @@ use crate::refine::WriteSuccessorIndex;
 use crate::table_catalog::TableCatalogIndex;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -15,11 +15,10 @@ use culprit_check_kit::{
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
     recorded_waits::IntervalHistoryPolicy,
-    statement_handle::capitalize,
     workload_finding::{number, query_impact, rate_per_day_of},
 };
 use culprit_model::{
-    CheckId, EngineId, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
+    EngineId, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::{ForeignKey, Setting},
     finding::{Category, Confidence, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
@@ -38,7 +37,7 @@ type PlanOwners = BTreeMap<usize, EngineId>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("unstable-query").expect("declared check ID"),
+        SharedCheck::UnstableQuery,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Variance)],
         || culprit_check_kit::CheckText {
@@ -163,22 +162,24 @@ const UNSTABLE_MAX_FACTOR: f64 = 50.0;
 /// runs (a lock wait during a migration, a cold cache after a restart) inflates the standard deviation on its own: the
 /// spread has to stay wide without the slowest run's share of it. Returns the least time the slow runs spent beyond
 /// the average (ms): every slow run is at most the slowest one, so the variance they explain needs at least that much.
+/// How many runs there were needs no limit: a slowest run of fifty averages takes at least fifty runs.
 fn unstable_excess_ms(q: &QueryStat) -> Option<f64> {
     let (sd, max, n, mean) = (q.stddev_time_ms?, q.max_time_ms?, q.executions, q.mean_time_ms);
-    if n < 50.0 || mean <= 0.0 || sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
+    if sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
         return None;
     }
     let variance = sd * sd;
     let rest_variance = variance - (max - mean).powi(2) / n;
     let rest_mean = (mean * n - max) / (n - 1.0);
-    if rest_variance <= 0.0 || rest_mean <= 0.0 || rest_variance.sqrt() / rest_mean < UNSTABLE_CV {
+    // A saved row can contradict itself: a slowest run that took all the time its average allows.
+    if rest_mean <= 0.0 || rest_variance.sqrt() / rest_mean < UNSTABLE_CV {
         return None;
     }
     // Σ(x − mean)² over the slow runs ≤ (max − mean)·Σ(x − mean); the fast runs add at most mean² each.
-    let excess = ((variance - mean * mean).max(0.0) * n / (max - mean)).min(q.total_time_ms);
+    let excess = ((variance - mean * mean) * n / (max - mean)).min(q.total_time_ms);
     // Each slow run is at most the slowest, so it took at least excess / (max − mean) of them: two runs that hit one
     // blocking incident aren't a statement whose runs swing, however wide they make the spread.
-    (excess > 0.0 && excess / (max - mean) >= crate::runtime_variation::MIN_TAIL_RUNS).then_some(excess)
+    (excess / (max - mean) >= crate::runtime_variation::MIN_TAIL_RUNS).then_some(excess)
 }
 
 /// A statement whose run times swing on one plan, and what its numbers establish about why.
@@ -241,6 +242,7 @@ fn cases<'s>(
             if impact.share < 0.01 || slow_share < 0.005 {
                 return None;
             }
+            let scans = workload.scans_of(q);
             // A visible values-only write narrows the diagnostic possibilities. Waits, triggers and constraints
             // can do work absent from this plan, so it does not prove that every slow run was waiting.
             let stopped = query_stopped(workload, q, complete).is_some();
@@ -278,14 +280,19 @@ fn cases<'s>(
                 // the grade and the rank. The statement's own share is on the statement (a brief's "Queries
                 // involved").
                 time_ms_per_day: workload.per_day_measured(excess).filter(|_| workload.runs_per_day_of(q).is_some()),
-                severity: severity_for_workload_time(
-                    Some(workload),
-                    rate_per_day_of(workload, &[q], excess),
-                    excess,
-                    slow_share,
-                ),
+                // Totals can hold slow runs of long ago. Only Culprit's scans say what the statement costs now.
+                severity: if workload.is_cumulative() && scans.is_none() {
+                    Severity::Low
+                } else {
+                    severity_for_workload_time(
+                        Some(workload),
+                        rate_per_day_of(workload, &[q], excess),
+                        excess,
+                        slow_share,
+                    )
+                },
                 stopped,
-                scans: workload.scans_of(q),
+                scans,
                 waited,
                 // Aggregate waits retain observed candidates without assigning them to particular slow calls.
                 recorded: Recorded::read(history.wait_source(workload.kind()), q),
@@ -311,7 +318,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
     let tense = if case.stopped { "past" } else { "present" };
     f.title = t!(
         "check.unstable_query.title",
-        query = capitalize(&wording.query_handle_of(q).words()),
+        query = wording.query_handle_of(q).leading_words(),
         tense = tense,
         mean = format::duration(workload.statement_mean_ms(q)),
         max = format::duration(case.max)
@@ -626,3 +633,6 @@ impl<'a> WriteWaits<'a> {
         Fix { summary: summary.join(" "), sql: sql.map(culprit_model::SuggestedSql::advice), cost: None }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 //! Current catalog context is independent of an original module declaration or compilation schema.
 use super::catalog_identity::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
-use super::native_clock::{valid_local_time, valid_utc_instant};
+use super::native_clock::valid_local_time;
 use culprit_model::serialization::json_size;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -154,7 +154,9 @@ impl MssqlCurrentTypeSchema {
     }
 
     pub fn is_valid(&self) -> bool {
-        if !valid_utc_instant(&self.observed_at) || json_size(self, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES).is_err() {
+        if culprit_model::parse_utc_instant(&self.observed_at).is_err()
+            || json_size(self, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES).is_err()
+        {
             return false;
         }
         if self.status != MssqlCurrentTypeSchemaStatus::Available {

@@ -10,19 +10,17 @@ pub mod operations;
 pub mod paged;
 pub mod pressure;
 pub mod progress;
+pub mod recipes;
 pub mod recorded;
-pub mod safety;
 pub mod sessions;
-pub mod settings_profile;
 pub mod signals;
 pub mod snapshot;
-pub mod statement_profile;
 pub mod timescale;
 pub mod workload;
 use crate::scan_sources as sources;
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_model::Engine {
+pub(crate) fn fixture_owner() -> culprit_model::Engine {
     let owner = &culprit_postgres_portable::ID;
     culprit_model::Roster::new([&culprit_postgres_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
 }

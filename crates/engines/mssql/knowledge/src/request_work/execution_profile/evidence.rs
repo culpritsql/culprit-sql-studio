@@ -11,44 +11,33 @@ pub struct ExecutionThreadRange {
     pub interpreted: u32,
     pub negative: u32,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub minimum: Option<String>,
+    pub minimum: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub maximum: Option<String>,
+    pub maximum: Option<Counter>,
 }
 impl ExecutionThreadRange {
     fn from_values<'a>(values: impl Iterator<Item = Option<&'a str>>) -> Self {
         let mut range = Self { observed: 0, interpreted: 0, negative: 0, minimum: None, maximum: None };
-        let mut minimum = None;
-        let mut maximum = None;
         for value in values {
             range.observed += 1;
             let Some(value) = value.and_then(|value| value.parse::<i64>().ok()) else { continue };
-            if value < 0 {
+            let Some(value) = Counter::from_i64(value) else {
                 range.negative += 1;
                 continue;
-            }
+            };
             range.interpreted += 1;
-            minimum = Some(minimum.map_or(value, |old: i64| old.min(value)));
-            maximum = Some(maximum.map_or(value, |old: i64| old.max(value)));
+            range.minimum = Some(range.minimum.map_or(value, |old| old.min(value)));
+            range.maximum = Some(range.maximum.map_or(value, |old| old.max(value)));
         }
-        range.minimum = minimum.map(|value| value.to_string());
-        range.maximum = maximum.map(|value| value.to_string());
         range
     }
     pub fn is_valid(&self) -> bool {
         if self.interpreted > self.observed || self.negative > self.observed - self.interpreted {
             return false;
         }
-        match (&self.minimum, &self.maximum) {
+        match (self.minimum, self.maximum) {
             (None, None) => self.interpreted == 0,
-            (Some(minimum), Some(maximum)) => {
-                self.interpreted > 0
-                    && minimum.parse::<i64>().is_ok_and(|low| {
-                        low >= 0
-                            && low.to_string() == *minimum
-                            && maximum.parse::<i64>().is_ok_and(|high| high >= low && high.to_string() == *maximum)
-                    })
-            }
+            (Some(minimum), Some(maximum)) => self.interpreted > 0 && minimum <= maximum && maximum.as_i64().is_some(),
             _ => false,
         }
     }

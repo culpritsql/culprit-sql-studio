@@ -84,23 +84,27 @@ async fn live_native_workspace_session_progress_and_cancel() {
         .unwrap();
     let sleeping = tokio::spawn(async move {
         let stopped = session.client().batch_execute("SELECT pg_sleep(10)").await;
-        session.finish(Ok(())).await.unwrap();
+        session.close(()).await.unwrap();
         stopped
     });
     let observed = async {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         let progress = loop {
-            let progress = ws.execution().query_progress("native-session-test", &id, false).await?;
+            let progress = ws
+                .execution()
+                .query_progress(&ws.connections().select("native-session-test").unwrap(), &id, false)
+                .await?;
             if progress.running == Some(true) || tokio::time::Instant::now() >= deadline {
                 break progress;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.execution().live("native-session-test").await?.view().action_request_in(
-            &id,
-            SessionAction::Cancel,
-            crate::fixture_admission::fixture_roster(),
-        )?;
+        let original = ws
+            .execution()
+            .live(&ws.connections().select("native-session-test").unwrap())
+            .await?
+            .view()
+            .action_request_in(&id, SessionAction::Cancel, crate::fixture_admission::fixture_roster())?;
         assert_eq!(
             ws.execution().interrupt_session(&original).await?,
             culprit_protocol::SessionActionOutcome::SignalSent
@@ -159,6 +163,8 @@ impl ProviderReads for ParserProvider {
             baseline_total: Default::default(),
             recent_total: Default::default(),
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries: Vec::new(),
             notes: Vec::new(),
             unavailable: None,
@@ -257,12 +263,12 @@ async fn period_comparisons_preserve_exact_source_population_and_reject_substitu
     add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("7")), cloud: Some(false), ..Default::default() };
-    let result = ws.timeline().changes("shop", &request).await.unwrap();
+    let result = ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap();
     assert_eq!(result.population, request.workload_population);
     assert_eq!(provider.calls.lock().unwrap().len(), 1);
     for actual in [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new(""))] {
         *provider.period_population.lock().unwrap() = Some(actual);
-        let error = ws.timeline().changes("shop", &request).await.unwrap_err();
+        let error = ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -273,9 +279,13 @@ async fn invalid_period_population_is_rejected_before_connection_or_provider_wor
     use culprit_model::identity::NativeIdentity;
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("invalid-period-population", &["SELECT"], false);
+    add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("bad\nidentity")), ..Default::default() };
-    assert_eq!(ws.timeline().changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(
+        ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
     assert!(provider.calls.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -306,7 +316,11 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
             ErrorCode::PermissionDenied
         );
         assert_eq!(
-            ws.execution().explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
+            ws.execution()
+                .explain(&ws.connections().select("shop").unwrap(), "SELECT id FROM orders", ExplainMode::Analyze)
+                .await
+                .unwrap_err()
+                .code,
             explain_error
         );
         assert!(provider.calls.lock().unwrap().is_empty());
@@ -389,7 +403,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             let out = ws
                 .timeline()
                 .changes(
-                    "first",
+                    &ws.connections().select("first").unwrap(),
                     &culprit_workspace::changes::ChangeRequest { cloud: Some(false), ..Default::default() },
                 )
                 .await
@@ -399,7 +413,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
         } else {
             let request = ws
                 .execution()
-                .live("first")
+                .live(&ws.connections().select("first").unwrap())
                 .await
                 .unwrap()
                 .view()
@@ -423,19 +437,40 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
 fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_lock() {
     use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 
+    #[cfg(feature = "mysql")]
+    const SIGNAL_READS: [culprit_model::Source; 11] = {
+        use culprit_mysql_knowledge::reads::sources::*;
+        [
+            QUERY_ERRORS,
+            HISTOGRAMS,
+            TRIGGERS,
+            PARTITIONS,
+            FILE_LATENCY,
+            CONNECTIONS,
+            SERVER_VARIABLES,
+            REPLICATION,
+            REDO_PRESSURE,
+            CLUSTER_HEALTH,
+            SEQUENCE_CAPACITY,
+        ]
+    };
     let groups = [
         #[cfg(feature = "postgres")]
         (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres_provider::sources::MISC, "config"),
         #[cfg(feature = "mysql")]
-        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::SIGNAL_READS, "config"),
+        (include_str!("../../../fixtures/mysql-demo.json"), &SIGNAL_READS, "config"),
         #[cfg(feature = "mysql")]
         (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::MISC, "config"),
         #[cfg(feature = "mssql")]
-        (include_str!("../../../fixtures/mssql-demo.json"), culprit_mssql_provider::sources::MISC, "config"),
+        (
+            include_str!("../../../fixtures/mssql-demo.json"),
+            std::slice::from_ref(&culprit_mssql_provider::sources::SETTINGS),
+            "config",
+        ),
         #[cfg(feature = "mssql")]
         (
             include_str!("../../../fixtures/mssql-demo.json"),
-            culprit_mssql_provider::sources::SIGNAL_READS,
+            std::slice::from_ref(&culprit_mssql_provider::sources::CONSTRAINTS),
             "untrusted-constraint",
         ),
     ];
@@ -468,11 +503,13 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
     add(&b, "shop", None);
     let at_a = (chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339();
     let at_b = (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    let mark_a = a.timeline().mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
-    let mark_b = b.timeline().mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
+    let mark_a =
+        a.timeline().mark(&a.connections().select("shop").unwrap(), "Deployment A", Some(&at_a), "test").unwrap();
+    let mark_b =
+        b.timeline().mark(&b.connections().select("shop").unwrap(), "Deployment B", Some(&at_b), "test").unwrap();
     let request = EventsRequest { cloud: Some(false), ..Default::default() };
-    let events_a = a.timeline().events("shop", &request).await.unwrap().events;
-    let events_b = b.timeline().events("shop", &request).await.unwrap().events;
+    let events_a = a.timeline().events(&a.connections().select("shop").unwrap(), &request).await.unwrap().events;
+    let events_b = b.timeline().events(&b.connections().select("shop").unwrap(), &request).await.unwrap().events;
     assert!(events_a.iter().any(|e| e.id == mark_a.event().id));
     assert!(!events_a.iter().any(|e| e.id == mark_b.event().id));
     assert!(events_b.iter().any(|e| e.id == mark_b.event().id));
@@ -482,41 +519,30 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 }
 
 #[test]
-fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
+fn an_installed_provider_lists_the_sources_its_engine_declares() {
     use culprit_core::{SnapshotOptIn, source_id};
-    use culprit_model::coverage::{Source, same_source};
+    use culprit_model::coverage::Source;
     for (key, id) in source_id::exported_catalog() {
-        assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
-    }
-    for (i, a) in source_id::ALL.iter().enumerate() {
-        for b in &source_id::ALL[i + 1..] {
-            assert!(!same_source(a, b), "duplicate canonical source id: {a} vs {b}");
-        }
+        assert!(source_id::ALL.contains(id), "UI source {key} has no declared ID {id}");
     }
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let engine = owner.id();
         let sources = culprit_workspace::registry::sources(engine.clone());
+        let declared = culprit_core::native_spec(owner).scan().sources();
         if sources.is_empty() {
             assert!(
                 matches!(culprit_workspace::registry::registration(engine.clone()), Err(error) if error.code == ErrorCode::Unsupported),
                 "{engine:?} has a registered provider without source declarations"
             );
-        }
-        for source in sources {
-            assert!(
-                source_id::ALL.iter().any(|canonical| same_source(canonical, source.name)),
-                "provider source {:?} is missing from culprit_core::source_id::ALL",
-                source.name
-            );
+        } else {
+            assert_eq!(sources, declared.described, "{engine:?}");
         }
         for &opt_in in SnapshotOptIn::ALL {
-            assert!(source_id::ALL.contains(&opt_in.fallback_source()), "{opt_in:?}");
+            assert!(source_id::ALL.contains(opt_in.fallback_source()), "{opt_in:?}");
             for id in culprit_core::native_spec(owner).scan().opt_in_sources(opt_in) {
-                assert!(source_id::ALL.contains(id), "{engine:?} {opt_in:?}: {id}");
                 assert!(
-                    sources.is_empty()
-                        || sources.iter().any(|source| source.name == *id)
+                    declared.described.iter().any(|source| source.name == *id)
                         || [Source::SHARED_RESOURCE_DETAILS.name, Source::CURRENT_REQUEST_MEMORY.name].contains(id),
                     "{engine:?} lists an opt-in source it does not declare: {id}"
                 );
@@ -537,7 +563,7 @@ fn generated_ui_source_maps_only_contain_canonical_ids() {
                 serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
             assert!(!sources.is_empty(), "{name} has no sources");
             for (key, id) in sources {
-                assert!(culprit_core::source_id::ALL.contains(&id.as_str()), "{name}: {key} has no canonical ID {id}");
+                assert!(culprit_core::source_id::ALL.contains(id.as_str()), "{name}: {key} has no declared ID {id}");
             }
             maps.insert(name);
         }
@@ -658,10 +684,8 @@ fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_th
 #[test]
 fn denied_clickhouse_table_statistics_name_the_native_table() {
     let mut coverage = culprit_model::coverage::Coverage::default();
-    coverage.source_failed(
-        &culprit_clickhouse_provider::sources::TABLES,
-        &Error::new(ErrorCode::PermissionDenied, "denied"),
-    );
+    let tables = culprit_clickhouse_provider::sources::ALL.iter().find(|source| source.name == "tables").unwrap();
+    coverage.source_failed(tables, &Error::new(ErrorCode::PermissionDenied, "denied"));
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
     assert_eq!(lock.capability, culprit_model::Capability::TableStats);

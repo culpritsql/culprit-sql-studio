@@ -18,9 +18,7 @@ impl crate::SnapshotNative {
                     crate::TableNative {
                         schema: table.row.schema.clone(),
                         name: table.row.name.clone(),
-                        mssql: Some(table.native),
-                        hypertable: None,
-                        docdb: None,
+                        facts: table.native.into(),
                     },
                 );
                 table.row
@@ -33,16 +31,14 @@ impl crate::SnapshotNative {
             .into_iter()
             .enumerate()
             .map(|(position, index)| {
-                if index.native.is_some() || index.contention.is_some() {
+                if let Some(facts) = index.native {
                     self.indexes.insert(
                         position,
                         crate::IndexNative {
                             schema: index.row.schema.clone(),
                             table: index.row.table.clone(),
                             name: index.row.name.clone(),
-                            mssql: index.native,
-                            contention: index.contention,
-                            docdb: None,
+                            facts: facts.into(),
                         },
                     );
                 }
@@ -59,7 +55,7 @@ impl crate::SnapshotNative {
 
 impl From<ProjectedTable> for TableStat {
     fn from(table: ProjectedTable) -> Self {
-        Self { mssql: Some(table.native), ..table.row.into() }
+        Self { native: Some(table.native.into()), ..table.row.into() }
     }
 }
 
@@ -71,6 +67,6 @@ impl TableStat {
 
 impl From<ProjectedIndex> for IndexStat {
     fn from(index: ProjectedIndex) -> Self {
-        Self { mssql: index.native, contention: index.contention, ..index.row.into() }
+        Self { native: index.native.map(Into::into), ..index.row.into() }
     }
 }

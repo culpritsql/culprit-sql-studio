@@ -31,10 +31,8 @@
         "values": [
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "culprit_demo"
-              }
+              "kind": "name",
+              "value": "culprit_demo"
             },
             "key": "database",
             "label": {
@@ -43,10 +41,8 @@
           },
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "3"
-              }
+              "kind": "counter",
+              "value": "3"
             },
             "key": "retained_rows",
             "label": {
@@ -55,10 +51,8 @@
           },
           {
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "0"
-              }
+              "kind": "counter",
+              "value": "0"
             },
             "key": "active_rows",
             "label": {
@@ -172,14 +166,12 @@
     "columns": [],
     "connection": "mssql-section-fixture",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": null,
     "duration_ms": 15.0,
     "environment": "local",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 73,
+    "format": 74,
     "histograms": null,
     "id": "20261011T120001.000Z",
     "identity": {
@@ -195,8 +187,11 @@
     },
     "indexes": [],
     "missing_indexes": [],
+    "native": {
+      "engine": "mssql",
+      "facts": {}
+    },
     "notes": [],
-    "plan_cache": null,
     "pressure": null,
     "query_families": [],
     "resources": [],
@@ -232,7 +227,6 @@
     "statistics": [],
     "tables": [],
     "taken_at": "2026-10-11T12:00:01Z",
-    "tuning": null,
     "waits": [],
     "workload": null
   },
@@ -243,10 +237,10 @@
     "headline": "",
     "index_counting": "",
     "index_notes": [],
+    "new_plans": [],
     "no_workload": null,
     "opportunities": 0,
-    "over_scans": [],
-    "runs_said": [],
+    "storage": null,
     "takeaway": null,
     "top_share": null
   }

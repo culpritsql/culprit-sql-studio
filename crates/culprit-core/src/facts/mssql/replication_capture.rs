@@ -1,11 +1,10 @@
 //! Publish the scope actually observed for the selected SQL Server replication families.
 
+use super::capture_binding::{CaptureBinding, require_snapshot};
 use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+use culprit_mssql::replication::reads::capture::ReplicationRequest;
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::{replication::ReplicationFrame, row::invalid_data};
@@ -38,11 +37,17 @@ pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservati
     };
     Ok(FrozenObservation { description, records })
 }
-pub fn prepare_replication_capture(request: &CollectionRequest) -> Result<FrozenBinding<ReplicationFrame>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Replication) {
-        return Err(invalid_data());
+impl CaptureBinding for ReplicationRequest {
+    type Frame = ReplicationFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        require_snapshot(request, SnapshotDataset::Replication)?;
+        Ok(Self)
     }
-    Ok(FrozenBinding::new(request.clone(), |frame, _| bind_replication_frame(frame)))
+
+    fn bind(frame: ReplicationFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_replication_frame(frame)
+    }
 }

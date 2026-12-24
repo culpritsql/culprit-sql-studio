@@ -93,7 +93,22 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                 fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
             }
             Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
-            _ => {}
+            // Rows without a statement.
+            Self::Retention(_)
+            | Self::RetentionCoverage(_)
+            | Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::MaintenanceProgress(_)
+            | Self::BlockingMaintenanceProgress(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::SettingsRead(_)
+            | Self::MultixactFreezeAge(_)
+            | Self::TimescaleJobs { .. }
+            | Self::LogFailures(_)
+            | Self::MaintenanceProgressRead(_) => {}
+            // What a read was asked.
+            Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}
         }
     }
 
@@ -223,6 +238,12 @@ where
             Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
         }
+    }
+
+    /// A standby cancels a query that holds up recovery, by default after 30 seconds (`max_standby_streaming_delay`).
+    /// Nothing is left to read about it then.
+    pub fn is_urgent_question(&self) -> bool {
+        matches!(self, Self::ReadableSecondaryRecoveryScope)
     }
 
     pub fn is_valid_jobs_read(&self) -> bool {

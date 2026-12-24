@@ -351,10 +351,12 @@ impl AlertEvaluator {
                 transition: AlertTransition::Triggered,
                 severity: AlertSeverity::High,
                 engine: Some(&regression.engine),
-                has_database: regression.database_name.is_some(),
+                resource: &regression.connection_alias,
+                database: regression.database_name.as_deref(),
                 environment: regression.environment.as_deref(),
                 culprit_query: regression.query_sql.as_deref(),
                 observed_at,
+                availability: None,
             }));
         }
         Ok(())
@@ -391,16 +393,18 @@ fn availability_event(
         transition,
         severity,
         engine: None,
-        has_database: item.database_name.is_some(),
+        resource: &item.connection_alias,
+        database: item.database_name.as_deref(),
         environment: item.environment.as_deref(),
         culprit_query: None,
         observed_at,
+        // Evidence that is current but has a gap is what the status query calls partial.
+        availability: degraded.then_some(if item.state == "observed" { "partial" } else { item.state.as_str() }),
     })
 }
 
 pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
+    culprit_model::parse_utc_instant(value)
         .map_err(|_| culprit_model::Error::invalid(t!("notify.config.invalid_timestamp")))
 }
 

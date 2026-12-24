@@ -185,7 +185,7 @@ fn select_original(capture: &Captured) -> Result<Option<ActivityWaitFocus>> {
                 source: capture.source()?.source.clone(),
                 epoch: native.epoch.clone().unwrap(),
                 original_observed_at: native.at.clone(),
-                statement_identity: original.statement_identity.clone().unwrap(),
+                statement_identity: original.statement_identity.clone(),
                 original: original.as_ref().clone(),
             },
         };

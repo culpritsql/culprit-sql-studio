@@ -14,7 +14,7 @@ use culprit_protocol::reports::incident_history_report::{
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
     SourceWorkState,
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     diagnostic_revision::{DiagnosticInvestigationOutcome, DiagnosticRevision, FocusIntent, RevisionEpisode},
     source_observation::DIAGNOSTICS_SOURCE,
     source_read::SourceReadStageState,
@@ -243,12 +243,10 @@ fn entry<E: ReportedEpisode>(
         issue: episode.issue.clone(),
         reasons: reasons.into_iter().map(ReportText::from).collect(),
         next_step: next_step
-            .unwrap_or_else(|| {
-                if episode.analysis == DiagnosticAnalysisStatus::Analyzed {
-                    message!("view.incident_history.next.analyzed")
-                } else {
-                    message!("view.incident_history.next.incomplete")
-                }
+            .unwrap_or_else(|| match episode.analysis {
+                DiagnosticAnalysisStatus::Analyzed => message!("view.incident_history.next.analyzed"),
+                DiagnosticAnalysisStatus::Recorded => message!("view.incident_history.next.recorded"),
+                _ => message!("view.incident_history.next.incomplete"),
             })
             .into(),
     })
@@ -375,14 +373,27 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
         DiagnosticAnalysisStatus::Collecting => "collecting",
         DiagnosticAnalysisStatus::Partial => "partial",
         DiagnosticAnalysisStatus::Analyzed => "analyzed",
+        DiagnosticAnalysisStatus::Recorded => "recorded",
         DiagnosticAnalysisStatus::Unresolved => "unresolved",
     }
 }
 fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
+        DiagnosticAnalysisIssue::Queued => "queued",
+        DiagnosticAnalysisIssue::NoGapBetweenPolls => "no-gap",
         DiagnosticAnalysisIssue::CostUnqualified => "cost",
         DiagnosticAnalysisIssue::PolicyChanged => "policy",
-        DiagnosticAnalysisIssue::MissingNativeIdentity => "identity",
+        DiagnosticAnalysisIssue::MissingNativeIdentity { part } => match part {
+            MissingIdentity::Epoch => "identity-epoch",
+            MissingIdentity::Member => "identity-member",
+            MissingIdentity::Role => "identity-role",
+            MissingIdentity::Original => "identity-original",
+            MissingIdentity::Session => "identity-session",
+            MissingIdentity::Database => "identity-database",
+            MissingIdentity::Statement => "identity-statement",
+            MissingIdentity::Wait => "identity-wait",
+            MissingIdentity::Holder => "identity-holder",
+        },
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {
@@ -401,3 +412,6 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
+
+#[cfg(test)]
+mod tests;

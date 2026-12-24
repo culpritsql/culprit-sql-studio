@@ -101,6 +101,11 @@ signal_slot?: DashboardSignalSlot,
  */
 focuses_plan_view?: boolean, 
 /**
+ * An inactive finding's last run is only Culprit's first scan of a source that keeps no last run: its statements
+ * may have stopped long before it, so no reader says that they last ran then. Set by the pipeline.
+ */
+last_seen_by_first_scan?: boolean, 
+/**
  * Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
  */
 messages?: FindingMessages, 

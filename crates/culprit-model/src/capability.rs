@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{i18n::CatalogKey, wire_name};
+use crate::{
+    i18n::{CatalogKey, Message},
+    wire_name,
+};
 
 /// What an engine can answer (see [`Engine::abilities`]).
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +109,26 @@ pub enum Capability {
 }
 
 impl Capability {
+    pub const ALL: [Capability; 17] = [
+        Capability::TerminalQueryLog,
+        Capability::IntervalHistory,
+        Capability::PlanCache,
+        Capability::StatementStats,
+        Capability::PerformanceSchema,
+        Capability::QueryPlans,
+        Capability::GenericPlans,
+        Capability::TableStats,
+        Capability::IndexUsage,
+        Capability::MissingIndexes,
+        Capability::Statistics,
+        Capability::WaitStats,
+        Capability::ResourceUsage,
+        Capability::Sessions,
+        Capability::EstimatedPlans,
+        Capability::SlowLog,
+        Capability::QueryLog,
+    ];
+
     /// Label a known capability using the admitted owner's native wording where required.
     pub fn label_for_in(self, engine: crate::Engine) -> String {
         self.label_for_profile(Some(engine.spec()))
@@ -113,7 +136,12 @@ impl Capability {
 
     /// Label a saved capability from a native contribution, or from the shared vocabulary alone.
     pub fn label_for_profile(self, profile: Option<&crate::Profile>) -> String {
-        let key = profile
+        self.label_key(profile).map_or_else(|| self.id(), |key| crate::i18n::t(key, &[]))
+    }
+
+    /// The message that labels it. An engine that never offers a capability may have none.
+    pub(crate) fn label_key(self, profile: Option<&crate::Profile>) -> Option<CatalogKey<'static>> {
+        profile
             .and_then(|profile| {
                 if self == Self::EstimatedPlans {
                     Some(profile.estimated_plans_label())
@@ -125,8 +153,7 @@ impl Capability {
                         .find_map(|&(capability, label)| (capability == self).then_some(label))
                 }
             })
-            .or_else(|| self.shared_label_key());
-        key.map_or_else(|| self.id(), |key| crate::i18n::t(key, &[]))
+            .or_else(|| self.shared_label_key())
     }
 
     /// Its stable id, as it serializes (`query-store`).
@@ -196,21 +223,21 @@ pub struct CapabilityAction {
 }
 
 impl MissingCapability {
-    pub fn new(capability: Capability, reason: impl Into<crate::i18n::Message>) -> Self {
-        Self { capability, reason: crate::LocalizedText::new(reason), fix: None, action: None }
+    pub fn new(capability: Capability, reason: Message) -> Self {
+        Self { capability, reason: reason.into(), fix: None, action: None }
     }
 
-    pub fn with_fix(mut self, fix: impl Into<crate::i18n::Message>) -> Self {
-        self.fix = Some(crate::LocalizedText::new(fix));
+    pub fn with_fix(mut self, fix: Message) -> Self {
+        self.fix = Some(fix.into());
         self
     }
 
     /// Keep a SQL-only repair in the action. Duplicating it as prose would bypass disclosure policy.
-    pub fn sql(capability: Capability, reason: impl Into<crate::i18n::Message>, sql: crate::AdviceSql) -> Self {
+    pub fn sql(capability: Capability, reason: Message, sql: crate::AdviceSql) -> Self {
         Self::new(capability, reason).with_action(sql, None)
     }
 
-    pub fn with_action(mut self, sql: crate::AdviceSql, detail: Option<crate::i18n::Message>) -> Self {
+    pub fn with_action(mut self, sql: crate::AdviceSql, detail: Option<Message>) -> Self {
         self.action = Some(CapabilityAction { sql, detail: detail.map(crate::LocalizedText::new) });
         self
     }
@@ -238,5 +265,24 @@ impl MissingCapability {
         if let Some(detail) = self.action.as_mut().and_then(|action| action.detail.as_mut()) {
             detail.render();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names of a list, as the generated type of its enum writes them.
+    fn listed<T: Serialize>(name: &str, all: &[T]) -> String {
+        let names: Vec<_> = all.iter().map(|variant| format!("{:?}", wire_name(variant))).collect();
+        format!("type {name} = {};", names.join(" | "))
+    }
+
+    /// One that isn't in its list would reach the app without its words, or without the reason why an engine lacks it.
+    #[test]
+    fn the_lists_of_capabilities_and_abilities_have_every_variant() {
+        let config = ts_rs::Config::default();
+        assert_eq!(Capability::decl(&config), listed("Capability", &Capability::ALL));
+        assert_eq!(Ability::decl(&config), listed("Ability", &Ability::ALL));
     }
 }

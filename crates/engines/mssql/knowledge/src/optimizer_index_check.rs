@@ -1,4 +1,5 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
+use crate::MssqlCheck;
 use crate::included_columns::LargeIncludes;
 use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
 use crate::workload_advice::TuningAdvice;
@@ -18,8 +19,7 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    Capability, CheckId, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format,
-    key, t,
+    Capability, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format, key, t,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -27,10 +27,9 @@ const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
 const SCAN_ROWS: f64 = culprit_model::plan::SCAN_ROWS;
 const MEASURED_READS: f64 = 100.0;
 
-pub const ID: &str = "missing-index";
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::MissingIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
         || culprit_check_kit::CheckText {
@@ -97,11 +96,13 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
     }
 
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        let context = RequestWords {
-            workload: self.inputs.catalog.base().fields().workload.as_ref(),
-            taken_at: self.inputs.catalog.base().fields().taken_at.as_str(),
-            window: self.inputs.catalog.reading(),
-        };
+        let fields = self.inputs.catalog.base().fields();
+        let (workload, taken_at) = (fields.workload.as_ref(), fields.taken_at.as_str());
+        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
+        // The requests have counters of their own, which the start of the index usage counters doesn't date.
+        let profile = self.server.engine().spec();
+        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, taken_at, profile);
+        let context = RequestWords { workload, taken_at, window };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
@@ -137,8 +138,12 @@ enum Remainder {
     Index { keys: Vec<String>, include: Vec<String> },
 }
 
+/// Each condition is a sentence of its own, so that a shared copy keeps the column and hides the value, also in a list.
 fn condition_literals(conditions: &[(String, String)]) -> String {
-    format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+    let condition = |(column, value): &(String, String)| {
+        t!("check.missing_index.condition", expression = format!("{column} = {value}"))
+    };
+    format::list(&conditions.iter().map(condition).collect::<Vec<_>>())
 }
 
 impl<'a> FilteredIndex<'a> {
@@ -559,7 +564,7 @@ fn too_small_words(
         table = &table_name,
         rows = format::count(small.rows),
         took = took,
-        n = linked.len().to_string(),
+        n = linked.len(),
         time = format::duration(time_ms),
         window = window,
         keys = format::list(&c.keys()),
@@ -638,13 +643,17 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
             counted = if r.rows.is_some() { "yes" } else { "no" },
             rows = r.rows.map(format::count).unwrap_or_default()
         ),
-        t!("check.missing_index.summary.estimate", tense = tense, percent = format!("{:.0}", c.impact_pct)),
+        t!(
+            "check.missing_index.summary.estimate",
+            tense = tense,
+            percent = format::digits(format!("{:.0}", c.impact_pct))
+        ),
     ];
     match &r.impact {
         Some(impact) => {
             summary.push(t!(
                 "check.missing_index.summary.share",
-                n = linked.len().to_string(),
+                n = linked.len(),
                 tense = tense,
                 share = format::percent(impact.share)
             ));
@@ -665,7 +674,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
         summary.push(t!(
             "check.missing_index.summary.azure",
             scored = if score.is_some() { "yes" } else { "no" },
-            score = score.map(|s| format!("{s:.0}")).unwrap_or_default()
+            score = score.map(|s| format::digits(format!("{s:.0}"))).unwrap_or_default()
         ));
     }
     f.summary = summary.join(" ");
@@ -718,7 +727,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
                 f.caveats.push(large.note(&c.schema, &c.table));
             }
             if let Some(more) = wide {
-                f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
+                f.caveats.push(t!("check.missing_index.caveat.wide_include", count = format::digits(more.to_string())));
             }
             let IndexFix { fix, widens, .. } = native_fix.expect("the qualified host supplies index advice");
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
@@ -783,7 +792,7 @@ fn literal_words(
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
     let lookups = c.lookups();
-    let n = linked.len().to_string();
+    let n = linked.len();
     let index_keys: Vec<_> = index.key_names().into_iter().map(str::to_owned).collect();
     let equality = miss.equality();
     let partial = !matches!(l.remainder, Remainder::Nothing);
@@ -791,8 +800,7 @@ fn literal_words(
         f.caveats.push(large.note(&c.schema, &c.table));
     }
 
-    f.title =
-        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
+    f.title = t!("check.missing_index.title.literal", n = n, table = &c.table, columns = &columns, index = &index.name);
     let table = format!("{}.{}", c.schema, c.table);
     let asked = if miss.missing_range.is_empty() {
         t!(
@@ -819,7 +827,7 @@ fn literal_words(
             range = format::list(&miss.missing_range)
         )
     };
-    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = &n, columns = &columns)].join(" ");
+    f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = n, columns = &columns)].join(" ");
     f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
     let (summary, sql) = match (&l.remainder, sql) {
         (Remainder::Index { include, .. }, Some(sql)) => {
@@ -830,7 +838,7 @@ fn literal_words(
             let mut summary = vec![t!(
                 "check.missing_index.fix.literal_index",
                 literals = &literals,
-                n = &n,
+                n = n,
                 index = &index.name,
                 equality = format::list(equality),
                 range = format::list(&miss.missing_range),
@@ -845,14 +853,14 @@ fn literal_words(
             t!(
                 "check.missing_index.fix.literal_include",
                 literals = &literals,
-                n = &n,
+                n = n,
                 index = &index.name,
                 missing = format::list(missing),
                 missing_n = missing.len()
             ),
             Some(sql),
         ),
-        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
+        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = n, index = &index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
     f.fix = Some(Fix { summary, sql, cost });
@@ -861,6 +869,24 @@ fn literal_words(
     } else {
         t!("check.missing_index.verify.literal", index = &index.name)
     }];
-    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
+    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = n, columns = &columns, index = &index.name));
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filtered_index_lacks_only_the_columns_it_neither_filters_on_nor_holds() {
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+        let conditions = [("is_deleted".to_owned(), "0".to_owned())];
+        let lacking = |include: &[&str]| {
+            let keys = names(&["is_deleted", "customer_id"]);
+            remaining_columns(&conditions, &keys, &[], &["customer_id"], &names(&["total"]), &names(include))
+        };
+        assert!(matches!(lacking(&["is_deleted", "customer_id", "total"]), Remainder::Nothing));
+        let missing = lacking(&["is_deleted", "total", "note"]);
+        assert!(matches!(missing, Remainder::Include(columns) if columns == ["note"]));
+    }
 }

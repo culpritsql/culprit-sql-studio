@@ -19,7 +19,7 @@ impl ClickHouseQueryResources {
     }
     pub(super) fn fits(&self, family: &ClickHouseQueryFamily) -> bool {
         let (Ok(start), Ok(end)) =
-            (DateTime::parse_from_rfc3339(&family.from), DateTime::parse_from_rfc3339(&family.until))
+            (culprit_model::parse_utc_instant(&family.from), culprit_model::parse_utc_instant(&family.until))
         else {
             return false;
         };
@@ -40,15 +40,9 @@ impl ClickHouseQueryResources {
                     && e.memory_usage <= self.max_memory_bytes
             })
     }
-    pub fn redact_examples(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+    pub fn redact_examples(&mut self) {
         for example in &mut self.examples {
-            example.redact_for_sharing(lookup);
-        }
-    }
-
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        for example in &self.examples {
-            example.focus.visit_sensitive(visit);
+            example.redact_for_sharing();
         }
     }
 }

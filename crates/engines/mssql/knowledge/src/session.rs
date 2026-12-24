@@ -7,7 +7,11 @@ use crate::{
     sql_parameter::SqlParameter,
 };
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+use std::time::Duration;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scripted;
 
 /// Maximum records a single point family may buffer on one session.
 pub const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
@@ -30,6 +34,22 @@ pub trait FrozenDeclaration: Send + Sync {
     async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
 }
 
+/// What the host knows when it opens a frozen read or a stream. The request says the rest.
+pub struct Opening {
+    pub subject: CollectionSubject,
+    /// What the recipe may spend for this caller.
+    pub budget: CollectionBudget,
+    pub host: String,
+    pub port: u16,
+    pub approval: Option<crate::activity::profile::ActivityBinding>,
+}
+
+/// A question that one frozen capture answers.
+pub trait FrozenRequest: Send + 'static {
+    type Capture: FrozenDeclaration + 'static;
+    fn capture(self, opening: Opening) -> Result<Self::Capture>;
+}
+
 /// Bound arguments and transport cap of a single declared native stream.
 pub struct StreamQuery {
     pub sql: String,
@@ -46,15 +66,28 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
-    /// Called only after a statement drains. A continuation uses the original
+    /// Called only after a statement drains, with the time that it `took`. A continuation uses the original
     /// description and passes through admission again on the next demand.
-    fn advance(&mut self) -> bool {
+    fn advance(&mut self, _took: Duration) -> bool {
         false
     }
     async fn recheck<S: SqlServerSession>(
         &self,
         io: &mut S,
     ) -> Result<culprit_protocol::SnapshotRecheck<std::convert::Infallible>>;
+}
+
+/// Puts a stream on the session that will answer it.
+pub trait StreamHolder<Header, Row> {
+    type Held;
+    fn hold(self, stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held;
+}
+
+/// A question that one stream answers. The reads of a family share a header and a row, and each has a declaration.
+pub trait StreamRequest {
+    type Header: Send + Sync;
+    type Row: Send;
+    fn declare<H: StreamHolder<Self::Header, Self::Row>>(self, opening: Opening, holder: H) -> H::Held;
 }
 
 #[derive(Debug)]
@@ -76,15 +109,37 @@ impl ReadError {
             Self::Stopped(reason) => reason.error(),
         }
     }
+    /// The stop this failure stands for, also when the error carries what first went wrong.
+    pub fn stop(&self) -> Option<CollectionStop> {
+        match self {
+            Self::Stopped(reason) => Some(*reason),
+            Self::Source(error) => match error.detail {
+                Some(ErrorDetail::CollectionStopped(reason)) => Some(reason),
+                _ => None,
+            },
+        }
+    }
+    pub fn is_unconfirmed(&self) -> bool {
+        self.stop() == Some(CollectionStop::CancellationUnconfirmed)
+    }
 }
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;
+
+/// SQL Server gave up waiting for a lock. It refused one statement, and the next ones may need other objects.
+const LOCK_TIMEOUT: u32 = 1222;
+
+fn is_lock_timeout(error: &Error) -> bool {
+    let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+    code == Some(culprit_model::error::DatabaseCode::Number(LOCK_TIMEOUT))
+}
 
 /// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
 /// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
 /// separately stop when its total snapshot row budget is exhausted.
 pub fn stops_remaining_reads(error: &Error) -> bool {
-    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
+    error.code == ErrorCode::Timeout && !is_lock_timeout(error)
+        || matches!(error.code, ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
         || matches!(
             error.detail,
             Some(ErrorDetail::CollectionStopped(

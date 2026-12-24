@@ -1,6 +1,7 @@
 use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
@@ -43,27 +44,6 @@ fn row(point: HyperscaleLogComponent) -> crate::Observation {
     )
 }
 #[test]
-fn exact_signed_native_values_and_independent_offset_free_report_clock_survive_roundtrip() {
-    let original = point();
-    assert!(original.is_valid());
-    let restored: HyperscaleLogComponent = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
-    assert_eq!(restored, original);
-    for value in ["-1", "01", "+1", "1.0", "9223372036854775808"] {
-        let mut changed = point();
-        changed.catchup_distance_bytes = value.into();
-        assert!(!changed.is_valid());
-    }
-    let mut changed = point();
-    changed.last_reported_time_without_offset = Some("2026-11-18T12:00:00.003Z".into());
-    assert!(!changed.is_valid());
-    changed.last_reported_time_without_offset = None;
-    changed.replica_id = None;
-    changed.file_id = Some("1".into());
-    changed.role = 255;
-    changed.role_desc = None;
-    assert!(changed.is_valid());
-}
-#[test]
 fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = source();
@@ -92,7 +72,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     else {
         panic!()
     };
-    changed_point.catchup_distance_bytes = "1".into();
+    changed_point.catchup_distance_bytes = Counter::new(1);
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
@@ -122,7 +102,7 @@ fn body_completion_native_partial_and_duplicate_component_identity_are_independe
     assert!(HyperscaleLogComponentRead::from_source(&source, vec![], true).is_err());
 }
 #[test]
-fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_gap() {
+fn a_shared_scan_keeps_the_log_components() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -150,8 +130,9 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
     )
     .unwrap();
     let position = CapturedSnapshotPosition::from_export(&exported, 0).unwrap();
-    crate::facts::mssql::set_hyperscale_log_components(
+    crate::facts::mssql::set_saved_section(
         &mut snapshot,
+        culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
         Some(Box::new(
             crate::telemetry::VerifiedOperationalRead::captured(
                 description,
@@ -165,12 +146,10 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
         )),
     )
     .unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let text = serde_json::to_string(&shared).unwrap();
-    assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());
-    assert!(!text.contains("11111111-2222-3333-4444-555555555555"));
-    assert!(shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
-        && source.state == culprit_model::coverage::SourceState::Unavailable));
-    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(again).unwrap());
+    fn components(snapshot: &crate::SnapshotDraft) -> Option<&crate::telemetry::CapturedOperationalRead> {
+        let section = culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents;
+        crate::facts::mssql::saved_section(snapshot, section)
+    }
+    assert!(components(&snapshot).is_some());
+    assert_eq!(components(&crate::test_support::shared(&snapshot)), components(&snapshot));
 }

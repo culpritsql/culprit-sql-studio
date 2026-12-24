@@ -2,9 +2,10 @@ import type { QueryStat } from "../lib/report-workload";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
-import type { HealthPanelsProps } from "../components/health-groups";
+import type { HealthPanelsProps, SectionGroups } from "../components/health-groups";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
+import type { CompileHistory } from "../gen/CompileHistory";
 import type { Engine } from "../gen/Engine";
 import type { IndexStat } from "../gen/IndexStat";
 import type { Report } from "../gen/Report";
@@ -26,10 +27,14 @@ export type EnginePanels = {
   HealthLeadPanel?: ComponentType<{ snapshot: Snapshot }>;
   /** An engine's own Health rows, asked for one question at a time; each row sits under exactly one. */
   HealthPanels?: ComponentType<HealthPanelsProps>;
+  /** Where the engine's sections of labels and values sit in Health. They need no component. */
+  sectionGroups?: SectionGroups;
   CountedDeadlockDetails?: ComponentType<{ report: DeadlockReport }>;
   ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
   ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;
   QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;
+  /** What the engine counted about compiling a statement, for the shared table of its costs. */
+  compileHistory?: (query: QueryStat) => CompileHistory | undefined;
   StatementGrantPanel?: ComponentType<StatementGrantProps>;
   FindingEvidence?: ComponentType<FindingEvidenceProps>;
   schemaTableHeading?: (table: TableStat) => { badge: string | null; counts: ReactNode };
@@ -79,6 +84,10 @@ export function NativeQueryWork({ query, target }: { query: QueryStat; target: D
     const Panel = enginePanels(engine)?.QueryWork;
     return Panel ? <Panel key={engine} query={query} target={target} /> : null;
   })}</>;
+}
+
+export function nativeCompileHistory(report: Report, query: QueryStat): CompileHistory | undefined {
+  return enginePanels(report.snapshot.server.engine)?.compileHistory?.(query);
 }
 
 function reportPanels(report: Report, slot: "OperationalHealthCards" | "OperationalHealthDetails") {

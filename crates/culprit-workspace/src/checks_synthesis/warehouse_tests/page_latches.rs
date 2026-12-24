@@ -117,6 +117,7 @@ async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCaptu
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(format!("page-latch-step-{seq}").as_bytes()),
@@ -240,7 +241,7 @@ async fn synthesize_writers(
 
     let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: focus_clone.waiter.participant.original.key.clone(),
-        statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
+        statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
         resource: focus_clone.waiter.resource.clone(),
     });
     let mut episode = DiagnosticEpisode::start(
@@ -344,11 +345,7 @@ async fn synthesize_focused_page(
             epoch,
             original_observed_at: original_at.clone(),
             original: page.request.clone(),
-            statement_identity: page
-                .request
-                .statement_identity
-                .clone()
-                .unwrap_or_else(|| NativeIdentity::new("native-sql-61").qualified("statement_start_offset", "0")),
+            statement_identity: page.request.statement_identity.clone(),
         },
         resource: page.resource.clone(),
     };
@@ -407,7 +404,7 @@ async fn synthesize_focused_page(
         act_cap.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant.original.key.clone(),
-            statement_identity: Some(focus.participant.statement_identity.clone()),
+            statement_identity: focus.participant.statement_identity.clone(),
             resource: focus.resource.clone(),
         }),
         culprit_model::UtcInstant::try_from(original_at).unwrap(),
@@ -527,7 +524,7 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
 
     let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
         key: focus_clone.participant.original.key.clone(),
-        statement_identity: focus_clone.participant.statement_identity.clone(),
+        statement_identity: focus_clone.participant.statement_identity.clone().unwrap(),
         parent: Box::new(parent_ref.clone()),
         page: Box::new(page_ref.clone()),
         task: Box::new(focus_clone.task.clone()),
@@ -773,7 +770,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             act_cap.source().diagnostic_scope().unwrap(),
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus_clone.waiter.participant.original.key.clone(),
-                statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
+                statement_identity: focus_clone.waiter.participant.statement_identity.clone(),
                 resource: focus_clone.waiter.resource.clone(),
             }),
             culprit_model::UtcInstant::parse(&focus_clone.waiter.participant.original_observed_at).unwrap(),
@@ -1043,11 +1040,11 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         obs.session_counters = ActivityCounters::default();
         obs.request_counters = Some(ActivityCounters::default());
         obs.database = Some("db".into());
-        obs.elapsed_ms = Some("65000".into());
+        obs.elapsed_ms = Some(culprit_model::Counter::new(65_000));
         obs.wait = Some(ActivityWait {
             class: None,
             native_type: Some(wait_type.into()),
-            elapsed_ms: Some("65000".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(65_000)),
             owners: vec![],
             resources: None,
             identified_resources: vec![],

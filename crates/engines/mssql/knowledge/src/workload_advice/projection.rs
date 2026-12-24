@@ -1,6 +1,6 @@
 use super::{
     ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation,
-    capture::{TUNING, TuningRead, TuningRow},
+    capture::{TUNING, TuningRead, TuningRow, TuningRows},
 };
 use culprit_model::{Coverage, plan::DefinitionPayload};
 use culprit_protocol::SourceShutdown;
@@ -25,9 +25,11 @@ impl TuningRead {
             match result {
                 Ok(None) => coverage
                     .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),
-                Ok(Some(facts)) => {
+                Ok(Some(TuningRows { rows, unread_counts })) => {
                     successful += 1;
-                    let facts = coverage.read_rows(kind.source(), Ok(facts)).unwrap_or_default();
+                    let facts = coverage.read_rows(kind.source(), Ok(rows)).unwrap_or_default();
+                    coverage.unread_counts(kind.source(), &unread_counts);
+                    partial |= unread_counts.iter().any(|count| count.rows_left_out);
                     if !kind.has_complete_attribution(&advice.plan_scope, &facts)
                         || facts.iter().any(|fact| {
                             matches!(
@@ -90,7 +92,7 @@ impl TuningRow {
             TuningRow::ForcedPlan(value) => advice.forced_plans.push(ForcedPlan {
                 query_id: value.query_id,
                 plan_id: value.plan_id,
-                failures: value.failures.parse::<u64>().expect("validated native count") as f64,
+                failures: value.failures.get() as f64,
                 last_failure_reason: meaningful(value.last_failure_reason),
                 last_execution: value.last_execution_at,
                 forcing: meaningful(value.forcing),
@@ -102,7 +104,7 @@ impl TuningRow {
                         hint_id: value.hint_id,
                         scope: value.scope,
                         hint,
-                        failures: value.failures.parse::<u64>().expect("validated native count") as f64,
+                        failures: value.failures.get() as f64,
                         last_failure_reason: meaningful(value.last_failure_reason),
                     });
                 }
@@ -117,5 +119,34 @@ fn payload_text(payload: DefinitionPayload) -> Option<String> {
     match payload {
         DefinitionPayload::Available { text, .. } => Some(text),
         DefinitionPayload::Unavailable { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workload_advice::{QueryStoreScope, capture::TuningSource};
+    use culprit_model::{Error, ErrorCode, Result, SourceState};
+
+    fn read(hints: Result<Option<TuningRows>>) -> (Option<SourceState>, bool) {
+        let nothing = || Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] }));
+        let read = TuningRead {
+            plan_scope: QueryStoreScope::Local,
+            parts: vec![(TuningSource::Options, nothing()), (TuningSource::Hints, hints)],
+        };
+        let mut coverage = Coverage::default();
+        let advice = read.finish(&mut coverage, "grant", SourceShutdown::Quiescent, true);
+        let whole = coverage.outcomes().into_iter().find(|outcome| outcome.source == TUNING.name);
+        (whole.map(|outcome| outcome.state), advice.is_some())
+    }
+
+    /// Hints that couldn't be read may exist. The rest is still worth showing.
+    #[test]
+    fn advice_is_partial_when_one_of_its_reads_failed() {
+        let complete = read(Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] })));
+        assert_eq!(complete, (Some(SourceState::Collected), true));
+        assert_eq!(read(Ok(None)), (Some(SourceState::Collected), true), "a server without hints");
+        let refused = Error::new(ErrorCode::PermissionDenied, "refused");
+        assert_eq!(read(Err(refused)), (Some(SourceState::Partial), true));
     }
 }

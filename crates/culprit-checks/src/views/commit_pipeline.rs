@@ -69,12 +69,10 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             && frame.is_qualified()
             && frame.context().has_qualified_local_owner()
             && frame.has_session_generation_authority(&actor.key.session)
-            && actor.key.request.is_some()
+            // An admitted row has a statement only while a request runs, so its session isn't idle.
             && actor.statement_identity.is_some()
-            && !actor.idle
             && !matches!(actor.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
-            && matches!(native.coverage.state, SourceState::Collected | SourceState::Partial)
-            && native.coverage.error_code != Some(ErrorCode::PermissionDenied);
+            && supports_a_stage(&native.coverage);
         let stage = qualified.then(|| stage(actor, classify)).flatten();
         Ok(CommitPipelineReport {
             original: primary.clone(),
@@ -87,7 +85,7 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             actor: actor.key.clone(),
             statement: actor.statement_identity.clone(),
             native_wait,
-            wait_ms: actor.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
+            wait_ms: actor.wait.as_ref().and_then(|wait| wait.elapsed_ms).map(String::from),
             stage,
             inputs: vec![],
             facts: vec![],
@@ -105,6 +103,12 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             limitations: vec![],
         })
     }
+}
+
+/// A read the server refused in part leaves rows that say nothing about where the commit waits.
+fn supports_a_stage(coverage: &StateSourceCoverage) -> bool {
+    matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+        && coverage.error_code != Some(ErrorCode::PermissionDenied)
 }
 
 /// One source snapshot retains capture scope even when no points survive or its native owner has changed.
@@ -216,3 +220,6 @@ fn compatible_owner(context: &NativeReadContext, primary: &NativeReadContext) ->
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

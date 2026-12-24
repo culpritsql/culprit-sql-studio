@@ -218,15 +218,13 @@ async fn selected_gold_reopens_exact_ancestry_and_keeps_resolved_history_without
 
 #[test]
 fn window_query_and_clock_qualification_require_explicit_utc_without_acquisition_substitution() {
-    let clock =
-        WindowNativeClock::Observation { from: "2020-01-01T06:00:00Z".into(), until: "2020-01-01T06:00:00Z".into() };
+    let clock = WindowNativeClock::from_bounds("2020-01-01T06:00:00Z", "2020-01-01T06:00:00Z", false);
     let window = PublishedResourceWindow { from: "2020-01-01T06:00:00Z".into(), until: "2020-01-01T07:00:00Z".into() };
     assert_eq!(clock.overlaps(&window).unwrap(), Some(true));
     assert_eq!(WindowNativeClock::Unknown.overlaps(&window).unwrap(), None);
-    let offset_free =
-        WindowNativeClock::Observation { from: "2020-01-01T06:00:00".into(), until: "2020-01-01T06:00:00".into() };
-    assert!(offset_free.overlaps(&window).is_err());
-    let after = WindowNativeClock::Interval { from: window.until.clone(), until: "2020-01-01T08:00:00Z".into() };
+    let offset_free = WindowNativeClock::from_bounds("2020-01-01T06:00:00", "2020-01-01T06:00:00", false);
+    assert_eq!(offset_free.overlaps(&window).unwrap(), None);
+    let after = WindowNativeClock::from_bounds(&window.until, "2020-01-01T08:00:00Z", true);
     assert_eq!(after.overlaps(&window).unwrap(), Some(false));
 }
 
@@ -305,7 +303,7 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         assert!(reference.is_valid(), "the forged row pointer is structurally valid, but not authenticated");
     }
     if matches!(case, PublishedCase::ConflictingBody) {
-        diagnosis.findings[0].finding.summary.push_str(" Conflicting imported interpretation.");
+        diagnosis.findings[0].finding.caveats.push("Conflicting imported interpretation.".into());
     }
     diagnosis.validate().unwrap();
     let source = CollectionDescription {
@@ -316,6 +314,28 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
         observation: SourceObservation::DerivedDiagnosis(Box::new(diagnosis.description.clone())),
     };
     fixture.append_capture(source, diagnosis.into_records().collect(), sequence).await;
+}
+
+#[tokio::test]
+async fn a_window_of_published_answers_says_how_much_collected_history_nobody_analyzed() {
+    let (fixture, mut request) = fixture().await;
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("window-original-epoch"));
+    fixture.append_capture(source, rows, 100_100).await;
+    request.view = WarehouseWindowView::PublishedAnswers;
+    let unanalyzed = async |request: &WarehouseWindowQuery| {
+        let budget = IncidentRequest::default_budget();
+        let report = fixture.service.window(request, budget, &CancellationToken::new()).await.unwrap();
+        let count = report.gaps.iter().find_map(|gap| match gap {
+            WarehouseWindowGap::UnanalyzedIntervals { intervals } => Some(*intervals),
+            _ => None,
+        });
+        (report.published.len(), count)
+    };
+    assert_eq!(unanalyzed(&request).await, (0, Some(2)));
+    publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;
+    assert_eq!(unanalyzed(&request).await, (1, Some(1)), "the analysis covers one hour of two");
+    request.window = crate::capture_fixtures::window::window(6, 7);
+    assert_eq!(unanalyzed(&request).await, (1, None));
 }
 
 #[tokio::test]
@@ -569,6 +589,8 @@ mod missing;
 mod placement;
 
 mod clients;
+
+mod comparison;
 
 mod artifacts;
 

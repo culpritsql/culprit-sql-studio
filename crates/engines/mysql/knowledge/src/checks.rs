@@ -1,15 +1,18 @@
 //! MySQL and MariaDB checks over qualified catalog and measured evidence. Selection of plan and
 //! workload ownership happens at admission. Wording reads the selected case, not a Core snapshot.
 
+use crate::MysqlCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
+    settings::uptime_words,
+    workload_finding::total_wait,
 };
 
 use culprit_model::{
-    CheckId, Fix, Result, Severity, Unit, catalog_key,
+    Fix, Result, Severity, Unit, catalog_key,
     finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
     format, t,
 };
@@ -26,7 +29,7 @@ mod config;
 pub use config::ConfigDiagnosis;
 
 fn counter_hours(hours: Option<f64>) -> Option<f64> {
-    hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::workload::RATE_MIN_HOURS)
+    hours.filter(|hours| hours.is_finite() && *hours >= culprit_model::time::RATE_MIN_HOURS)
 }
 
 pub struct ClusterNode {
@@ -54,7 +57,7 @@ fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
 
 pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("cluster-health").expect("declared check ID"),
+        MysqlCheck::ClusterHealth,
         Category::Configuration,
         &[Requirement::Additional(&[crate::reads::sources::CLUSTER_HEALTH.name])],
         || culprit_check_kit::CheckText {
@@ -259,7 +262,7 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     use culprit_model::resources::signal_id;
     let mut declaration = CheckDecl::new(
-        CheckId::parse("row-lock-waits").expect("declared check ID"),
+        MysqlCheck::RowLockWaits,
         Category::Queries,
         &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
         || culprit_check_kit::CheckText {
@@ -306,7 +309,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             if lock_time_ms > 0.0 {
                 queries.push(LockQuery {
                     id: query.id.clone(),
-                    handle: scan.plan_rules().query_handle_of(query),
+                    handle: scan.plan_rules().query_handle_of(query, scan.engine().grammar()),
                     total_time_ms: query.total_time_ms,
                     lock_time_ms,
                     eligible: true,
@@ -384,10 +387,10 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
     let title = t!(
         "check.row_lock_waits.title",
         total = &total,
-        since = uptime(engine, uptime_hours, false),
+        since = uptime_words(uptime_hours, engine, false),
         average = &average
     );
-    let since = uptime(engine, uptime_hours, true);
+    let since = uptime_words(uptime_hours, engine, true);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(
@@ -434,46 +437,6 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
         )],
         ..Words::default()
     }
-}
-
-fn uptime(engine: &str, uptime_hours: Option<f64>, opening: bool) -> String {
-    match (uptime_hours, opening) {
-        (Some(h), opening) if h >= 47.0 => {
-            let n = (h / 24.0).round();
-            if opening {
-                t!("common.since_started.days_opening", engine = engine, n = n, days = format!("{n}"))
-            } else {
-                t!("common.since_started.days", engine = engine, n = n, days = format!("{n}"))
-            }
-        }
-        (Some(h), opening) if h >= 1.5 => {
-            let n = h.round();
-            if opening {
-                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format!("{n}"))
-            } else {
-                t!("common.since_started.hours", engine = engine, n = n, hours = format!("{n}"))
-            }
-        }
-        (Some(h), opening) => {
-            let n = (h * 60.0).round().max(1.0);
-            if opening {
-                t!("common.since_started.minutes_opening", engine = engine, n = n, minutes = format!("{n}"))
-            } else {
-                t!("common.since_started.minutes", engine = engine, n = n, minutes = format!("{n}"))
-            }
-        }
-        (None, false) => t!("common.since_started.unknown", engine = engine),
-        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
-    }
-}
-
-fn total_wait(ms: f64) -> String {
-    let seconds = (ms / 1_000.0).round();
-    if !(60.0..3_600.0).contains(&seconds) {
-        return format::duration(ms);
-    }
-    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
 }
 
 pub fn stopped_replica_advice() -> String {

@@ -3,9 +3,11 @@
 #[cfg(test)]
 mod bindings;
 
+pub use check_list::YugabyteCheck;
 pub use family_knowledge as family;
 pub mod activity;
 pub mod analysis_policy;
+mod check_list;
 pub mod cluster_waits;
 pub mod dashboard;
 pub mod diagnostic_incident;
@@ -25,16 +27,6 @@ pub mod statements;
 pub mod wait_policy;
 
 use culprit_model::{Source, catalog_key};
-use culprit_protocol::{CollectionTarget, EngineTypes};
-
-pub struct YugabyteCapture;
-
-impl EngineTypes for YugabyteCapture {
-    type Row = YugabyteRow;
-    type Scope = CollectionTarget;
-    type Target = ();
-    type Dataset = DocdbRead;
-}
 
 macro_rules! reads {
     ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr)),+ $(,)?) => {
@@ -57,27 +49,6 @@ macro_rules! reads {
                     $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
                 }
             }
-
-            pub fn accepts(self, row: &YugabyteRow) -> bool {
-                matches!((self, row), $((Self::$kind, YugabyteRow::$kind(_)))|+)
-            }
-
-            /// Check dataset/source coherence before any native row interpretation.
-            pub fn validate_capture(self, capture: &culprit_protocol::CapturedRead<YugabyteCapture>) -> culprit_model::Result<()> {
-                capture.validate()?;
-                let source = self.source().name;
-                if capture.description.target == capture.description.scope
-                    && capture.description.target.engine() == culprit_yugabyte_portable::ID
-                    && capture.description.source.as_str() == source
-                    && capture.rows.iter().all(|sample| {
-                        sample.source.as_str() == source && self.accepts(&sample.row)
-                    })
-                {
-                    Ok(())
-                } else {
-                    Err(culprit_protocol::CollectionStop::InvalidPage.error())
-                }
-            }
         }
     };
 }
@@ -98,6 +69,9 @@ pub fn sources() -> impl Iterator<Item = Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod reports;
+
     #[test]
     fn source_inventory_matches_the_exact_docdb_sources() {
         let names: Vec<_> = sources().map(|source| source.name).collect();

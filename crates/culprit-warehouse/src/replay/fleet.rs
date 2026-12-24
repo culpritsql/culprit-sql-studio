@@ -20,7 +20,7 @@ use culprit_evidence::{
     original_projection::OriginalOwners,
     reader_contract::{
         WarehouseFleetReader, WarehouseFleetTask,
-        archive::{ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
+        archive::{ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
     },
 };
 use culprit_model::{
@@ -524,11 +524,5 @@ fn freshness_rank(freshness: WarehouseFleetFreshness) -> u8 {
 }
 
 fn utc_time(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    if value.len() > 64 {
-        return None;
-    }
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .filter(|at| at.offset().local_minus_utc() == 0)
-        .map(|at| at.with_timezone(&chrono::Utc))
+    culprit_model::parse_zero_offset(value).ok()
 }

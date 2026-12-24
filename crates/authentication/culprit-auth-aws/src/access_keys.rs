@@ -2,13 +2,15 @@
 use super::AwsCli;
 use chrono::{DateTime, Utc};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, parse_utc_instant, t};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
 const CACHE_LIFETIME: Duration = Duration::from_secs(300);
 pub(super) const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+/// After a failed refresh the last keys are used for this long before anybody asks again.
+pub(super) const FAILURE_BACKOFF: Duration = Duration::from_secs(5);
 const WINDOWS_EPOCH_OFFSET_SECONDS: i64 = 11_644_473_600;
 const WINDOWS_TICKS_PER_SECOND: i64 = 10_000_000;
 const NANOS_PER_WINDOWS_TICK: u32 = 100;
@@ -29,10 +31,29 @@ struct ExportedKeys {
 impl AccessKeyProvider for AwsCli {
     async fn access_keys(&self) -> Result<AccessKeyCredential> {
         let mut cached = self.credentials.lock().await;
-        let now = SystemTime::now();
-        if let Some(keys) = cached.as_ref().filter(|keys| keys.refresh_at > now) {
+        if let Some(keys) = cached.as_ref().filter(|keys| keys.refresh_at > SystemTime::now()) {
             return Ok(culprit_auth::copy_access_key_credential(&keys.credential));
         }
+        match self.exported_keys().await {
+            Ok(keys) => {
+                let credential = culprit_auth::copy_access_key_credential(&keys.credential);
+                *cached = Some(keys);
+                Ok(credential)
+            }
+            Err(error) => {
+                // A sign-in can fail for a moment. Keys that don't say when they expire aren't used again.
+                let now = SystemTime::now();
+                cached.take_if(|keys| keys.credential.expires_at.is_none_or(|expiry| expiry <= now));
+                let keys = cached.as_mut().ok_or(error)?;
+                keys.refresh_at = keys.credential.expires_at.map_or(now, |expiry| expiry.min(now + FAILURE_BACKOFF));
+                Ok(culprit_auth::copy_access_key_credential(&keys.credential))
+            }
+        }
+    }
+}
+impl AwsCli {
+    async fn exported_keys(&self) -> Result<CachedKeys> {
+        let now = SystemTime::now();
         let bytes = Zeroizing::new(self.run(&["configure", "export-credentials", "--format", "process"]).await?);
         let exported: ExportedKeys = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if exported.version != 1 {
@@ -43,7 +64,7 @@ impl AccessKeyProvider for AwsCli {
         credential.expires_at = exported
             .expiration
             .as_deref()
-            .map(|text| text.parse::<DateTime<Utc>>().ok().and_then(system_expiry).ok_or_else(invalid))
+            .map(|text| parse_utc_instant(text).ok().and_then(system_expiry).ok_or_else(invalid))
             .transpose()?;
         if credential.expires_at.is_some_and(|expiry| expiry <= now + EXPIRY_MARGIN) {
             return Err(invalid());
@@ -52,8 +73,7 @@ impl AccessKeyProvider for AwsCli {
             .expires_at
             .and_then(|expiry| expiry.checked_sub(EXPIRY_MARGIN))
             .map_or(now + CACHE_LIFETIME, |expiry| expiry.min(now + CACHE_LIFETIME));
-        *cached = Some(CachedKeys { credential: culprit_auth::copy_access_key_credential(&credential), refresh_at });
-        Ok(credential)
+        Ok(CachedKeys { credential, refresh_at })
     }
 }
 pub(super) fn checked_keys(
@@ -72,7 +92,7 @@ pub(super) fn system_expiry(expiration: DateTime<Utc>) -> Option<SystemTime> {
     let seconds = expiration.timestamp();
     let nanos = expiration.timestamp_subsec_nanos();
 
-    // Apply the Windows SystemTime range on every host so signed extended years have the same verdict.
+    // Apply the Windows SystemTime range on every host, so that a date before 1601 has the same verdict.
     let windows_seconds = seconds.checked_add(WINDOWS_EPOCH_OFFSET_SECONDS)?;
     if windows_seconds < 0 {
         return None;
@@ -97,9 +117,9 @@ fn invalid() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{AwsCli, invalid, system_expiry};
+    use super::{AwsCli, CachedKeys, invalid, system_expiry};
     use chrono::{DateTime, Utc};
-    use culprit_auth::{AccessKeyProvider, CommandRunner};
+    use culprit_auth::{AccessKeyCredential, AccessKeyProvider, CommandRunner};
     use culprit_model::{ErrorCode, Result, Secret};
     use std::sync::{Arc, Mutex};
     struct Commands {
@@ -146,6 +166,28 @@ mod tests {
         let calls = commands.arguments.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0], ["configure", "export-credentials", "--format", "process", "--profile", "archive-role"]);
+    }
+    #[tokio::test]
+    async fn a_failed_export_leaves_keys_in_use_only_until_the_expiry_that_they_name() {
+        for (expires_in, used) in [(Some(30), true), (Some(-1), false), (None, false)] {
+            let commands = Commands { body: Secret::new(b"not json".to_vec()), arguments: Mutex::new(vec![]) };
+            let provider = AwsCli::new(Arc::new(commands));
+            let now = std::time::SystemTime::now();
+            let expires_at = expires_in.map(|seconds: i64| match u64::try_from(seconds) {
+                Ok(seconds) => now + std::time::Duration::from_secs(seconds),
+                Err(_) => now - std::time::Duration::from_secs(seconds.unsigned_abs()),
+            });
+            let credential = AccessKeyCredential {
+                key_id: "last-key".into(),
+                secret_key: "last-secret".into(),
+                session_token: None,
+                expires_at,
+            };
+            *provider.credentials.lock().await = Some(CachedKeys { credential, refresh_at: now });
+            let keys = provider.access_keys().await;
+            assert_eq!(keys.is_ok_and(|keys| keys.key_id.expose_secret() == "last-key"), used, "{expires_in:?}");
+            assert_eq!(provider.credentials.lock().await.is_some(), used, "expired keys don't stay in memory");
+        }
     }
     #[tokio::test]
     async fn invalid_or_expired_exports_never_return_or_print_credentials() {

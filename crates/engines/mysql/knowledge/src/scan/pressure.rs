@@ -4,9 +4,11 @@ pub(crate) mod readings;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{activity::wait_category, reads::ScanRow};
+use crate::{activity::wait_category, instance::PROCESS_WIDE, reads::ScanRow};
 use culprit_model::{
-    SignalScope, format,
+    ClientName, SignalScope,
+    i18n::{MessageValue, ReportText},
+    message,
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
@@ -44,9 +46,14 @@ pub const OWN_SESSIONS_NAMED_SQL: &str =
 pub const OWN_SESSIONS_TAGGED_SQL: &str =
     "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";
 
-pub const RUNNING_STATEMENTS_SQL: &str = "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
+/// Bind `(grantee, own_statements)`.
+pub fn running_statements_sql() -> String {
+    format!(
+        "SELECT {PROCESS_WIDE}, (SELECT COUNT(*) FROM information_schema.PROCESSLIST
                 WHERE ID <> CONNECTION_ID() AND COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
-                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)";
+                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)) AS n"
+    )
+}
 
 pub const MAX_CONNECTIONS_SQL: &str = "SELECT @@max_connections AS max";
 
@@ -97,7 +104,7 @@ pub fn decode_oldest_transaction(row: &impl ScanRow) -> OpenTransaction {
     OpenTransaction {
         session: row.string("session"),
         seconds: row.number("seconds").unwrap_or(0.0),
-        program: row.text("program").filter(|s| !s.is_empty()),
+        program: row.text("program").filter(|s| !s.is_empty()).map(ClientName::from),
         activity: if row.text("command").as_deref() == Some("Sleep") {
             TransactionActivity::IdleInTransaction
         } else {
@@ -151,6 +158,8 @@ pub struct Sampled {
     pub ticks: u32,
     /// Busy sessions seen, by (category, what they were doing).
     pub observed: BTreeMap<(&'static str, String), f64>,
+    /// Whether performance_schema is on. `None` when that couldn't be read.
+    pub instruments_on: Option<bool>,
     pub first: Option<HashMap<String, (f64, f64)>>,
     pub second: Option<HashMap<String, (f64, f64)>>,
     pub status_before: HashMap<String, f64>,
@@ -159,7 +168,18 @@ pub struct Sampled {
 
 impl Sampled {
     pub fn summary(self) -> WaitSample<WaitReading> {
-        let Sampled { taken_at, seconds, elapsed, ticks, observed, first, second, status_before, status_after } = self;
+        let Sampled {
+            taken_at,
+            seconds,
+            elapsed,
+            ticks,
+            observed,
+            instruments_on,
+            first,
+            second,
+            status_before,
+            status_after,
+        } = self;
         let instrumented = match (&first, &second) {
             (Some(first), Some(second)) => fold(second.iter().filter_map(|(event, (ms, n))| {
                 let (ms0, n0) = first.get(event).copied().unwrap_or((0.0, 0.0));
@@ -170,10 +190,10 @@ impl Sampled {
         };
         let samples = f64::from(ticks);
         let busy: f64 = observed.values().sum();
-        let mut notes = vec![t!("provider.mysql.wait_sample.whole_server")];
-        let span = t!("common.duration.s", n = format::digits(seconds.to_string()));
+        let mut notes: Vec<ReportText> = vec![message!("provider.mysql.wait_sample.whole_server").into()];
+        let span = message!("common.duration.s", n = MessageValue::Digits(seconds.to_string()));
         let (categories, method) = if instrumented.iter().filter_map(|c| c.measured_wait_ms()).sum::<f64>() > 0.0 {
-            (instrumented, t!("provider.mysql.wait_sample.method.instruments", span = &span))
+            (instrumented, message!("provider.mysql.wait_sample.method.instruments", span = span))
         } else {
             // Each observation stands for one second of one session's time.
             let mut by_category: BTreeMap<&'static str, (f64, String, f64)> = BTreeMap::new();
@@ -195,11 +215,13 @@ impl Sampled {
                 })
                 .collect();
             sampled.sort_by(|a, b| b.compare_duration(a));
-            notes.push(match first {
-                Some(_) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
-                None => t!("provider.mysql.wait_sample.performance_schema_off"),
-            });
-            (sampled, t!("provider.mysql.wait_sample.method.process_list", span = &span))
+            let why = match (instruments_on, &first, &second) {
+                (Some(false), ..) => message!("provider.mysql.wait_sample.performance_schema_off"),
+                (_, Some(_), Some(_)) => message!("provider.mysql.wait_sample.no_instrument_recorded"),
+                _ => message!("provider.mysql.wait_sample.instruments_unread"),
+            };
+            notes.push(why.into());
+            (sampled, message!("provider.mysql.wait_sample.method.process_list", span = span))
         };
         let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
         let delta = |k: &str| {
@@ -227,13 +249,13 @@ impl Sampled {
             ));
         }
         if total_ms == 0.0 {
-            notes.push(t!("provider.mysql.wait_sample.nothing_seen"));
+            notes.push(message!("provider.mysql.wait_sample.nothing_seen").into());
         }
         WaitSample {
             engine: crate::ID,
             taken_at,
             seconds: elapsed,
-            method,
+            method: method.into(),
             total_ms,
             categories,
             signals,
@@ -309,7 +331,7 @@ mod tests {
 
     /// Each signal's key, label and healthy range, as a person reads them.
     fn words(signals: &[Signal]) -> Vec<(String, String, Option<String>)> {
-        signals.iter().map(|s| (s.key.clone(), s.label.clone(), s.healthy.clone())).collect()
+        signals.iter().map(|s| (s.key.clone(), s.label.clone(), s.healthy.as_ref().map(ToString::to_string))).collect()
     }
 
     #[test]
@@ -466,7 +488,10 @@ mod tests {
         let mut signal: Signal = serde_json::from_value(saved).unwrap();
         culprit_model::i18n::scope("de", || {
             signal.render_messages();
-            assert_eq!(signal.healthy, Some(t!("provider.mysql.signal.history_length.healthy")));
+            assert_eq!(
+                signal.healthy,
+                Some(culprit_model::message!("provider.mysql.signal.history_length.healthy").into())
+            );
             assert_eq!(signal.value, 0.0);
         });
     }
@@ -520,7 +545,8 @@ mod tests {
                             They do not establish pressure in the selected database.";
         let observed: BTreeMap<(&'static str, String), f64> =
             [(("Lock", "row lock wait (updating)".to_string()), 3.0)].into();
-        let sampled = |first: Option<HashMap<String, (f64, f64)>>,
+        let sampled = |instruments_on: Option<bool>,
+                       first: Option<HashMap<String, (f64, f64)>>,
                        second: Option<HashMap<String, (f64, f64)>>,
                        observed: BTreeMap<(&'static str, String), f64>| {
             Sampled {
@@ -529,6 +555,7 @@ mod tests {
                 elapsed: 6.0,
                 ticks: 6,
                 observed,
+                instruments_on,
                 first,
                 second,
                 status_before: map(&[("Questions", 100.0), ("Innodb_row_lock_waits", 1.0)]),
@@ -537,6 +564,7 @@ mod tests {
             .summary()
         };
         let timed = sampled(
+            Some(true),
             Some([("wait/lock/table/sql/handler".to_string(), (10.0, 1.0))].into()),
             Some([("wait/lock/table/sql/handler".to_string(), (30.0, 3.0))].into()),
             observed.clone(),
@@ -554,7 +582,7 @@ mod tests {
                 ("row-lock-waits".into(), "Row-lock waits during sample (whole server)".into(), None),
             ]
         );
-        let untimed = sampled(Some(HashMap::new()), Some(HashMap::new()), observed.clone());
+        let untimed = sampled(Some(true), Some(HashMap::new()), Some(HashMap::new()), observed.clone());
         assert_eq!(
             untimed.method,
             "The whole server's process list sampled once a second for 5 s; observations are weighted over the \
@@ -569,7 +597,18 @@ mod tests {
             ]
         );
         assert_eq!(untimed.categories[0].top_wait, "row lock wait (updating)");
-        let off = sampled(None, None, BTreeMap::new());
+        for (instruments_on, second) in [(None, None), (Some(true), None)] {
+            let unread = sampled(instruments_on, instruments_on.map(|_| HashMap::new()), second, observed.clone());
+            assert_eq!(
+                unread.notes,
+                [
+                    whole_server,
+                    "performance_schema's wait totals couldn't be read, so these come from sampling what each busy \
+                     session was doing once a second."
+                ]
+            );
+        }
+        let off = sampled(Some(false), None, None, BTreeMap::new());
         assert_eq!(
             off.notes,
             [

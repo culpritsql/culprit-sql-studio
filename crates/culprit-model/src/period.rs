@@ -1,4 +1,5 @@
 //! Independent measurements for one execution period.
+use crate::i18n::ReportText;
 use crate::workload::TimelineSource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -84,7 +85,7 @@ pub struct QueryPeriods {
     pub plans: Vec<PlanPeriods>,
     /// Why a missing period can't be read as "didn't run" (sources that only track their heaviest queries). With a
     /// reason, a query seen in one period only is not comparable rather than new or stopped.
-    pub untracked: Option<String>,
+    pub untracked: Option<ReportText>,
 }
 
 /// Everything a source measured for a comparison.
@@ -100,14 +101,19 @@ pub struct PeriodData {
     /// Share of the baseline period the source has data for (0–1). Below one half, a query missing from the baseline
     /// may simply not have been recorded, so it is "not comparable" rather than "new".
     pub baseline_coverage: f64,
+    /// The same share of the recent period, `None` when the source can't tell. Unless at least one half is known to be
+    /// recorded, a query missing from the recent period may still run, so it is "not comparable" rather than "stopped".
+    pub recent_coverage: Option<f64>,
+    /// When the source's data ends (UTC ISO 8601), if it says so and that is before the end of the recent period.
+    pub recorded_until: Option<String>,
     pub queries: Vec<QueryPeriods>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
     /// Why the source can't compare these periods at all (too few scans, no data inside them), when it can't.
     #[serde(default)]
-    pub unavailable: Option<String>,
+    pub unavailable: Option<ReportText>,
     /// How the periods follow Culprit's own scans, where they do.
     #[serde(default)]
-    pub periods_from_scans: Option<String>,
+    pub periods_from_scans: Option<ReportText>,
 }
 
 /// UTC seconds at the comparison clock's recorded millisecond precision.
@@ -132,7 +138,6 @@ mod tests {
         assert!(hours("2020-01-01T06:00:00Z", "2020-01-01T06:59:59.999999999Z") < crate::time::RATE_MIN_HOURS);
         assert_eq!(hours("2020-01-01T07:00:00.000000001+01:00", "2020-01-01T07:00:00.000000001Z"), 1.0);
         assert!(hours("2020-01-01T06:00:00Z", "2020-01-01T07:00:00.000000001Z") > crate::time::RATE_MIN_HOURS);
-        assert_eq!(hours("2020-01-01 06:00:00 UTC", "2020-01-01 07:00:00 UTC"), 1.0);
         assert_eq!(hours("2020-01-01T07:00:00Z", "2020-01-01T06:00:00Z"), 0.0);
         assert_eq!(hours("invalid", "2020-01-01T06:00:00Z"), 0.0);
     }

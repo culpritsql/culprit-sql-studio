@@ -1,13 +1,13 @@
 //! The metadata route neither requires complete native rows nor opens result streams.
 
 use super::*;
-use crate::collector::outbox::InspectedCaptureManifest;
 use culprit_core::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
     SourceOverheadEvidence,
 };
 use culprit_model::error::Result;
 use culprit_model::message;
+use culprit_native_collector::collector::outbox::InspectedCaptureManifest;
 
 pub(super) fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
     let Some(capture) = capture else {
@@ -16,7 +16,7 @@ pub(super) fn explain(label: String, capture: Option<InspectedCaptureManifest>) 
             connection: label,
             bytes_read: 0,
             original: RecordedSourceAcquisition::Unavailable { reason: reason.clone() },
-            report: HistoricalSourceOverhead::Unavailable { reason: reason.render() },
+            report: HistoricalSourceOverhead::Unavailable { reason: reason.into() },
             route: None,
         });
     };

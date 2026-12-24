@@ -1,6 +1,4 @@
 use super::super::super::*;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect_once;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_admission::SourceGate;
 use culprit_model::coverage::SourceState;
@@ -10,6 +8,8 @@ use culprit_model::{
     replication::NativeReplicationSample,
     time::SourceContinuity,
 };
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_pgwire_host::NativeRead;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection::quote_ident;
@@ -522,9 +522,10 @@ struct Factory<'a>(&'a crate::registry::postgres::PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -545,9 +546,10 @@ struct ObservedFactory<'a> {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFactory<'_> {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

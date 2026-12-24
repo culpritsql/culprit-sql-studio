@@ -39,7 +39,7 @@ impl QueryCompilationAnswer {
         reasons.push(match &self.selection {
             QueryCompilationSelection::Observed { counters, .. } => message!(
                 "view.incident_history.compilation.observed",
-                count = MessageValue::Digits(counters.compilations.clone()),
+                count = MessageValue::Digits(counters.compilations.into()),
                 duration =
                     message!("common.duration.us", n = MessageValue::Digits(counters.average_duration_us.to_string())),
                 last = MessageValue::Timestamp(counters.last_compile_at.clone()),

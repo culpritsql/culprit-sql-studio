@@ -3,8 +3,8 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::SourceShutdown;
 
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
-use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_core::telemetry::*;
+use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_protocol::TelemetryStream;
 use std::sync::{
     Arc,

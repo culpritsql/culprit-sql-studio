@@ -47,6 +47,8 @@ CERTIFICATE_PREFIX = "culprit_fixture_certificate:"
 JOIN_PHASE_PREFIX = "culprit_fixture_ag_join:"
 AG_REPLICATION_TEST = ("registry::mssql::native_captures::replication::"
                        "owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement")
+AG_SECONDARY_TEST = ("checks_synthesis::explanations::context_tests::native_mssql_readable_secondary::"
+                     "owned_mssql_ag_readable_secondary_redo_blocker_and_drain_intervention_reach_canonical_gold")
 AG_WORKLOAD_TEST = ("registry::mssql::native_captures::replica_workload::"
                     "owned_readable_ag_workload_uses_real_factory_and_isolates_original_member_cache_populations")
 CERTIFICATE_LINE_WIDTH = len(CERTIFICATE_PREFIX) + CERTIFICATE_CHUNK_HEX
@@ -439,3 +441,10 @@ THEN N'ready' ELSE N'pending' END"""
                                   test_features=("mssql-native-tests",))
                 else:
                     database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+        if not selected_tests:
+            # It reads the secondary and starts its work on the primary.
+            self.secondary.test("culprit-workspace", AG_SECONDARY_TEST, test_features=("mssql-native-tests",), environment={
+                "CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE": "secondary", "CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP": self.name,
+                "CULPRIT_MSSQL_AG_PRIMARY_PORT": self.primary.port, "CULPRIT_MSSQL_AG_PRIMARY_OWNER": self.primary.owner,
+                "CULPRIT_MSSQL_AG_PRIMARY_PASSWORD": self.primary.password,
+                "CULPRIT_NATIVE_COST_RECEIPT_DIR": str(directories["secondary"])})

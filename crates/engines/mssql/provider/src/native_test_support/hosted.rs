@@ -3,17 +3,25 @@
 pub use crate::activity::mars_census_fixture::{CensusArchive, MarsActorChild, run_mars_case};
 pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
 
+/// One statement through the collector's own reader, which writes its session down first.
+pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<()> {
+    let mut reader =
+        crate::read::ReadSession::new(provider.pool.clone(), culprit_protocol::CollectionBudget::default());
+    let result = reader.query(sql, vec![], 1).await.map(drop).map_err(crate::read::ReadError::into_error);
+    culprit_protocol::confirm_shutdown(reader.close().await, result)
+}
+
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
     #[cfg(debug_assertions)]
     pub use crate::activity::page_targets::script_support as page_targets;
-    pub use crate::columnstore_rowgroups::fixture as columnstore;
-    pub use crate::full_text_populations::fixture as full_text;
-    pub use crate::read::scripted_input::replace;
-    pub use crate::table_memory::fixture as table_memory;
     pub use crate::telemetry::compilation_script as compilation;
     pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
+    pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
+    pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
+    pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
     use culprit_mssql_knowledge::row::NativeRow;
+    pub use culprit_mssql_knowledge::row::replace;
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row()
     }
@@ -23,44 +31,50 @@ pub mod scripted {
     pub fn instance_metadata() -> NativeRow {
         crate::instance::test_support::metadata()
     }
+    pub fn azure_metadata() -> NativeRow {
+        crate::instance::test_support::azure_metadata()
+    }
+    pub fn metadata_of(edition: i64) -> NativeRow {
+        crate::instance::test_support::metadata_of(edition)
+    }
     pub fn instance_epoch(ticks: i64) -> NativeRow {
         crate::instance::test_support::epoch(ticks)
     }
     pub fn database_context(edition: i64) -> NativeRow {
-        crate::activity::database_context::fixture::row(edition)
+        culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition)
     }
     pub fn instance_pressure() -> NativeRow {
-        crate::resources::test_support::instance_pressure_row()
+        culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()
     }
     pub fn activity_metadata(session: i64) -> NativeRow {
-        crate::activity::fixture_metadata::metadata(session)
+        culprit_mssql_knowledge::activity::reads::held::fixture::metadata(session)
     }
     pub fn activity_memory_columns() -> Vec<NativeRow> {
         crate::activity::memory::fields::columns()
     }
     pub fn space_row() -> NativeRow {
-        crate::operations::native::test_support::space_row()
+        culprit_mssql_knowledge::operations::reads::fixture::space_row()
     }
     pub fn temp_space_row() -> NativeRow {
         crate::operations::native::test_support::temp_space_row()
     }
     pub fn file_row() -> NativeRow {
-        crate::operations::native::test_support::file_row()
+        culprit_mssql_knowledge::operations::reads::fixture::file_row()
     }
     pub fn memory_clerks_row() -> NativeRow {
-        crate::test_support::archive_rows::memory_clerks_row()
+        culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()
     }
     pub fn schedulers_row() -> NativeRow {
-        crate::test_support::archive_rows::schedulers_row()
+        culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()
     }
     pub fn schedulers_columns() -> Vec<NativeRow> {
-        crate::schedulers::fixture_columns()
+        culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()
     }
     pub fn compilation_row() -> NativeRow {
-        crate::test_support::archive_rows::compilation_row()
+        culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()
     }
     pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
-        crate::workload::demo_workload()
+        culprit_mssql_knowledge::query_store::reads::workload::history::fixture::demo_workload()
     }
     pub fn record_read_error_metrics(
         sql: &str,
@@ -83,8 +97,8 @@ pub mod scripted {
     }
 
     pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider};
-    pub use crate::read::scripted_input::{Call, traced::ReadTrace};
-    pub use culprit_mssql_knowledge::session::ReadError as ScriptError;
+    pub use culprit_mssql_knowledge::session::scripted::{Call, traced::ReadTrace};
+    pub use culprit_mssql_knowledge::session::{ReadError as ScriptError, scripted::refusal};
 }
 
 pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{

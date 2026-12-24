@@ -14,6 +14,11 @@ mod inputs;
 mod steps;
 pub use inputs::*;
 pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_UPDATE_BYTES: usize = 2 * MAX_CHECKPOINT_BYTES;
+/// The budget of the capture that a diagnosis is written to.
+pub const MAX_DIAGNOSIS_BYTES: usize = 16 * 1024 * 1024;
+/// Room kept for the earlier incidents that one diagnosis continues. Most need a few kilobytes.
+pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
 pub use steps::*;
 
@@ -30,7 +35,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
             [],
             |row| row.get(0),
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     input_bytes(conn)?
         .checked_add(capture_journal::bytes_from_sql(payloads)?)
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
@@ -39,7 +44,7 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
 pub fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let value: i64 = conn.db()
         .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     capture_journal::bytes_from_sql(value)
 }
 
@@ -62,6 +67,7 @@ fn input_metadata_charge(
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE diagnostic_inputs(observation_id TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,parent_json TEXT NOT NULL,source_json TEXT NOT NULL,connection TEXT NOT NULL,acknowledged INTEGER NOT NULL CHECK(acknowledged IN(0,1)),restored_json TEXT,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),restored_sha TEXT,evidence_only INTEGER NOT NULL DEFAULT 0 CHECK(evidence_only IN(0,1)),lineage_json TEXT,original_history_json TEXT,local_manifest BLOB);
+CREATE INDEX diagnostic_input_waiting ON diagnostic_inputs(controller_version,connection) WHERE acknowledged=0;
 CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version INTEGER NOT NULL,observation_id TEXT NOT NULL,checkpoint_json TEXT NOT NULL,capture_json TEXT NOT NULL,checksum TEXT NOT NULL);
 CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
 CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));

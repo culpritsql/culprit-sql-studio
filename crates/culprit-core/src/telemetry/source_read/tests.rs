@@ -159,7 +159,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                         epoch: context.partition.native_epoch().unwrap().into(),
                         original_observed_at: context.observed_until.clone(),
                         original: original_actor.as_ref().clone(),
-                        statement_identity: original_actor.statement_identity.clone().unwrap(),
+                        statement_identity: original_actor.statement_identity.clone(),
                     },
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:02Z".into(),
@@ -592,9 +592,10 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "1".into(),
-                charged_value_bytes: "100".into(),
+                rows_decoded: culprit_model::Counter::new(1),
+                charged_value_bytes: culprit_model::Counter::new(100),
                 client_elapsed_ms: 1.0,
+                slowest: None,
             }],
         },
     };
@@ -782,7 +783,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
             epoch: frame.epoch.clone().unwrap(),
             original_observed_at: frame.at.clone(),
             original: actor.as_ref().clone(),
-            statement_identity: actor.statement_identity.clone().unwrap(),
+            statement_identity: actor.statement_identity.clone(),
         }),
     });
     assert!(enrolled.matches_focus(&gateway));

@@ -3,10 +3,7 @@ use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    error_detail::CollectionStop,
+    CaptureIdentity, CaptureRevision, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
     plan::digest,
 };
 use culprit_mssql::request_work::page_waits::{
@@ -216,7 +213,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
             let row = &replies[11].as_ref().unwrap()[0];
             Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
-            Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "controlled SQL access denial")))
+            Err(scripted::refusal(ErrorCode::PermissionDenied, 300))
         };
         let (mut source, _) = source(replies, &request, None);
         let description = source.describe().await.unwrap();

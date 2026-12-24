@@ -1,0 +1,185 @@
+use super::*;
+use crate::collector::{
+    capture::{SourceFactory, collect_diagnosed},
+    health::CollectorHealth,
+};
+use culprit_admission::SourceGate;
+use culprit_protocol::{
+    CollectionStatus, FleetCollectionEvent, OutboxCaptureState, SourceShutdown, SourceWorkState, TelemetryStream,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy)]
+enum Refusal {
+    Description,
+    FinalHeader,
+    Stream,
+}
+struct BackendFor(Refusal);
+struct FixtureSource {
+    directory: PathBuf,
+    refusal: Refusal,
+}
+struct Reader {
+    directory: PathBuf,
+    refusal: Refusal,
+    description: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+}
+#[async_trait]
+impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSource {
+    fn capture_admission(
+        &self,
+    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+    {
+        crate::collector::capture::test_capture_admission()
+    }
+
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        let (mut description, records) = culprit_core::telemetry::fixture::recorded::statement_work_original();
+        if matches!(self.refusal, Refusal::Description) {
+            description.observation = SourceObservation::paged(PagedSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: "2020-01-01T00:00:00Z".into(),
+                sources: vec!["settings".into()],
+            });
+        }
+        Ok(Box::new(Reader { directory: self.directory.clone(), refusal: self.refusal, description, records }))
+    }
+}
+#[async_trait]
+impl CaptureSource<BuiltinCaptureFiles> for Reader {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        Ok(self.description.clone())
+    }
+    fn query_count(&self) -> u32 {
+        1
+    }
+    async fn read_page(&mut self, stream: TelemetryStream, _: Option<&str>) -> Result<CollectionRead> {
+        assert_eq!(stream, TelemetryStream::OperationalSamples);
+        Ok(CollectionRead::Page {
+            records: std::mem::take(&mut self.records),
+            next_cursor: matches!(self.refusal, Refusal::Stream).then(String::new),
+        })
+    }
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        assert!(matches!(self.refusal, Refusal::FinalHeader));
+        Ok(SourceCompletion::Verified)
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        if matches!(self.refusal, Refusal::FinalHeader) {
+            use std::io::Write;
+            let file = self.directory.join(TelemetryStream::OperationalSamples.file_name());
+            std::fs::OpenOptions::new().append(true).open(file).unwrap().write_all(b"x").unwrap();
+        }
+        SourceShutdown::Quiescent
+    }
+}
+#[async_trait]
+impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
+    async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
+        culprit_protocol::lost_read::ReadEnd::Ended
+    }
+    async fn unsettled_reads(&self, _: &[UnsettledCapture]) -> Result<UnsettledReads> {
+        Ok(UnsettledReads::default())
+    }
+    fn validate_target(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn discover(
+        &self,
+        _: &str,
+        _: &IntervalDiscoveryRequest,
+        _: FleetSourceAdmission,
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        unreachable!("snapshot work does not discover intervals")
+    }
+    async fn capture(
+        &self,
+        connection: &str,
+        request: CollectionRequest,
+        outbox: &mut Outbox,
+        cancellation: &CancellationToken,
+        _: FleetSourceAdmission,
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        let mut lease = outbox.reserve(connection, &request).await.unwrap();
+        let directory = lease.directory().to_owned();
+        let id = lease.identity().clone();
+        let factory = FixtureSource { directory: directory.clone(), refusal: self.0 };
+        let capture = collect_diagnosed(
+            &SourceGate::default(),
+            &factory,
+            request,
+            &directory,
+            id,
+            cancellation,
+            Some(&mut lease),
+        )
+        .await
+        .expect("an ordinary refusal seals an incomplete manifest");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::to_value(&capture.manifest).unwrap());
+        assert!(saved.get("diagnostic").is_none());
+        assert!(saved.get("finished_at").unwrap().is_string());
+        lease.finish().await.unwrap();
+        FleetCaptureOutcome {
+            result: Ok(capture.manifest),
+            diagnostic: capture.diagnostic,
+            source_work: SourceWorkState::Quiescent,
+            attempt: None,
+        }
+    }
+}
+
+/// Run native lifecycle refusals through the collector, admission, and the fleet event used by the CLI.
+pub async fn incomplete_capture_events() -> Vec<(FleetCollectionEvent, &'static str)> {
+    let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::StatementCounters });
+    let job = periodic_job(
+        Scheduler::new(&inventory, "one").unwrap().take_allowed(Duration::ZERO, |_| true).unwrap().unwrap(),
+    );
+    let health = CollectorHealth::new(&inventory, "one").unwrap();
+    let mut events = Vec::new();
+    for (refusal, rule) in [
+        (Refusal::Description, "telemetry.request.paged_snapshot_dataset_matches"),
+        (Refusal::FinalHeader, "outbox.record_file.size_matches"),
+        (Refusal::Stream, "capture.stream.cursor_present"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let journal = FleetJournal::open(&root.path().join("fleet"), &inventory, "one").await.unwrap();
+        let mut outbox = outbox(&root.path().join("outbox")).await;
+        let result = work::execute(
+            &admitted(&BackendFor(refusal)),
+            &journal,
+            &mut CaptureStorage::local(&mut outbox),
+            &job,
+            &CancellationToken::new(),
+            now(),
+        )
+        .await
+        .unwrap();
+        let event = result.event;
+        assert!(matches!(event.status, CollectionStatus::Incomplete(_)));
+        assert!(event.capture.is_some());
+        assert_eq!(event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()), Some(rule));
+        let status = outbox.status(1, None).await.unwrap();
+        assert_eq!(status.entries[0].state, OutboxCaptureState::Incomplete);
+        assert!(status.entries[0].quarantine_rule.is_none());
+        health.collection(&event).unwrap();
+        events.push((event, rule));
+    }
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    for (_, rule) in &events {
+        let series = format!(
+            "culprit_collector_failure_diagnostics_total{{operation=\"collection\",locator=\"{rule}\",class=\"\"}} 1"
+        );
+        assert!(metrics.lines().any(|line| line == series));
+    }
+    events
+}
+
+#[tokio::test]
+async fn incomplete_captures_report_the_rule_in_the_fleet_event_and_health() {
+    assert_eq!(incomplete_capture_events().await.len(), 3);
+}

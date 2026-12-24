@@ -1,11 +1,14 @@
 /* Keep imports in this order: the original cascade intentionally contains later refinements.
-   Feature sheets retain complete contiguous source sections; existing component/lazy styles remain separate. */
+   Feature sheets retain complete contiguous source sections; existing component/lazy styles remain separate.
+   The plan viewer owns its styles and the controls it shares with the app, so they come first: the app's sheets
+   place the viewer in its screens and never define one of its selectors again (test/design-rules.test.ts). */
+@import "../../packages/culprit-plan-viewer/src/controls.css";
+@import "../../packages/culprit-plan-viewer/src/styles.css";
 @import "./styles/dark-palette.css";
 @import "./styles/foundation.css";
 @import "./styles/shell.css";
 @import "./styles/controls.css";
 @import "./styles/findings.css";
-@import "./styles/plans.css";
 @import "./styles/tables.css";
 @import "./styles/live-table.css";
 @import "./styles/command-palette.css";
@@ -23,7 +26,6 @@
 @import "./styles/engine-badges.css";
 @import "./styles/deadlocks.css";
 @import "./styles/waits.css";
-@import "./styles/plan-insights.css";
 @import "./styles/plan-comparison.css";
 @import "./styles/query-progress.css";
 @import "./styles/resources.css";

@@ -7,7 +7,7 @@ use super::{
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::reader_contract::archive::ArchiveSource;
-use culprit_protocol::PublishedResourceGap;
+use culprit_protocol::{EvidenceGap, PublishedResourceGap};
 
 pub(super) async fn discover<D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
@@ -142,9 +142,10 @@ pub(super) async fn read_originals<D: ArchiveDomain>(
             gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: original.clone() });
         }
         if !capture.is_read_complete() {
-            gaps.push(WarehouseWindowGap::OriginalUnavailable {
-                original: original.clone(),
-                gaps: capture.gaps().to_vec(),
+            let original = original.clone();
+            gaps.push(match EvidenceGap::not_visible_yet(capture.gaps()) {
+                true => WarehouseWindowGap::NotVisibleYet { capture: original },
+                false => WarehouseWindowGap::OriginalUnavailable { original, gaps: capture.gaps().to_vec() },
             });
         }
         originals.push(WindowOriginal {

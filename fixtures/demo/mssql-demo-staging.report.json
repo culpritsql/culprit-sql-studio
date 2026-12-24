@@ -8,13 +8,38 @@
     },
     {
       "check": "filtered-scan",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Scans an index would avoid"
     },
     {
       "check": "unused-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.index_usage_week",
+          "kind": "catalog"
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Unused indexes"
     },
@@ -32,85 +57,309 @@
     },
     {
       "check": "overlapping-index",
-      "reason": "At least a week of comparable index-usage counters is needed to assess absence of reads.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.index_usage_week",
+          "kind": "catalog"
+        },
+        "text": "At least a week of comparable index-usage counters is needed to assess absence of reads."
+      },
       "status": "insufficient-evidence",
       "title": "Overlapping indexes"
     },
     {
       "check": "over-indexed",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.tables_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Many indexes on write-heavy tables"
     },
     {
       "check": "tuning-advice",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "SQL Server's own tuning advice"
     },
     {
       "check": "query-family",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Statements with literals baked in"
     },
     {
       "check": "repeated-request",
-      "reason": "QueryLog was not collected",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryLog"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "QueryLog was not collected"
+      },
       "status": "unavailable",
       "title": "Repeated statements within logged requests"
     },
     {
       "check": "heavy-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that dominate database time"
     },
     {
       "check": "chatty-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Chatty queries"
     },
     {
       "check": "plan-warnings",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Plan warnings"
     },
     {
       "check": "plan-insights",
-      "reason": "QueryPlans was not collected",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "capability": {
+                  "kind": "text",
+                  "value": "QueryPlans"
+                }
+              },
+              "key": "pipeline.not_collected",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "QueryPlans was not collected"
+      },
       "status": "unavailable",
       "title": "Plan insights"
     },
     {
       "check": "plan-regression",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "kind": "sequence",
+          "messages": [
+            {
+              "arguments": {
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
+            }
+          ],
+          "separator": " "
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Plan regressions"
     },
     {
       "check": "regression",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that got slower"
     },
     {
       "check": "unstable-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "temp-spill",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Temporary resource work"
     },
@@ -134,73 +383,157 @@
     },
     {
       "check": "public-endpoint",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Public network endpoint enabled"
     },
     {
       "check": "unencrypted-connections",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Unencrypted client connections"
     },
     {
       "check": "password-auth-enabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Password authentication enabled"
     },
     {
       "check": "audit-disabled",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Database auditing disabled"
     },
     {
       "check": "backup-retention-short",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Short backup retention or stale backup"
     },
     {
       "check": "integrity-check-overdue",
-      "reason": "Security and backup posture metadata was not collected in this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.posture_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Security and backup posture metadata was not collected in this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Physical integrity check overdue"
     },
     {
       "check": "deadlocks",
-      "reason": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.deadlocks.database_scope",
+          "kind": "catalog"
+        },
+        "text": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history."
+      },
       "status": "insufficient-evidence",
       "title": "Deadlocks"
     },
     {
       "check": "memory-grant",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded memory grant/use imbalance"
     },
     {
       "check": "memory-queue",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_signal_missing",
+          "kind": "catalog"
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Queries waiting in line for memory"
     },
     {
       "check": "compile-pressure",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_signal_missing",
+          "kind": "catalog"
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Instance compilation context"
     },
     {
       "check": "compile-queue",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_signal_missing",
+          "kind": "catalog"
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Compiler admission"
     },
     {
       "check": "compilation-policy",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Repeated compilation policy"
     },
@@ -212,133 +545,350 @@
     },
     {
       "check": "worker-pressure",
-      "reason": "The required pressure measurement was not recorded by this scan.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_signal_missing",
+          "kind": "catalog"
+        },
+        "text": "The required pressure measurement was not recorded by this scan."
+      },
       "status": "insufficient-evidence",
       "title": "Running out of workers or connections"
     },
     {
       "check": "held-cleanup",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "A long open transaction holds cleanup back"
     },
     {
       "check": "network-wait",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "tier-limit",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "findings",
       "title": "Resource use near the cloud tier's limits"
     },
     {
       "check": "storage-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Files and logs near their allocation limits"
     },
     {
       "check": "log-reuse-blocked",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Transaction log reuse held back near capacity"
     },
     {
       "check": "sequence-capacity",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Identity and sequence allocation limits"
     },
     {
       "check": "operational-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Archive, replication and redo failures"
     },
     {
       "check": "failing-query",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that fail or time out"
     },
     {
       "check": "planning-time",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that spend their time being planned"
     },
     {
       "check": "log-volume",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Writes that produce most of the log"
     },
     {
       "check": "lock-time",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries with material recorded lock waits"
     },
     {
       "check": "big-result",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Queries that return huge results"
     },
     {
       "check": "hot-rows",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Rows that many sessions fight over"
     },
     {
       "check": "lock-escalations",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Statements that lock a whole table"
     },
     {
       "check": "last-page-insert",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Index page-latch contention"
     },
     {
       "check": "untrusted-constraint",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Unvalidated or disabled constraints"
     },
     {
       "check": "large-rows",
-      "reason": "Some tables lack the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.tables_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some tables lack the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Tables whose rows are mostly large values"
     },
     {
       "check": "slow-storage",
-      "reason": "This scan did not record the required source's collection outcome.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
       "status": "insufficient-evidence",
       "title": "Storage that's slow to read or write"
     },
     {
       "check": "connection-churn",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Applications that connect for every request"
     },
     {
       "check": "replica-lag",
-      "reason": "The available evidence does not establish complete coverage of this check.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.incomplete_coverage",
+          "kind": "catalog"
+        },
+        "text": "The available evidence does not establish complete coverage of this check."
+      },
       "status": "insufficient-evidence",
       "title": "Replicas that fall behind"
     },
     {
       "check": "last-actual-plans",
-      "reason": "Query Store is OFF on this database.",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
       "status": "unavailable",
       "title": "Actual plans without re-running queries"
     }
@@ -367,6 +917,151 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.tier_limit.log_write.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.375
+                }
+              },
+              "key": "check.tier_limit.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.tier_limit.metric.at_limit",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.tier_limit.metric.peak",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.tier_limit.log_write.caps",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "peak": {
+                    "kind": "digits",
+                    "value": "100"
+                  },
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.375
+                  },
+                  "span": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "count": {
+                          "kind": "digits",
+                          "value": "60"
+                        },
+                        "n": {
+                          "kind": "number",
+                          "value": 60.0
+                        }
+                      },
+                      "key": "model.window.last_minutes",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "check.tier_limit.summary.samples",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.log_write.effect",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.summary.waits",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.tier_limit.summary.not_proof",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "resource": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "check.tier_limit.log_write.name",
+                  "kind": "catalog"
+                }
+              },
+              "share": {
+                "kind": "percent",
+                "value": 0.375
+              },
+              "span": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "digits",
+                      "value": "60"
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 60.0
+                    }
+                  },
+                  "key": "model.window.last_minutes",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "check.tier_limit.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "dashboard": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "ui.common.view.dashboard",
+                    "kind": "catalog"
+                  }
+                },
+                "health": {
+                  "kind": "message",
+                  "value": {
+                    "arguments": {},
+                    "key": "core.dashboard.tile.health",
+                    "kind": "catalog"
+                  }
+                }
+              },
+              "key": "check.tier_limit.log_write.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "tier-limit"
@@ -460,6 +1155,122 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "shop.ticket_events"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "fk_ticket_events_ticket"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "count",
+                  "value": 800000.0
+                }
+              },
+              "key": "check.unindexed_fk.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "shop.ticket_events"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "shop.support_tickets"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 800000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "support_tickets"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "ticket_events"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "ticket_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "support_tickets"
+              },
+              "table": {
+                "kind": "text",
+                "value": "ticket_events"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "shop.ticket_events"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "shop.support_tickets"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -552,6 +1363,155 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                }
+              },
+              "key": "check.duplicate_index.caveat.narrower",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 27795456.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "status, created_at"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "status"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status_created"
+                  }
+                },
+                "key": "check.duplicate_index.summary.covered",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.orders"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status_created"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.duplicate_index.title.covered",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "ix_orders_status_created"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.orders"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.orders"
@@ -636,6 +1596,136 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 663552.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_products_sku"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "uq_products_sku"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "sku"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.duplicate_index.summary.same_keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "shop.products"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_products_sku"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "uq_products_sku"
+              },
+              "table": {
+                "kind": "text",
+                "value": "products"
+              }
+            },
+            "key": "check.duplicate_index.title.same_keys",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_products_sku"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "uq_products_sku"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "shop.products"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "shop.products"
@@ -683,6 +1773,67 @@
       "caveats": [],
       "check": "config",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {},
+                "key": "check.config.cost_threshold.fix",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "name": {
+                    "kind": "text",
+                    "value": "cost threshold for parallelism"
+                  },
+                  "value": {
+                    "kind": "digits",
+                    "value": "50"
+                  }
+                },
+                "key": "core.engines.mssql.change_setting",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.cost_threshold.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": "EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\nEXEC sp_configure 'cost threshold for parallelism', 50;\nRECONFIGURE;",
@@ -725,6 +1876,37 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "common.impact.setting",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.summary.unknown",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.query_store_capture.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.verify.in_effect",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -879,7 +2061,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.2"
     },
     "baselines": [],
     "collection": null,
@@ -965,6 +2147,7 @@
         "retained observations are worded for this reader",
         "measurement context identifies this database and its clock",
         "observed runtime groups do not establish complete membership",
+        "statement trends name the buckets that don't account for them",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
         "plans checked against captured column types and indexes",
@@ -1004,7 +2187,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.0"
+      "version": "0.7.1"
     }
   },
   "sections": [],
@@ -1373,7 +2556,6 @@
     ],
     "connection": "mssql-demo-staging",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": {
       "counted": null,
       "counted_since": null,
@@ -1433,7 +2615,7 @@
               "messages": {
                 "detail": {
                   "arguments": {
-                    "error": {
+                    "code": {
                       "kind": "text",
                       "value": "1205"
                     }
@@ -1574,7 +2756,6 @@
     },
     "duration_ms": 456.244667,
     "environment": "staging",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {
@@ -1643,7 +2824,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 73,
+    "format": 74,
     "histograms": null,
     "id": "20261011T121512.204Z",
     "identity": {
@@ -1662,7 +2843,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1693,7 +2873,6 @@
         "columns": [
           "email"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1724,7 +2903,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1755,7 +2933,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1786,7 +2963,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1817,7 +2993,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1849,7 +3024,6 @@
           "customer_id",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1880,7 +3054,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1912,7 +3085,6 @@
           "status",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1943,7 +3115,6 @@
         "columns": [
           "channel"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1974,7 +3145,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2005,7 +3175,6 @@
         "columns": [
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2036,7 +3205,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2067,7 +3235,6 @@
         "columns": [
           "customer_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2098,7 +3265,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2129,7 +3295,6 @@
         "columns": [
           "order_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2158,6 +3323,10 @@
       }
     ],
     "missing_indexes": [],
+    "native": {
+      "engine": "mssql",
+      "facts": {}
+    },
     "notes": [],
     "observations": [
       {
@@ -2169,7 +3338,6 @@
         "source": "indexes"
       }
     ],
-    "plan_cache": null,
     "pressure": {
       "cpus": null,
       "files": [],
@@ -2179,12 +3347,111 @@
       "replicas": [],
       "signals": [
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "77.09"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 77.09%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "cpu-use",
           "label": "CPU used against its limit",
           "label_message": {
             "kind": "text",
             "text": "CPU used against its limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
           },
           "scope": "last-hour",
           "status": "good",
@@ -2192,12 +3459,116 @@
           "value": 43.00887499999999
         },
         {
-          "healthy": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {},
+                  "key": "core.resource_io.unknown.meaning",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "26.25"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
+            "text": "The native source reports I/O utilization against its limit, but does not establish which I/O it accounts for. 7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 26.25%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "data-io",
           "label": "Data I/O (accounting unknown)",
           "label_message": {
             "kind": "text",
             "text": "Data I/O (accounting unknown)"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
           },
           "scope": "last-hour",
           "status": "info",
@@ -2205,12 +3576,111 @@
           "value": 14.772333333333329
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "99.6"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.375
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 99.6%. At or above 95% of this database's limit in 38% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "log-write-use",
           "label": "Log throughput used against its limit",
           "label_message": {
             "kind": "text",
             "text": "Log throughput used against its limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.375
           },
           "scope": "last-hour",
           "status": "bad",
@@ -2218,12 +3688,111 @@
           "value": 66.7080833333334
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit.",
+          "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "9.94"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.1
+                    }
+                  },
+                  "key": "health.resource.warning",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 9.94%. At or above 95% of this database's limit in 0% of samples. A warning needs at least 10% of samples near the limit."
+          },
           "key": "workers-use",
           "label": "Worker slots used against their limit",
           "label_message": {
             "kind": "text",
             "text": "Worker slots used against their limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
           },
           "scope": "last-hour",
           "status": "good",
@@ -2231,12 +3800,106 @@
           "value": 6.413875
         },
         {
-          "healthy": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure.",
+          "healthy": {
+            "source": {
+              "kind": "sequence",
+              "messages": [
+                {
+                  "arguments": {
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    },
+                    "window": {
+                      "kind": "text",
+                      "value": "7d"
+                    }
+                  },
+                  "key": "health.resource.selected",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "peak": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "n": {
+                            "kind": "digits",
+                            "value": "76"
+                          }
+                        },
+                        "key": "common.percent",
+                        "kind": "catalog"
+                      }
+                    },
+                    "span": {
+                      "kind": "message",
+                      "value": {
+                        "arguments": {
+                          "count": {
+                            "kind": "digits",
+                            "value": "60"
+                          },
+                          "n": {
+                            "kind": "number",
+                            "value": 60.0
+                          }
+                        },
+                        "key": "model.span.minutes",
+                        "kind": "catalog"
+                      }
+                    }
+                  },
+                  "key": "health.resource.average",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {
+                    "limit": {
+                      "kind": "percent",
+                      "value": 0.95
+                    },
+                    "share": {
+                      "kind": "percent",
+                      "value": 0.0
+                    }
+                  },
+                  "key": "health.resource.at_limit",
+                  "kind": "catalog"
+                },
+                {
+                  "arguments": {},
+                  "key": "health.resource.memory",
+                  "kind": "catalog"
+                }
+              ],
+              "separator": " "
+            },
+            "text": "7d selected; 60 minutes of resource samples available. Average over 60 minutes of recorded samples; peak 76%. At or above 95% of this database's limit in 0% of samples. Allocated memory includes cache; a full cache is normal and is not graded as memory pressure."
+          },
           "key": "memory-use",
           "label": "Memory allocated against its limit",
           "label_message": {
             "kind": "text",
             "text": "Memory allocated against its limit"
+          },
+          "limit": {
+            "from": 95.0,
+            "share": 0.0
           },
           "scope": "last-hour",
           "status": "info",
@@ -4686,6 +6349,20 @@
           "capability": "query-store",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {
+                "native": {
+                  "kind": "text",
+                  "value": "OFF"
+                },
+                "state": {
+                  "kind": "keyword",
+                  "value": "OFF"
+                }
+              },
+              "key": "provider.mssql.capability.query_store_state",
+              "kind": "catalog"
+            },
             "text": "Query Store is OFF on this database."
           }
         }
@@ -5110,6 +6787,20 @@
     "sources": [
       {
         "reason": {
+          "source": {
+            "arguments": {
+              "native": {
+                "kind": "text",
+                "value": "OFF"
+              },
+              "state": {
+                "kind": "keyword",
+                "value": "OFF"
+              }
+            },
+            "key": "provider.mssql.capability.query_store_state",
+            "kind": "catalog"
+          },
           "text": "Query Store is OFF on this database."
         },
         "source": "query_store",
@@ -5530,7 +7221,6 @@
       }
     ],
     "taken_at": "2026-10-11T12:15:12Z",
-    "tuning": null,
     "waits": [
       {
         "category": "Latch",
@@ -5660,7 +7350,7 @@
         "schema": "shop",
         "table": "products",
         "text": "Same keys as uq_products_sku: one of them is enough",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": "duplicate-index:shop.orders.ix_orders_status",
@@ -5668,7 +7358,7 @@
         "schema": "shop",
         "table": "orders",
         "text": "Covered by ix_orders_status_created: it leads with the same keys",
-        "tone": "medium"
+        "tone": "low"
       },
       {
         "finding": null,
@@ -5695,15 +7385,25 @@
         "tone": "low"
       }
     ],
+    "new_plans": [],
     "no_workload": "Query Store is OFF on this database.",
     "no_workload_capability": "query-store",
     "no_workload_message": {
-      "kind": "text",
-      "text": "Query Store is OFF on this database."
+      "arguments": {
+        "native": {
+          "kind": "text",
+          "value": "OFF"
+        },
+        "state": {
+          "kind": "keyword",
+          "value": "OFF"
+        }
+      },
+      "key": "provider.mssql.capability.query_store_state",
+      "kind": "catalog"
     },
     "opportunities": 6,
-    "over_scans": [],
-    "runs_said": [],
+    "storage": null,
     "table_ddls": [
       {
         "items": [

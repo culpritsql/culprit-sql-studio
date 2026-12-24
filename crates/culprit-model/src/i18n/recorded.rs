@@ -46,9 +46,35 @@ impl MessageKeyword {
         &self.0
     }
 
+    /// `text` when the catalog declares it as a branch, and the branch for everything else otherwise.
+    fn declared(text: &str, branches: &std::collections::BTreeSet<String>) -> Self {
+        Self(if branches.contains(text) { text } else { "other" }.to_owned())
+    }
+
     pub fn clamp_to_other(&mut self) {
         self.0.clear();
         self.0.push_str("other");
+    }
+}
+
+/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
+/// what a setting is set to or what something is called. Only [`MessageValue::word`], [`MessageValue::one_of`],
+/// [`MessageValue::state_word`], [`MessageValue::name`] and a setting's own value make one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct MessageWord(String);
+
+impl MessageWord {
+    /// What a setting is set to, or the name of something.
+    pub(crate) fn setting(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+
+    /// Take a password or a key out of it, which a setting can hold.
+    pub(crate) fn clean(&mut self) {
+        self.0 = crate::without_secrets(&self.0).into_owned();
     }
 }
 
@@ -61,6 +87,8 @@ pub enum MessageValue {
     Text(String),
     /// Closed select-branch keyword constructed from `&'static str` in product code.
     Keyword(#[ts(as = "String")] MessageKeyword),
+    /// A word that every shared copy shows, whatever its argument is called.
+    Word(#[ts(as = "String")] MessageWord),
     /// Private engine text, including error details and source identifiers. Keep the existing wire tag.
     EngineError(String),
     Number(f64),
@@ -77,12 +105,6 @@ pub enum MessageValue {
         to: String,
     },
     Message(Box<Message>),
-}
-
-#[cfg(any(test, not(culprit_browser_catalog)))]
-pub(crate) enum MessageLeaf<'a> {
-    Text(&'a str),
-    Argument(&'a str, &'a MessageValue),
 }
 
 pub(crate) enum MessageLeafMut<'a> {
@@ -110,10 +132,18 @@ impl Message {
     }
 
     fn with_catalog_key(key: StoredCatalogKey, arguments: &[(&str, MessageValue)]) -> Self {
-        Self::Catalog {
-            key,
-            arguments: arguments.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
+        let mut arguments: BTreeMap<_, _> =
+            arguments.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
+        // What a select reads is one of the words its message declares, never a value of its own.
+        let branches = super::catalog_select_branches(super::catalog_key_text(borrow_catalog_key(&key)));
+        for (name, declared) in branches.unwrap_or_default() {
+            if let Some(value) = arguments.get_mut(&name)
+                && let MessageValue::Text(word) | MessageValue::Keyword(MessageKeyword(word)) = value
+            {
+                *value = MessageValue::Keyword(MessageKeyword::declared(word, &declared));
+            }
         }
+        Self::Catalog { key, arguments }
     }
 
     pub fn sequence(messages: Vec<Message>, separator: &str) -> Self {
@@ -198,6 +228,11 @@ impl Message {
     }
 
     pub fn render(&self) -> String {
+        if self.as_catalog().is_some()
+            && let Some(token) = super::recording::recipe_token(self)
+        {
+            return token;
+        }
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
@@ -243,57 +278,25 @@ impl Message {
         }
     }
 
-    /// Walk every leaf `Message::Text` and every non-message catalog argument recursively.
-    #[cfg(any(test, not(culprit_browser_catalog)))]
-    pub(crate) fn visit_leaves(&self, visit: &mut dyn FnMut(MessageLeaf<'_>)) {
-        match self {
-            Self::Text { text } => visit(MessageLeaf::Text(text)),
-            Self::Sequence { messages, .. } => {
-                for message in messages {
-                    message.visit_leaves(visit);
-                }
-            }
-            Self::Catalog { arguments, .. } => {
-                for (name, value) in arguments {
-                    match value {
-                        MessageValue::Message(nested) => nested.visit_leaves(visit),
-                        MessageValue::Text(_)
-                        | MessageValue::EngineError(_)
-                        | MessageValue::Keyword(_)
-                        | MessageValue::Timestamp(_)
-                        | MessageValue::Number(_)
-                        | MessageValue::Count(_)
-                        | MessageValue::Duration(_)
-                        | MessageValue::Bytes(_)
-                        | MessageValue::Percent(_)
-                        | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. } => visit(MessageLeaf::Argument(name, value)),
-                    }
-                }
-            }
-        }
-    }
-
-    fn contains_measurement(&self) -> bool {
-        if let Self::Sequence { messages, .. } = self {
-            return messages.iter().any(Self::contains_measurement);
-        }
-        self.as_catalog().is_some_and(|(_, arguments)| arguments.values().any(MessageValue::contains_measurement))
-    }
-
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
     pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
-        self.visit_leaves_mut_inner(None, visit);
+        self.visit_leaves_mut_inner(None, None, visit);
     }
 
     /// Sanitize message structure for redaction (unregistered catalog keys become `placeholder`,
     /// disallowed sequence separators become `" "`, unknown `Keyword` arguments clamp to `"other"`)
     /// and visit every remaining leaf `Message::Text` and non-message catalog argument.
     pub(crate) fn redact_leaves_mut(&mut self, placeholder: &str, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
-        self.visit_leaves_mut_inner(Some(placeholder), visit);
+        self.visit_leaves_mut_inner(None, Some(placeholder), visit);
     }
 
-    fn visit_leaves_mut_inner(&mut self, redact_placeholder: Option<&str>, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
+    /// `role` is the argument this message fills. The items of a list have that role, not one of their own.
+    fn visit_leaves_mut_inner(
+        &mut self,
+        role: Option<&str>,
+        redact_placeholder: Option<&str>,
+        visit: &mut dyn FnMut(MessageLeafMut<'_>),
+    ) {
         match self {
             Self::Text { text } => visit(MessageLeafMut::Text(text)),
             Self::Sequence { messages, separator } => {
@@ -301,12 +304,13 @@ impl Message {
                     *separator = " ".into();
                 }
                 for message in messages {
-                    message.visit_leaves_mut_inner(redact_placeholder, visit);
+                    message.visit_leaves_mut_inner(role, redact_placeholder, visit);
                 }
             }
             Self::Catalog { key, arguments } => {
+                let key_str = super::catalog_key_text(borrow_catalog_key(key));
+                let list = role.filter(|_| key_str.starts_with("common.list."));
                 let branches = if let Some(placeholder) = redact_placeholder {
-                    let key_str = super::catalog_key_text(borrow_catalog_key(key));
                     let Some(branches) = super::catalog_select_branches(key_str) else {
                         *self = Self::Text { text: placeholder.into() };
                         return;
@@ -316,17 +320,11 @@ impl Message {
                     None
                 };
                 for (name, value) in arguments {
-                    // Withhold the entire identity argument before descending. Replacing a
-                    // nested plural count with text would leave an invalid catalog recipe.
-                    if let Some(placeholder) = redact_placeholder
-                        && crate::redact::identity_kind_for_key(name).is_some()
-                        && value.contains_measurement()
-                    {
-                        *value = MessageValue::Text(placeholder.into());
-                        continue;
-                    }
+                    let role = list.unwrap_or(name);
                     match value {
-                        MessageValue::Message(nested) => nested.visit_leaves_mut_inner(redact_placeholder, visit),
+                        MessageValue::Message(nested) => {
+                            nested.visit_leaves_mut_inner(Some(role), redact_placeholder, visit)
+                        }
                         MessageValue::Keyword(kw) if branches.is_some() => {
                             if !branches
                                 .as_ref()
@@ -337,6 +335,7 @@ impl Message {
                             }
                         }
                         MessageValue::Keyword(_)
+                        | MessageValue::Word(_)
                         | MessageValue::Text(_)
                         | MessageValue::EngineError(_)
                         | MessageValue::Timestamp(_)
@@ -346,7 +345,7 @@ impl Message {
                         | MessageValue::Bytes(_)
                         | MessageValue::Percent(_)
                         | MessageValue::Digits(_)
-                        | MessageValue::DateSpan { .. } => visit(MessageLeafMut::Argument(name, value)),
+                        | MessageValue::DateSpan { .. } => visit(MessageLeafMut::Argument(role, value)),
                     }
                 }
             }
@@ -355,21 +354,6 @@ impl Message {
 }
 
 impl MessageValue {
-    fn contains_measurement(&self) -> bool {
-        match self {
-            Self::Text(_) | Self::EngineError(_) | Self::Keyword(_) => false,
-            Self::Message(message) => message.contains_measurement(),
-            Self::Timestamp(_)
-            | Self::DateSpan { .. }
-            | Self::Digits(_)
-            | Self::Number(_)
-            | Self::Count(_)
-            | Self::Duration(_)
-            | Self::Bytes(_)
-            | Self::Percent(_) => true,
-        }
-    }
-
     /// Engine-supplied text that can be rendered verbatim only with a grant.
     pub fn private_engine_text(text: impl Into<String>) -> Self {
         Self::EngineError(text.into())
@@ -409,6 +393,32 @@ impl MessageValue {
         }
     }
 
+    /// A fixed word, such as the name of a state.
+    pub fn word(word: &'static str) -> Self {
+        Self::Word(MessageWord(word.to_owned()))
+    }
+
+    /// What something is called, or the type of a column, for a sentence whose argument doesn't say so by its own name.
+    /// Never a text from a table or a statement.
+    pub fn name(text: &str) -> Self {
+        Self::Word(MessageWord::setting(text))
+    }
+
+    /// What the server calls a state or the reason of one, from a column that holds only such words. Any other text can
+    /// quote a value, so sharing hides it like an engine's message.
+    pub fn state_word(text: &str) -> Self {
+        if crate::redact::is_state_word(text) { Self::name(text) } else { Self::EngineError(text.to_owned()) }
+    }
+
+    /// What a plan calls something, when it's one of the `known` words. Any other text can quote a value, so sharing
+    /// hides it like an engine's message.
+    pub fn one_of(text: &str, known: &[&'static str]) -> Self {
+        known
+            .iter()
+            .find(|word| **word == text)
+            .map_or_else(|| Self::EngineError(text.to_owned()), |word| Self::word(word))
+    }
+
     /// Construct a closed select-branch keyword from a static string literal.
     pub fn keyword(value: &'static str) -> Self {
         Self::Keyword(MessageKeyword::new(value))
@@ -416,7 +426,7 @@ impl MessageValue {
 
     fn render(&self) -> Arg {
         match self {
-            Self::Text(value) | Self::EngineError(value) => value.into(),
+            Self::Text(value) | Self::EngineError(value) | Self::Word(MessageWord(value)) => value.into(),
             // Standalone keywords have no enclosing catalog template to declare branches; never echo raw input.
             Self::Keyword(_) => "other".into(),
             Self::Number(value) => (*value).into(),
@@ -434,7 +444,7 @@ impl MessageValue {
     /// Render a standalone recorded value into plain text in the active language.
     pub fn render_text(&self) -> String {
         match self {
-            Self::Text(value) | Self::EngineError(value) => value.clone(),
+            Self::Text(value) | Self::EngineError(value) | Self::Word(MessageWord(value)) => value.clone(),
             Self::Keyword(_) => "other".to_owned(),
             Self::Number(value) | Self::Count(value) => crate::format::count(*value),
             Self::Duration(value) => crate::format::duration(*value),
@@ -490,7 +500,10 @@ impl From<&String> for MessageValue {
 }
 impl From<Message> for MessageValue {
     fn from(value: Message) -> Self {
-        Self::Message(Box::new(value))
+        match value {
+            Message::Text { text } => Self::Text(text),
+            message => Self::Message(Box::new(message)),
+        }
     }
 }
 impl From<&Message> for MessageValue {
@@ -592,7 +605,7 @@ mod tests {
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]
-    fn visit_leaves_and_visit_leaves_mut_walk_nested_messages_and_arguments() {
+    fn visit_leaves_mut_walks_nested_messages_and_arguments() {
         let nested = Message::catalog(
             "no.such.inner",
             &[("node", MessageValue::Text("node-1".into())), ("error", MessageValue::EngineError("secret err".into()))],
@@ -607,9 +620,9 @@ mod tests {
 
         let mut texts = Vec::new();
         let mut args = Vec::new();
-        root.visit_leaves(&mut |leaf| match leaf {
-            MessageLeaf::Text(text) => texts.push(text.to_owned()),
-            MessageLeaf::Argument(name, value) => args.push((name.to_owned(), value.clone())),
+        root.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text) => texts.push(text.clone()),
+            MessageLeafMut::Argument(name, value) => args.push((name.to_owned(), value.clone())),
         });
         assert_eq!(texts, vec!["plain"]);
         assert_eq!(
@@ -629,9 +642,9 @@ mod tests {
         });
         let mut after_texts = Vec::new();
         let mut after_args = Vec::new();
-        root.visit_leaves(&mut |leaf| match leaf {
-            MessageLeaf::Text(text) => after_texts.push(text.to_owned()),
-            MessageLeaf::Argument(name, value) => after_args.push((name.to_owned(), value.clone())),
+        root.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text) => after_texts.push(text.clone()),
+            MessageLeafMut::Argument(name, value) => after_args.push((name.to_owned(), value.clone())),
         });
         assert_eq!(after_texts, vec!["masked:plain"]);
         assert_eq!(

@@ -6,7 +6,7 @@
 //! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, ReportText};
 use culprit_model::{i18n::MessageValue, message};
 use std::collections::HashMap;
 
@@ -17,16 +17,15 @@ use culprit_model::plan::{
     INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
     PortablePlan as Plan,
 };
-use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
+use culprit_model::sql::clean_identifier;
 use culprit_model::{
     CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanPolicy, PortablePlanRule, catalog_key,
     t,
 };
 
 mod assessment;
-pub use assessment::{PlanAssessment, assess_in, assess_recorded_in};
+pub use assessment::{PlanAssessment, assess_in};
 mod catalog;
-mod conversions;
 mod growth;
 mod index;
 mod index_parent;
@@ -43,17 +42,13 @@ mod statistics;
 use catalog::table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
-    catalog_table_matches,
 };
-pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
 use index::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 use predicates::*;
-pub use predicates::{MismatchAdvice, mismatch_fix};
 use query::*;
 use statistics::*;
-pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};
 
 pub use culprit_model::plan::{
     InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, fixed_filtered_guess,
@@ -78,8 +73,8 @@ const MANY_LOOPS: f64 = 10_000.0;
 const MANY_ROWS: f64 = 10_000.0;
 
 /// The note on a plan that updates optimizer statistics: no query advice applies to it.
-fn statistics_note() -> String {
-    t!("insight.note.statistics_maintenance")
+fn statistics_note() -> ReportText {
+    message!("insight.note.statistics_maintenance").into()
 }
 
 mod input;
@@ -87,12 +82,12 @@ pub use input::PlanInput;
 
 /// Downgrade structural-only plan insights when no matched statement execution metrics exist:
 /// every item's severity drops to [`Severity::Low`], executable `fix_sql` is withheld, and `scan_context` is marked.
-pub fn structural_fallback_insights(mut items: Vec<PlanInsight>, note: String) -> PlanInsights {
+pub fn structural_fallback_insights(mut items: Vec<PlanInsight>, note: Message) -> PlanInsights {
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
     }
-    PlanInsights { scan_context: Some(true), items, note: Some(note) }
+    PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
 }
 
 pub fn annotate_in(view: PlanInput<'_>) -> PlanInsights {
@@ -115,9 +110,11 @@ fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
     let contextual = recorded.scan_context != Some(false);
     if contextual {
         regenerated.scan_context = Some(true);
-        let note = t!("core.redact.plan.scan_context");
-        regenerated.note =
-            Some(regenerated.note.take().map_or_else(|| note.clone(), |existing| format!("{existing} {note}")));
+        let note = message!("core.redact.plan.scan_context");
+        regenerated.note = Some(match regenerated.note.take() {
+            Some(existing) => Message::append_paragraph(existing.into_message(), note).into(),
+            None => note.into(),
+        });
     }
     for insight in &mut regenerated.items {
         let mut restricted = contextual;
@@ -132,9 +129,9 @@ fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
             insight.scan_context = Some(true);
             insight.fix_sql = None;
             if insight.area == InsightArea::Index {
-                insight.fix = culprit_model::message!("core.redact.plan.index_context").into();
+                insight.fix = message!("core.redact.plan.index_context").into();
             }
-            insight.verify = culprit_model::message!("core.redact.plan.verify_context").into();
+            insight.verify = message!("core.redact.plan.verify_context").into();
         }
     }
 }
@@ -145,16 +142,16 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
-pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
+pub fn coverage_note_in(input: PlanInput<'_>) -> Option<ReportText> {
     let plan = input.wire();
     // A generic plan first needs a representative execution, independent of statement purpose.
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
         let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
-        return Some(render_plan_key(key));
+        return Some(plan_key_message(key).into());
     }
     match input.purpose() {
         PlanPurpose::StatisticsMaintenance => return Some(statistics_note()),
-        PlanPurpose::SchemaChange => return Some(t!("insight.note.changes_schema")),
+        PlanPurpose::SchemaChange => return Some(message!("insight.note.changes_schema").into()),
         PlanPurpose::Statement => {}
     }
     let coverage = CoverageInput {
@@ -162,11 +159,11 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
         flavor: plan.facts().flavor.as_deref(),
         version: plan.facts().server_version.as_deref(),
     };
-    input.coverage_wording().regular_note(coverage).map(render_plan_key)
+    input.coverage_wording().regular_note(coverage).map(|key| plan_key_message(key).into())
 }
 
-pub(crate) fn render_plan_key(key: culprit_model::i18n::CatalogKey<'static>) -> String {
-    culprit_model::i18n::t(key, &[])
+pub(crate) fn plan_key_message(key: culprit_model::i18n::CatalogKey<'static>) -> Message {
+    Message::catalog(key, &[])
 }
 
 fn has_actuals(plan: &Plan) -> bool {
@@ -398,7 +395,7 @@ struct Draft {
     cost_ms: Option<f64>,
     /// `impact` is the rule's weight, not a share (see [`PlanInsight::fixed_weight`]).
     fixed_weight: bool,
-    title: String,
+    title: Message,
     detail: Message,
     fix: Message,
     fix_sql: Option<culprit_model::AdviceSql>,
@@ -419,7 +416,7 @@ impl Draft {
             subtree: false,
             cost_ms: None,
             fixed_weight: false,
-            title: String::new(),
+            title: Message::from(""),
             detail: Message::from(""),
             fix: Message::from(""),
             fix_sql: None,
@@ -453,7 +450,7 @@ impl Draft {
             fixed_weight: self.fixed_weight,
             nodes: self.nodes,
             index_hint: self.index_hint,
-            title: self.title,
+            title: self.title.into(),
             detail: self.detail.into(),
             fix: self.fix.into(),
             fix_sql: self.fix_sql,
@@ -572,17 +569,21 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
     // What the plan expects a run to return or change: PostgreSQL estimates that a modification returns nothing, so
     // what it feeds the modification.
     let root = &plan.root;
-    let fed = root.children.first().filter(|_| root.kind == NodeKind::Modify).map_or(0.0, |c| c.est_rows);
-    let expected = root.est_rows.max(fed).max(1.0);
+    let fed = root.children.first().filter(|_| root.kind == NodeKind::Modify).and_then(PlanNode::stated_rows);
+    // Without any estimate there is nothing the runs could be more than.
+    let expected = root.stated_rows().into_iter().chain(fed).reduce(f64::max).map(|rows| rows.max(1.0));
     let reads = runs.and_then(|runs| runs.reads_per_execution);
     let rows = runs.and_then(|runs| runs.rows_handled_per_execution);
     let mean = runs.and_then(|runs| runs.times.as_ref()).map(|times| times.mean_time_ms);
-    if let Some(rows) =
-        rows.filter(|rows| *rows >= expected * MISESTIMATE_FACTOR && *rows >= culprit_model::plan::MISESTIMATE_MIN_ROWS)
+    if let (Some(expected), Some(rows)) = (expected, rows)
+        && rows >= expected * MISESTIMATE_FACTOR
+        && rows >= culprit_model::plan::MISESTIMATE_MIN_ROWS
     {
         return CheapPlanRuns::MoreRows { expected, rows };
     }
-    if let Some(reads) = reads.filter(|reads| *reads > LOOKUP_PAGES_PER_ROW * rows.unwrap_or(expected).max(1.0)) {
+    if let (Some(reads), Some(handled)) = (reads, rows.or(expected))
+        && reads > LOOKUP_PAGES_PER_ROW * handled.max(1.0)
+    {
         return CheapPlanRuns::MoreReads { reads };
     }
     if let Some(id) = scan {
@@ -591,7 +592,11 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
     if let Some(ms) = mean.filter(|ms| *ms >= MATERIAL_MS) {
         return CheapPlanRuns::Slow(ms);
     }
-    if runs.is_some() && (reads.is_none() || rows.is_none()) { CheapPlanRuns::Unmeasured } else { CheapPlanRuns::Cheap }
+    if runs.is_some() && (reads.is_none() || rows.is_none() || expected.is_none()) {
+        CheapPlanRuns::Unmeasured
+    } else {
+        CheapPlanRuns::Cheap
+    }
 }
 
 /// Pages a run may read for each row it returns or changes and still be finding its rows through indexes: a descent of
@@ -800,10 +805,6 @@ pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::Relati
     })
 }
 
-/// Node prop (SQL Server): a Parallelism exchange wrote its buffers to tempdb. That resolves a deadlock between parallel
-/// threads (an order-preserving exchange fed unevenly); it isn't a sort or hash short of memory.
-pub const EXCHANGE_SPILL: &str = "ExchangeSpill";
-
 /// A spill smaller than this is at most Low: it costs little next to the work around it.
 const SPILL_MATERIAL_BYTES: f64 = 1024.0 * 1024.0;
 
@@ -837,4 +838,188 @@ pub(crate) fn with_owner<
     }
     insights.items.sort_by(|a, b| b.severity.cmp(&a.severity).then(b.impact.total_cmp(&a.impact)));
     Ok(insights)
+}
+
+#[cfg(test)]
+mod tests {
+    use culprit_model::Properties;
+    use culprit_model::plan::PlanKind;
+    use culprit_model::profile::PlanProfile;
+
+    use super::*;
+
+    fn step(id: u32, op: &str, kind: NodeKind, rows: Option<f64>, children: Vec<PlanNode>) -> PlanNode {
+        let mut node = PlanNode {
+            id,
+            names: Default::default(),
+            op: op.into(),
+            kind,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 0.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            children,
+        };
+        node.set_stated_rows(rows);
+        node
+    }
+
+    /// The plan of an engine that infers joins without a condition and states when a plan is cheap.
+    fn with_input<T>(root: PlanNode, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
+        let policy = crate::redact::test_plan_policy();
+        let profile = PlanProfile {
+            plan_work_threshold: |_| Some(1_000.0),
+            nested_loop_conditions_support_cross_join_inference: true,
+            ..*policy.plan
+        };
+        let plan = Plan {
+            engine: policy.id.clone(),
+            statement: None,
+            kind: PlanKind::Estimated,
+            total_cost: 1.0,
+            root,
+            warnings: Vec::new(),
+            index_hints: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        ask(PlanInput::for_policy(&plan, PlanPolicy { plan: Box::leak(Box::new(profile)), ..policy }).unwrap())
+    }
+
+    fn runs(rows: Option<f64>, reads: f64) -> PlanRunContext {
+        PlanRunContext {
+            reads_per_execution: Some(reads),
+            rows_handled_per_execution: rows,
+            times: None,
+            writes_rows: false,
+            read_unit: culprit_model::ReadUnit::Pages,
+        }
+    }
+
+    #[test]
+    fn runs_are_compared_only_with_an_estimate_that_the_plan_states() {
+        let judge = |estimate, runs| {
+            with_input(step(1, "Index Scan", NodeKind::Seek, estimate, Vec::new()), |plan| {
+                cheap_plan_runs_with_context(plan, Some(&runs))
+            })
+        };
+        let more = CheapPlanRuns::MoreRows { expected: 1.0, rows: 5_000.0 };
+        assert_eq!(judge(Some(1.0), runs(Some(5_000.0), 10.0)), more);
+        assert_eq!(judge(None, runs(Some(5_000.0), 10.0)), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(Some(1.0), runs(None, 33.0)), CheapPlanRuns::MoreReads { reads: 33.0 });
+        assert_eq!(judge(Some(1.0), runs(None, 32.0)), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(None, runs(None, 33.0)), CheapPlanRuns::Unmeasured);
+        // What a run handles says enough about its reads, whatever the plan expected.
+        assert_eq!(judge(None, runs(Some(1.0), 33.0)), CheapPlanRuns::MoreReads { reads: 33.0 });
+        assert_eq!(judge(Some(1.0), runs(Some(1.0), 4.0)), CheapPlanRuns::Cheap);
+    }
+
+    /// PostgreSQL estimates that an update returns no rows. What feeds it says how many it was planned to change.
+    #[test]
+    fn a_change_is_compared_with_the_rows_that_feed_it() {
+        let judge = |op, kind| {
+            let fed = step(2, "Index Scan", NodeKind::Seek, Some(5_000.0), Vec::new());
+            with_input(step(1, op, kind, Some(0.0), vec![fed]), |plan| {
+                cheap_plan_runs_with_context(plan, Some(&runs(Some(5_000.0), 10.0)))
+            })
+        };
+        assert_eq!(judge("Update", NodeKind::Modify), CheapPlanRuns::Cheap);
+        let more = CheapPlanRuns::MoreRows { expected: 1.0, rows: 5_000.0 };
+        assert_eq!(judge("Aggregate", NodeKind::Aggregate), more);
+    }
+
+    #[test]
+    fn runs_do_more_than_planned_from_ten_times_the_rows_and_a_hundred_of_them() {
+        let judge = |runs: Option<&PlanRunContext>, expected| {
+            with_input(step(1, "Index Scan", NodeKind::Seek, Some(expected), Vec::new()), |plan| {
+                cheap_plan_runs_with_context(plan, runs)
+            })
+        };
+        for (expected, rows, more) in
+            [(1.0, 99.0, false), (1.0, 100.0, true), (10.0, 100.0, true), (20.0, 199.0, false), (20.0, 200.0, true)]
+        {
+            let judged = judge(Some(&runs(Some(rows), 1.0)), expected);
+            let wanted = if more { CheapPlanRuns::MoreRows { expected, rows } } else { CheapPlanRuns::Cheap };
+            assert_eq!(judged, wanted, "{rows} rows instead of {expected}");
+        }
+        // Thirty-two pages for each row it handles.
+        assert_eq!(judge(Some(&runs(Some(2.0), 64.0)), 2.0), CheapPlanRuns::Cheap);
+        assert_eq!(judge(Some(&runs(Some(2.0), 65.0)), 2.0), CheapPlanRuns::MoreReads { reads: 65.0 });
+        // Nobody measured its reads. Without any runs, the plan is all there is to judge.
+        let unread = PlanRunContext { reads_per_execution: None, ..runs(Some(1.0), 0.0) };
+        assert_eq!(judge(Some(&unread), 1.0), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(None, 1.0), CheapPlanRuns::Cheap);
+    }
+
+    /// What a loop is advised to change that asked `inner` for rows 20,000 times, `each` of them a time. The plan
+    /// expected `estimate` rows on the outer side.
+    fn looped(runs: f64, estimate: Option<f64>, kind: NodeKind, each: f64) -> Vec<Message> {
+        let ran = |id, kind, estimate, rows, runs| {
+            let mut side = step(id, "Table access", kind, estimate, Vec::new());
+            (side.act_rows, side.act_executions) = (Some(rows), Some(runs));
+            side
+        };
+        let mut inner = ran(3, kind, Some(1.0), runs * each, runs);
+        (inner.object, inner.seek_predicate) = (Some("items".into()), Some("a = b".into()));
+        let sides = vec![ran(2, NodeKind::Scan, estimate, runs, 1.0), inner];
+        let join = step(1, "Nested Loop", NodeKind::Join, Some(runs), sides);
+        with_input(join, |plan| query::nested_loops(&Cx::from_input(plan)).into_iter().map(|draft| draft.fix).collect())
+    }
+
+    #[test]
+    fn a_nested_loop_is_blamed_only_on_an_estimate_that_the_plan_states() {
+        let blamed = |estimate| looped(20_000.0, estimate, NodeKind::Seek, 1.0).len();
+        assert_eq!([Some(20_000.0), Some(2_001.0), Some(2_000.0), None].map(blamed), [0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_loop_from_ten_thousand_runs_is_fixed_where_the_plan_went_wrong() {
+        let (outer, inner) = ("Table access", "items");
+        let estimate = [message!("insight.nested_loops.fix.estimate", outer = outer)];
+        let index = [message!("insight.nested_loops.fix.index", inner = inner, outer = outer)];
+        assert_eq!(looped(10_000.0, Some(1.0), NodeKind::Seek, 1.0), estimate);
+        assert_eq!(looped(9_999.0, Some(1.0), NodeKind::Seek, 1.0), []);
+        assert_eq!(looped(10_000.0, Some(1.0), NodeKind::Scan, 100.0), estimate, "the estimate comes first");
+        assert_eq!(looped(10_000.0, Some(10_000.0), NodeKind::Scan, 100.0), index);
+        assert_eq!(looped(10_000.0, Some(10_000.0), NodeKind::Scan, 99.0), []);
+    }
+
+    #[test]
+    fn a_join_without_a_condition_needs_the_rows_of_both_sides() {
+        let crossed = |joined, outer, inner| {
+            let sides = vec![
+                step(2, "Seq Scan", NodeKind::Scan, outer, Vec::new()),
+                step(3, "Seq Scan", NodeKind::Scan, inner, Vec::new()),
+            ];
+            with_input(step(1, "Nested Loop", NodeKind::Join, joined, sides), |plan| {
+                query::cross_joins(&Cx::from_input(plan))
+            })
+        };
+        assert_eq!(crossed(Some(200.0), Some(200.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(100.0), Some(200.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(99.0), Some(200.0), Some(1.0)), [0; 0]);
+        assert_eq!(crossed(Some(100.0), Some(100.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(100.0), Some(99.0), Some(1.0)), [0; 0]);
+        for unread in [[None, Some(200.0), Some(1.0)], [Some(200.0), None, Some(1.0)], [Some(200.0), Some(200.0), None]]
+        {
+            assert_eq!(crossed(unread[0], unread[1], unread[2]), [0; 0], "{unread:?}");
+        }
+    }
 }

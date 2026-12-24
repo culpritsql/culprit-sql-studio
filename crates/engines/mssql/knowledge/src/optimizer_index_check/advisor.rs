@@ -30,11 +30,11 @@ pub struct Advisor<'a, P, C, V, W> {
 impl<P, C, V, W> Advisor<'_, P, C, V, W> {
     /// The caller binds the exact table and preserves original catalog positions.
     /// The remedy callback runs only when a filtered definition cannot serve this request.
-    pub fn candidate<'s, Storage>(
+    pub fn candidate<'s>(
         &self,
         mut candidate: Candidate,
         linked: &[&QueryStat<P, C, V, W>],
-        table: &'s TableStat<Storage>,
+        table: &'s TableStat,
         mut indexes: impl Iterator<Item = &'s IndexStat> + Clone,
         catalog_fix: impl FnOnce(IndexShape<'_>, Option<IndexWriteCost>) -> IndexFix,
     ) -> Option<IndexCandidate> {
@@ -143,8 +143,8 @@ impl Assessment {
             keys: index.keys,
             include: index.include,
             source: CandidateSource::Optimizer,
-            reason: words.reason.join(" "),
-            write_cost: index.sql.as_ref().and(evidence.write_cost),
+            reason: words.reason.join(" ").into(),
+            write_cost: index.sql.as_ref().and(evidence.write_cost).map(Into::into),
             sql: index.sql,
             filter: index.filter,
             widens: index.widens,
@@ -155,7 +155,7 @@ impl Assessment {
             estimated_improvement: Some(improvement),
             table_rows: evidence.table_rows,
             writes_per_day: evidence.writes_per_day,
-            verify: words.verify,
+            verify: words.verify.into_iter().map(Into::into).collect(),
             finding_id: evidence.finding_id,
         })
     }
@@ -182,13 +182,13 @@ impl Explanation {
             "view.advisor.optimizer.asked",
             lookups = format::count(candidate.lookups()),
             since = &evidence.since,
-            improvement = t!("common.percent", n = format!("{:.0}", candidate.impact_pct))
+            improvement = t!("common.percent", n = format::digits(format!("{:.0}", candidate.impact_pct)))
         )];
         if let Some(share) = share {
             reason.push(t!(
                 "view.advisor.optimizer.share",
                 n = linked,
-                count = linked.to_string(),
+                count = format::digits(linked.to_string()),
                 share = format::percent(share)
             ));
         }
@@ -263,7 +263,7 @@ impl Explanation {
             self.verify.push(large.note(&candidate.schema, &candidate.table));
         }
         if let Some(wide) = omissions.wide {
-            self.verify.push(t!("view.advisor.optimizer.too_many_includes", count = wide.to_string()));
+            self.verify.push(t!("view.advisor.optimizer.too_many_includes", count = format::digits(wide.to_string())));
         }
     }
 }

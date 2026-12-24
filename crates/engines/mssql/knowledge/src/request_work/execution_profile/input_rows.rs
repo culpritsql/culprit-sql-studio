@@ -20,8 +20,8 @@ pub enum ExecutionInputRowsUnavailable {
 pub enum ExecutionInputRows {
     /// One reported serial scan, not final input cardinality or whole-query completion.
     SerialScan {
-        returned: String,
-        estimated: String,
+        returned: Counter,
+        estimated: Counter,
     },
     Unavailable {
         reason: ExecutionInputRowsUnavailable,
@@ -30,17 +30,13 @@ pub enum ExecutionInputRows {
 impl ExecutionInputRows {
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::SerialScan { returned, estimated } => {
-                nonnegative(returned).is_some() && nonnegative(estimated).is_some()
-            }
+            Self::SerialScan { returned, estimated } => returned.as_i64().is_some() && estimated.as_i64().is_some(),
             Self::Unavailable { .. } => true,
         }
     }
     pub fn exceeds_estimate(&self) -> bool {
         match self {
-            Self::SerialScan { returned, estimated } => {
-                nonnegative(returned).zip(nonnegative(estimated)).is_some_and(|(rows, estimate)| rows > estimate)
-            }
+            Self::SerialScan { returned, estimated } => returned > estimated,
             Self::Unavailable { .. } => false,
         }
     }
@@ -75,16 +71,16 @@ impl ExecutionInputRows {
             }
             let ticks =
                 row.open_ticks.as_deref().and_then(nonnegative).zip(row.close_ticks.as_deref().and_then(nonnegative));
-            if !ticks.is_some_and(|(open, close)| open > 0 && close >= open) {
+            if !ticks.is_some_and(|(open, close)| open.get() > 0 && close >= open) {
                 return Err(ExecutionInputRowsUnavailable::NativeTicksUnavailable);
             }
             let (Some(returned), Some(estimated)) = (
-                counts.rows_returned.as_deref().filter(|v| nonnegative(v).is_some()),
-                counts.estimated_rows.as_deref().filter(|v| nonnegative(v).is_some()),
+                counts.rows_returned.as_deref().and_then(nonnegative),
+                counts.estimated_rows.as_deref().and_then(nonnegative),
             ) else {
                 return Err(ExecutionInputRowsUnavailable::OutputCountsUnavailable);
             };
-            Ok(Self::SerialScan { returned: returned.into(), estimated: estimated.into() })
+            Ok(Self::SerialScan { returned, estimated })
         };
         Some(compare().unwrap_or_else(|reason| Self::Unavailable { reason }))
     }
@@ -92,7 +88,7 @@ impl ExecutionInputRows {
         self.is_valid()
             && match self {
                 Self::SerialScan { returned: rows, estimated: estimate } => {
-                    matches_output_counts(rows, estimate, returned, estimated)
+                    matches_output_counts(*rows, *estimate, returned, estimated)
                 }
                 Self::Unavailable { .. } => true,
             }
@@ -129,23 +125,24 @@ fn serial_path(
         selected = operators.node(parent).ok_or(ExecutionInputRowsUnavailable::PlanTopologyUnavailable)?;
     }
 }
-pub(super) fn nonnegative(value: &str) -> Option<i64> {
-    value.parse::<i64>().ok().filter(|value| *value >= 0).filter(|number| number.to_string() == value)
+/// Thread counters keep SQL Server's signed text. Only a count that isn't negative can be compared.
+pub(super) fn nonnegative(value: &str) -> Option<Counter> {
+    Counter::parse_i64(value).and_then(Counter::from_i64)
 }
 
 /// Both projections bind the same native counter pair; neither can replace a value with another node/range.
 pub(super) fn matches_output_counts(
-    rows: &str,
-    estimate: &str,
+    rows: Counter,
+    estimate: Counter,
     returned: &ExecutionThreadRange,
     estimated: &ExecutionThreadRange,
 ) -> bool {
     returned.observed == 1
         && returned.interpreted == 1
-        && returned.minimum.as_deref() == Some(rows)
-        && returned.maximum.as_deref() == Some(rows)
+        && returned.minimum == Some(rows)
+        && returned.maximum == Some(rows)
         && estimated.observed == 1
         && estimated.interpreted == 1
-        && estimated.minimum.as_deref() == Some(estimate)
-        && estimated.maximum.as_deref() == Some(estimate)
+        && estimated.minimum == Some(estimate)
+        && estimated.maximum == Some(estimate)
 }

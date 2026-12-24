@@ -106,3 +106,6 @@ pub(crate) fn runs_cheaply_with_context(
     culprit_plans::insights::cheap_plan_runs_in(input, Some(context)) == culprit_plans::insights::CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|node| node.reads_table_whole())
 }
+
+#[cfg(test)]
+mod tests;

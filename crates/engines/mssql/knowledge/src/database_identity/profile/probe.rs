@@ -64,15 +64,13 @@ fn single_check(query: &ReadQueryMetrics, outcome: &ReadConnectionOutcome, code:
 }
 
 fn one_row(query: &ReadQueryMetrics) -> bool {
-    query.failures == 0
-        && query.rows_decoded == "1"
-        && query.charged_value_bytes.parse::<u64>().is_ok_and(|bytes| bytes > 0)
+    query.failures == 0 && query.rows_decoded.get() == 1 && query.charged_value_bytes.get() > 0
 }
 
 /// A filtered Azure view completes with zero rows. A denied statement fails without decoding a row.
 fn unavailable(query: &ReadQueryMetrics, code: ErrorCode) -> bool {
-    query.rows_decoded == "0"
-        && query.charged_value_bytes == "0"
+    query.rows_decoded.get() == 0
+        && query.charged_value_bytes.get() == 0
         && matches!((code, query.failures), (ErrorCode::NotFound, 0) | (ErrorCode::PermissionDenied, 1))
 }
 

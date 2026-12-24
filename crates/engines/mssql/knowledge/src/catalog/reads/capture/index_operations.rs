@@ -1,7 +1,7 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::index_operations::{Layout, decode, select_sql};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
@@ -16,7 +16,7 @@ impl CatalogRecipe for IndexOperations {
     fn query(&self, layout: &Layout) -> String {
         select_sql(layout)
     }
-    fn decode(&self, row: &NativeRow, layout: &Layout) -> Result<CatalogRow> {
+    fn decode(&self, row: &NativeRow, layout: &Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::IndexOperations(Box::new(decode(row, layout)?)))
     }
 }

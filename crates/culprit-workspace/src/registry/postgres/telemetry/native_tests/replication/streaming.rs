@@ -201,8 +201,8 @@ async fn incident_owner_cost_on_a_replication_slot() {
                         TelemetryRecord::Replication(observation) if observation.source == "pg_replication_slots")));
                     let templates = &manifest.read_metrics.as_ref().unwrap().templates;
                     let elapsed = templates.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
-                    let charged = templates.iter().map(|m| m.charged_value_bytes.parse::<u64>().unwrap()).sum::<u64>();
-                    let decoded = templates.iter().map(|m| m.rows_decoded.parse::<u64>().unwrap()).sum::<u64>();
+                    let charged = templates.iter().map(|m| m.charged_value_bytes.get()).sum::<u64>();
+                    let decoded = templates.iter().map(|m| m.rows_decoded.get()).sum::<u64>();
                     eprintln!("slot-owner-cost candidate={candidate} queries={} rows={decoded} charged_bytes={charged} client_ms={elapsed:.3}", manifest.source_queries);
                 }
             }

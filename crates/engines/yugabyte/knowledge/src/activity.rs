@@ -2,7 +2,7 @@
 
 pub mod local;
 use crate::family::activity::{self, ActivityRow};
-use culprit_model::{Counter, ErrorDetail, Result, message, plan::ActivityClient};
+use culprit_model::{ClientName, Counter, ErrorDetail, Result, message, plan::ActivityClient};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
 use std::future::Future;
 
@@ -167,9 +167,9 @@ where
                     .flatten(),
                 database: field("database").map(str::to_owned),
                 client: ActivityClient {
-                    application: field("application_name").map(str::to_owned),
-                    user: field("username").map(str::to_owned),
-                    host: field("live_host").map(str::to_owned),
+                    application: field("application_name").map(ClientName::from),
+                    user: field("username").map(ClientName::from),
+                    host: field("live_host").map(ClientName::from),
                 },
                 state: state.map(str::to_owned),
                 wait,
@@ -206,6 +206,12 @@ pub fn wait_class(kind: &str, event: &str) -> culprit_model::waits::WaitClass {
         "client" => WaitClass::Network,
         _ => WaitClass::Other,
     }
+}
+
+/// The class of a wait written `type: event`, as a session shows it. `Other` is no class: the event stays unknown.
+pub fn native_wait_class(native: &str) -> Option<culprit_model::waits::WaitClass> {
+    let (kind, event) = native.split_once(": ")?;
+    Some(wait_class(kind, event)).filter(|class| *class != culprit_model::waits::WaitClass::Other)
 }
 
 /// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.

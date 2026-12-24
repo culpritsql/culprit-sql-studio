@@ -5,10 +5,14 @@ use culprit_model::{
         Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
         FindingFacts, FindingRole, Impact, IndexAdviceRole, QueryRef, Subject, VerificationBasis,
     },
+    i18n::MessageValue,
 };
 
+use std::collections::BTreeMap;
+
 use crate::{
-    Scan, Wording,
+    ListedCheck, Scan, SharedCheck, Wording,
+    engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis,
         requirements::{self, Requirement},
@@ -20,6 +24,8 @@ pub enum Applicability {
     All,
     Engines(&'static [EngineId]),
     Where(fn(Engine) -> bool),
+    /// The engines whose policy lists this check run it.
+    OptIn,
 }
 
 /// Grading rule for a check-owned pressure signal tile.
@@ -62,13 +68,13 @@ pub struct CheckDecl {
 
 impl CheckDecl {
     pub fn new(
-        id: CheckId,
+        check: impl ListedCheck,
         category: Category,
         requires: &'static [Requirement<'static>],
         text: fn() -> CheckText,
     ) -> Self {
         Self {
-            id,
+            id: check.id(),
             category,
             text,
             applicability: Applicability::All,
@@ -90,21 +96,27 @@ impl CheckDecl {
         facts.index_advice = self.index_advice.or(facts.index_advice);
     }
 
-    pub fn applies(&self, engine: Engine) -> bool {
+    /// Whether the check runs on an engine that opted in to these checks.
+    pub fn applies(&self, engine: Engine, opted_in: &[SharedCheck]) -> bool {
         match self.applicability {
             Applicability::All => true,
             Applicability::Engines(ids) => ids.contains(&engine.id()),
             Applicability::Where(applies) => applies(engine),
+            Applicability::OptIn => opted_in.iter().any(|check| self.id == check.name()),
         }
     }
 
-    pub fn info(&self, engines: impl IntoIterator<Item = Engine>) -> CheckInfo {
+    pub fn info(&self, engines: impl IntoIterator<Item = Engine>, policies: &AnalysisPolicies) -> CheckInfo {
         let CheckText { title, description } = (self.text)();
         CheckInfo {
             id: self.id.clone(),
             title,
             category: self.category,
-            engines: engines.into_iter().filter(|engine| self.applies(*engine)).map(|engine| engine.id()).collect(),
+            engines: engines
+                .into_iter()
+                .filter(|engine| self.applies(*engine, policies.opt_in_checks(*engine)))
+                .map(|engine| engine.id())
+                .collect(),
             requires: self.capabilities.to_vec(),
             description,
         }
@@ -112,7 +124,7 @@ impl CheckDecl {
 
     /// Positive findings may be decided from partial evidence. This gate is for an assessed negative.
     pub fn can_assess_absence(&self, scan: &Scan<'_>) -> bool {
-        self.applies(scan.engine())
+        scan.runs(self)
             && self.capabilities.iter().all(|capability| scan.server().has(*capability))
             && matches!(
                 requirements::assess_in(
@@ -128,7 +140,57 @@ impl CheckDecl {
 
 pub trait Check: Send + Sync {
     fn declaration(&self) -> &CheckDecl;
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<Finding>>;
+    fn run(&self, scan: &Scan<'_>) -> Result<Findings>;
+}
+
+/// What a check found in one scan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Findings<T = Finding> {
+    pub listed: Vec<T>,
+    /// The check found these too, but its list has room for the worst only. They are not gone.
+    pub unlisted: Vec<FindingId>,
+}
+
+impl<T> Findings<T> {
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> Findings<U> {
+        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted }
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.listed.extend(other.listed);
+        self.unlisted.extend(other.unlisted);
+    }
+}
+
+impl<T> Default for Findings<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> From<Vec<T>> for Findings<T> {
+    fn from(listed: Vec<T>) -> Self {
+        Self { listed, unlisted: Vec::new() }
+    }
+}
+
+/// The first few of what one finding mentions, such as its statements. A list of cases is cut by [`Diagnosis::list`].
+pub fn first_few<T>(most: usize, mentioned: impl IntoIterator<Item = T>) -> Vec<T> {
+    mentioned.into_iter().take(most).collect()
+}
+
+/// A list with room for the worst cases of a check only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorstCases {
+    pub most: usize,
+    /// Tells apart cases of one check that don't compete for the same places.
+    pub of: &'static str,
+}
+
+impl WorstCases {
+    pub const fn first(most: usize) -> Self {
+        Self { most, of: "" }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -164,8 +226,14 @@ pub struct ImpactEvidence {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MetricValue {
-    Number { value: f64, unit: Unit },
+    Number {
+        value: f64,
+        unit: Unit,
+    },
+    /// Anything the check wrote. A shared copy withholds it, unless it was worded through the catalog.
     Text(String),
+    /// The name of an object, or a list of them. A shared copy shows it when the scan holds that name.
+    Name(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,7 +295,7 @@ pub struct Words {
     pub metric_texts: Vec<Option<String>>,
     /// Optional notes in the same order as the query references.
     pub query_notes: Vec<Option<String>>,
-    /// Recorded catalog messages for title, summary, or metric texts carrying typed arguments (e.g. engine error text).
+    /// The recipes a check records itself, such as an engine's error text. The kit records the others.
     pub messages: culprit_model::finding::FindingMessages,
 }
 
@@ -261,13 +329,19 @@ pub trait Diagnosis: Send + Sync {
     fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
         &self.declaration().id
     }
+    /// Every case, the worst first. Leave none out because there are many: [`Diagnosis::list`] does that.
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
+    /// The list this case competes for, if a report has room for the worst only. The kit cuts the list and keeps the
+    /// IDs of the others, so that nobody takes them for fixed.
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        None
+    }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict;
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words;
 }
 
-pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.into_iter().map(|(finding, ())| finding).collect())
+pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Findings> {
+    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.map(|(finding, ())| finding))
 }
 
 /// Carry a native custody reference from the same case used to construct the finding.
@@ -275,19 +349,25 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
     diagnosis: &D,
     scan: &Scan<'_>,
     receipt: impl Fn(&D::Case<'_>) -> Receipt,
-) -> Result<Vec<(Finding, Receipt)>> {
-    let declaration = diagnosis.declaration();
-    if !declaration.applies(scan.engine()) {
-        return Ok(Vec::new());
+) -> Result<Findings<(Finding, Receipt)>> {
+    let mut found = Findings::default();
+    if !scan.runs(diagnosis.declaration()) {
+        return Ok(found);
     }
-    diagnosis
-        .decide(scan)?
-        .into_iter()
-        .map(|decision| {
-            let anchor = receipt(&decision.case);
-            Ok((word_decision(diagnosis, scan, decision)?, anchor))
-        })
-        .collect()
+    let mut places = BTreeMap::new();
+    for decision in diagnosis.decide(scan)? {
+        if let Some(WorstCases { most, of }) = diagnosis.list(&decision.case) {
+            let taken = places.entry(of).or_insert(0);
+            if *taken == most {
+                found.unlisted.push(FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?);
+                continue;
+            }
+            *taken += 1;
+        }
+        let anchor = receipt(&decision.case);
+        found.listed.push((word_decision(diagnosis, scan, decision)?, anchor));
+    }
+    Ok(found)
 }
 
 /// Render one decision from an admitted scan with the same checks as a complete diagnosis run.
@@ -298,28 +378,39 @@ pub fn word_decision<'s, D: Diagnosis>(
 ) -> Result<Finding> {
     let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
     let verdict = diagnosis.verdict(&decision.case);
-    let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
-    let words = diagnosis.word(&wording, &decision.case);
-    build_finding(diagnosis.declaration(), id, decision, verdict, words)
+    let word = || {
+        let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
+        let words = diagnosis.word(&wording, &decision.case);
+        build_finding(diagnosis.declaration(), id.clone(), &decision, verdict, words)
+    };
+    let mut finding = word()?;
+    let (recorded, recording) = culprit_model::i18n::record(word);
+    crate::recipes::keep_recipes(&mut finding, &recorded?, &recording);
+    Ok(finding)
 }
 
 fn build_finding<Case>(
     declaration: &CheckDecl,
     id: FindingId,
-    decision: Decision<Case>,
+    decision: &Decision<Case>,
     verdict: Verdict,
     mut words: Words,
 ) -> Result<Finding> {
-    let mut evidence = decision.evidence;
+    let mut evidence = decision.evidence.clone();
     words.apply_evidence(&mut evidence)?;
-    let mut subject = decision.subject;
+    let mut subject = decision.subject.clone();
     if let Some(name) = words.subject_name {
         subject.name = name;
     }
-    let mut facts = decision.facts;
+    let mut facts = decision.facts.clone();
     declaration.apply_facts(&mut facts);
     facts.plan_timeline = words.plan_timeline;
     facts.messages = words.messages;
+    for (index, metric) in (0..).zip(&evidence.metrics) {
+        if let MetricValue::Name(name) = &metric.value {
+            facts.messages.metric_texts.insert(index, MessageValue::Text(name.clone()));
+        }
+    }
     let metrics = evidence
         .metrics
         .into_iter()
@@ -327,7 +418,7 @@ fn build_finding<Case>(
         .map(|(metric, label)| {
             let mut result = match metric.value {
                 MetricValue::Number { value, unit } => Metric::new(label, value, unit),
-                MetricValue::Text(value) => Metric::text(label, value),
+                MetricValue::Text(value) | MetricValue::Name(value) => Metric::text(label, value),
             };
             if let Some(key) = metric.key {
                 result = result.keyed(key.as_str());
@@ -358,7 +449,7 @@ fn build_finding<Case>(
         verify: words.verify,
         verification_basis: evidence.verification_basis,
         caveats: words.caveats,
-        last_seen: evidence.last_seen.map(|time| time.as_str().to_owned()),
+        last_seen: evidence.last_seen,
         inactive: evidence.inactive,
         facts,
     })
@@ -395,7 +486,7 @@ macro_rules! diagnose {
                 $crate::Diagnosis::declaration(self)
             }
 
-            fn run(&self, scan: &$crate::Scan<'_>) -> $crate::Result<Vec<$crate::Finding>> {
+            fn run(&self, scan: &$crate::Scan<'_>) -> $crate::Result<$crate::Findings> {
                 $crate::run_diagnosis(self, scan)
             }
         }
@@ -404,7 +495,43 @@ macro_rules! diagnose {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{SourceState, coverage::sources};
+
     use super::*;
+    use crate::{
+        evidence::requirements::{QueryMeasure, Requirement},
+        test_support::ScanFixture,
+    };
+
+    /// "Nothing found" is a claim about the whole database, so anything unread leaves the check not assessed.
+    #[test]
+    fn a_check_is_assessed_only_when_all_it_needs_was_read() {
+        let mut declaration = CheckDecl::new(
+            SharedCheck::HeavyQuery,
+            Category::Queries,
+            &[Requirement::Query(QueryMeasure::Work), Requirement::Settings],
+            || CheckText { title: String::new(), description: String::new() },
+        );
+        let healthy = || ScanFixture::healthy().query("orders", "SELECT 1", |_| {}).setting("fsync", "on");
+        let assessed = |declaration: &CheckDecl, fixture: ScanFixture| {
+            let fixture = fixture.admit();
+            declaration.can_assess_absence(&fixture.scan())
+        };
+        assert!(assessed(&declaration, healthy()));
+        for name in [sources::WORKLOAD, sources::SETTINGS] {
+            for state in [SourceState::Unavailable, SourceState::Partial] {
+                assert!(!assessed(&declaration, healthy().source(name, state)), "{name} {state:?}");
+            }
+        }
+
+        declaration.capabilities = &[Capability::StatementStats];
+        assert!(assessed(&declaration, healthy()));
+        declaration.capabilities = &[Capability::StatementStats, Capability::PlanCache];
+        assert!(!assessed(&declaration, healthy()));
+        declaration.capabilities = &[];
+        declaration.applicability = Applicability::Where(|_| false);
+        assert!(!assessed(&declaration, healthy()));
+    }
 
     #[test]
     fn ranking_preserves_finite_explicit_scores_and_refuses_nonfinite_scores() {

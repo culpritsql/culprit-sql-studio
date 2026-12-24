@@ -42,7 +42,7 @@ impl Fixture {
         waiter.wait = Some(ActivityWait {
             class: None,
             native_type: Some("PAGELATCH_EX".into()),
-            elapsed_ms: Some("1".into()),
+            elapsed_ms: Some(culprit_model::Counter::new(1)),
             owners: vec![ActivityWaitOwner::Session {
                 id: "57".into(),
                 generation: Some(waiter.key.session.generation.clone()),
@@ -85,7 +85,7 @@ impl Fixture {
             epoch: native.epoch.clone().unwrap(),
             original_observed_at: native.at.clone(),
             original: waiter.clone(),
-            statement_identity: waiter.statement_identity.clone().unwrap(),
+            statement_identity: waiter.statement_identity.clone(),
         };
         let page = PageWaitObservation {
             source: "page-wait-targets".into(),
@@ -259,7 +259,7 @@ fn later_frame_same_ids_or_changed_member_role_epoch_cannot_replace_original_par
     }
     let mut later_rows = fixture.rows.clone();
     later_rows[0].state = "running".into();
-    later_rows[0].request_counters.as_mut().unwrap().cpu_ms = Some("999".into());
+    later_rows[0].request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(999));
     assert!(
         fixture.explain_rows(&fixture.source, &later_rows, &references(&fixture.source, &later_rows), true).is_err()
     );
@@ -420,7 +420,7 @@ fn parallel_task_pointer_and_coordinator_owner_cannot_establish_task_holder_cont
         execution_context_id: 3,
         task_address: "0000000000000001".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("1".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(1)),
         resource,
         resource_address: Some("0000000000000002".into()),
         blocking_task_address: Some("0000000000000003".into()),
@@ -567,7 +567,7 @@ fn paired_task(fixture: &Fixture) -> (CollectionDescription, PageWaitObservation
         execution_context_id: 1,
         task_address: "00000000000000AB".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("0".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(0)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,

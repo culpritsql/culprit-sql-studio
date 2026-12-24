@@ -1,8 +1,8 @@
 //! Report a retained census using its session index, preserving request and session lifetimes.
-use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, t};
+use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, plan::ActivityClient, t};
 use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::{
-    ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef,
+    ActivityPopulation, DiagnosticEvidenceRef,
     activity::{ActivityCounters, ActivityFrameEntry, ActivityIdentity, ActivitySessionContext},
     reports::session_census_report::{
         SessionCensusClientGroups, SessionCensusEntry, SessionCensusField as Field, SessionCensusRecentClients,
@@ -32,8 +32,6 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
     let observed_sessions = sessions.len() as u32;
     let observed_requests = rows.keys().filter(|key| key.request.is_some()).count() as u32;
     let observed_active_sessions = frame.index().sessions_with(|row| !idle(row));
-    let observed_blocked_sessions =
-        frame.index().sessions_with(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker));
     let entries = rows
         .iter()
         .take(MAX_CENSUS_PRESENTED_ROWS)
@@ -78,7 +76,6 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
         observed_sessions,
         observed_requests,
         observed_active_sessions,
-        observed_blocked_sessions,
         presented_rows: rows.len().min(MAX_CENSUS_PRESENTED_ROWS) as u32,
         read_complete: frame.read_complete(),
         entries_limited: limited,
@@ -122,7 +119,7 @@ pub struct Participant<'a, Native> {
 impl<Native> Participant<'_, Native> {
     pub fn entry(self, reference: Option<&DiagnosticEvidenceRef>) -> SessionCensusEntry {
         let point = self.point;
-        let client = point.client;
+        let client = point.client.map(ActivityClient::shown).unwrap_or_default();
         let context = self.context;
         let mut fields = vec![
             Field::text("actor_state", t!("view.session_census.field.actor_state"), Some(point.state.to_owned())),
@@ -145,14 +142,14 @@ impl<Native> Participant<'_, Native> {
             Field::text(
                 "application",
                 t!("view.session_census.field.application"),
-                client.and_then(|value| value.application.clone()),
+                client.application.map(String::from),
             ),
-            Field::text("login", t!("view.session_census.field.login"), client.and_then(|value| value.user.clone())),
-            Field::text("host", t!("view.session_census.field.host"), client.and_then(|value| value.host.clone())),
+            Field::text("login", t!("view.session_census.field.login"), client.user.map(String::from)),
+            Field::text("host", t!("view.session_census.field.host"), client.host.map(String::from)),
             Field::text(
                 "library",
                 t!("view.session_census.field.library"),
-                context.and_then(|value| value.client_library.clone()),
+                context.and_then(|value| value.client_library.as_ref()).map(|name| name.shown().into()),
             ),
             Field::number(
                 "client_process",
@@ -162,22 +159,22 @@ impl<Native> Participant<'_, Native> {
             Field::number(
                 "login_age_ms",
                 t!("view.session_census.field.login_age"),
-                context.and_then(|value| value.login_age_ms.as_deref()),
+                context.and_then(|value| value.login_age_ms).map(String::from).as_deref(),
             ),
             Field::number(
                 "last_start_age_ms",
                 t!("view.session_census.field.last_start_age"),
-                point.last_request_age_ms,
+                point.last_request_age_ms.map(String::from).as_deref(),
             ),
             Field::number(
                 "last_end_age_ms",
                 t!("view.session_census.field.last_end_age"),
-                context.and_then(|value| value.last_request_end_age_ms.as_deref()),
+                context.and_then(|value| value.last_request_end_age_ms).map(String::from).as_deref(),
             ),
             Field::number(
                 "current_elapsed_ms",
                 t!("view.session_census.field.current_elapsed"),
-                point.elapsed_ms.filter(|_| point.key.request.is_some()),
+                point.elapsed_ms.filter(|_| point.key.request.is_some()).map(String::from).as_deref(),
             ),
             Field::number(
                 "open_transactions",
@@ -234,22 +231,24 @@ fn append_counter_fields(fields: &mut Vec<Field>, counters: &ActivityCounters, l
     };
     fields.extend(
         [
-            (&counters.cpu_ms, "cpu"),
-            (&counters.logical_reads, "logical_reads"),
-            (&counters.physical_reads, "physical_reads"),
-            (&counters.writes, "writes"),
+            (counters.cpu_ms, "cpu"),
+            (counters.logical_reads, "logical_reads"),
+            (counters.physical_reads, "physical_reads"),
+            (counters.writes, "writes"),
         ]
         .into_iter()
         .zip(labels)
-        .map(|((value, key), label)| Field::number(&format!("{prefix}_{key}"), label, value.as_deref())),
+        .map(|((value, key), label)| {
+            Field::number(&format!("{prefix}_{key}"), label, value.map(String::from).as_deref())
+        }),
     );
     if matches!(lifetime, CounterLifetime::CurrentRequest)
-        && let Some(value) = counters.page_server_reads.as_deref()
+        && let Some(value) = counters.page_server_reads
     {
         fields.push(Field::number(
             "request_page_server_reads",
             t!("view.session_census.field.request_page_server_reads"),
-            Some(value),
+            Some(&value.to_string()),
         ));
     }
 }

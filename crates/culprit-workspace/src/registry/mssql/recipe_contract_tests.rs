@@ -217,7 +217,10 @@ fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
     assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
     assert_eq!(recipe.version, 4);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.budget, culprit_mssql_provider::capture_budgets::blocking(&CollectionBudget::upper_limits()));
+    assert_eq!(
+        recipe.budget,
+        culprit_mssql_provider::capture_budgets::bounded("mssql.blocking", &CollectionBudget::upper_limits())
+    );
     assert!(
         matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)),
         "source-validated built-in safety is distinct from measured-cost authority"

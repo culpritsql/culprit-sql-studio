@@ -5,11 +5,14 @@
     }
   },
   "collection.admission.about": "Inspect or acknowledge the workspace's collection safety state.",
+  "collection.admission.accept_database": "Accept that a saved connection leads to another database now. The collector then reads it from the beginning.",
+  "collection.admission.accept_database_state": "State directory of the collector that waits, as its log and /ready show it.",
   "collection.admission.acknowledge": "Acknowledge verified database quiescence for one observation.",
   "collection.admission.acknowledged": "Acknowledged observation {observation}. Run 'culprit collect admission status' to see any remaining observations.",
   "collection.admission.busy": "Another source operation must finish before this one can start.",
   "collection.admission.current_absent": "The original saved connection no longer exists.",
   "collection.admission.current_unknown": "The current saved connection could not be checked. Verify the original request before acknowledging it.",
+  "collection.admission.database_accepted": "Accepted {database} for {connection}. A running collector reads it from the beginning within a minute, and a stopped one when it starts.",
   "collection.admission.direct_draft": "The test used the draft’s direct route.",
   "collection.admission.masked": "hidden",
   "collection.admission.original_target": "Original target: {engine} at {host}, port {port}, database {database}.",
@@ -81,7 +84,6 @@
   "native_logs.not_regular_file": "Choose a regular local log file; devices, pipes and directories are not supported.",
   "native_logs.partial": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
   "native_logs.read_failed": "The supplied local log file could not be read.",
-  "native_logs.unsupported_format": "This build does not include the selected native log format.",
   "recipe_qualification.cli.about": "Measure and administer qualifications for a saved connection",
   "recipe_qualification.cli.inspect": "Show qualifications issued for this saved connection",
   "recipe_qualification.cli.revoke": "Revoke this saved connection’s recipe qualification and release its evidence pin",
@@ -100,5 +102,6 @@
   "resources.cli.scope": "Published database observations acquired at or before {as_of}. This page does not describe a complete fleet or current database health.",
   "resources.cli.summary": "{n, plural, one {{count} authenticated observation} other {{count} authenticated observations}}.",
   "resources.cli.unavailable": "Some selected candidates could not be authenticated as published originals; their identities are unavailable.",
-  "resources.cli.until": "End of the UTC acquisition window (requires --from)."
+  "resources.cli.until": "End of the UTC acquisition window (requires --from).",
+  "resources.request.invalid_field": "The archive cannot answer this request because its field {field} is not valid."
 }

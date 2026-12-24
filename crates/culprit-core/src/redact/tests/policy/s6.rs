@@ -25,6 +25,22 @@ fn s6_resets_state_at_semicolon_across_all_engines() {
 }
 
 #[test]
+fn a_statement_that_loses_nothing_gets_no_marker() {
+    for engine in all_engines() {
+        for (sql, shared) in [
+            ("COMMIT", "COMMIT"),
+            ("commit ;", "COMMIT;"),
+            ("COMMIT; SELECT 1", "COMMIT; SELECT ?"),
+            ("COMMIT 'SECRET'", "COMMIT …"),
+            ("COMMIT -- SECRET", "COMMIT …"),
+            ("ROLLBACK; COMMIT SECRET;", "ROLLBACK; COMMIT …;"),
+        ] {
+            assert_eq!(assert_sql_clean(&engine, sql, &["SECRET"]), shared, "{engine:?}");
+        }
+    }
+}
+
+#[test]
 fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_exceptions() {
     let mssql = culprit_portable_roster::engine_ids::MSSQL;
     let grammar = grammar_of(&mssql);

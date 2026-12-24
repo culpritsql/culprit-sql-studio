@@ -1,11 +1,11 @@
 //! The host projects validated native assignments into the collector’s portable health contracts.
 
 use culprit_core::telemetry::*;
+use culprit_native_collector::collector::health::CollectorHealth;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetWork,
     MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxLimits,
 };
-use culprit_workspace::collector::health::CollectorHealth;
 
 fn empty_outbox() -> OutboxStatus {
     OutboxStatus {
@@ -14,6 +14,8 @@ fn empty_outbox() -> OutboxStatus {
         captures: 0,
         quarantine_rules: Default::default(),
         ready: 0,
+        unarchived: 0,
+        oldest_unarchived_ms: None,
         source_debts: 0,
         unconfirmed_sources: 0,
         unfinished: 0,
@@ -67,9 +69,8 @@ fn withheld_standard_sources_are_machine_visible_without_blocking_pod_readiness(
     assert!(health.ready().unwrap(), "delivery-only readiness remains independent of missing native profiles");
 }
 
-// Hashes of the two configured (target, schedule) pairs in the collector's public metric labels.
-const DATABASE_SCHEDULE: &str = "57285dbcc10845356ddbda90da94233e4aa7f18481bce4262d4e34fd4f87dca3";
-const POOL_SCHEDULE: &str = "cfae41247107821c58f48f5644e00383158548f983f7d8c85ff0e2d95c8d88f3";
+const DATABASE_SCHEDULE: &str = r#"connection="member",target="database-owner",schedule="health""#;
+const POOL_SCHEDULE: &str = r#"connection="member",target="pool-owner",schedule="health""#;
 
 fn schedule_attempts(health: &CollectorHealth) -> Vec<String> {
     String::from_utf8(health.reply().unwrap().metrics)
@@ -83,7 +84,7 @@ fn schedule_attempts(health: &CollectorHealth) -> Vec<String> {
 fn expected_attempts(pool: u32) -> Vec<String> {
     [(DATABASE_SCHEDULE, 0), (POOL_SCHEDULE, pool)]
         .into_iter()
-        .map(|(id, attempts)| format!("culprit_collector_schedule_attempts_total{{schedule=\"{id}\"}} {attempts}"))
+        .map(|(labels, attempts)| format!("culprit_collector_schedule_attempts_total{{{labels}}} {attempts}"))
         .collect()
 }
 
@@ -125,7 +126,11 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         capture: None,
         error_code: None,
         diagnostic: None,
+        next_allowed_seconds: None,
         gap: None,
+        refused_followup: None,
+        followup_delay_ms: None,
+        untracked_sessions: None,
     };
     health.collection(&event).unwrap();
     assert_eq!(schedule_attempts(&health), expected_attempts(0));
@@ -133,6 +138,9 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
     health.collection(&event).unwrap();
     assert_eq!(schedule_attempts(&health), expected_attempts(1));
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-    assert!(metrics.lines().any(|line| line
-        == format!("culprit_collector_schedule_completed_operations_total{{schedule=\"{POOL_SCHEDULE}\"}} 1")));
+    assert!(
+        metrics
+            .lines()
+            .any(|line| line == format!("culprit_collector_schedule_completed_operations_total{{{POOL_SCHEDULE}}} 1"))
+    );
 }

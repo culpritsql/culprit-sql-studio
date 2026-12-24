@@ -4,7 +4,7 @@ use std::path::Path;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    Ability, Capability, CapabilityAction, CleanupEvidence, CloudProvider, Connect, ConnectionSecurityMode,
+    Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
     IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
     ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance,
@@ -61,6 +61,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::ResourceStatistic::export(&config)?;
     crate::resources::ResourceUnit::export(&config)?;
     crate::StateSourceCoverage::export(&config)?;
+    crate::coverage::UnreadCount::export(&config)?;
+    crate::coverage::CatalogPart::export(&config)?;
     crate::ActivityKey::export(&config)?;
     crate::identity::BlockingRequestState::export(&config)?;
     crate::identity::SessionLifecycle::export(&config)?;
@@ -134,8 +136,6 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::AuthKind::export(&config)?;
     crate::Environment::export(&config)?;
     crate::ComponentVersion::export(&config)?;
-    crate::RedactionToken::export(&config)?;
-    crate::SensitiveValue::export(&config)?;
     crate::resources::FileIo::export(&config)?;
     crate::catalog::IndexUsageScope::export(&config)?;
     crate::resources::StoragePointRef::export(&config)?;
@@ -161,6 +161,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::catalog::NativeCatalogCounters::export(&config)?;
     crate::catalog::CatalogExpression::export(&config)?;
     crate::catalog::PartitionExpiryFacts::export(&config)?;
+    crate::catalog::TableStorage::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
     crate::catalog::ColumnInfo::export(&config)?;
     crate::catalog::ForeignKey::export(&config)?;
@@ -176,6 +177,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::waits::ActivityReport::export(&config)?;
     crate::waits::WaitStat::<String>::export(&config)?;
     crate::waits::WaitSample::<crate::waits::NamedWait>::export(&config)?;
+    crate::waits::WaitSampleCategory::export(&config)?;
     crate::waits::WaitCategory::export(&config)?;
     crate::waits::WaitMechanismSummary::export(&config)?;
     crate::waits::WaitQuery::export(&config)?;
@@ -203,6 +205,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::FindingMessages::export(&config)?;
     crate::error::DatabaseFailure::export(&config)?;
     crate::error::ErrorDiagnostic::export(&config)?;
+    crate::error::PressureReading::export(&config)?;
     crate::error::FailureClass::export(&config)?;
     crate::error::HttpFailure::export(&config)?;
     crate::error::IoFailure::export(&config)?;
@@ -272,6 +275,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     Unit::export(&config)?;
     Metric::export(&config)?;
     Period::export(&config)?;
+    ClientName::export(&config)?;
     UtcInstant::export(&config)?;
     crate::Digest::export(&config)?;
     SqlIdent::export(&config)?;
@@ -392,6 +396,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::changes::PlanSwitch::export(&config)?;
     crate::changes::QueryChange::export(&config)?;
     crate::changes::Changes::<()>::export(&config)?;
+    crate::changes::WorkloadChange::export(&config)?;
+    crate::changes::WorkloadDirection::export(&config)?;
     crate::reports::blocking_explanations::BlockingExplanation::export(&config)?;
     crate::reports::source_overhead::SourceNativeIntervalExplanation::export(&config)?;
     crate::reports::source_overhead::SourceConnectionExplanation::export(&config)?;
@@ -402,7 +408,11 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::advice::AdviceQuery::export(&config)?;
     crate::reports::advice::CandidateSource::export(&config)?;
     crate::reports::advice::CleanupKind::export(&config)?;
+    crate::reports::advice::AdviceTotals::export(&config)?;
     crate::reports::advice::IndexAdvice::export(&config)?;
+    crate::reports::advice::UnjudgedAdvice::export(&config)?;
+    crate::reports::advice::AdviceList::export(&config)?;
+    crate::reports::advice::AdviceGap::export(&config)?;
     crate::reports::advice::IndexCandidate::export(&config)?;
     crate::reports::advice::IndexCleanup::export(&config)?;
     crate::reports::advice::MergedRequest::export(&config)?;

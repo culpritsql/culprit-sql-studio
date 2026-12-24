@@ -1,26 +1,100 @@
 //! Recorded catalog message validation shared by native and browser presentation.
 
 use crate::i18n::{Message, MessageValue};
-use crate::{REDACTED_PLACEHOLDER, SensitiveKind};
 
-/// Identity roles shared by catalog arguments and section columns. Roles belong to the
-/// declared key, independent of how a saved value is represented or rendered.
-pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
-    match key.to_ascii_lowercase().as_str() {
-        "database" | "database_name" | "db" | "member_database" => Some(SensitiveKind::DatabaseName),
-        "file" | "path" | "file_path" | "source_log_file" | "relay_log_file" => Some(SensitiveKind::FilePath),
-        "host" | "server" | "logical_server" | "endpoint" | "address" => Some(SensitiveKind::HostEndpoint),
-        "login" | "user" | "username" | "owner" | "role" => Some(SensitiveKind::LoginName),
-        "replica" | "member" | "channel" => Some(SensitiveKind::Replica),
-        "slot" | "replication_slot" => Some(SensitiveKind::ReplicationSlot),
-        "node" | "node_id" => Some(SensitiveKind::Node),
-        "session" | "session_id" | "gate" | "pid" => Some(SensitiveKind::SessionId),
-        "session_generation" | "request_generation" => Some(SensitiveKind::SessionGeneration),
-        "table" | "schema" | "index" | "parent" | "parent_name" | "parent_schema" | "index_name" | "object"
-        | "relation" | "resource" | "job" | "job_id" | "pool" | "holder" | "application" | "program" | "procedure"
-        | "native_database_id" | "name" | "request" | "task" | "xid" => Some(SensitiveKind::NativeIdentity),
-        _ => None,
-    }
+#[path = "roles.rs"]
+mod roles;
+pub use roles::{shown_argument, shown_name, shows_argument};
+
+/// Stands for text that a shared copy hides.
+pub const REDACTED_PLACEHOLDER: &str = "[redacted]";
+
+/// Names what masking code shares unchanged. Destructure a value without `..` or `_` and pass its public fields
+/// here: a new field then stops the build until someone masks it or calls it public.
+pub fn public<T>(_: T) {}
+
+/// Whether a text can be what a server calls a state, such as `NOT SYNCHRONIZING` or `idle in transaction (aborted)`.
+/// There is no list of them, because a later version has new ones. A text with a quote, a number or another mark can
+/// carry a value from a query. Only ask this about a column that holds the server's own words, never about an error.
+pub fn is_state_word(text: &str) -> bool {
+    text.starts_with(char::is_alphabetic)
+        && text.chars().count() <= 64
+        && text.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '_' | '-' | '(' | ')'))
+}
+
+/// Roles of catalog arguments that name something, which a shared report shows. A role belongs to the declared name,
+/// independent of how a saved value is represented or rendered.
+pub fn names_something(role: &str) -> bool {
+    matches!(
+        role.to_ascii_lowercase().as_str(),
+        "database"
+            | "database_name"
+            | "db"
+            | "member_database"
+            | "file"
+            | "path"
+            | "file_path"
+            | "source_log_file"
+            | "relay_log_file"
+            | "host"
+            | "server"
+            | "logical_server"
+            | "endpoint"
+            | "address"
+            | "login"
+            | "user"
+            | "username"
+            | "owner"
+            | "role"
+            | "replica"
+            | "member"
+            | "channel"
+            | "slot"
+            | "replication_slot"
+            | "node"
+            | "node_id"
+            | "session"
+            | "session_id"
+            | "gate"
+            | "pid"
+            | "session_generation"
+            | "request_generation"
+            | "table"
+            | "schema"
+            | "index"
+            | "parent"
+            | "parent_name"
+            | "parent_schema"
+            | "index_name"
+            | "object"
+            | "relation"
+            | "resource"
+            | "job"
+            | "job_id"
+            | "pool"
+            | "holder"
+            | "application"
+            | "program"
+            | "procedure"
+            | "native_database_id"
+            | "name"
+            | "request"
+            | "task"
+            | "xid"
+            | "tables"
+            | "indexes"
+            | "view"
+            | "destination"
+            | "event"
+            | "family"
+            | "mutation"
+            | "entry"
+            | "record"
+            | "counter"
+            | "plan"
+            | "setting"
+            | "wait"
+    )
 }
 
 /// Closed allow-list of separators permitted on `Message::Sequence` across redaction boundaries.
@@ -52,90 +126,16 @@ pub fn is_valid_digits(raw: &str) -> bool {
     }
 }
 
-fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut value = 0u16;
-    for &b in bytes {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
-    }
-    Some(value)
-}
-
-fn days_in_month(year: u16, month: u16) -> u16 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-/// True when calendar/clock components represent a real date and time (supporting leap second `60`).
-pub fn is_valid_calendar_clock(year: u16, month: u16, day: u16, hour: u16, minute: u16, second: u16) -> bool {
-    (1..=12).contains(&month)
-        && (1..=days_in_month(year, month)).contains(&day)
-        && hour <= 23
-        && minute <= 59
-        && second <= 60
-}
-
-/// True when `raw` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS[.f{1..=9}][Z|±HH:MM]`).
+/// Whether `raw` is a date and time and nothing else, with or without an offset, or the part of one that a
+/// sentence shows: the day, the minute or the time of day.
 pub fn is_valid_timestamp(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    if !(19..=35).contains(&bytes.len()) {
-        return false;
-    }
-    if !(bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && matches!(bytes[10], b'T' | b' ')
-        && bytes[13] == b':'
-        && bytes[16] == b':')
-    {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        parse_ascii_u16(&bytes[0..4]),
-        parse_ascii_u16(&bytes[5..7]),
-        parse_ascii_u16(&bytes[8..10]),
-        parse_ascii_u16(&bytes[11..13]),
-        parse_ascii_u16(&bytes[14..16]),
-        parse_ascii_u16(&bytes[17..19]),
-    ) else {
-        return false;
+    let whole = match raw.len() {
+        5 => &format!("2000-01-01T{raw}:00"),
+        10 => &format!("{raw}T00:00:00"),
+        16 => &format!("{raw}:00"),
+        _ => raw,
     };
-    if !is_valid_calendar_clock(year, month, day, hour, minute, second) {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if !(1..=9).contains(&frac) {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    if rest.is_empty() || rest == b"Z" {
-        return true;
-    }
-    if rest.len() == 6
-        && matches!(rest[0], b'+' | b'-')
-        && rest[3] == b':'
-        && let (Some(tz_hour), Some(tz_minute)) = (parse_ascii_u16(&rest[1..3]), parse_ascii_u16(&rest[4..6]))
-    {
-        return tz_hour <= 23 && tz_minute <= 59;
-    }
-    false
+    crate::time::parse_clock(whole).is_some()
 }
 
 /// Shared recursive message redaction walker used by snapshot redaction (`redact_scoped_message`)
@@ -144,13 +144,22 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
 /// - Disallowed sequence separators become `" "`.
 /// - `MessageValue::Keyword` clamps to `"other"` unless listed in the catalog key's declared `select` branches.
 /// - Every non-empty uncataloged `Message::Text` leaf at any depth (direct, in `Sequence`, in `MessageValue::Message`,
-///   or via `LocalizedText::raw`) is withheld to [`REDACTED_PLACEHOLDER`].
+///   or via `LocalizedText::engine`) is withheld to [`REDACTED_PLACEHOLDER`].
 /// - `MessageValue::EngineError` is withheld to [`REDACTED_PLACEHOLDER`].
 /// - `MessageValue::Digits` and `MessageValue::DateSpan` are strictly validated and replaced with
 ///   [`REDACTED_PLACEHOLDER`] when invalid.
-/// - Measurements in identity roles are withheld, including those wrapped in another catalog message.
 /// - Non-empty `MessageValue::Text` arguments are masked through `mask_arg(arg_name, text)`.
 pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str, &str) -> String) {
+    redact_message_and_errors_with(message, mask_arg, &|_| None);
+}
+
+/// As [`redact_message_with`], for an engine whose documented errors have a public label: the label stands in place of
+/// the engine's text.
+fn redact_message_and_errors_with(
+    message: &mut Message,
+    mask_arg: &mut dyn FnMut(&str, &str) -> String,
+    known_error: &dyn Fn(&str) -> Option<String>,
+) {
     use crate::i18n::MessageLeafMut;
     message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
         MessageLeafMut::Text(text) => {
@@ -163,7 +172,51 @@ pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str,
                 *text = mask_arg(name, text);
             }
         }
+        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => redact_engine_error(text, known_error),
         MessageLeafMut::Argument(_, value) => redact_recorded_value(value, &|_| REDACTED_PLACEHOLDER.into()),
+    });
+}
+
+/// Replace an engine's error by its public label. Without one the text can quote a value, so it's withheld.
+pub fn redact_engine_error(text: &mut String, known_error: &dyn Fn(&str) -> Option<String>) {
+    *text = known_error(text).unwrap_or_else(|| REDACTED_PLACEHOLDER.into());
+}
+
+/// Mask finished text by its recipe, and return the recipe of what is left. The fixed words and the measurements stay,
+/// and `mask_arg` decides about each text argument by its role. `known_error` gives the public label of an engine's
+/// error. Text whose recipe is missing, or doesn't say exactly what the text says, is withheld whole.
+pub fn redact_text_with(
+    text: &mut String,
+    recipe: Option<Message>,
+    mask_arg: &mut dyn FnMut(&str, &str) -> String,
+    known_error: &dyn Fn(&str) -> Option<String>,
+) -> Option<Message> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(mut recipe) = recipe.filter(|recipe| recipe.matches_rendering(text)) else {
+        *text = "…".into();
+        return None;
+    };
+    redact_message_and_errors_with(&mut recipe, mask_arg, known_error);
+    *text = recipe.render();
+    Some(recipe)
+}
+
+/// Take the literals out of one text argument of a stored sentence. An argument that names something keeps its name, so a
+/// session ID or `slot_2` isn't taken for a value. Text in any other role goes through `hide`.
+pub fn redact_argument_values(role: &str, text: &str, hide: impl FnOnce(&str) -> String) -> String {
+    if names_something(role) { crate::without_secrets(text).into_owned() } else { hide(text) }
+}
+
+/// Take the literals out of a stored sentence: what names something stays, by [`redact_argument_values`]. Text without a
+/// recipe goes through `hide` too.
+pub fn redact_message_values(message: &mut Message, hide: &impl Fn(&str) -> String) {
+    use crate::i18n::MessageLeafMut;
+    message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = hide(text),
+        MessageLeafMut::Argument(role, MessageValue::Text(text)) => *text = redact_argument_values(role, text, hide),
+        MessageLeafMut::Argument(_, value) => redact_recorded_value(value, hide),
     });
 }
 
@@ -203,6 +256,7 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
             }
         }
         MessageValue::Keyword(kw) => kw.clamp_to_other(),
+        MessageValue::Word(word) => word.clean(),
         MessageValue::Message(nested) => redact_recorded_message(nested, redact_text),
         MessageValue::Number(_)
         | MessageValue::Count(_)
@@ -217,8 +271,71 @@ mod tests {
     use super::*;
     use crate::message;
 
+    fn mask(text: &str, recipe: Option<Message>) -> (String, Option<Message>) {
+        let mut text = text.to_owned();
+        let mut names = |role: &str, value: &str| if role == "first" { value.to_owned() } else { "…".into() };
+        let left = redact_text_with(&mut text, recipe, &mut names, &|_| None);
+        (text, left)
+    }
+
     #[test]
-    fn public_plan_operators_keep_their_ordinal_and_reject_the_obsolete_node_argument() {
+    fn text_keeps_its_words_and_measurements_and_hides_its_arguments() {
+        let recipe = message!("common.list.pair", first = "orders", last = "literal-873156");
+        let left = message!("common.list.pair", first = "orders", last = "…");
+        assert_eq!(mask("orders and literal-873156", Some(recipe)), ("orders and …".into(), Some(left.clone())));
+        assert_eq!(mask("orders and …", Some(left.clone())), ("orders and …".into(), Some(left)));
+        assert_eq!(mask("", None), (String::new(), None));
+    }
+
+    #[test]
+    fn a_stored_argument_is_hidden_by_its_role_and_not_by_its_look() {
+        let hide = |_: &str| "?".to_owned();
+        for (role, name) in
+            [("session", "61"), ("slot", "slot_2"), ("table", "orders_2024"), ("user", "'app'@'10.0.0.7'")]
+        {
+            assert_eq!(redact_argument_values(role, name, hide), name, "{role}");
+        }
+        assert_eq!(redact_argument_values("application", "billing;Pwd=pa55", hide), "billing;Pwd=…");
+        for role in ["statement", "reason", "value", "an unknown role"] {
+            assert_eq!(redact_argument_values(role, "61", hide), "?", "{role}");
+        }
+
+        let mut names = message!("common.list.pair", first = "orders", last = "61");
+        redact_message_values(&mut names, &hide);
+        assert_eq!(names, message!("common.list.pair", first = "?", last = "?"), "a list's place names nothing");
+    }
+
+    #[test]
+    fn text_without_a_true_recipe_is_withheld_whole() {
+        let recipe = || message!("common.list.pair", first = "orders", last = "b");
+        let withheld = || ("…".to_owned(), None);
+        assert_eq!(mask("orders and b", None), withheld());
+        assert_eq!(mask("orders and literal-873156", Some(recipe())), withheld());
+        assert_eq!(mask("orders and b", Some("orders and b".into())), withheld());
+        let mut extra = recipe();
+        extra.as_catalog_mut().unwrap().1.insert("unused".into(), "literal-873156".into());
+        assert_eq!(mask("orders and b", Some(extra)), withheld());
+        for mark in ['\u{FDD0}', '\u{FDD1}'] {
+            let value = format!("{mark}0");
+            let recipe = message!("common.list.pair", first = value.as_str(), last = "b");
+            assert_eq!(mask(&recipe.render(), Some(recipe)), withheld());
+        }
+    }
+
+    #[test]
+    fn the_items_of_a_list_have_the_role_of_the_argument_they_fill() {
+        let names: Vec<_> = ["a", "b", "c", "d"].map(String::from).into();
+        let mut seen = Vec::new();
+        let mut message = message!("common.list.pair", first = MessageValue::list(&names), last = "e");
+        redact_message_with(&mut message, &mut |role, value| {
+            seen.push(format!("{role} {value}"));
+            value.to_owned()
+        });
+        assert_eq!(seen, ["first a", "first b", "first c", "first d", "last e"]);
+    }
+
+    #[test]
+    fn a_public_plan_operator_keeps_its_number_and_loses_the_parameter() {
         let operator_id = "731204";
         let current = message!(
             "insight.parameter_context.access",
@@ -228,72 +345,10 @@ mod tests {
         let sentence = current.render();
         assert!(current.matches_rendering(&sentence));
         assert!(sentence.contains(operator_id));
-        let mut public = current.clone();
+        let mut public = current;
         redact_recorded_message(&mut public, &|_| REDACTED_PLACEHOLDER.into());
         assert!(public.matches_rendering(&public.render()));
         assert!(public.render().contains(operator_id));
         assert!(!public.render().contains("@tenant"));
-
-        let mut obsolete = current;
-        let (_, arguments) = obsolete.as_catalog_mut().unwrap();
-        let ordinal = arguments.remove("operator_id").unwrap();
-        arguments.insert("node".into(), ordinal);
-        assert!(!obsolete.is_catalog_message());
-        assert!(!obsolete.matches_rendering(&sentence));
-        redact_recorded_message(&mut obsolete, &|_| REDACTED_PLACEHOLDER.into());
-        assert!(!serde_json::to_string(&obsolete).unwrap().contains(operator_id));
-    }
-
-    #[test]
-    fn identity_arguments_cannot_borrow_measurement_types_or_nested_recipes() {
-        let session = "731204";
-        let time = "2026-11-03T08:03:37Z";
-        let cases = [
-            (session, MessageValue::Digits(session.into())),
-            (session, MessageValue::Number(731204.0)),
-            (session, MessageValue::Count(731204.0)),
-            (session, MessageValue::Bytes(731204.0)),
-            (session, MessageValue::Duration(731204.0)),
-            (session, MessageValue::Percent(731204.0)),
-            (time, MessageValue::Timestamp(time.into())),
-            (time, MessageValue::DateSpan { from: time.into(), to: "2026-11-04T08:03:37Z".into() }),
-            (session, message!("view.tuning.summary.rows", count = MessageValue::Digits(session.into())).into()),
-            (
-                session,
-                Message::sequence(
-                    vec![
-                        message!("engine.plans.empty"),
-                        message!("engine.query_log.statements", n = 731204, count = MessageValue::Count(731204.0)),
-                    ],
-                    " ",
-                )
-                .into(),
-            ),
-        ];
-        for (private, value) in cases {
-            let identity = message!("view.session_census.entry.session", session = value.clone());
-            let measurement = message!("view.tuning.summary.rows", count = value);
-            assert!(identity.is_catalog_message());
-            let mut edited = identity.clone();
-            edited.replace_text("absent", "ignored");
-            assert_eq!(edited, identity);
-            for scoped in [false, true] {
-                let mut masked = identity.clone();
-                let mut public = measurement.clone();
-                for message in [&mut masked, &mut public] {
-                    if scoped {
-                        redact_message_with(message, &mut |_, _| REDACTED_PLACEHOLDER.into());
-                    } else {
-                        redact_recorded_message(message, &|_| REDACTED_PLACEHOLDER.into());
-                    }
-                }
-                assert_eq!(public, measurement);
-                assert!(masked.matches_rendering(&masked.render()));
-                assert_eq!(masked, message!("view.session_census.entry.session", session = REDACTED_PLACEHOLDER));
-                let wire = serde_json::to_string(&masked).unwrap();
-                assert!(!wire.contains(private), "identity survived in {wire}");
-                assert!(!masked.render().contains(private));
-            }
-        }
     }
 }

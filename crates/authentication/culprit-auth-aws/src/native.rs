@@ -3,9 +3,9 @@ mod http;
 #[cfg(test)]
 mod tests;
 
-use super::access_keys::{EXPIRY_MARGIN, checked_keys, system_expiry};
+use super::access_keys::{EXPIRY_MARGIN, FAILURE_BACKOFF, checked_keys, system_expiry};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
-use culprit_model::{Error, ErrorCode, Result, Secret, t};
+use culprit_model::{Error, ErrorCode, Result, Secret, UtcInstant, parse_utc_instant, t};
 use http::{Endpoints, RemoteSource};
 use serde::Deserialize;
 use std::{
@@ -66,11 +66,15 @@ impl ClockReading {
 struct CachedRemoteKeys {
     credential: AccessKeyCredential,
     refresh_deadline: Instant,
+    expiry_deadline: Instant,
 }
 
 impl CachedRemoteKeys {
     fn usable_at(&self, now: ClockReading) -> bool {
-        now.monotonic < self.refresh_deadline && self.credential.expires_at.is_some_and(|expiry| now.wall < expiry)
+        now.monotonic < self.refresh_deadline && self.valid_at(now)
+    }
+    fn valid_at(&self, now: ClockReading) -> bool {
+        now.monotonic < self.expiry_deadline && self.credential.expires_at.is_some_and(|expiry| now.wall < expiry)
     }
 }
 
@@ -116,7 +120,6 @@ impl AccessKeyProvider for NativeAccessKeys {
         if let Some(keys) = cache.as_ref().filter(|keys| keys.usable_at(now)) {
             return Ok(culprit_auth::copy_access_key_credential(&keys.credential));
         }
-        *cache = None;
 
         let permit = REMOTE_REQUESTS.acquire().await.map_err(|_| source.unavailable())?;
         let source = source.clone();
@@ -127,22 +130,32 @@ impl AccessKeyProvider for NativeAccessKeys {
         let language = culprit_model::i18n::LanguageContext::current();
         let refresh = move || {
             let _permit = permit;
-            let keys = source.fetch(&endpoints)?;
+            let fetched = source.fetch(&endpoints);
             let acquired = clock();
-            let expiry =
-                keys.expires_at.filter(|&expiry| acquired.wall < expiry).ok_or_else(|| source.invalid_credentials())?;
-            if let Some(refresh_deadline) = expiry
-                .duration_since(acquired.wall)
-                .ok()
-                .and_then(|remaining| remaining.checked_sub(EXPIRY_MARGIN))
-                .and_then(|remaining| acquired.monotonic.checked_add(remaining))
-                .filter(|&deadline| acquired.monotonic < deadline)
-            {
-                *cache = Some(CachedRemoteKeys {
-                    credential: culprit_auth::copy_access_key_credential(&keys),
-                    refresh_deadline,
-                });
-            }
+            let remaining = |keys: &AccessKeyCredential| {
+                keys.expires_at?.duration_since(acquired.wall).ok().filter(|remaining| !remaining.is_zero())
+            };
+            let fetched = fetched.and_then(|keys| match remaining(&keys) {
+                Some(remaining) => Ok((keys, remaining)),
+                None => Err(source.invalid_credentials()),
+            });
+            let (keys, remaining) = match fetched {
+                Ok(fetched) => fetched,
+                Err(error) => {
+                    // The identity service can be away for a moment, and the last keys work until they expire.
+                    cache.take_if(|last| !last.valid_at(acquired));
+                    let last = cache.as_mut().ok_or(error)?;
+                    last.refresh_deadline = acquired.monotonic + FAILURE_BACKOFF;
+                    return Ok(culprit_auth::copy_access_key_credential(&last.credential));
+                }
+            };
+            let after = |time| acquired.monotonic.checked_add(time);
+            let refresh = remaining.checked_sub(EXPIRY_MARGIN).filter(|rest| !rest.is_zero()).and_then(after);
+            *cache = refresh.zip(after(remaining)).map(|(refresh_deadline, expiry_deadline)| CachedRemoteKeys {
+                credential: culprit_auth::copy_access_key_credential(&keys),
+                refresh_deadline,
+                expiry_deadline,
+            });
             Ok(keys)
         };
         tokio::task::spawn_blocking(move || language.run(refresh)).await.map_err(|_| unavailable)?
@@ -173,7 +186,7 @@ fn environment_keys(
         .map(|value| {
             value
                 .to_str()
-                .and_then(|value| value.parse::<chrono::DateTime<chrono::Utc>>().ok())
+                .and_then(|value| parse_utc_instant(value).ok())
                 .and_then(system_expiry)
                 .ok_or(ConfigurationError::Environment)
         })
@@ -237,13 +250,13 @@ struct TemporaryKeys {
     secret_access_key: Secret,
     #[serde(alias = "Token")]
     session_token: Secret,
-    expiration: chrono::DateTime<chrono::Utc>,
+    expiration: UtcInstant,
 }
 
 impl TemporaryKeys {
     fn into_credential(self) -> Option<AccessKeyCredential> {
         let mut keys = checked_keys(self.access_key_id, self.secret_access_key, Some(self.session_token))?;
-        keys.expires_at = Some(system_expiry(self.expiration)?);
+        keys.expires_at = Some(system_expiry(self.expiration.datetime())?);
         Some(keys)
     }
 }

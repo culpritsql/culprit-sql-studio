@@ -1,5 +1,4 @@
 use super::*;
-use capture_budgets::columnstore_rowgroups as bounded_budget;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::columnstore as rows;
@@ -37,7 +36,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         };
         assert!(culprit_core::telemetry::columnstore_point_fits_source(point, &description));
         assert_eq!(point.context.database_writable, Some(writable));
-        assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(point.size_bytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -175,7 +174,7 @@ async fn native_setup_slot_cannot_complete_final_ownership_but_full_original_pro
     for total in [6, 11, 12, 13] {
         let mut requested = request();
         requested.budget.max_queries = total;
-        let caller = bounded_budget(&requested.budget);
+        let caller = capture_budgets::bounded("mssql.columnstore-rowgroups", &requested.budget);
         let (mut source, closed) = super::source(replies(), &requested, Some(1));
         let described = source.describe().await;
         if total == 6 {

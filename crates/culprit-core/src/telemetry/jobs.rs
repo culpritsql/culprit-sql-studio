@@ -7,10 +7,12 @@ use culprit_model::error_detail::CollectionStop;
 mod mssql;
 mod mysql;
 mod postgres;
+#[cfg(test)]
+mod tests;
 
+pub use mssql::MssqlAgentJobsSnapshot;
 pub(crate) use mssql::agent_metadata_matches_source;
-pub use mssql::{MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MssqlAgentJobsSnapshot};
-pub use mysql::{MAX_MYSQL_SCHEDULED_EVENTS, MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
+pub use mysql::{MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 pub use postgres::TimescaleJobsSnapshot;
 pub(crate) use postgres::{
     timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,

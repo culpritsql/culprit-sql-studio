@@ -1,13 +1,10 @@
 //! Every candidate is evaluated against the same statement set, measured horizon and catalog rows.
 use std::collections::HashMap;
 
-use culprit_model::{
-    Profile,
-    reports::advice::{CandidateSource, IndexCandidate},
-};
+use culprit_model::reports::advice::{CandidateSource, IndexCandidate};
 
 use super::tables::ObservedTables;
-use crate::refine::{RefinableFinding, RefineTable, without_database};
+use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 
 pub(super) fn all_historical<P, C, V, W>(
@@ -46,8 +43,6 @@ fn retain_current_work<P, C, V, W>(
 }
 
 pub(super) fn prune_and_rank<P, C, V, W, T: RefineTable>(
-    profile: &Profile,
-    database: &str,
     tables: &ObservedTables<'_, T>,
     findings: &[impl RefinableFinding],
     statements: &RecordedStatements<'_, P, C, V, W>,
@@ -66,9 +61,6 @@ pub(super) fn prune_and_rank<P, C, V, W, T: RefineTable>(
         }
         if !retain_current_work(candidate, statements) {
             return false;
-        }
-        if profile.advisor_strips_database_prefix() {
-            candidate.reason = without_database(&candidate.reason, database, profile.grammar());
         }
         true
     });

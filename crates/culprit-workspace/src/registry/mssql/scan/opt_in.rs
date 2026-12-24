@@ -5,7 +5,7 @@ use culprit_model::{coverage::SourceState, error_detail::CollectionStop, snapsho
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, activity_memory_columns, activity_metadata, database_context, instance_epoch, instance_metadata,
-    instance_pressure, memory_clerks_row, pool_member, replace, schedulers_columns, schedulers_row,
+    instance_pressure, memory_clerks_row, pool_member, schedulers_columns, schedulers_row,
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceShutdown;
@@ -273,7 +273,7 @@ async fn opt_in_spec_matches_task_space_coverage() {
     );
     let check = participant_row(0, &task);
     let details = details_row(42, "SELECT value FROM dbo.orders WHERE id=42");
-    let platform = replace(&instance_metadata(), &[("edition", Val::Int(5))]);
+    let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
@@ -409,7 +409,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         ],
     );
     let details = details_row(42, "SELECT * FROM dbo.orders WHERE id=42");
-    let platform = replace(&instance_metadata(), &[("edition", Val::Int(5))]);
+    let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
@@ -456,7 +456,7 @@ async fn opt_in_spec_matches_page_wait_targets_coverage() {
     let lookup_context =
         extend(&database_context(5), &[("page_info_available", Val::Int(1)), ("page_permission", Val::Int(1))]);
     let observation = extend(&database_context(5), &[("task_visibility", Val::Bool(true))]);
-    let platform = replace(&instance_metadata(), &[("edition", Val::Int(5))]);
+    let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;

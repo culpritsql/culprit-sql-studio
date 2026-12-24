@@ -1,3 +1,4 @@
+use culprit_model::Counter;
 use culprit_model::plan::{ActivityClient, PayloadUnavailable};
 use culprit_model::{
     MeasurementScope,
@@ -29,7 +30,7 @@ fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObserva
                     },
                     native_name: native_name.into(),
                     native_value: "1234".into(),
-                    transactions_behind: Some(age?.to_string()),
+                    transactions_behind: Some(Counter::new(age?)),
                 })
             })
             .collect(),
@@ -182,7 +183,7 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
 }
 
 #[test]
-fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_wrappers_cannot_relabel_sources() {
+fn a_retention_holder_keeps_its_client_and_no_wrapper_can_relabel_its_source() {
     let mut row = slot("consumer", Some(1), None);
     row.client = Some(ActivityClient {
         application: Some("application-worker".into()),
@@ -206,9 +207,9 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
     let mut captured: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
     captured.pressure = Some(crate::Pressure {
-        native: crate::waits::PressureNative { retention: Some(snapshot(vec![row])), ..Default::default() },
+        native: crate::waits::PressureNative { retention: Some(snapshot(vec![row.clone()])), ..Default::default() },
         ..Default::default()
     });
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &captured)).unwrap();
-    assert!(shared.pressure.unwrap().native.retention.unwrap().holders[0].client.is_none());
+    assert_eq!(shared.pressure.unwrap().native.retention.unwrap().holders[0].client, row.client);
 }

@@ -30,6 +30,7 @@ fn readonly_activity_row() -> NativeRow {
         &activity_metadata_row(42),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("incarnation", Val::Null),
             ("physical_incarnation", Val::Null),
             ("replica_id", Val::Null),
@@ -282,7 +283,7 @@ async fn request() -> CollectionRequest {
         source: description.source.clone(),
         epoch: activity.epoch.clone().unwrap(),
         original_observed_at: activity.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original: *original,
     };
     assert!(activity_focus.matches_parent(&description, &activity_focus.original, &activity_focus.parent));
@@ -305,6 +306,10 @@ async fn request() -> CollectionRequest {
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
         budget: CollectionBudget::default(),
     }
+}
+
+pub(super) async fn question() -> (&'static str, CollectionRequest, Replies) {
+    ("mssql.readable-secondary-recovery", request().await, recovery_replies())
 }
 
 #[tokio::test]

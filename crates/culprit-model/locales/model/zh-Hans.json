@@ -1,6 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
+      "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
+      "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
+      "collection.catalog_part.start": "679b14feae87c429159bfe93dccbd6e442aead21da3829460068397c2d7c56ad",
+      "collection.rows_left_out": "45359875ee819aeba36af202d981acd2e0b9ce658fd9aade2a5974f22657a22b",
+      "collection.unread_count": "08d1ca0741d6816eb465e8ba73349002f4219a04a5fc30e918039aa9aefe7556",
       "common.bytes.b": "c4978d3d6812a025cdcc2650c0cd67979a3ed1389c458bfaffdd97dae5b89ef2",
       "common.bytes.gb": "a9fbfbe138b6eaf7aab43a37141b29fd61c22f183b5aede431ca8c21649fd6bb",
       "common.bytes.kb": "eb23672580f49a86fda65396a22c21656df806bca7115a68d0fa11efaccedf5f",
@@ -84,6 +90,7 @@
       "core.sql.lex.unclosed_dollar_quote": "91c6623f2518c7ad8952ed46a846821d1214eadb80f7c396b88c9582b4aa19bd",
       "core.sql.lex.unclosed_quote": "7e9667a75d8ccffe5a7d62370fa2815da6c179e4481d8e2537e341fc22f0ade3",
       "core.sql.lex.unusual_whitespace": "eb7b7fe8089b1e95a46b256279bb8bea8b5d1dc427ce4ab7a893a8fa837a59d9",
+      "model.findings.unlisted": "07457be9cab68aab6d0b8689dbc45490cd6a18c7aed5dc0f8ca9e2cec9440ac2",
       "model.platform.settings.amazon_aurora": "353b57302ce517a2b81160f9087f7577496c640bf54da3e76afc3d76173b7c2e",
       "model.platform.settings.amazon_rds": "4f5b4c546121085baa1e538e11458af4b9a9527ce0ecb433c7f386723e13598c",
       "model.platform.settings.azure_database": "772799be2cca4dc69d2d419d8acce3e8219641c2a4926da0a7ba02b5cebe776b",
@@ -103,7 +110,6 @@
       "model.when.between": "953cf18cd4b27324e799fbeea3c266357a2b624c9fb208cee56ee6956ffea475",
       "model.when.within_day": "2fbc7713f8c27b8c54a12996c6dd8b1669ab36b9ad1fd52ce37b29d397d2ec41",
       "ui.beyond_time.storage.about": "3b5f91276644f5f3877200f3a0cafdcce8242aac1b9022609392442d20aff192",
-      "ui.beyond_time.storage.untimed": "6656eaa14b21365660020c3b1ad449a3f3fa409e25374e76afb8af33a07b6876",
       "ui.health.empty_hint": "3219b94011fc3a7853fe5cb1ffd279f11335479f66acb45c44d7b200419ef475",
       "ui.schema_model.generated_column_missing": "b7bdfa59e3f09ed1ea51ca2268a80f97609ca00e6f6f4578fa83306f4613fdbd",
       "ui.schema_model.index_definition_missing": "cb50a75c39b4231a3a25a14f6ff16be19ed817c72289414c6017259339c6d7b6",
@@ -124,6 +130,12 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "collection.cancellation_unconfirmed": "SQL 取消未得到确认，因此该语句可能仍在服务器上运行。在您核实其已停止之前，此连接将保持阻止状态。",
+  "collection.catalog_part.end": "{source} 只读取了对象 ID {from} 之后的部分。目录无法在一次读取中全部读完，因此分段读取。",
+  "collection.catalog_part.middle": "{source} 只读取了对象 ID {from} 到 {to} 的部分。目录无法在一次读取中全部读完，因此分段读取。",
+  "collection.catalog_part.start": "{source} 只读取到对象 ID {to}。目录无法在一次读取中全部读完，下一次读取会从该处继续。",
+  "collection.rows_left_out": "{rows, plural, other {{source} 中有 # 行的 {column} 是不可能作为计数的数字，因此已省略这些行，该来源不完整。}}",
+  "collection.unread_count": "{rows, plural, other {{source} 中有 # 行的 {column} 是不可能作为计数的数字，因此显示时不含该值。}}",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",
@@ -207,6 +219,7 @@
   "core.sql.lex.unclosed_dollar_quote": "$$ 引用的字符串未闭合",
   "core.sql.lex.unclosed_quote": "带引号的字符串或标识符未闭合",
   "core.sql.lex.unusual_whitespace": "字符串外部包含控制字符或非常规空白字符；请改用普通空格重新输入",
+  "model.findings.unlisted": "{n, plural, other {可能还有最多 {count} 项诊断未列出。}}每项检查只列出最严重的情况。",
   "model.platform.settings.amazon_aurora": "集群（或实例）的数据库参数组",
   "model.platform.settings.amazon_rds": "实例的数据库参数组",
   "model.platform.settings.azure_database": "服务器参数（通过 Azure 门户或 `az … server parameter set`）",
@@ -226,7 +239,6 @@
   "model.when.between": "{from} 至 {to} 之间",
   "model.when.within_day": "UTC {day} {from}–{to}",
   "ui.beyond_time.storage.about": "耗时来自引擎自身的文件统计。每行都标明范围和副本上下文。",
-  "ui.beyond_time.storage.untimed": "服务器统计了读写次数，但未记录耗时。",
   "ui.health.empty_hint": "请使用有权读取服务器统计视图的登录名重新扫描，以查看编译、内存授予、缓存命中及连接情况。",
   "ui.schema_model.generated_column_missing": "缺少生成列的定义。重建此表前，请先从数据库导出原始表结构。",
   "ui.schema_model.index_definition_missing": "{index} 的原生定义不可用；重建此索引前请先将其导出。",

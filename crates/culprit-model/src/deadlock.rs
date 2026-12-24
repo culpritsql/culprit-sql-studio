@@ -27,11 +27,11 @@ pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
     classify_for(policy_for(profile), deadlock);
 }
 
-/// Retained event rows remove process database names before receipt. A database-scoped
-/// capture still supports a template, never a reconstructed or executable target name.
+/// A stored deadlock names its database when the engine recorded one. A capture of a single database supports the fix
+/// without the name too, so the reader fills it in.
 pub fn classify_retained_in(profile: &crate::Profile, deadlock: &mut Deadlock, scope: crate::MeasurementScope) {
-    let database = (scope == crate::MeasurementScope::Database)
-        .then(|| crate::AdvicePart::redacted_identifier(crate::SensitiveKind::DatabaseName));
+    let unnamed = (scope == crate::MeasurementScope::Database).then_some(crate::AdvicePart::UnnamedDatabase);
+    let database = crate::plan::deadlock::recorded_database(deadlock).or(unnamed);
     crate::plan::deadlock::classify_with_database(policy_for(profile), deadlock, database);
 }
 
@@ -103,6 +103,20 @@ mod tests {
         let b =
             Deadlock::new("y", Some("t".into()), vec![process("p2", "64", false), process("p1", "61", true)], vec![]);
         assert_eq!(a.id, b.id);
+    }
+
+    #[test]
+    fn a_saved_deadlock_is_read_without_the_password_in_a_clients_name() {
+        let mut saved =
+            serde_json::to_value(Deadlock::new("x", None, vec![process("p1", "61", true)], vec![])).unwrap();
+        for name in ["login", "host", "application"] {
+            saved["processes"][0][name] = "App=orders;Pwd=pa55".into();
+        }
+        let read: Deadlock = serde_json::from_value(saved).unwrap();
+        let process = &read.processes[0];
+        for name in [&process.login, &process.host, &process.application] {
+            assert_eq!(name.as_deref(), Some("App=orders;Pwd=…"));
+        }
     }
 
     /// R49b-H3: a saved deadlock refuses a field its recorded shape does not declare.
@@ -189,6 +203,24 @@ mod tests {
         tampered["title"] = serde_json::json!("not the recorded title");
         let err = serde_json::from_value::<DeadlockFix>(tampered).expect_err("mismatched title");
         assert!(err.to_string().contains("does not match recorded message"), "{err}");
+    }
+
+    /// A finding named beside a fix is shared only when it is the one that this kind of fix belongs to.
+    #[test]
+    fn a_shared_fix_keeps_only_the_finding_of_its_own_kind() {
+        use super::{DeadlockFix, DeadlockFixKind};
+
+        let shared = |kind, finding: &str| {
+            let mut graph = Deadlock::new("pasted", None, vec![], vec![]);
+            graph.fixes.push(DeadlockFix { kind, finding: Some(finding.into()), ..Default::default() });
+            super::redact_in(&mut graph, crate::advice_sql::tests::test_engine().spec());
+            graph.fixes.remove(0).finding
+        };
+        let snapshot = "config:read-committed-snapshot";
+        assert_eq!(shared(Some(DeadlockFixKind::ReadCommittedSnapshot), snapshot).as_deref(), Some(snapshot));
+        for kind in [Some(DeadlockFixKind::ParallelPlan), Some(DeadlockFixKind::Retry), None] {
+            assert_eq!(shared(kind, snapshot), None, "{kind:?}");
+        }
     }
 
     /// R49b-L1: a catalog argument the template does not use is not covered by the rendered prose.

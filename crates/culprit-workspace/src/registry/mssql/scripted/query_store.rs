@@ -1,6 +1,7 @@
 //! Exercise Query Store tuning, history, and settings captures end to end through `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::settings::{SettingDefaultSource, SettingObservation};
 
@@ -255,7 +256,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
             && let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(hint))) = &obs.fact
         {
             assert_eq!(obs.source, TuningSource::Hints.source().name);
-            assert_eq!(hint.failures, "9007199254740993");
+            assert_eq!(hint.failures, Counter::new(9_007_199_254_740_993));
             assert_eq!(hint.native_source, Some(-1));
             assert!(serialized.contains("9007199254740993"));
             hint_keys.push((obs.fact.key(), hint.scope.clone()));
@@ -272,7 +273,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
 #[tokio::test]
 async fn query_store_history_streams_runtime_and_wait_fragments_through_binding() {
     let roster = culprit_portable_roster::builtin_roster();
-    let azure_platform = replace(&instance_metadata(), &[("edition", Val::Int(5))]);
+    let azure_platform = scripted::azure_metadata();
     let azure_authority = replace(
         &database_context(5),
         &[
@@ -451,7 +452,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
     let exported_runtime = ExportedRecord::new_in(&description, &capture, runtime_records[0].clone(), owner).unwrap();
     let TelemetryRecord::QueryRuntime(bound_runtime) = &exported_runtime.record else { panic!("runtime fragment") };
     assert!(bound_runtime.is_valid());
-    assert_eq!(bound_runtime.executions, "9007199254740993");
+    assert_eq!(bound_runtime.executions, Counter::new(9_007_199_254_740_993));
     assert_eq!(bound_runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some(1000.0));
 
     let wait_records = drain_stream(source.as_mut(), TelemetryStream::QueryWaits).await;

@@ -1,7 +1,8 @@
 //! Published archive metadata with a typed collection discriminator.
 use crate::{CollectedEvidenceMetrics, IncidentDatabaseSelector};
 use culprit_model::{
-    EngineId, Result, SourceContinuity, StateSourceCoverage, error_detail::DeliveryProblem, valid_digest,
+    EngineId, Error, Result, SourceContinuity, StateSourceCoverage, error::ErrorDetail, error_detail::DeliveryProblem,
+    message, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,7 +23,7 @@ impl PublishedResourceWindow {
     }
 
     /// The published query window is half-open and must have explicit UTC bounds.
-    pub fn bounds(&self) -> Option<std::ops::Range<chrono::DateTime<chrono::FixedOffset>>> {
+    pub fn bounds(&self) -> Option<std::ops::Range<chrono::DateTime<chrono::Utc>>> {
         let from = utc(&self.from)?;
         let until = utc(&self.until)?;
         (from < until).then_some(from..until)
@@ -75,17 +76,13 @@ impl Default for PublishedResourceRequest {
 }
 impl PublishedResourceRequest {
     pub fn validate(&self) -> Result<()> {
-        if utc(&self.as_of).is_none()
-            || self.window.as_ref().is_some_and(|window| !window.is_valid())
-            || !(1..=MAX_PUBLISHED_RESOURCE_PAGE_ROWS).contains(&self.page_rows)
-            || self
-                .after
-                .as_ref()
-                .is_some_and(|cursor| !valid_digest(&cursor.selection_key) || !cursor.position.is_valid())
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(())
+        field("as_of", utc(&self.as_of).is_some())?;
+        field("window", self.window.as_ref().is_none_or(PublishedResourceWindow::is_valid))?;
+        field("page_rows", (1..=MAX_PUBLISHED_RESOURCE_PAGE_ROWS).contains(&self.page_rows))?;
+        field(
+            "after",
+            self.after.as_ref().is_none_or(|cursor| valid_digest(&cursor.selection_key) && cursor.position.is_valid()),
+        )
     }
     /// Both warehouse-rounded hints and immutable original clocks must independently satisfy this selection.
     pub fn accepts_acquisition(&self, from: &str, until: &str) -> bool {
@@ -139,10 +136,7 @@ pub struct PublishedResourceSelector {
 }
 impl PublishedResourceSelector {
     pub fn validate(&self) -> Result<()> {
-        if !valid_digest(&self.namespace_id) {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        Ok(())
+        field("namespace_id", valid_digest(&self.namespace_id))
     }
 }
 
@@ -196,9 +190,19 @@ pub struct PublishedResources<Collection> {
     pub recovery_metadata_reads: u32,
 }
 
-fn utc(value: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    if value.len() > 64 {
-        return None;
-    }
-    chrono::DateTime::parse_from_rfc3339(value).ok().filter(|at| at.offset().local_minus_utc() == 0)
+/// An archive request is refused by the name of its field. The value can hold something private, so it isn't repeated.
+pub fn invalid_request_field(name: &'static str) -> Error {
+    Error::invalid(message!("resources.request.invalid_field", field = name))
+        .with_detail(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
 }
+
+pub(crate) fn field(name: &'static str, valid: bool) -> Result<()> {
+    if valid { Ok(()) } else { Err(invalid_request_field(name)) }
+}
+
+fn utc(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_zero_offset(value).ok()
+}
+
+#[cfg(test)]
+mod tests;

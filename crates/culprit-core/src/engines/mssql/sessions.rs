@@ -67,11 +67,7 @@ impl NativeCensus for Mssql {
                         },
                         native.elapsed_ms.as_deref(),
                     ),
-                    recent: Some(native.recent_session(
-                        context.last_request_end_age_ms.as_deref(),
-                        client,
-                        &row.session_counters,
-                    )),
+                    recent: Some(native.recent_session(context.last_request_end_age_ms, client, &row.session_counters)),
                 })
             },
             Some(RecentPolicy {
@@ -100,6 +96,13 @@ impl NativeReplication for Mssql {
         has_topology: bool,
     ) -> bool {
         culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
+    }
+
+    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            measures_seconds: Some(culprit_mssql::replication::measures_seconds),
+            ..Default::default()
+        }
     }
 
     fn coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {

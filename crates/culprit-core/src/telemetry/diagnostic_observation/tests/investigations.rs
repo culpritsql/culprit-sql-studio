@@ -149,9 +149,10 @@ fn scenario() -> Scenario {
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "2".into(),
-                charged_value_bytes: "4096".into(),
+                rows_decoded: culprit_model::Counter::new(2),
+                charged_value_bytes: culprit_model::Counter::new(4096),
                 client_elapsed_ms: 1.25,
+                slowest: None,
             }],
         },
     };
@@ -349,10 +350,10 @@ fn active_untracked_failed_or_over_budget_measurements_never_form_a_valid_cost_r
             "queries" => receipt.read_metrics.templates[0].completed_tasks = receipt.tested_budget.max_queries + 1,
             "bytes" => {
                 receipt.read_metrics.templates[0].charged_value_bytes =
-                    (u64::from(receipt.tested_budget.total_bytes) + 1).to_string()
+                    culprit_model::Counter::new(u64::from(receipt.tested_budget.total_bytes) + 1)
             }
             "overflow" => {
-                receipt.read_metrics.templates[0].charged_value_bytes = u64::MAX.to_string();
+                receipt.read_metrics.templates[0].charged_value_bytes = culprit_model::Counter::new(u64::MAX);
                 let mut second = receipt.read_metrics.templates[0].clone();
                 second.template_id = digest(b"second-native-template");
                 receipt.read_metrics.templates.push(second);
@@ -392,17 +393,18 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
 }
 
 #[test]
-fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and_terminal_analysis_do_not() {
+fn a_newer_sighting_preserves_owed_work_but_an_ended_request_and_a_rollback_do_not() {
     let scenario = scenario();
     let intent = scenario.intent();
     let original = observe(&frame(1, vec![actor()], true), None);
     let newer = observe(&frame(2, vec![actor()], true), Some(&original.checkpoint));
-    let recovered = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
-    for episode in [&newer.checkpoint.episodes[0], &recovered.checkpoint.episodes[0]] {
-        assert!(intent.matches_admission(episode, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
-        assert_eq!(intent.episode_revision.get(), 1, "the queued origin is immutable");
-    }
-    assert_eq!(recovered.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(intent.matches_admission(
+        &newer.checkpoint.episodes[0],
+        &scenario.recipe,
+        &scenario.component,
+        &CollectionBudget::default()
+    ));
+    assert_eq!(intent.episode_revision.get(), 1, "the queued origin is immutable");
     let mut later_bound = intent.clone();
     later_bound.episode_revision = "2".parse().unwrap();
     assert!(!later_bound.matches_admission(
@@ -411,11 +413,11 @@ fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and
         &scenario.component,
         &CollectionBudget::default()
     ));
-    let mut terminal = recovered.checkpoint.episodes[0].clone();
-    terminal.analysis = DiagnosticAnalysisStatus::Unresolved;
-    terminal.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    assert!(terminal.is_valid());
-    assert!(!intent.matches_admission(&terminal, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
+    let ended = observe(&frame(3, vec![], true), Some(&newer.checkpoint));
+    let terminal = &ended.revisions[0].episode;
+    assert_eq!(terminal.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(terminal.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(!intent.matches_admission(terminal, &scenario.recipe, &scenario.component, &CollectionBudget::default()));
 }
 
 #[test]
@@ -605,7 +607,7 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
                 if changed == "parent" {
                     focus.participant_mut().parent.row_ordinal += 1;
                 } else {
-                    focus.participant_mut().original.elapsed_ms = Some("2".into());
+                    focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
                 }
             }
         }
@@ -691,7 +693,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
             }
             _ => {
                 let mut result = completed_result(&scenario);
-                result.focus.participant_mut().original.elapsed_ms = Some("2".into());
+                result.focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
                 assert!(result.is_valid(), "the other native result is structurally valid but is not this request");
                 manifest.description = Some(result_source(result));
             }
@@ -803,4 +805,22 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
     foreign.scope.native_epoch = Some("another-original-epoch".into());
     assert!(!intent.matches_episode(&foreign));
     assert!(std::mem::size_of::<RecipeExecutionAdmission>() <= 128, "actual authority enum storage must stay bounded");
+}
+
+#[test]
+fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
+    let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let intent = scenario.intent();
+    let result = scenario.episode.latest.capture_ref();
+    let unanswered = scenario.episode.leave_unanswered(&intent, &result, at).unwrap().unwrap().episode;
+    assert_eq!(unanswered.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(unanswered.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    assert_eq!((&unanswered.lifecycle, &unanswered.latest), (&scenario.episode.lifecycle, &scenario.episode.latest));
+    assert!(!unanswered.has_owed_question());
+    assert!(unanswered.leave_unanswered(&intent, &result, at).unwrap().is_none());
+
+    let lost = scenario.episode.lose_history(&intent, at).unwrap().unwrap().episode;
+    assert_eq!((lost.analysis, &lost.issue), (unanswered.analysis, &unanswered.issue));
+    assert_eq!(lost.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert!(lost.lose_history(&intent, at).unwrap().is_none());
 }

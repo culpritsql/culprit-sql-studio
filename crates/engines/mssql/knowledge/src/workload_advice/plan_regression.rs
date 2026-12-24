@@ -1,4 +1,5 @@
 //! A replacement that did more work than a proven earlier plan for the same query.
+use crate::MssqlCheck;
 use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -18,16 +19,15 @@ use super::{PlanCommand, QueryStoreScope, decision, declaration, metric, verdict
 use crate::plan_replacement::replaced_plan;
 use culprit_check_kit::evidence::{complete_workload, query_stopped, severity_for_recent_time};
 use culprit_check_kit::index_findings::relation_target_in;
-use culprit_check_kit::statement_handle::query_handle_of_with;
 use culprit_check_kit::workload_finding::{burst_hours, severity_for_time_of};
 use culprit_model::plan::NodeKind;
 use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 
-pub const ID: &str = "plan-regression";
+pub const ID: &str = MssqlCheck::PlanRegression.name();
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::PlanRegression,
         FindingRole::PlanRegression,
         &[Requirement::Query(QueryMeasure::PlanVariants)],
         || culprit_check_kit::CheckText {
@@ -150,7 +150,7 @@ fn evaluate<'a>(
     }
     Some(Regression {
         query: &query.id,
-        handle: query_handle_of_with(query, crate::statistics_maintenance_table),
+        handle: super::handle(query),
         best,
         latest,
         share: workload.statement_share(query),
@@ -226,11 +226,6 @@ fn finding(case: Regression<'_>) -> Decision<Regression<'_>> {
     decided
 }
 
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
 fn words(regression: &Regression<'_>) -> Words {
     let (q, best) = (regression.query, regression.best);
     let slow = if regression.stopped || regression.gone.is_some() {
@@ -246,7 +241,7 @@ fn words(regression: &Regression<'_>) -> Words {
     let mut f = Words { metric_labels: vec![t!("common.metric.fast_plan"), slow, extra], ..Default::default() };
     let factor = format::factor(regression.factor);
     f.impact_label = t!("common.impact.times_slower", factor = factor.clone());
-    f.title = t!("check.plan_regression.title", query = capitalize(&regression.handle.words()), factor = factor);
+    f.title = t!("check.plan_regression.title", query = regression.handle.leading_words(), factor = factor);
     f.summary = plan_change_sentence(regression, None);
     f.plan_timeline = Some(PlanTimelineWording {
         query: q.into(),

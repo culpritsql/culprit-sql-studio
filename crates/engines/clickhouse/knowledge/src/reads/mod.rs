@@ -26,7 +26,7 @@ pub use parameters::{
     Identity, Parameters, Window, WorkerPoolAdmission, instant, parameter, parse_utc, profile_events,
     worker_pool_admission,
 };
-pub use query_log::{ComparedPeriods, FamilyPeriods, TERMINAL_HISTORY_WORDING};
+pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use recipes::{
     Availability, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind, SCAN_SOURCES, recipes,
     scan_health_reads,
@@ -216,6 +216,7 @@ macro_rules! reads {
         )+
 
         pub const READS: &[Read] = &[$($marker::READ),+];
+        pub const SOURCES: &[Source] = &[$($marker::READ.source),+];
     };
 }
 
@@ -311,10 +312,6 @@ impl DeclaredRead for Activity {
         target: Target::ProcessList,
         ..LiveProcesses::READ
     };
-}
-
-pub fn sources() -> impl ExactSizeIterator<Item = &'static Source> {
-    READS.iter().map(|read| &read.source)
 }
 
 /// Only the selected declaration's native decoder sees these bytes. Page limits and session settlement

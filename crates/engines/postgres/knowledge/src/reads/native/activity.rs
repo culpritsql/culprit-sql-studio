@@ -1,7 +1,7 @@
 //! Shared `pg_stat_activity` reader plus PostgreSQL-specific `pg_locks` blocking and SLRU metadata extensions.
 use super::metadata::Metadata;
 use super::*;
-use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, time::canonical_time};
+use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, UtcInstant, time::canonical_time};
 use culprit_protocol::{
     CollectionBudget, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{
@@ -21,10 +21,72 @@ pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub mod blocking;
 pub mod transaction_metadata;
-pub use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
+pub use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unresolved_owners};
+
+/// The commands of PostgreSQL. `pg_stat_activity` gives the application's text, whose first word can be anything.
+const COMMANDS: &[&str] = &[
+    "ABORT",
+    "ALTER",
+    "ANALYZE",
+    "BEGIN",
+    "CALL",
+    "CHECKPOINT",
+    "CLOSE",
+    "CLUSTER",
+    "COMMENT",
+    "COMMIT",
+    "COPY",
+    "CREATE",
+    "DEALLOCATE",
+    "DECLARE",
+    "DELETE",
+    "DISCARD",
+    "DO",
+    "DROP",
+    "END",
+    "EXECUTE",
+    "EXPLAIN",
+    "FETCH",
+    "GRANT",
+    "IMPORT",
+    "INSERT",
+    "LISTEN",
+    "LOAD",
+    "LOCK",
+    "MERGE",
+    "MOVE",
+    "NOTIFY",
+    "PREPARE",
+    "REASSIGN",
+    "REFRESH",
+    "REINDEX",
+    "RELEASE",
+    "RESET",
+    "REVOKE",
+    "ROLLBACK",
+    "SAVEPOINT",
+    "SECURITY",
+    "SELECT",
+    "SET",
+    "SHOW",
+    "START",
+    "TABLE",
+    "TRUNCATE",
+    "UNLISTEN",
+    "UPDATE",
+    "VACUUM",
+    "VALUES",
+    "WITH",
+];
+
+/// The command a statement starts with.
+fn command(statement: &str) -> Option<String> {
+    let word = culprit_model::sql::leading_keyword(statement)?.to_ascii_uppercase();
+    COMMANDS.contains(&word.as_str()).then_some(word)
+}
 
 pub fn project(record: &ActivityRecord) -> culprit_protocol::Session {
-    shared::project(record, culprit_model::sql::leading_keyword)
+    shared::project(record, command)
 }
 
 pub fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {

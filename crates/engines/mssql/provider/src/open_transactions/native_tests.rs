@@ -4,6 +4,7 @@ use crate::{
     conn::{Pool, SessionKind},
     test_support::{batch, config, session_id},
 };
+use culprit_model::Counter;
 use culprit_model::plan::DefinitionPayload;
 use culprit_mssql_knowledge::request_work::task_space::TaskRequestContext;
 use std::sync::Arc;
@@ -74,7 +75,7 @@ async fn native_cleanup_horizon_distinguishes_read_only_logged_and_snapshot_work
     let raw = logged.oldest_confirmed.as_ref().unwrap();
     assert_eq!(raw.session.id, writer_id);
     assert_ne!(raw.snapshot_isolation, Some(true));
-    assert!(raw.log_record_count.as_ref().unwrap().parse::<u64>().unwrap() > 0);
+    assert!(raw.has_logged_work());
     assert_eq!(oldest_open_transaction(&logged, Some(1024.0)).unwrap().wrote, Some(true));
     assert_eq!(oldest_open_transaction(&logged, Some(1024.0)).unwrap().held_bytes, None);
     batch(&mut writer, "ROLLBACK").await;
@@ -96,7 +97,7 @@ async fn native_cleanup_horizon_distinguishes_read_only_logged_and_snapshot_work
     assert_eq!(snapshot.session.id, read_only_id);
     assert!(snapshot.row_version_participant);
     assert_eq!(snapshot.snapshot_isolation, Some(true));
-    assert_eq!(snapshot.log_record_count.as_deref(), Some("0"));
+    assert_eq!(snapshot.log_record_count, Some(Counter::new(0)));
     batch(&mut reader_session, "COMMIT").await;
     let mut own = pool.connect(SessionKind::User).await.unwrap();
     let own_id = session_id(&mut own).await;
@@ -173,8 +174,12 @@ async fn native_tempdb_comparable_interventions_distinguish_internal_sort_user_t
     let retained_horizon = read(&mut reader, Selection::Application).await.unwrap();
     assert_eq!(retained_horizon.oldest_confirmed.as_ref().unwrap().session.id, protector_spid);
     assert_eq!(retained_horizon.oldest_confirmed.as_ref().unwrap().snapshot_isolation, Some(true));
-    let retained_vs_kb =
-        crate::version_store::read(&mut reader).await.unwrap().value.integer().expect("version store gauge");
+    let retained_vs_kb = culprit_mssql_knowledge::operations::reads::version_store::read(&mut reader)
+        .await
+        .unwrap()
+        .value
+        .integer()
+        .expect("version store gauge");
     assert!(retained_vs_kb > 0, "snapshot protector under comparable updates retains tempdb version store space");
 
     // Round B (intervention): Commit the long snapshot protector; horizon clears immediately under the same reader.

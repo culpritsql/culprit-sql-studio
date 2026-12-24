@@ -3,8 +3,8 @@ pub mod contention;
 pub mod summary;
 
 use super::valid_counter;
-use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
-use culprit_model::{Result, measurement::CounterUnit, plan::digest};
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, optional_integer, optional_text};
+use culprit_model::{Counter, Result, measurement::CounterUnit, plan::digest};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -123,7 +123,7 @@ pub struct MssqlIndexOperations {
     pub leading_key_default: Option<crate::catalog::defaults::DefaultGenerator>,
     pub optimize_for_sequential_key: Option<bool>,
     /// An absent key is an unavailable native column; a present NULL remains an unknown measurement.
-    pub counters: BTreeMap<MssqlIndexCounter, Option<String>>,
+    pub counters: BTreeMap<MssqlIndexCounter, Option<Counter>>,
     pub reset: culprit_model::ResetMarker,
 }
 impl MssqlIndexOperations {
@@ -133,7 +133,7 @@ impl MssqlIndexOperations {
     ) -> Result<Self> {
         let counters = counters
             .into_iter()
-            .map(|(kind, column)| Ok((kind, optional_integer(row, column)?.map(|value| value.to_string()))))
+            .map(|(kind, column)| Ok((kind, optional_count(row, column)?)))
             .collect::<Result<_>>()?;
         let default =
             optional_text(row, "leading_default")?.as_deref().and_then(super::defaults::mssql_default_generator);
@@ -167,11 +167,10 @@ impl MssqlIndexOperations {
             && [&self.schema, &self.object, &self.index, &self.object_type]
                 .into_iter()
                 .all(|name| name.as_deref().is_none_or(|name| !name.is_empty() && name.len() <= 2048))
-            && self.counters.values().flatten().all(|value| valid_counter(value))
             && matches!(self.reset, culprit_model::ResetMarker::Unknown)
     }
-    pub fn counter(&self, kind: MssqlIndexCounter) -> Option<&str> {
-        self.counters.get(&kind).and_then(|value| value.as_deref())
+    pub fn counter(&self, kind: MssqlIndexCounter) -> Option<Counter> {
+        self.counters.get(&kind).copied().flatten()
     }
 }
 
@@ -204,7 +203,7 @@ mod tests {
             (MssqlIndexCounter::RowLockWaitMs, "row_lock_wait_in_ms"),
         ];
         let observation = MssqlIndexOperations::decode(&row, layout).unwrap();
-        assert_eq!(observation.counter(MssqlIndexCounter::RowLockWaits), Some("0"));
+        assert_eq!(observation.counter(MssqlIndexCounter::RowLockWaits), Some(Counter::new(0)));
         assert_eq!(observation.counters.get(&MssqlIndexCounter::RowLockWaitMs), Some(&None));
         assert!(!observation.counters.contains_key(&MssqlIndexCounter::LeafInserts));
         assert!(MssqlIndexOperations::decode(&row, [(MssqlIndexCounter::LeafInserts, "leaf_insert_count")]).is_err());
@@ -229,13 +228,13 @@ mod tests {
             leading_key_default: None,
             optimize_for_sequential_key: None,
             counters: BTreeMap::from([
-                (MssqlIndexCounter::ForwardedFetches, Some("0".into())),
+                (MssqlIndexCounter::ForwardedFetches, Some(Counter::new(0))),
                 (MssqlIndexCounter::RowLockWaitMs, None),
             ]),
             reset: culprit_model::ResetMarker::Unknown,
         };
         assert!(row.is_valid());
-        assert_eq!(row.counter(MssqlIndexCounter::ForwardedFetches), Some("0"));
+        assert_eq!(row.counter(MssqlIndexCounter::ForwardedFetches), Some(Counter::new(0)));
         assert_eq!(row.counter(MssqlIndexCounter::RowLockWaitMs), None);
         let key = row.identity.key().unwrap();
         row.identity.partition_number = 2;

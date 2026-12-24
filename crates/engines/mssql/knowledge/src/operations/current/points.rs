@@ -15,7 +15,7 @@ pub trait CurrentPoint: Sized {
         coverage.state != SourceState::Empty
     }
 
-    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self>;
+    fn select<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&Self>;
 
     fn matches_read(&self, context: Option<&NativeReadContext>, coverage: &StateSourceCoverage) -> bool;
 
@@ -35,14 +35,14 @@ pub trait CurrentPoint: Sized {
 
     /// Ignore sibling measurements, but never let a duplicate or a row from another family
     /// take the selected source's place. The read determines whether its body may be absent.
-    fn recorded<'row, Request: 'row, Source, Row, Session: 'row>(
+    fn recorded<'row, Request: 'row, Source, Row>(
         source: &Source,
         rows: impl IntoIterator<Item = &'row Row>,
     ) -> Result<(StateSourceCoverage, Option<Self>)>
     where
         Self: Clone,
         Source: OperationalSource<Row> + 'row,
-        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let Some(coverage) = source.operational_header().and_then(Self::coverage) else { return invalid() };
         let mut selected = rows.into_iter().filter(|row| row.sample_identity().source.as_str() == Self::SOURCE);

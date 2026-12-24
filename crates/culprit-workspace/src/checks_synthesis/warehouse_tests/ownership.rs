@@ -1,5 +1,6 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
 
+use culprit_model::Counter;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
@@ -122,7 +123,7 @@ async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
     };
     point.observed_from.clone_from(&from);
     point.observed_until = until;
-    point.receive_queue = Some(queue.to_string());
+    point.receive_queue = Some(Counter::new(queue));
     row.key = point.key().unwrap();
     ReadOnlyFixture::capture_selected(
         source,

@@ -18,9 +18,8 @@ fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables.truncate(1);
-    snapshot.tables[0].mssql = state.map(|full_text| culprit_mssql::catalog::projection::MssqlTableExt {
-        full_text: Some(full_text),
-        ..Default::default()
+    snapshot.tables[0].native = state.map(|full_text| {
+        culprit_mssql::catalog::projection::MssqlTableExt { full_text: Some(full_text), ..Default::default() }.into()
     });
     snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     snapshot.sources.push(SourceOutcome {
@@ -109,7 +108,7 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
         assert_eq!(report.source_state, Some(SourceState::Partial));
         assert!(report.limitations.contains(&t!("view.table_full_text.limit.partial")));
         let mut without = input.clone();
-        without.tables[0].mssql = None;
+        without.tables[0].native = None;
         assert_eq!(
             serde_json::to_value(
                 {

@@ -8,7 +8,7 @@ use crate::{
 use async_trait::async_trait;
 use culprit_evidence::analytical::{
     read_store::{AnalyticalReadStore, BoundReadback},
-    write_store::{AnalyticalStore, BatchUpload, DeliveryAttempt, Submission},
+    write_store::{AnalyticalStore, BatchUpload, DeliveryAttempt, Submission, TableColumns},
 };
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::Result;
@@ -44,6 +44,9 @@ impl AnalyticalStore for AdxStore {
     async fn publish(&self, range: &dyn RangeProof, attempt: &DeliveryAttempt, id: &str, bytes: Vec<u8>) -> Result<()> {
         self.control.publish(range, attempt, id, bytes).await
     }
+    async fn table_columns(&self) -> Result<TableColumns> {
+        crate::evidence::tables::columns(&self.read).await
+    }
 }
 
 #[cfg(test)]
@@ -62,6 +65,7 @@ mod tests {
                 PublishedResourceContent, PublishedResourceQuery,
             },
             read_store::{AnalyticalReadStore, MAX_READ_RESPONSE_BYTES},
+            write_store::{AnalyticalStore, declared_columns},
         },
         delivery::contract::Contract,
     };
@@ -118,6 +122,14 @@ mod tests {
         };
         let resources = store.resource_candidates(&contract, &resource_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(resources.rows.is_empty());
+        let mut in_window = resource_query;
+        in_window.database = Some(IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap());
+        in_window.selection.window = Some(culprit_protocol::PublishedResourceWindow {
+            from: "2026-11-22T11:00:00Z".into(),
+            until: "2026-11-22T12:00:00Z".into(),
+        });
+        let unanalyzed = store.unanalyzed_intervals(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(unanalyzed.rows.is_empty());
 
         let incident_query = IncidentDiscoveryRequest {
             selection: IncidentCandidateSelection::Around {
@@ -137,6 +149,46 @@ mod tests {
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 3);
+        assert_eq!(query.0.load(Ordering::SeqCst), 4);
+    }
+
+    /// Answers with these rows, whatever the question.
+    struct Shows(Vec<Vec<serde_json::Value>>);
+    #[async_trait]
+    impl QueryTransport for Shows {
+        fn destination(&self) -> &str {
+            "adx:fixture"
+        }
+        async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
+            request.encode("fixture", "id").expect("a query within the limits");
+            Ok(QueryTable { columns: request.columns, rows: self.0.clone(), response_bytes: 2 })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_table_and_a_column_that_the_warehouse_lacks_are_named() {
+        let declared = declared_columns(&crate::catalog::SchemaCatalog::new().unwrap());
+        let mut rows: Vec<Vec<serde_json::Value>> = declared
+            .iter()
+            .flat_map(|(table, columns)| {
+                columns.iter().map(move |(name, kind)| [table, name, kind].map(|part| part.as_str().into()).to_vec())
+            })
+            .collect();
+        let missing = async |rows: &Vec<Vec<serde_json::Value>>| {
+            let store = AdxStore::new(Arc::new(Shows(rows.clone())), Arc::new(UnusedIngestion)).unwrap();
+            store.missing_columns().await.unwrap()
+        };
+        assert!(missing(&rows).await.is_empty());
+        rows.retain(|row| row[0] != "CulpritFindingsV1" && row[1] != "DatabaseIdentified");
+        rows.push(["CulpritPublishedRangesV1", "SomebodysOwnColumn", "real"].map(Into::into).to_vec());
+        let lacking = ["CulpritFindingsV1", "CulpritPublishedRangesV1.DatabaseIdentified (bool)"];
+        assert_eq!(missing(&rows).await, lacking);
+        // Rows are read back as text, which doesn't show the type of a counter.
+        let counter = rows.iter_mut().find(|row| row[2] == "decimal").expect("a counter");
+        counter[2] = "real".into();
+        let changed = format!("{}.{} (decimal)", counter[0].as_str().unwrap(), counter[1].as_str().unwrap());
+        let mut found = missing(&rows).await;
+        found.retain(|column| !lacking.contains(&column.as_str()));
+        assert_eq!(found, [changed]);
     }
 }

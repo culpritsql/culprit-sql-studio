@@ -3,7 +3,7 @@
 
 use crate::{
     EventLog, EventsRequest, changes, cloud,
-    connection::{Connections, SavedRoute},
+    connection::{Connections, SavedRoute, SelectedConnection},
     history, marks,
     reporting::Reports,
     reports,
@@ -16,6 +16,7 @@ use culprit_model::{
     Engine, OwnerVisitor,
     engine_access::EngineAccess,
     error::{Error, ErrorCode, Result},
+    i18n::ReportText,
     t,
 };
 
@@ -41,10 +42,13 @@ impl Timeline<'_> {
     /// What changed between two periods: each query's runs and time per run before and after, judged with the same
     /// rules everywhere. Query Store answers from its own intervals (any period it still keeps); sources that only keep
     /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
-    pub async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
+    pub async fn changes(
+        &self,
+        connection: &SelectedConnection<'_>,
+        request: &changes::ChangeRequest,
+    ) -> Result<culprit_core::Changes> {
         request.validate()?;
-        let route = self.connections.saved_route(name)?;
-        self.changes_on(&route, request).await
+        self.changes_on(&connection.route()?, request).await
     }
 
     pub(crate) async fn changes_on(
@@ -95,9 +99,8 @@ impl Timeline<'_> {
             let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
             let provider = observed.provider();
             let compared = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-                if let Some(data) = self.connections.forget_rejected_on(
-                    name,
-                    Some(route),
+                if let Some(data) = self.connections.forget_rejected(
+                    route,
                     provider.period_stats(&baseline, &recent, request.workload_population.as_ref()).await,
                 )? {
                     if request
@@ -129,20 +132,19 @@ impl Timeline<'_> {
                     authorize()?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
-                    let live = match self.connections.forget_rejected_on(
-                        name,
-                        Some(route),
+                    let live = match self.connections.forget_rejected(
+                        route,
                         provider.recorded_changes_in(&last_scan, EngineAccess::admitted(engine)).await,
                     ) {
                         Ok(events) => events,
-                        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+                        Err(error) if culprit_read::shutdown_unknown(&error) => return Err(error),
                         Err(error) => {
                             out.notes.push(
                                 culprit_model::message!(
                                     "engine.events.database_events_unavailable",
                                     error = error.summary_message()
                                 )
-                                .render(),
+                                .into(),
                             );
                             Vec::new()
                         }
@@ -173,7 +175,7 @@ impl Timeline<'_> {
                 let data = periods::compare_scans(counters, latest_counters.as_ref(), &compare_request, now)?;
                 let mut comparison = changes::compare_in(&report_name, engine, data, &options);
                 if let Some(message) = history.counts().diagnostic() {
-                    comparison.notes.push(message.render());
+                    comparison.notes.push(message.into());
                 }
                 Ok(comparison)
             })
@@ -213,7 +215,7 @@ impl Timeline<'_> {
         engine: Engine,
         metrics: MetricsRequest,
         cloud: Option<bool>,
-        notes: &mut Vec<String>,
+        notes: &mut Vec<ReportText>,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let MetricsRequest { start, end, .. } = metrics;
         self.connections.require_current_route(route)?;
@@ -235,7 +237,7 @@ impl Timeline<'_> {
             Err(error) => {
                 notes.push(
                     culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
-                        .render(),
+                        .into(),
                 );
                 Vec::new()
             }
@@ -253,7 +255,7 @@ impl Timeline<'_> {
             .await
             {
                 Ok(signals) => events.extend(culprit_model::cloud::signal_events(&signals)),
-                Err(error) => notes.push(cloud::unavailable(&error).render()),
+                Err(error) => notes.push(cloud::unavailable(&error).into()),
             }
         }
         Ok(events)
@@ -261,10 +263,9 @@ impl Timeline<'_> {
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
-    pub async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
+    pub async fn events(&self, connection: &SelectedConnection<'_>, request: &EventsRequest) -> Result<EventLog> {
         let range = request.event_range()?;
-        let route = self.connections.saved_route(name)?;
-        self.events_in_range(&route, request, range).await
+        self.events_in_range(&connection.route()?, request, range).await
     }
 
     pub(crate) async fn events_on(&self, route: &SavedRoute, request: &EventsRequest) -> Result<EventLog> {
@@ -294,8 +295,14 @@ impl Timeline<'_> {
     }
 
     /// Put a moment on a connection's timeline so charts and What changed line queries up with it.
-    pub fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
-        let route = self.connections.saved_route(name)?;
+    pub fn mark(
+        &self,
+        connection: &SelectedConnection<'_>,
+        text: &str,
+        at: Option<&str>,
+        by: &str,
+    ) -> Result<marks::Mark> {
+        let route = connection.route()?;
         self.edit_marks(&route, |directory| marks::add(directory, text, at, by))
     }
 
@@ -304,8 +311,8 @@ impl Timeline<'_> {
         self.edit_marks(&route, |directory| Ok(marks::list(directory)))
     }
 
-    pub fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
-        let route = self.connections.saved_route(name)?;
+    pub fn unmark(&self, connection: &SelectedConnection<'_>, id: &str) -> Result<marks::Mark> {
+        let route = connection.route()?;
         self.edit_marks(&route, |directory| marks::remove(directory, id))
     }
 
@@ -317,10 +324,13 @@ impl Timeline<'_> {
     }
 
     /// What the cloud measured for a connection's server through the person's own cloud sign-in.
-    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
+    pub async fn cloud(
+        &self,
+        connection: &SelectedConnection<'_>,
+        request: &EventsRequest,
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         let range = request.range()?;
-        let route = self.connections.saved_route(name)?;
-        self.cloud_in_range(&route, request, range).await
+        self.cloud_in_range(&connection.route()?, request, range).await
     }
 
     pub(crate) async fn cloud_on(
@@ -384,19 +394,21 @@ mod tests {
             })
             .unwrap();
         let timeline = workspace.timeline();
-        let deploy = timeline.mark("orders", "deploy", Some("2026-03-04T13:00:00.900+01:00"), "ci").unwrap();
-        timeline.mark("orders", "build", Some("2026-03-04T12:00:00.499Z"), "ci").unwrap();
+        let connections = workspace.connections();
+        let orders = connections.select("orders").unwrap();
+        let deploy = timeline.mark(&orders, "deploy", Some("2026-03-04T13:00:00.900+01:00"), "ci").unwrap();
+        timeline.mark(&orders, "build", Some("2026-03-04T12:00:00.499Z"), "ci").unwrap();
         let next = "2026-03-04T12:00:00.900000001Z";
         let after = "2026-03-04T12:00:00.900000002Z";
-        timeline.mark("orders", "verify", Some(next), "ci").unwrap();
-        timeline.mark("orders", "done", Some(after), "ci").unwrap();
+        timeline.mark(&orders, "verify", Some(next), "ci").unwrap();
+        timeline.mark(&orders, "done", Some(after), "ci").unwrap();
         let request = EventsRequest {
             start: Some("2026-03-04T14:00:00.500+02:00".into()),
             end: Some("2026-03-04T12:00:00.900Z".into()),
             cloud: Some(false),
             ..Default::default()
         };
-        let log = timeline.events("orders", &request).await.unwrap();
+        let log = timeline.events(&workspace.connections().select("orders").unwrap(), &request).await.unwrap();
         assert_eq!(log.start, "2026-03-04T12:00:00.500Z");
         assert_eq!(log.end, "2026-03-04T12:00:00.900Z");
         assert_eq!(log.events.len(), 1);
@@ -404,7 +416,7 @@ mod tests {
         assert_eq!(log.events[0].mark_id.as_ref(), Some(&deploy.id));
 
         let narrow = EventsRequest { start: Some(next.into()), end: Some(after.into()), ..request };
-        let log = timeline.events("orders", &narrow).await.unwrap();
+        let log = timeline.events(&workspace.connections().select("orders").unwrap(), &narrow).await.unwrap();
         assert_eq!(log.start, next);
         assert_eq!(log.end, after);
         assert_eq!(log.events.iter().map(|event| event.at.as_str()).collect::<Vec<_>>(), [next, after]);
@@ -427,22 +439,23 @@ mod tests {
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = request.range().unwrap_err();
         for workspace in [narrow, full] {
-            let error = workspace.timeline().events("orders", &request).await.unwrap_err();
+            let error = workspace
+                .timeline()
+                .events(&workspace.connections().select("orders").unwrap(), &request)
+                .await
+                .unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         }
     }
 
     #[tokio::test]
-    async fn malformed_owner_timeline_requests_refuse_before_a_missing_or_stale_route() {
+    async fn malformed_owner_timeline_requests_refuse_before_a_stale_route() {
         let home = tempfile::tempdir().unwrap();
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
         let expected = serde_json::to_value(request.range().unwrap_err()).unwrap();
         let assert_structure = |result| assert_eq!(serde_json::to_value(result).unwrap(), expected);
-        assert_structure(workspace.timeline().events("absent", &request).await.unwrap_err());
-        assert_structure(workspace.timeline().cloud("absent", &request).await.unwrap_err());
-
         workspace
             .connections()
             .add(crate::NewConnection {
@@ -470,7 +483,10 @@ mod tests {
         let read = workspace.agent_read("orders").unwrap();
         workspace.connections().replace(new("postgres://reader@replacement.example.test/orders")).unwrap();
         let request = EventsRequest { cloud: Some(false), ..Default::default() };
-        workspace.timeline().mark("orders", "replacement", None, "test").unwrap();
+        workspace
+            .timeline()
+            .mark(&workspace.connections().select("orders").unwrap(), "replacement", None, "test")
+            .unwrap();
         assert_ne!(workspace.connections().id("orders").unwrap(), read.local_capture_route().id);
         let result = read.events(&request).await;
         assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
@@ -498,7 +514,10 @@ mod tests {
         });
         let error = workspace
             .timeline()
-            .changes("orders", &changes::ChangeRequest { cloud: Some(false), ..Default::default() })
+            .changes(
+                &workspace.connections().select("orders").unwrap(),
+                &changes::ChangeRequest { cloud: Some(false), ..Default::default() },
+            )
             .await
             .unwrap_err();
         assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);

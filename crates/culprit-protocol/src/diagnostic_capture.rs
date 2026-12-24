@@ -31,6 +31,8 @@ pub enum DiagnosticAnalysisStatus {
     Collecting,
     Partial,
     Analyzed,
+    /// The original event is the whole classification. Its follow-up reads keep their own results.
+    Recorded,
     Unresolved,
 }
 impl DiagnosticAnalysisStatus {
@@ -205,6 +207,31 @@ pub trait DiagnosticScopeKey: PartialEq {
     fn scope_key(&self) -> Result<String>;
 }
 
+/// Why the diagnosis of a sample has no findings, or not all of them. The sample itself stays in the archive.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DiagnosisRefusal {
+    /// The server's clock was behind the last sighting of an ongoing incident.
+    ClockWentBack,
+    /// The archive has lost earlier evidence that this sample continues, so the sample can't be compared with it.
+    HistoryMissing,
+    /// The content broke a rule of the analysis.
+    Content { rule: Option<String> },
+}
+
+impl DiagnosisRefusal {
+    /// A stable name for logs and metrics.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::ClockWentBack => "clock-went-back",
+            Self::HistoryMissing => "history-missing",
+            Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -220,6 +247,9 @@ pub struct DiagnosticCaptureDescription<Scope> {
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
     /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<DiagnosisRefusal>,
 }
 impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     pub fn accepts_scope(&self, scope: &Scope) -> bool {
@@ -355,8 +385,13 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        capture_digest(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
+        diagnostic_checkpoint_key(&self.target, self.controller_version)
     }
+}
+
+/// Every checkpoint of a target replaces the one before.
+pub fn diagnostic_checkpoint_key(target: &CollectionTarget, controller_version: u32) -> Result<String> {
+    capture_digest(&("diagnostic-checkpoint-v1", target.telemetry_id()?, controller_version))
 }
 
 /// Bounded recovery-only checkpoint rows; assembly must establish the complete working set before state restoration.

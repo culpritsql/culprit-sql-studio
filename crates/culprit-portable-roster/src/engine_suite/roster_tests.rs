@@ -86,7 +86,7 @@ fn builtins_preserve_tags_labels_and_both_orders() {
             assert_eq!(subset.compare(left, right), order);
         }
     }
-    assert_eq!(roster.engines_where(|_| true), expected.map(|(id, ..)| id));
+    assert!(roster.engines().map(|engine| engine.id()).eq(expected.map(|(id, ..)| id)));
     assert!(matches!(
         culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE, culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::SQLITE]).err(),
         Some(culprit_portable_roster::BuiltinSubsetError::InvalidRoster(RosterBuildError::DuplicateId(id)))

@@ -115,7 +115,7 @@ fn replica(queue_size: u64) -> ClickHouseReplica {
 
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
-    let all: Vec<_> = sources().map(|source| source.name).collect();
+    let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
     assert_eq!(all.len(), 28);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
@@ -380,8 +380,12 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(decision.subject.kind, culprit_model::finding::SubjectKind::Table);
     assert_eq!(decision.subject.name, "demo.events");
     assert_eq!(decision.evidence.impact.score, culprit_check_kit::ScoreBasis::Explicit(45.0));
-    let (health, replication) =
-        health::operational_dashboard(&points, &[], Some((verdict.severity, &words.title)), "ClickHouse");
+    let (health, replication) = health::operational_dashboard(
+        &points,
+        &[],
+        Some((verdict.severity, culprit_model::i18n::LocalizedText::engine(words.title.clone()))),
+        "ClickHouse",
+    );
     assert_eq!(health.status, TileStatus::Bad);
     assert_eq!(replication.status, TileStatus::Watch);
     let covered = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES
@@ -420,11 +424,11 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let row = point.clone().into_activity_row::<(), ()>();
     assert_eq!(row.key, point.actor);
     assert_eq!(row.statement_identity.as_ref(), Some(&point.statement_identity));
-    assert_eq!(row.elapsed_ms.as_deref(), Some("45000"));
+    assert_eq!(row.elapsed_ms, Some(culprit_model::Counter::new(45_000)));
     assert_eq!(row.blocking_status, culprit_protocol::ActivityBlockingStatus::Unknown);
     let counters = row.request_counters.unwrap().resources.unwrap();
-    assert_eq!(counters.elapsed_us, "45000000");
-    assert_eq!(counters.cpu_us.as_deref(), Some("0"));
+    assert_eq!(counters.elapsed_us.get(), 45_000_000);
+    assert_eq!(counters.cpu_us.map(culprit_model::Counter::get), Some(0));
     assert_eq!(counters.memory_bytes, None);
     let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
     let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();

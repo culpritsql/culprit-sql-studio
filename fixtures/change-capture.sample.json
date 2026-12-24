@@ -4686,7 +4686,7 @@
       "kind": "unavailable",
       "reason": {
         "arguments": {},
-        "key": "view.change_capture.history.sharing_withheld",
+        "key": "view.change_capture.history.invalid",
         "kind": "catalog"
       }
     },
@@ -4700,7 +4700,7 @@
       "read_complete": false,
       "source_state": "unavailable",
       "sources": [],
-      "summary": "Original change-capture history was withheld for sharing.",
+      "summary": "An original history capture could not be validated; its native explanation is unavailable.",
       "title": "CDC processing evidence"
     }
   }

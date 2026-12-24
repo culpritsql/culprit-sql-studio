@@ -1,13 +1,12 @@
 //! Every integration test file in `tests/`, as a module of this one test binary: one link (and one scan of a fresh
 //! binary) for all of them, where a binary per file relinks every one after each change. A new file in `tests/` is
-//! listed here, or `every_test_file_is_listed` fails.
+//! listed here; `dev/check-boundaries.py` refuses one that isn't.
 
 mod actionability;
 mod actual_words;
 mod brief;
 mod bursts;
 mod chatty;
-mod check_support;
 mod config_words;
 mod counter_age;
 mod dashboard;
@@ -45,6 +44,10 @@ mod view_words;
 mod waits_words;
 
 use crate::fixture_admission::granted_suggested;
+use culprit_check_kit::{
+    SharedCheck,
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
+};
 
 /// The sample is a presentation document. Reclassify its recorded graph under its
 /// owner and verify every projected SQL field before using it as typed evidence.
@@ -88,12 +91,6 @@ fn record_compilation_policy(engine: &culprit_model::EngineId, query: &mut culpr
         culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(&query.text, owner.grammar());
 }
 
-/// Stand in for a file identity already stamped by the workspace on live intake.
-fn fixture_file_token(name: &str) -> culprit_model::RedactionToken {
-    let digest = culprit_model::plan::digest(name.as_bytes());
-    culprit_model::RedactionToken::parse(&format!("redacted-{digest}")).unwrap()
-}
-
 /// Record `source`'s outcome in `s`, in place of any the scan recorded for it.
 pub fn record(
     s: &mut culprit_core::SnapshotDraft,
@@ -105,7 +102,7 @@ pub fn record(
     s.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(source).unwrap(),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::engine),
     });
 }
 
@@ -117,9 +114,18 @@ pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
     w.window_start = w.window_end.as_deref().and_then(epoch_seconds).map(|end| iso_from_epoch(end - hours * 3600.0));
 }
 
+/// A shared copy hides a plain text that no list calls a name, and nobody would notice. So every finding whose words a
+/// test reads is asked for one: its name goes on the list, or on the list of what is withheld, with the reason.
+#[track_caller]
+fn assert_sorted(f: &culprit_core::Finding) {
+    let unsorted = culprit_check_kit::test_support::unsorted_arguments(&f.facts.base.messages);
+    assert!(unsorted.is_empty(), "{}: {}", f.id, unsorted.join("\n"));
+}
+
 /// Everything a finding says, one line each (title with its grade, summary, impact, metrics, query notes, fix, verify,
 /// caveats): what a test pins word for word, so a check's English can't change when its words move to the catalog.
 pub fn words(engine: &culprit_model::EngineId, f: &culprit_core::Finding) -> String {
+    assert_sorted(f);
     let mut out = vec![format!("{} · {:?} · {:?}", f.title, f.severity, f.confidence), f.summary.clone()];
     out.push(format!("impact: {}", f.impact.label));
     for m in &f.metrics {
@@ -152,36 +158,21 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
     run_with_roster(id, s, &roster)
 }
 
-/// Pin a built-in collector's refusal and the wording available to a collector
-/// which explicitly supplies the missing family of evidence.
-fn run_with_additional_support(
-    id: &str,
-    snapshot: &culprit_core::SnapshotDraft,
-    support: fn(&mut culprit_model::CheckSupport) -> &mut bool,
-) -> Vec<culprit_core::Finding> {
-    let owner = crate::fixture_admission::fixture_engine(&snapshot.server.engine);
-    let profile = owner.spec();
-    let mut check_support = profile.check_support();
-    assert!(!*support(&mut check_support), "the built-in profile already declares {id}");
-    assert!(run(id, snapshot).is_empty(), "the built-in profile must decline {id}");
-    *support(&mut check_support) = true;
-    run_with_roster(id, snapshot, &roster_with_support(profile, check_support))
-}
-
-fn roster_with_support(
-    profile: &'static culprit_model::Profile,
-    check_support: culprit_model::CheckSupport,
-) -> culprit_model::Roster {
-    use culprit_model::{CapabilityProfile, EvidenceValues, Profile, RefusalKeys, Roster};
-    let base = profile.capabilities;
-    let capabilities = Box::leak(Box::new(CapabilityProfile {
-        check_support,
-        evidence_presentation: EvidenceValues { ..base.evidence_presentation },
-        refusal_fallback: RefusalKeys { ..base.refusal_fallback },
-        ..*base
+/// What a check says about an engine that would opt in to it. The shipped one doesn't.
+fn run_opted_in(id: &str, s: &culprit_core::SnapshotDraft, check: SharedCheck) -> Vec<culprit_core::Finding> {
+    assert!(run(id, s).is_empty(), "the shipped engine runs {id}");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+    let engine = roster.require(&s.server.engine).unwrap().spec().id;
+    // Policies are declared once per engine for the life of a program, so a test leaks its few bytes.
+    let policy: &'static EngineAnalysisPolicy = Box::leak(Box::new(EngineAnalysisPolicy {
+        opt_in_checks: Box::leak(Box::new([check])),
+        ..EngineAnalysisPolicy::default_for(engine)
     }));
-    let collector: &'static Profile = Box::leak(Box::new(Profile { capabilities, ..*profile }));
-    Roster::new([collector], &[profile.id]).unwrap()
+    let policies = AnalysisPolicies::default().with_entry(policy).unwrap();
+    let source = culprit_core::ResolvedSnapshot::resolve(s, &roster).unwrap().with_policies(&policies);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let checks = culprit_core::analysis::all();
+    checks.iter().find(|check| check.info_in(engines).id == id).expect("a built-in check").run(source).unwrap()
 }
 
 fn run_with_roster(
@@ -209,24 +200,4 @@ pub fn info(check: &str) -> String {
         .find(|info| info.id == check)
         .expect("a built-in check");
     format!("{}\n{}", info.title, info.description)
-}
-
-#[test]
-fn every_test_file_is_listed() {
-    let listed = include_str!("mod.rs");
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/check_analysis");
-    for entry in std::fs::read_dir(&dir).expect("tests/") {
-        let path = entry.expect("an entry").path();
-        let Some(name) =
-            path.file_stem().and_then(|n| n.to_str()).filter(|_| path.extension().is_some_and(|e| e == "rs"))
-        else {
-            continue;
-        };
-        if name != "mod" {
-            assert!(
-                listed.contains(&format!("\nmod {name};")),
-                "tests/{name}.rs isn't listed in tests/all.rs: add `mod {name};`"
-            );
-        }
-    }
 }

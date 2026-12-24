@@ -1,8 +1,6 @@
 //! Bind the native page evidence to the exact host capture.
 use super::CollectionDescription;
 use crate::telemetry::ActivityObservation;
-#[cfg(test)]
-use culprit_model::wait_resources::WaitResourceKind;
 use culprit_mssql::request_work::page_waits::focus::{PageCapture, PageFollowup};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 

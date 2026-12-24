@@ -40,3 +40,22 @@ pub fn includes_field(subject: &str, catalog: SettingsCatalog, field: &str) -> b
         _ => field == subject,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_supports_only_the_verdict_about_itself() {
+        use SettingsCatalog::{Database, Scoped};
+        for (subject, field) in [
+            (AUTO_CREATE_STATISTICS, "is_auto_create_stats_on"),
+            (AUTO_UPDATE_STATISTICS, "is_auto_update_stats_on"),
+            (COMPATIBILITY_LEVEL, "compatibility_level"),
+        ] {
+            assert!(includes_field(subject, Database, field), "{subject}");
+            assert!(!includes_field(subject, Scoped, field), "{subject} of another catalog");
+            assert!(!includes_field(subject, Database, "is_read_only"), "{subject} from another field");
+        }
+    }
+}

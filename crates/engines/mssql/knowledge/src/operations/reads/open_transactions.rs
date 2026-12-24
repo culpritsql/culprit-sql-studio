@@ -1,10 +1,13 @@
 //! One bounded oldest-holder statistic, projected by app and export without streaming every transient transaction.
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
-use crate::row::{NativeRow, boolean, invalid_data, optional_boolean, optional_counter, optional_text, text};
+use crate::row::{NativeRow, boolean, invalid_data, optional_boolean, optional_count, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
-use culprit_model::{NativeActivityIdentity, Result};
+use culprit_model::{ClientName, Counter, NativeActivityIdentity, Result};
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 
 // Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
 pub const OLDEST: &str = r#"WITH candidates AS (SELECT
@@ -62,8 +65,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, selection: Selection) -> 
 fn transaction(row: &NativeRow) -> Result<MssqlCleanupTransaction> {
     let begin = native_time(&text(row, "transaction_generation")?)?;
     let now = native_time(&text(row, "native_observed_at")?)?;
-    let parse =
-        |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data());
+    let parse = |value: &str| culprit_model::time::parse_local_time(value).ok_or_else(invalid_data);
     let elapsed = parse(&now)? - parse(&begin)?;
     Ok(MssqlCleanupTransaction {
         session: NativeActivityIdentity {
@@ -72,15 +74,18 @@ fn transaction(row: &NativeRow) -> Result<MssqlCleanupTransaction> {
         },
         transaction: NativeActivityIdentity { id: text(row, "transaction_id")?, generation: begin },
         observed_time_without_offset: now,
-        age_seconds: (elapsed >= chrono::Duration::zero()).then(|| elapsed.num_seconds().to_string()),
-        program: optional_text(row, "program_name")?,
+        age_seconds: (elapsed >= chrono::Duration::zero()).then(|| Counter::new(elapsed.num_seconds() as u64)),
+        program: optional_text(row, "program_name")?.map(ClientName::from),
         native_status: optional_text(row, "status")?,
-        log_record_count: optional_counter(row, "log_record_count")?,
-        log_bytes_used: optional_counter(row, "log_bytes_used")?,
+        log_record_count: optional_count(row, "log_record_count")?,
+        log_bytes_used: optional_count(row, "log_bytes_used")?,
         begin_lsn: optional_text(row, "begin_lsn")?,
         row_version_participant: boolean(row, "row_version_participant")?,
         snapshot_isolation: optional_boolean(row, "snapshot_isolation")?,
-        transaction_sequence_number: optional_counter(row, "transaction_sequence_number")?,
-        versioning_age_seconds: optional_counter(row, "versioning_age_seconds")?,
+        transaction_sequence_number: optional_count(row, "transaction_sequence_number")?,
+        versioning_age_seconds: optional_count(row, "versioning_age_seconds")?,
     })
 }
+
+#[cfg(test)]
+mod tests;

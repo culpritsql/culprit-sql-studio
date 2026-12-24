@@ -1,5 +1,6 @@
 //! Decide storage capacity from exact native measurements or independently supported chart data.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
@@ -12,7 +13,7 @@ use culprit_check_kit::{
 use culprit_model::file_kind::FileKind;
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::FileScope;
-use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{i18n::MessageValue, message};
 
 pub const CAPACITY_WARNING_PERCENT: u32 = 90;
@@ -20,7 +21,7 @@ pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("storage-capacity").expect("declared check ID"),
+        MssqlCheck::StorageCapacity,
         Category::Configuration,
         &[Requirement::Observed(Observation::Spaces, &CAPACITY_SOURCES)],
         || culprit_check_kit::CheckText {
@@ -160,7 +161,6 @@ fn words(full: &FullSpace) -> Words {
         }
     };
     f.title = title.render();
-    f.messages.title = Some(title);
     let free = full.free;
     let mut summary = vec![t!("check.storage_capacity.summary.measured", free = format::bytes(free))];
     if full.shared {
@@ -171,7 +171,8 @@ fn words(full: &FullSpace) -> Words {
         Allocation::Configured | Allocation::Allocated => t!("check.storage_capacity.summary.can_grow"),
     });
     if let Some(reason) = &full.reuse {
-        summary.push(t!("check.storage_capacity.summary.reuse", reason = reason));
+        let reason = super::log_reuse::reuse_wait(reason);
+        summary.push(message!("check.storage_capacity.summary.reuse", reason = reason).render());
     }
     // Two spaces before the last sentence, as this summary has always read.
     f.summary = format!("{} {}", summary.join(" "), t!("check.storage_capacity.summary.not_measured"));

@@ -1,5 +1,6 @@
 //! One selected, still-current request's operator/thread point. Native bigint counters stay exact.
 //! Task/worker associations are checked at their own endpoints; a partial profile is never a whole query.
+use crate::row::{is_address, is_bigint};
 use crate::{
     plan_cache::{
         definitions::{MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof},
@@ -13,8 +14,9 @@ use crate::{
         workers::{MAX_WORKER_TASKS, MssqlWorkerTask, MssqlWorkerWait},
     },
 };
+use culprit_model::redact::public;
 use culprit_model::{
-    ActivityKey, NativeIdentity, Result,
+    ActivityKey, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{
@@ -67,7 +69,7 @@ pub trait ExecutionFocus {
         self.origin().actor
     }
 
-    fn statement_identity(&self) -> &NativeIdentity {
+    fn statement_identity(&self) -> Option<&NativeIdentity> {
         self.origin().statement_identity
     }
 }
@@ -88,7 +90,10 @@ impl<N: RequestSession, L: ActivityLock> ExecutionFocus for ActivityRequestFocus
     fn fits_original_source(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && self.target.engine() == crate::ID
-            && super::matches_identity(&self.original.key, self.original.scope, &self.statement_identity)
+            && self
+                .statement_identity
+                .as_ref()
+                .is_some_and(|statement| super::matches_identity(&self.original.key, self.original.scope, statement))
             && self.request_origin().matches_scope(context)
     }
 }
@@ -217,7 +222,7 @@ impl MssqlOperatorThreadCounters {
         ]
         .into_iter()
         .flatten()
-        .all(|value| native_integer(value))
+        .all(|value| is_bigint(value))
     }
 }
 
@@ -249,12 +254,12 @@ impl MssqlOperatorThreadProfile {
     pub fn is_valid(&self) -> bool {
         self.node_id <= i32::MAX as u32
             && self.thread_id <= i32::MAX as u32
-            && self.task_address.as_deref().is_none_or(native_address)
+            && self.task_address.as_deref().is_none_or(is_address)
             && !self.physical_operator.is_empty()
             && self.physical_operator.encode_utf16().count() <= 256
             && !self.physical_operator.chars().any(char::is_control)
             && self.counters.is_valid()
-            && [&self.open_ticks, &self.close_ticks].into_iter().flatten().all(|value| native_integer(value))
+            && [&self.open_ticks, &self.close_ticks].into_iter().flatten().all(|value| is_bigint(value))
     }
 }
 
@@ -469,7 +474,10 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
             && self.work.as_ref().is_none_or(|work| {
                 work.is_valid()
                     && work.checked_until == self.checked_until
-                    && work.current_plan.matches_statement(self.focus.statement_identity())
+                    && self
+                        .focus
+                        .statement_identity()
+                        .is_some_and(|statement| work.current_plan.matches_statement(statement))
                     && work.fits_context(&self.context)
             })
             && match self.membership {
@@ -497,9 +505,26 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
     where
         Focus: ExecutionFocusRedaction,
     {
-        self.focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
-        redact_sql(&mut self.statement);
-        if let Some(work) = &mut self.work
+        let Self {
+            context,
+            focus,
+            observed_at,
+            checked_until,
+            binding,
+            membership,
+            statement,
+            work,
+            workers_before,
+            workers_after,
+            profiles,
+            relational_inputs,
+        } = self;
+        public((context, observed_at, checked_until, binding, membership, workers_before, workers_after));
+        // Types and columns of the parameters and their digests, without a value.
+        public(relational_inputs);
+        focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
+        redact_sql(statement);
+        if let Some(work) = &mut *work
             && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
@@ -508,13 +533,13 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },
             ..
-        } = &mut self.profiles
+        } = profiles
         {
             for node in nodes {
                 redact_expr(&mut node.predicate);
                 redact_expr(&mut node.seek_predicate);
             }
-            if let Some(work) = &self.work
+            if let Some(work) = work
                 && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
                     &work.current_plan
             {
@@ -522,12 +547,6 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
             }
         }
     }
-}
-fn native_integer(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 fn redact_sql(payload: &mut DefinitionPayload) {
     payload.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
@@ -555,5 +574,46 @@ mod coverage_tests {
         assert_eq!(coverage.records, 1);
         assert_eq!(coverage.state, culprit_model::SourceState::Partial);
         assert!(!coverage.complete_scope);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::MssqlActivityPoint, test_support::page_waits};
+
+    #[test]
+    fn a_profile_is_bound_only_to_the_request_it_was_read_for() {
+        let focus = page_waits::identified_request();
+        let context = page_waits::writer().1;
+        let bound = |asked: &ActivityRequestFocus<MssqlActivityPoint>| {
+            NativeExecutionPoint {
+                focus: Box::new(NativeExecutionFocus::from_original(&focus).unwrap()),
+                observed_at: context.observed_from.clone(),
+                checked_until: context.observed_until.clone(),
+                context: context.clone(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::NotObserved,
+                statement: DefinitionPayload::Unavailable {
+                    reason: culprit_model::plan::PayloadUnavailable::NotCollected,
+                },
+                work: None,
+                workers_before: None,
+                workers_after: None,
+                profiles: MssqlExecutionProfiles::Unavailable {
+                    reason: MssqlExecutionProfilesUnavailable::MetadataHidden,
+                },
+                relational_inputs: None,
+            }
+            .bind_original(asked)
+            .is_ok()
+        };
+        assert!(bound(&focus));
+        let mut earlier = focus.clone();
+        earlier.original_observed_at = "2026-11-13T09:59:58Z".into();
+        assert!(earlier.is_valid() && !bound(&earlier));
+        let mut another_row = focus.clone();
+        another_row.parent.row_ordinal += 1;
+        assert!(another_row.is_valid() && !bound(&another_row));
     }
 }

@@ -13,7 +13,7 @@ use culprit_protocol::{
     },
 };
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     /// An intake selector only. The reader separately authenticates the header and every returned row.
     pub fn page_activity_parent(&self) -> Option<DiagnosticCaptureRef> {
         match self {
@@ -31,7 +31,7 @@ impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
     }
 }
 
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     Source: ActivityFrameSource<RequestPoint<N, L>>,
     Source::Record: From<RequestPoint<N, L>>,

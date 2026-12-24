@@ -4,12 +4,14 @@
 #[cfg(test)]
 mod bindings;
 
+pub use check_list::SqliteCheck;
 use culprit_protocol::CollectionStop;
 pub use culprit_sqlite_portable::ID;
 
 pub mod analysis_policy;
 pub mod catalog;
 pub mod catalog_section;
+mod check_list;
 pub mod checks;
 pub mod evidence;
 pub mod file;

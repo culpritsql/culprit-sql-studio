@@ -64,18 +64,9 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         &[EvidenceFamily::SettingObservations],
     )
     .await;
-    let settings = settings::analyze_settings_original_impl(
-        &postgres.verified_original().unwrap(),
-        &pipeline,
-        RetainedAccess::resolve(&postgres_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-    )
-    .unwrap();
-    let settings_full = settings::analyze_settings_original_impl(
-        &postgres.verified_original().unwrap(),
-        &pipeline,
-        RetainedAccess::resolve(&full_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-    )
-    .unwrap();
+    let original = postgres.verified_original().unwrap();
+    let settings = settings::analyze_settings_original_in(&original, &pipeline, &postgres_roster).unwrap();
+    let settings_full = settings::analyze_settings_original_in(&original, &pipeline, &full_roster).unwrap();
 
     let backup_posture = [(culprit_model::posture::POSTURE_SOURCE, SourceState::Collected)];
     for (report, roster, engine, native, state, expected_extra) in [
@@ -128,7 +119,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         }
         let sections = &report.sections;
         assert_eq!(sections.database_properties().is_some(), owns_sections);
-        assert_eq!(sections.memory_clerks().is_some(), owns_sections);
+        assert_eq!(sections.section("memory_clerks").is_some(), owns_sections);
         assert_eq!(sections.instance_resources().is_some(), owns_sections);
         assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
         assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
@@ -185,7 +176,6 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
 #[test]
 fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
     let (mut source, _) = captures::suspect_denied();
-    let meaning = super::native_operations::NativeMeaning::default();
     let id = source_id::SUSPECT_PAGES;
     for coverage in [
         StateSourceCoverage::observed(id.into(), 1, true),
@@ -198,7 +188,7 @@ fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
         };
         snapshot.records = coverage.records;
         snapshot.sources = vec![coverage];
-        assert!(meaning.for_original(&source).unwrap().is_none());
+        assert!(super::native_operations::declared_meaning(&source).unwrap().is_none());
     }
 }
 
@@ -743,7 +733,7 @@ impl crate::Check for CheckScopeProbe {
             id: culprit_model::CheckId::parse("archive-check-scope").expect("declared check ID"),
             title: "Archive check scope".into(),
             category: culprit_model::finding::Category::Queries,
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![culprit_model::Capability::GenericPlans],
             description: "Records the scope of archive check metadata".into(),
         }
@@ -791,23 +781,23 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     let expected_owners = full_roster.engines().map(|engine| engine.id()).collect::<Vec<_>>();
     check.0.lock().unwrap().clear();
     let mut full = vec![];
-    analyze_original_for_findings(
-        &original,
-        capture.range_id(),
-        &pipeline,
-        &catalogs,
-        &full_roster,
-        &mut |report| {
-            let assessment = report.assessments.iter().find(|assessment| {
-                assessment.check == "archive-check-scope"
-            }).expect("the extension must be assessed");
-            assert_eq!(
-                serde_json::to_string(assessment).unwrap(),
-                r#"{"check":"archive-check-scope","title":"Archive check scope","status":"unavailable","reason":"This query capture does not include the evidence needed for this assessment."}"#,
-            );
-            inspect_missing(&mut full, report)
-        },
-    )
+    analyze_original_for_findings(&original, capture.range_id(), &pipeline, &catalogs, &full_roster, &mut |report| {
+        let assessment = report
+            .assessments
+            .iter()
+            .find(|assessment| assessment.check == "archive-check-scope")
+            .expect("the extension must be assessed");
+        assert_eq!(assessment.title, "Archive check scope");
+        assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::Unavailable);
+        assert!(assessment.assessed_queries.is_empty());
+        let reason = assessment.reason.as_ref().expect("an unavailable check says why");
+        assert_eq!(reason.text(), "This query capture does not include the evidence needed for this assessment.");
+        let recipe = serde_json::to_value(reason.source()).unwrap();
+        let sentences = recipe["messages"].as_array().expect("our own sentence carries its recipe");
+        let keys = sentences.iter().map(|sentence| sentence["key"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(keys, ["engine.collected_analysis.not_captured"]);
+        inspect_missing(&mut full, report)
+    })
     .unwrap();
     assert_eq!(full.len(), 1);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());
@@ -837,6 +827,7 @@ async fn revision_capture() -> EvidenceCapture {
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: revision.controller_version,
             parent: parent.clone(),
             step_id: digest(b"retained-revision-step"),
@@ -1227,7 +1218,7 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
 
     let mut changed = row.row().clone();
     let TelemetryRecord::QueryRuntime(measurement) = &mut changed.record else { panic!("runtime") };
-    measurement.executions = "4567".into();
+    measurement.executions = culprit_model::Counter::new(4567);
     let mut substituted = valid();
     substituted.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(&changed, row.row_ordinal(), row.native_payload_sha256().into());
@@ -2152,9 +2143,8 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
 }
 
 #[tokio::test]
-async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalog_admission() {
-    use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, OperationalProjection};
-    use culprit_protocol::MeaningKey;
+async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
+    use crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Projection(Arc<AtomicUsize>);
@@ -2190,26 +2180,9 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
     let capture =
         ReadOnlyFixture::capture_selected(source, vec![], 500, at, &[EvidenceFamily::OperationalSamples]).await;
     let original = capture.verified_original().unwrap();
-    let key = MeaningKey {
-        owner: engine,
-        stream: culprit_protocol::TelemetryStream::OperationalSamples,
-        dataset: SnapshotDataset::Operational.qualified_name().unwrap(),
-        source: culprit_model::SourceId::parse("native-operation").unwrap(),
-    };
     let calls = Arc::new(AtomicUsize::new(0));
-    let projection = Arc::new(Projection(calls.clone()));
-    let mut registry = NativeMeaning::default();
-    registry.register(key.clone(), projection.clone()).unwrap();
-    assert_eq!(
-        registry.register(key, projection).unwrap_err().detail,
-        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
-    );
-    let mut unrelated = original.source().clone();
-    unrelated.source = "different-source".into();
-    assert!(registry.for_original(&unrelated).unwrap().is_none());
-
-    let projection = registry.for_original(original.source()).unwrap();
-    assert!(projection.is_some());
+    let projection = Projection(calls.clone());
+    let projection: Option<&dyn OperationalProjection> = Some(&projection);
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert!(

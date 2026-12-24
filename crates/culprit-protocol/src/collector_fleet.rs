@@ -1,8 +1,8 @@
 //! Fleet request and schedule contracts over portable values.
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key, t,
-    time::canonical_time, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key,
+    parse_utc_instant, t, time::canonical_time, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -113,11 +113,10 @@ impl IntervalDiscoveryPage {
             return false;
         }
         let Ok((from, until)) = request.bounds() else { return false };
-        let Ok(observed) = DateTime::parse_from_rfc3339(&self.observed_at) else { return false };
+        let Ok(observed) = parse_utc_instant(&self.observed_at) else { return false };
         let mut ids = std::collections::BTreeSet::new();
         let mut preceding = None;
         valid_evidence_key(&self.source)
-            && self.observed_at.len() <= 64
             && self.intervals.len() <= request.limit as usize
             && self.metadata_from.as_deref().is_none_or(|at| canonical_time(at).is_ok())
             && self.next_cursor.as_ref().is_none_or(|cursor| {
@@ -125,16 +124,12 @@ impl IntervalDiscoveryPage {
             })
             && (self.next_cursor.is_none() || self.intervals.len() == request.limit as usize)
             && self.intervals.iter().all(|interval| {
-                let times = DateTime::parse_from_rfc3339(&interval.from)
-                    .ok()
-                    .zip(DateTime::parse_from_rfc3339(&interval.until).ok());
+                let times = parse_utc_instant(&interval.from).ok().zip(parse_utc_instant(&interval.until).ok());
                 let Some((start, end)) = times else { return false };
                 let ordered = preceding.is_none_or(|previous| previous <= (end, start));
                 preceding = Some((end, start));
                 valid_evidence_key(&interval.native_id)
                     && ids.insert(&interval.native_id)
-                    && interval.from.len() <= 64
-                    && interval.until.len() <= 64
                     && start < end
                     && end > from
                     && start < until
@@ -368,6 +363,7 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
                 visit(FleetHealthSchedule {
                     target: &target.id,
                     connection: &target.connection,
+                    admission_group: &target.admission_group,
                     schedule: &schedule.id,
                     every_seconds: schedule.every_seconds,
                     jitter_seconds: schedule.jitter_seconds,
@@ -395,20 +391,66 @@ impl DiagnosticAttemptReceipt {
     }
 }
 
+/// The first part of an identity that an observation didn't record. A later read can't supply it for an earlier
+/// row, because by then the same number can belong to another session.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum MissingIdentity {
+    /// The native generation, such as the start time of the server.
+    Epoch,
+    /// The server or replica that answered.
+    Member,
+    /// Whether that server held the writable database or a readable copy.
+    Role,
+    /// The saved row of the participant itself.
+    Original,
+    /// The generation of the session, such as its login time.
+    Session,
+    /// The database that the request ran in.
+    Database,
+    /// The statement. A request between statements has none.
+    Statement,
+    /// The wait that the question is about.
+    Wait,
+    /// The task that held the page.
+    Holder,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum DiagnosticAnalysisIssue {
+    /// Accepted and waiting for its turn. Nothing has been read yet, so no evidence is missing.
+    Queued,
+    /// The polls take so much of the time that the follow-up never fits between two of them.
+    NoGapBetweenPolls,
     CostUnqualified,
     PolicyChanged,
-    MissingNativeIdentity,
+    MissingNativeIdentity {
+        part: MissingIdentity,
+    },
     NativeContextGone,
     SourceChanged,
-    SourceUnavailable { code: Option<ErrorCode>, stopped: Option<CollectionStop> },
+    SourceUnavailable {
+        code: Option<ErrorCode>,
+        stopped: Option<CollectionStop>,
+    },
     BudgetExhausted,
     Unsupported,
     EvidenceUnavailable,
     Interrupted,
     Capacity,
 }
+
+impl DiagnosticAnalysisIssue {
+    /// The source refused the login itself. A failed login, a timeout or a busy server is not this.
+    pub fn lacks_permission(&self) -> bool {
+        matches!(self, Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), .. })
+    }
+}
+
+#[cfg(test)]
+mod tests;

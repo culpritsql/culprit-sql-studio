@@ -3,6 +3,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
 use crate::source_id;
 use crate::{QueryCosts, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::finding::{VerificationBasis, WorkloadDependency};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -12,13 +13,19 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn recorded() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.workload = None;
+    install(&mut snapshot);
+    snapshot
+}
+
+/// Query Store saw one statement compile every time it ran.
+pub(crate) fn install(snapshot: &mut Snapshot) {
     let mut database = snapshot.database_identity();
     database.incarnation = Some("synthetic-query-store-namespace".into());
     snapshot.identity = Some(database.clone());
     let mut row = measured_recompile();
     row.source = source_id::QUERY_COMPILATION.into();
     crate::facts::mssql::set_query_compilation(
-        &mut snapshot,
+        snapshot,
         Some(CompilationSnapshot {
             context: Some(NativeReadContext {
                 target: database.into(),
@@ -39,7 +46,6 @@ fn recorded() -> Snapshot {
         state: SourceState::Collected,
         reason: None,
     });
-    snapshot
 }
 
 #[test]
@@ -74,8 +80,8 @@ fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory(
     let mut snapshot = recorded();
     let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
     let timings = &mut native(&mut raw.observations[0]).timings;
-    timings.last_duration_us = Some("9007199254740993".into());
-    timings.binding.last_cpu_us = Some("0".into());
+    timings.last_duration_us = Some(Counter::new(9_007_199_254_740_993));
+    timings.binding.last_cpu_us = Some(Counter::new(0));
     timings.optimization.average_duration_us = Some(12.5);
 
     let read = crate::facts::mssql::query_compilation(&snapshot).unwrap();
@@ -205,32 +211,25 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
 #[test]
 fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
     let roster = culprit_portable_roster::builtin_roster();
-    let share = |mut snapshot: Snapshot, keyed: bool| {
-        if keyed {
-            crate::redact::stamp_snapshot_for_test(&mut snapshot);
-        }
+    let share = |snapshot: Snapshot| {
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap()
     };
-    for keyed in [false, true] {
-        let local = share(recorded(), keyed);
-        let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
-        assert!(admitted.is_valid());
-        assert_eq!(admitted.observations.len(), 1);
-        assert!(!serde_json::to_string(admitted).unwrap().contains("synthetic-query-store-namespace"));
+    let local = share(recorded());
+    let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
+    assert!(admitted.is_valid());
+    assert_eq!(admitted.observations.len(), 1);
 
-        let mut foreign = recorded();
-        let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
-        let CollectionTarget::Database(database) = &mut context.target else { panic!() };
-        database.incarnation = Some("foreign-native-database".into());
-        let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
-        assert!(original.is_valid());
-        assert!(!original.fits_database(&foreign.database_identity()));
-        let withheld = share(foreign, keyed);
-        assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
-        assert!(withheld.sources.iter().any(|outcome| {
-            outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
-        }));
-        assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
-        assert!(!serde_json::to_string(&withheld).unwrap().contains("foreign-native-database"));
-    }
+    let mut foreign = recorded();
+    let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
+    let CollectionTarget::Database(database) = &mut context.target else { panic!() };
+    database.incarnation = Some("foreign-native-database".into());
+    let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
+    assert!(original.is_valid());
+    assert!(!original.fits_database(&foreign.database_identity()));
+    let withheld = share(foreign);
+    assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
+    assert!(withheld.sources.iter().any(|outcome| {
+        outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
+    }));
+    assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
 }

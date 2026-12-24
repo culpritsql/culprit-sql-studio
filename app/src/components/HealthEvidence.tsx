@@ -9,11 +9,10 @@ import { sectionBody } from "../lib/report-sections";
 import type { CleanupEvidence, CleanupRead } from "./CleanupEvidence";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { EvidenceOrIssue } from "./EvidenceOrIssue";
-import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, sectionGroup } from "./health-groups";
+import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, type SectionGroups, sectionGroup } from "./health-groups";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
-import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
 import { portableSections } from "./ReportSections";
 import { nativeFailureReadIssue, type NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { SourceAcquisitions } from "./SourceAcquisitions";
@@ -29,6 +28,7 @@ export type HealthPresentation = {
   lead?: ReactNode;
   /** The engine's own rows under one question. */
   panels?: (group: HealthGroup) => ReactNode;
+  sectionGroups?: SectionGroups;
   hasEvidence: boolean;
   hasReadIssue: boolean;
   failures: NativeFailureViewEvidence | null;
@@ -37,7 +37,6 @@ export type HealthPresentation = {
   cleanupReads: CleanupRead[];
   renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
   operational?: OperationalHealthPanels;
-  configuredLogRate?: HealthSection;
   instance?: HealthSection;
 };
 
@@ -61,14 +60,11 @@ export function readSharedHealth(report: Report, pressure: Pressure | null, pres
     sessionMemory: sessions ? { evidence: sessions, report: sectionBody(report, "native", "session_memory") } : null,
     sessionIssue: observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, requested?.collect_session_memory === true),
     instance: presentation.instance,
-    runtime: sectionBody(report, "native", "runtime_fragments"),
-    queryWaits: sectionBody(report, "native", "query_wait_fragments"),
     statementWork: statementWorkOf(snapshot),
     statementWorkReport: sectionBody(report, "shared", "statement_work"),
     waitCounters: sectionBody(report, "shared", "wait_counters"),
     waitCountersRead: Boolean(pressure?.wait_counters),
     waitCounterIssue: observationReadIssue(SOURCE_IDS.WAITS, sources),
-    configuredLogRate: presentation.configuredLogRate,
     operational: { report, panels: presentation.operational },
     connectionOutcomes: sectionBody(report, "shared", "connection_outcomes"),
     connectionOutcomesRead: Boolean(snapshot.pressure?.connection_outcomes),
@@ -96,12 +92,9 @@ export function hasSharedEvidence(health: SharedHealth): boolean {
     health.statementWork,
     health.waitCounters,
     health.waitCountersRead,
-    health.configuredLogRate?.hasEvidence,
     health.instance?.hasEvidence,
     health.connectionOutcomes,
     health.connectionOutcomesRead,
-    health.runtime,
-    health.queryWaits,
     health.cleanup,
     health.cleanupReads.length > 0 || health.retention !== null,
     hasOperationalHealth(health.operational.report, health.operational.panels),
@@ -130,14 +123,6 @@ function InstanceRow({ health }: Row) {
   return health.instance?.content;
 }
 
-function RuntimeRow({ health }: Row) {
-  return health.runtime && <RuntimeFragments key={`runtime:${health.snapshot}`} report={health.runtime} />;
-}
-
-function QueryWaitsRow({ health }: Row) {
-  return health.queryWaits && <QueryWaitFragments key={`query-waits:${health.snapshot}`} report={health.queryWaits} />;
-}
-
 function StatementWorkRow({ health: { statementWork: evidence, statementWorkReport: report, snapshot } }: Row) {
   return <EvidenceOrIssue title={t("view.statement_work.title")}
     evidence={evidence && report && <StatementWork key={`statement-work:${snapshot}`} evidence={evidence} report={report} />}
@@ -148,10 +133,6 @@ function WaitCountersRow({ health }: Row) {
   return <EvidenceOrIssue title={t("view.wait_counters.title")} issue={health.waitCounterIssue}
     evidence={health.waitCounters && <WaitCounters key={`wait-counters:${health.snapshot}`} report={health.waitCounters} />}
     unexplained={health.waitCountersRead ? t("view.wait_counters.invalid") : null} />;
-}
-
-function ConfiguredLogRateRow({ health }: Row) {
-  return health.configuredLogRate?.content;
 }
 
 function OperationalRow({ health }: Row) {
@@ -182,8 +163,8 @@ function SourceAcquisitionsRow({ health }: Row) {
 /** Where each shared source sits: one row per source, under the question it answers. */
 const SHARED_HEALTH: HealthLayout<Row> = {
   "cpu-memory": { "request-memory": RequestMemoryRow, "session-memory": SessionMemoryRow, instance: InstanceRow },
-  queries: { runtime: RuntimeRow, "query-waits": QueryWaitsRow, "statement-work": StatementWorkRow, "wait-counters": WaitCountersRow },
-  storage: { "configured-log-rate": ConfiguredLogRateRow, operational: OperationalRow },
+  queries: { "statement-work": StatementWorkRow, "wait-counters": WaitCountersRow },
+  storage: { operational: OperationalRow },
   connections: { outcomes: ConnectionOutcomesRow },
   failures: { "native-failures": NativeFailuresRow },
   maintenance: { cleanup: CleanupRow },
@@ -194,7 +175,7 @@ const SHARED_HEALTH: HealthLayout<Row> = {
  * Evidence by source: under each question, the shared rows, then the engine's own, then the report's portable
  * sections. A question with no rows disappears.
  */
-export function HealthEvidence({ health, report, panels }: { health: SharedHealth; report: Report; panels?: (group: HealthGroup) => ReactNode }) {
+export function HealthEvidence({ health, report, panels, sectionGroups }: { health: SharedHealth; report: Report } & Pick<HealthPresentation, "panels" | "sectionGroups">) {
   return (
     <section className="health-evidence" aria-label={t("ui.health.evidence")}>
       <h3 className="health-evidence-title">{t("ui.health.evidence")}</h3>
@@ -204,7 +185,7 @@ export function HealthEvidence({ health, report, panels }: { health: SharedHealt
           <div className="health-evidence-rows">
             <GroupPanels layout={SHARED_HEALTH} group={group} props={{ health }} />
             {panels?.(group)}
-            {portableSections(report, (section) => sectionGroup(section) === group)}
+            {portableSections(report, (section) => sectionGroup(section, sectionGroups) === group)}
           </div>
         </div>
       ))}

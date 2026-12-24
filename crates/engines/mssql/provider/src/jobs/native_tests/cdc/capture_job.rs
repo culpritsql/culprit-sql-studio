@@ -13,8 +13,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_RUNTIME_OBSERVATIONS: usize = 20;
-const RUNTIME_OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
-const RUNTIME_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(2);
+const RUNTIME_OBSERVATION_INTERVAL: Duration = Duration::from_millis(200);
+// An emulated server takes up to two seconds for the first look at its jobs alone.
+const RUNTIME_SETTLEMENT_TIMEOUT: Duration = Duration::from_millis(4500);
 // Capture jobs can have multiple steps. Every step must remain in this nonce-owned database.
 const OWNED_CAPTURE_JOB: &str = r#"
 SELECT c.job_id,j.enabled FROM msdb.dbo.cdc_jobs c JOIN msdb.dbo.sysjobs j ON j.job_id=c.job_id

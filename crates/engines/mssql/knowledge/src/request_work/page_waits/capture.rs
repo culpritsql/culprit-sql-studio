@@ -9,6 +9,10 @@ use culprit_protocol::activity::{
 use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
 pub use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub trait ActivityPageRoster: Sized {
     fn is_valid(&self) -> bool;
     fn is_canonical(requests: &[Self]) -> bool;
@@ -290,7 +294,7 @@ mod tests {
                 database_writable: context.database_writable,
                 observed_at: "2026-01-01T00:00:00Z",
                 actor: &selector.key,
-                statement_identity: &selector.statement_identity,
+                statement_identity: Some(&selector.statement_identity),
             }
             .into_owned(),
             epoch: "2026-01-01T00:00:00Z".into(),
@@ -417,3 +421,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod read_tests;

@@ -5,13 +5,13 @@ use std::sync::LazyLock;
 use std::collections::BTreeSet;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
-    evidence::{MEDIUM_MS_A_DAY, counter_rate_per_day_since, requirements::Requirement},
+    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording, Words,
+    evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
+    settings::counter_rate_per_day_since,
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
-    CheckId, FileKind, Fix, MetricKey, Platform, RedactionStamps, ResetMarker, Result, SensitiveKind, Severity,
-    StorageFileGrouping, Unit,
+    FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
     format, key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
@@ -20,7 +20,7 @@ use culprit_model::{
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("slow-storage").expect("declared check ID"),
+        SharedCheck::SlowStorage,
         Category::Configuration,
         &[Requirement::Pressure { signal: None, timed_files: true, complete: true }],
         || culprit_check_kit::CheckText {
@@ -118,15 +118,13 @@ fn slow_groups(files: &[FileIo]) -> Vec<FileGroup<'_>> {
             FileKind::Log => true,
             FileKind::Other => continue,
         };
+        // An operation nobody counted or timed says nothing about its time.
         if !timed_storage_operation(f) {
             continue;
         }
         let (ops, ms, bytes) =
             if write { (f.writes, f.write_ms, f.write_bytes) } else { (f.reads, f.read_ms, f.read_bytes) };
-        // An operation nobody timed says nothing about its time.
-        let Some(ms) = ms.filter(|ms| ms.is_finite() && *ms >= 0.0 && ops.is_finite() && ops > 0.0) else {
-            continue;
-        };
+        let Some(ms) = ms else { continue };
         let index = groups.iter().position(|group| group.accepts(f)).unwrap_or_else(|| {
             groups.push(FileGroup {
                 files: Vec::new(),
@@ -312,17 +310,18 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
             let key = culprit_model::plan::digest(keys.join("|").as_bytes());
             // Request size supplies context, not a workload identity or an elapsed query delay.
             let bulk = !g.write && g.bulk();
+            // Reads of an unknown size may be large ones too.
+            let may_be_bulk = bulk || (!g.write && g.avg_bytes().is_none());
             let shared = g.files.iter().any(|file| {
                 file.scope != Some(FileScope::Database)
                     || file.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database))
             });
-            let amount = g.files[0]
-                .stats_reset
-                .as_ref()
-                .and_then(|at| counter_rate_per_day_since(Some(g.ms), &ResetMarker::At(at.clone()), scan.taken_at()));
+            let amount = g.files[0].stats_reset.as_ref().and_then(|at| {
+                counter_rate_per_day_since(g.ms, &ResetMarker::At(at.clone()), scan.taken_at().as_str())
+            });
             // Historical/shared averages do not establish a current incident in this database. A slow read also
             // needs an amount behind it: a thousand old reads on a mostly idle database need no urgent warning.
-            let severity = if bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
+            let severity = if may_be_bulk || shared || amount.is_none_or(|ms| ms < MEDIUM_MS_A_DAY) {
                 Severity::Low
             } else {
                 Severity::Medium
@@ -359,50 +358,6 @@ fn decision(case: SlowFiles) -> Decision<SlowFiles> {
         evidence,
         rate_basis: Default::default(),
         tense: Default::default(),
-    }
-}
-
-/// A stored finding may carry either the original references or the already
-/// projected ones. Bind the complete group before rewording any label or period.
-pub struct StorageEvidence<'a> {
-    pub files: &'a [FileIo],
-    pub database: &'a str,
-    /// When the scan ran: dates read relative to it.
-    pub taken_at: &'a str,
-    pub grouping: StorageFileGrouping,
-    pub stamps: &'a RedactionStamps,
-}
-
-impl StorageEvidence<'_> {
-    pub(crate) fn published(&self, references: &[FileReference]) -> Option<(Words, Vec<FileReference>)> {
-        let stamps = self.stamps.lookup();
-        let database = stamps.mask(SensitiveKind::DatabaseName, self.database);
-        for group in slow_groups(self.files) {
-            if group.files.len() != references.len() {
-                continue;
-            }
-            let Some(projected) =
-                group.files.iter().map(|file| file.projected(self.database, &stamps)).collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            let public: Vec<_> = projected.iter().map(FileIo::reference).collect();
-            if public != references
-                && group.files.iter().zip(references).any(|(file, expected)| &file.reference() != expected)
-            {
-                continue;
-            }
-            let labels = observation_words(
-                &file_label(self.grouping, &projected),
-                group.operation(),
-                group.avg_ms(),
-                group.ops,
-                group.avg_bytes().filter(|_| !group.write && group.bulk()),
-                Counted { files: &projected, database: &database, taken_at: self.taken_at },
-            );
-            return Some((labels, public));
-        }
-        None
     }
 }
 
@@ -518,13 +473,16 @@ fn words(slow: &SlowFiles) -> Words {
     words
 }
 
+fn file_names(files: &[FileIo]) -> String {
+    files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
 fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
     let number = |value, unit, key| MetricEvidence { key, value: MetricValue::Number { value, unit } };
-    let text = |value, key| MetricEvidence { key, value: MetricValue::Text(value) };
     let mut metrics = vec![
         number(slow.avg_ms, Unit::Ms, None),
         number(slow.ops, Unit::Count, None),
-        text(slow.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", "), None),
+        MetricEvidence { key: None, value: MetricValue::Name(file_names(&slow.files)) },
     ];
     if let Some(bytes) = slow.avg_bytes.filter(|_| slow.operation == Operation::Read) {
         metrics.push(number(
@@ -534,10 +492,13 @@ fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
         ));
     }
     for _ in slow.files.iter().filter(|file| file.has_recorded_details()) {
-        metrics.push(text(
-            String::new(),
-            Some(MetricKey::parse(key!("check.slow_storage.metric.native_file")).expect("declared metric key")),
-        ));
+        metrics.push(MetricEvidence {
+            key: Some(MetricKey::parse(key!("check.slow_storage.metric.native_file")).expect("declared metric key")),
+            value: MetricValue::Text(String::new()),
+        });
     }
     metrics
 }
+
+#[cfg(test)]
+mod tests;

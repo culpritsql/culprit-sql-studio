@@ -1,28 +1,12 @@
 //! Versioned sender, slot and recovery projections; the provider supplies qualified endpoint and pause access.
 
-use culprit_model::{Result, UtcInstant, measurement::CounterUnit};
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct ReplicationRow {
-    pub native_source: String,
-    pub native_id: String,
-    pub observed_at: UtcInstant,
-    pub database_oid: u32,
-    pub full_visibility: bool,
-    pub backend_start: Option<UtcInstant>,
-    pub state: Option<String>,
-    pub received_lsn: Option<String>,
-    pub replay_lsn: Option<String>,
-    pub replay_pause_requested: Option<bool>,
-    pub replay_pause_state: Option<String>,
-}
+use culprit_model::{Result, measurement::CounterUnit};
 
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
 
-const PRIMARY: &str = "pg_stat_replication";
-const STANDBY: &str = "pg_recovery";
+pub(crate) const PRIMARY: &str = "pg_stat_replication";
+pub(crate) const STANDBY: &str = "pg_recovery";
 
 pub mod slot;
 
@@ -33,11 +17,6 @@ pub fn slot_source() -> &'static str {
 pub fn sources(standby: bool) -> Vec<String> {
     let source = if standby { STANDBY } else { PRIMARY };
     vec![source.into(), slot_source().into()]
-}
-
-/// These are source identifiers, independent of the database and individual replication slots.
-pub fn declares_source(name: &str) -> bool {
-    name == SOURCE || view_owner(name).is_some()
 }
 
 /// Coverage names the measured native view, independently of the capture route.
@@ -58,8 +37,79 @@ pub const COUNTERS: &[(&str, CounterUnit, bool)] = &[
     ("delay_s", CounterUnit::Seconds, false),
 ];
 
-pub fn declares_counter(key: &str, native_name: &str) -> bool {
-    key == native_name && COUNTERS.iter().any(|(field, _, _)| *field == key)
+/// What a row says about its sender, slot or standby beside the counters.
+pub const PROPERTIES: &[&str] = &[
+    "kind",
+    "name",
+    "slot_type",
+    "active",
+    "database",
+    "database_oid",
+    "xmin",
+    "catalog_xmin",
+    "restart_lsn",
+    "confirmed_flush_lsn",
+    "wal_status",
+    "invalidation_reason",
+    "failover",
+    "synced",
+    "backend_start",
+    "active_pid",
+    "slot_name",
+    "backend_xmin",
+    "state",
+    "sync_state",
+    "logical",
+    "sent_lsn",
+    "write_lsn",
+    "flush_lsn",
+    "replay_lsn",
+    "receive_lsn",
+    "receiver",
+    "streaming_configured",
+    "current_lsn",
+    "sync_priority",
+    "reply_time",
+    "write_lag",
+    "flush_lag",
+    "replay_lag",
+    "plugin",
+    "temporary",
+    "two_phase",
+    "two_phase_at",
+    "conflicting",
+    "inactive_since",
+    "last_replay_commit_at",
+    "receive_start_lsn",
+    "receive_start_tli",
+    "receiver_received_lsn",
+    "written_lsn",
+    "flushed_lsn",
+    "received_tli",
+    "last_msg_send_time",
+    "last_msg_receipt_time",
+    "latest_end_lsn",
+    "latest_end_time",
+    "replay_paused",
+    "replay_pause_requested",
+    "replay_pause_state",
+    "replay_pause_access",
+    "column_availability",
+    "server_version_num",
+    "read_database_oid",
+    "read_standby",
+    "observed_at",
+    "full_visibility",
+];
+
+/// A counter that the server reports below zero is kept under this name, exactly as reported.
+pub(crate) fn native_property(counter: &str) -> String {
+    format!("{counter}_native")
+}
+
+/// Whether `decode` writes a property with this name. A shared copy hides the value of any other.
+pub fn known_property(name: &str) -> bool {
+    PROPERTIES.contains(&name) || COUNTERS.iter().any(|(counter, ..)| native_property(counter) == name)
 }
 
 pub struct ReplicationScanContext {
@@ -130,6 +180,13 @@ pub struct ReplayPauseAccess {
 }
 
 impl ReplayPauseAccess {
+    pub(crate) const ALL: [Self; 4] = [
+        Self { requested: false, state: false },
+        Self { requested: false, state: true },
+        Self { requested: true, state: false },
+        Self { requested: true, state: true },
+    ];
+
     pub fn from_row(row: &impl culprit_protocol::NativeRow) -> Result<Self> {
         let flag = |name| match row.value(name).flatten() {
             Some("t" | "true" | "on" | "1") => Ok(true),
@@ -284,15 +341,15 @@ fn recovery(version: u32, common: &str, pause_access: ReplayPauseAccess) -> Stri
     )
 }
 
+/// Only a login that sees every session gets this far, so the row says so.
 pub(crate) fn selected_recovery(
     version: u32,
     database: u32,
-    full_visibility: bool,
     pause_access: ReplayPauseAccess,
     observed_at: &str,
 ) -> String {
     let common = format!(
-        "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',{full_visibility}",
+        "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',true",
     );
     recovery(version, &common, pause_access)
 }

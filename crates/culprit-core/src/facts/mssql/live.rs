@@ -35,7 +35,7 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     };
     let (sessions, session_actions, waits) = projected.into_live_parts();
     Ok(LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: crate::model::FinishedRead::notes_beside_blocking(),
         session_census: None,
         activity_census: Some(Box::new(activity_census)),
         notes: read.notes,
@@ -91,7 +91,7 @@ mod tests {
                 state: "running".into(),
                 database: Some("shop".into()),
                 command: Some("SELECT".into()),
-                elapsed_ms: Some("500".into()),
+                elapsed_ms: Some(culprit_model::Counter::new(500)),
                 waiting_on_lock: Some(false),
                 wait: None,
                 query_hash: None,

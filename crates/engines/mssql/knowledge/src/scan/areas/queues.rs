@@ -12,7 +12,7 @@ pub fn record_application_result(
     result: Result<QueueSample>,
 ) -> Option<Signal> {
     let sample = coverage.read(source(kind), result)?;
-    let count = sample.count.parse::<u64>().expect("validated native queue count");
+    let count = sample.count.get();
     if !sample.attribution_complete() {
         coverage.partial(source(kind), culprit_model::message!("provider.mssql.queues.attribution_unknown"));
         if count == 0 {

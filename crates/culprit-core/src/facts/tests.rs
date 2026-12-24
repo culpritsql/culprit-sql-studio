@@ -18,12 +18,13 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
+mod answers;
+
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let roster = culprit_portable_roster::builtin_roster();
-    let unavailable = || RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.table_memory.sharing_withheld"),
-    };
+    let unavailable =
+        || RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
     let samples = vec![
         Observation::database(
             "file_capacity",
@@ -31,7 +32,6 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
                 origin: None,
                 parts: vec![],
                 name: "PRIMARY".into(),
-                name_token: None,
                 kind: FileKind::Data,
                 scope: FileScope::Database,
                 total_bytes: 1024.0,
@@ -360,4 +360,25 @@ fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
     assert_eq!(sample.scope, MeasurementScope::Node);
     assert!(sample.is_valid_sample());
     assert!(!sample.with_scope(MeasurementScope::Database).is_valid_sample());
+}
+
+#[test]
+fn a_yugabyte_transaction_that_blocks_without_a_session_is_called_a_transaction() {
+    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE);
+    let blocker = ActivityWaitOwner::Transaction { native_id: "a1b2".into(), owner: TransactionWaitOwner::Active };
+    let waiter = serde_json::json!({ "id": "waiter", "state": "active", "blocked_by": "a1b2" });
+    let read = culprit_yugabyte_knowledge::interactive::YsqlSessions {
+        taken_at: "2026-01-01T00:00:00Z".into(),
+        sessions: vec![serde_json::from_value(waiter).unwrap()],
+        locks: vec![],
+        unresolved_owners: vec![blocker.clone()],
+        notes: vec![],
+        session_actions: vec![],
+        session_actions_note: None,
+    };
+    let chain = super::yugabyte::bind_sessions(owner, read).blocking.unwrap().chains.remove(0);
+    assert_eq!(chain.tree.owner, Some(blocker));
+    assert_eq!(chain.headline, "A transaction is reported as blocking 1 session.");
 }

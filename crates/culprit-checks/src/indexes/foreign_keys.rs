@@ -2,14 +2,15 @@
 use super::*;
 use crate::refine::RefinePlan;
 use culprit_check_kit::evidence::requirements::Requirement;
+use culprit_check_kit::first_few;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::TableTarget;
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
-use culprit_model::CheckPlans;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
+use culprit_model::{CheckPlans, format};
 use wording::BetweenScans;
 
 use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
@@ -23,13 +24,24 @@ pub struct KeyRead<'a, Query> {
 
 /// Missing measurements cannot prove rates. Contradictory catalog rows
 /// cannot identify either endpoint of a relationship at all.
-pub(crate) fn observed_keys<'a>(
+pub fn observed_keys<'a>(
     keys: &'a [ForeignKey],
     constraints: &'a [culprit_model::catalog::ConstraintIssue],
     ambiguous: impl Fn(&str, &str) -> bool,
 ) -> impl Iterator<Item = &'a ForeignKey> {
     enforced_foreign_keys(keys, constraints)
         .filter(move |key| !ambiguous(&key.schema, &key.table) && !ambiguous(&key.ref_schema, &key.ref_table))
+}
+
+/// Whether every table with a key that no index serves has a known size. Such a key is reported by its table's
+/// size (given with whether the table is a partition, which is judged through its parent), so without one it is
+/// neither reported nor cleared.
+pub fn unindexed_keys_are_sized<'a>(
+    keys: impl Iterator<Item = &'a ForeignKey>,
+    table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
+    indexed: impl Fn(&ForeignKey) -> bool,
+) -> bool {
+    keys.filter(|key| table(key).is_none_or(|(partition, rows)| !partition && rows.is_none())).all(indexed)
 }
 
 pub struct ForeignKeyCheck<'a, Covered> {
@@ -72,7 +84,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
         let mut cases = Vec::new();
         for key in &unindexed {
             if let Some(rows) = key.large_table() {
-                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans);
+                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans, self.words.opt_in.is_some());
                 cases.push(UnindexedFk::Key(Box::new(finding)));
             }
         }
@@ -96,7 +108,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Chec
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> Result<culprit_check_kit::Findings> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
@@ -115,7 +127,7 @@ pub enum UnindexedFk<'s> {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"),
+        SharedCheck::UnindexedForeignKey,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::ForeignKeys],
         || culprit_check_kit::CheckText {
@@ -123,7 +135,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.unindexed_fk.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().unindexed_foreign_key);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::UnindexedForeignKey);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
@@ -348,7 +360,7 @@ fn type_mismatch_finding_decision(m: &TypeMismatch<'_>) -> IndexDecision {
         key!("check.unindexed_fk.metric.parent_column"),
         format!("{}.{} ({})", fk.ref_table, p_col.name, p_col.data_type),
     ));
-    decision.metrics.push(IndexMetric::said_text(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    decision.metrics.push(IndexMetric::said_name(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
     decision
 }
 
@@ -583,8 +595,6 @@ pub struct UnindexedKey<'s> {
     lookup_parent_rows: Option<f64>,
     /// An index led by the key that its filter keeps from serving it.
     filtered_index: Option<&'s IndexStat>,
-    /// SQLite, which checks a key only on connections that turn PRAGMA foreign_keys on.
-    opt_in: bool,
     severity: Severity,
     score: f64,
     confidence: Confidence,
@@ -596,6 +606,7 @@ fn unindexed_key<'s>(
     rows: f64,
     profile: &'static culprit_model::Profile,
     plans: CheckPlans<'_>,
+    opt_in: bool,
 ) -> UnindexedKey<'s> {
     let base = catalog.base;
     let fk = missing.key;
@@ -616,7 +627,6 @@ fn unindexed_key<'s>(
     let parent_table =
         parent.map(|t| (t.schema.as_str(), t.name.as_str())).unwrap_or((fk.ref_schema.as_str(), fk.ref_table.as_str()));
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
-    let opt_in = profile.foreign_keys_opt_in_per_connection();
     let parent_deletes = parent.and_then(|t| t.deletes).filter(|d| *d > 0.0);
     let deletes_a_day = parent_deletes.and_then(|d| counter.days.map(|days| d / days));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
@@ -633,8 +643,9 @@ fn unindexed_key<'s>(
         .flatten();
     let parent_cold_measured =
         parent_cold.is_some_and(|(cold, _)| counter.days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
+    // A cascade is urgent when the parent is seen deleting rows, never because its deletes weren't counted.
     let mut severity = if ((rows >= FK_MEDIUM_ROWS && (measured || parent_cold_measured))
-        || (rows >= 100_000.0 && cascading && quiet_parent.is_none()))
+        || (rows >= 100_000.0 && cascading && parent_deletes.is_some()))
         && !opt_in
     {
         Severity::Medium
@@ -676,7 +687,6 @@ fn unindexed_key<'s>(
         quiet_parent,
         lookup_parent_rows: lookup_parent_rows(parent),
         filtered_index: missing.filtered_index(base),
-        opt_in,
         severity,
         score,
     }
@@ -728,14 +738,14 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
     decision.facts.advice.disappears_after_rescan = true;
     decision.facts.advice.running_totals_explained = !k.slowed.is_empty() && k.between_scans.applies();
     decision.metrics.push(IndexMetric::said(key!("common.metric.rows_in_table"), k.rows, Unit::Rows));
-    decision.metrics.push(IndexMetric::said_text(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
+    decision.metrics.push(IndexMetric::said_name(key!("check.unindexed_fk.metric.foreign_key"), fk.name.clone()));
     if let Some(rule) = fk.delete_rule.as_deref() {
         decision
             .metrics
             .push(IndexMetric::said_text(key!("check.unindexed_fk.metric.on_delete"), format!("ON DELETE {rule}")));
     }
-    decision.evidence.queries =
-        k.listed.iter().take(5).map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect();
+    let references = k.listed.iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None });
+    decision.evidence.queries = first_few(5, references);
     decision.facts.fix_kind = k.create_sql.is_some().then_some(FixActionKind::CreateIndex);
     decision.facts.index_advice = Some(IndexAdviceRole::Add);
     decision
@@ -780,10 +790,8 @@ fn word_key(k: &UnindexedKey<'_>, wording: ForeignKeyWords) -> Words {
             child = &child
         ));
     }
-    if k.opt_in
-        && let Some(note) = wording.opt_in
-    {
-        words.caveats.push(note());
+    if let Some(opt_in) = wording.opt_in {
+        words.caveats.push(opt_in(1));
     }
     set_label(&mut words, t!("check.unindexed_fk.impact", rows = format::count(k.rows)));
     if let Some(impact) = &k.impact {
@@ -907,7 +915,6 @@ fn filtered_caveat(i: &IndexStat, parent: &str) -> String {
 pub struct UnindexedPattern<'s> {
     database: &'s str,
     scripts: Option<culprit_model::AdviceSql>,
-    opt_in: bool,
     concurrently: bool,
     /// The keys the database checks, and those no index serves.
     total: usize,
@@ -940,7 +947,6 @@ fn unindexed_fk_pattern<'s>(
         scripts: profile.dialect().advice_syntax().and_then(|syntax| {
             culprit_model::AdviceSql::join_batches(small.iter().filter_map(|(fk, _)| create_sql(catalog, fk)), syntax)
         }),
-        opt_in: profile.foreign_keys_opt_in_per_connection(),
         concurrently: profile.online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently,
         total,
         unindexed: unindexed.len(),
@@ -991,7 +997,7 @@ fn pattern_decision(p: &UnindexedPattern<'_>) -> IndexDecision {
 
 fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     let under = format::count(FK_OWN_FINDING_ROWS);
-    let (total, unindexed) = (p.total.to_string(), p.unindexed.to_string());
+    let (total, unindexed) = (format::digits(p.total.to_string()), format::digits(p.unindexed.to_string()));
     let mut words = Words {
         title: if p.unindexed == p.total {
             t!("check.unindexed_fk.title.pattern_all", total = &total)
@@ -1000,26 +1006,24 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
         },
         ..Words::default()
     };
-    let names = p
-        .small
-        .iter()
-        .take(4)
-        .map(|(fk, rows)| {
+    let names = first_few(
+        4,
+        p.small.iter().map(|(fk, rows)| {
             t!(
                 "check.unindexed_fk.pattern.key",
                 key = format!("{}({})", fk.table, fk.columns.join(", ")),
                 rows = format::count(*rows)
             )
-        })
-        .collect::<Vec<_>>();
+        }),
+    );
     let elsewhere = [
-        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = p.big.to_string())),
-        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = p.unknown.to_string())),
+        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = p.big)),
+        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = p.unknown)),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
-    let small = p.small.len().to_string();
+    let small = format::digits(p.small.len().to_string());
     let listed = if p.small.len() <= 4 { "all" } else { "largest" };
     let mut summary = vec![
         if elsewhere.is_empty() {
@@ -1045,15 +1049,14 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     match p.filtered.as_slice() {
         [] => {}
         [one] => summary.push(t!("check.unindexed_fk.summary.pattern_filtered_one", index = &one.name)),
-        many => summary.push(t!("check.unindexed_fk.summary.pattern_filtered", count = many.len().to_string())),
+        many => summary
+            .push(t!("check.unindexed_fk.summary.pattern_filtered", count = format::digits(many.len().to_string()))),
     }
     summary.push(t!("check.unindexed_fk.summary.pattern_habit"));
     words.summary = summary.join(" ");
     set_label(&mut words, t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
-    if p.opt_in
-        && let Some(note) = wording.pattern_opt_in
-    {
-        words.caveats.push(note());
+    if let Some(opt_in) = wording.opt_in {
+        words.caveats.push(opt_in(p.unindexed));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
     if p.concurrently
@@ -1319,3 +1322,6 @@ fn reads_whole(
         (n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n)
     })
 }
+
+#[cfg(test)]
+mod tests;

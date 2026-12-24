@@ -1,20 +1,21 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
 
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
 use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
-#[cfg(feature = "collector")]
-use crate::collector::{
-    analytical::test_support::LocalCaptureFixture,
-    outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
-};
 use culprit_core::telemetry::*;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
 use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
+};
+#[cfg(feature = "collector")]
+use culprit_native_collector::collector::{
+    analytical::test_support::LocalCaptureFixture,
+    outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
 };
 #[cfg(feature = "collector")]
 use std::time::Duration;
@@ -33,9 +34,9 @@ mod scalar_grant;
 #[cfg(feature = "mssql-native-tests")]
 use super::MssqlBinding;
 #[cfg(feature = "mssql-native-tests")]
-use crate::collector::capture::SourceFactory;
-#[cfg(feature = "mssql-native-tests")]
 use crate::{TelemetryProvider, TelemetryRequest};
+#[cfg(feature = "mssql-native-tests")]
+use culprit_native_collector::collector::capture::SourceFactory;
 #[cfg(feature = "mssql-native-tests")]
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
@@ -47,7 +48,7 @@ struct OwnedSqlSource(MssqlBinding);
 impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+    ) -> std::sync::Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
         crate::capture_fixture_roster()
     }
 
@@ -102,7 +103,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     definition.context.identity.statement_start_bytes = 0;
     definition.context.identity.statement_end_bytes = -1;
     definition.context.query_hash = Some("0x0123456789ABCDEF".into());
-    definition.context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    definition.context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));
     definition.context.source_text_complete = true;
     definition.module_parameters = None;
     definition.current_type_schema = None;
@@ -122,12 +123,12 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     )
     .unwrap();
     definition.statement = MssqlCachedPayload {
-        source_utf16_bytes: definition.context.source_text_bytes.clone(),
+        source_utf16_bytes: definition.context.source_text_bytes,
         native_sha256: Some(digest(sql.as_bytes())),
         payload: DefinitionPayload::sql_with_grammar(sql, culprit_mssql_portable::PROFILE.grammar()),
     };
     definition.batch_plan = MssqlCachedPayload {
-        source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(xml.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(xml.as_bytes())),
         payload: culprit_plans::redact::plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
     };

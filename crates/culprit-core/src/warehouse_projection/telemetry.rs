@@ -3,14 +3,14 @@
 mod schema;
 use super::operational::WindowCapture;
 use crate::evidence::EvidenceCapture;
-use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
+use crate::retained_synthesis::collected_evidence::native_operations::{QualifiedWindowProjection, declared_meaning};
 use crate::telemetry::TelemetryRecord;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::{
     admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
 };
-use culprit_model::Result;
+use culprit_model::{Result, UtcInstant};
 use culprit_protocol::{WindowNativeClock, WindowReplicationPoint};
 use schema::SchemaHeads;
 
@@ -28,11 +28,10 @@ pub(super) fn qualify_operational_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<OperationalWindows> {
-    let meaning = NativeMeaning::default();
     let mut windows = BTreeMap::new();
     for capture in captures {
         check_cancelled()?;
-        if let Some(projection) = meaning.for_original(capture.source())?
+        if let Some(projection) = declared_meaning(capture.source())?
             && let Some(window) = projection.qualify_window(capture, from_capture(capture)?)?
         {
             windows.insert(capture.range_id().to_owned(), window);
@@ -194,11 +193,12 @@ fn order_by_clock<T>(points: &mut [T], clock: impl Fn(&T) -> &WindowNativeClock)
     points.sort_by(|a, b| clock_sort_key(clock(a)).cmp(&clock_sort_key(clock(b))));
 }
 
-// WindowNativeClock::from_bounds has already normalized both bounds to fixed-width UTC.
-fn clock_sort_key(clock: &WindowNativeClock) -> (&str, &str) {
+fn clock_sort_key(clock: &WindowNativeClock) -> Option<(&UtcInstant, &UtcInstant)> {
     match clock {
-        WindowNativeClock::Interval { from, until } | WindowNativeClock::Observation { from, until } => (from, until),
-        WindowNativeClock::Unknown => ("", ""),
+        WindowNativeClock::Interval { from, until } | WindowNativeClock::Observation { from, until } => {
+            Some((from, until))
+        }
+        WindowNativeClock::Unknown => None,
     }
 }
 

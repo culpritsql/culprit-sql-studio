@@ -10,7 +10,7 @@ use serde_json::json;
 fn native_instant(value: &str) -> chrono::NaiveDateTime {
     // These are native offset-free statistic timestamps, never source UTC observation bounds. Exact
     // parsed instants may differ in fractional formatting; no rounding/tolerance or UTC is invented.
-    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").unwrap()
+    culprit_model::time::parse_local_time(value).unwrap()
 }
 
 async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {

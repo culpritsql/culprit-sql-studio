@@ -1,0 +1,764 @@
+use super::*;
+use crate::collector::outbox::queue_room;
+use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
+use culprit_core::telemetry::MssqlDiagnosticFocus;
+use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+};
+use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
+};
+mod rows;
+pub(super) use rows::RowSelection;
+use rows::referenced_rows;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputInstallation {
+    Pending { generation: i64 },
+    EvidenceOnly,
+}
+
+enum ReferenceUse {
+    Evidence,
+    ActivityAuthority,
+}
+
+/// One fully authenticated local/restored body. A selected batch keeps it only while checking that capture.
+pub(super) struct DiagnosticReferenceRows {
+    pub(super) parent: DiagnosticCaptureRef,
+    pub(super) source: CollectionDescription,
+    pub(super) investigation: Option<DiagnosticInvestigationLineage>,
+    pub(super) rows: Vec<DiagnosticInputRow>,
+}
+
+impl DiagnosticReferenceRows {
+    fn original_rows(&self) -> Vec<DiagnosticOriginalRow<'_>> {
+        self.rows.iter().map(DiagnosticInputRow::original).collect()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! { static REFERENCE_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn count_reference_body_reads<T>(read: impl FnOnce() -> Result<T>) -> Result<(T, usize)> {
+    let previous = REFERENCE_BODY_READS.replace(0);
+    let result = read();
+    let count = REFERENCE_BODY_READS.replace(previous);
+    result.map(|value| (value, count))
+}
+
+impl CaptureStore {
+    pub(super) fn diagnostic_input_state(
+        &self,
+        reference: &DiagnosticCaptureRef,
+        controller_version: u32,
+    ) -> Result<DiagnosticInputState> {
+        if !reference.is_valid() || controller_version == 0 {
+            return Err(locate_error!(integrity()));
+        }
+        let stored = self.journal.with_conn(|conn| stored::acknowledgement(conn, &reference.capture.observation_id))?;
+        let Some(stored) = stored else {
+            return Ok(DiagnosticInputState::Missing);
+        };
+        let parent: DiagnosticCaptureRef = decode(&stored.parent)?;
+        let source: CollectionDescription = decode(&stored.source)?;
+        let investigation = decode_investigation(stored.investigation.as_deref())?;
+        if parent != *reference
+            || stored.controller_version != controller_version
+            || stored.evidence_only && !stored.acknowledged
+            || source.captured_range().map_err(|_| locate_error!(integrity()))?.scope_id != parent.source_scope_id
+            || !eligible_source(&source, investigation.as_ref())? && !stored.evidence_only
+        {
+            return Err(locate_error!(integrity()));
+        }
+        Ok(if stored.evidence_only {
+            DiagnosticInputState::EvidenceOnly
+        } else if stored.acknowledged {
+            DiagnosticInputState::Consumed
+        } else {
+            DiagnosticInputState::Pending
+        })
+    }
+
+    /// Whether nothing of this input has to come back from the archive: it is done, or its rows are still here. A
+    /// damaged original doesn't count, because the archive's copy can take its place.
+    pub(super) fn holds_diagnostic_input(&mut self, reference: &DiagnosticCaptureRef) -> Result<bool> {
+        let id = &reference.capture.observation_id;
+        Ok(match self.diagnostic_input_state(reference, DIAGNOSTIC_CONTROLLER_VERSION)? {
+            DiagnosticInputState::Missing | DiagnosticInputState::EvidenceOnly => false,
+            DiagnosticInputState::Consumed => true,
+            DiagnosticInputState::Pending => {
+                self.journal.with_conn(|conn| stored::is_restored(conn, id))?
+                    || self.validated(id).is_ok_and(|held| held.manifest_sha == reference.manifest_sha256)
+            }
+        })
+    }
+
+    pub(super) fn next_diagnostic_input(&mut self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
+        Ok(self.next_diagnostic_input_beside(controller_version, &[], 0)?.map(|(_, input)| input))
+    }
+
+    /// The oldest pending input of a target that isn't waiting, with the position of the last one passed over.
+    pub(super) fn next_diagnostic_input_beside(
+        &mut self,
+        controller_version: u32,
+        waiting: &[String],
+        mut passed: i64,
+    ) -> Result<Option<(i64, DiagnosticInput)>> {
+        while let Some((position, id)) =
+            self.journal.with_conn(|conn| stored::next_input(conn, controller_version, passed))?
+        {
+            if waiting.is_empty() || !waiting.contains(&self.input_target(&id)?) {
+                return Ok(Some((passed, self.diagnostic_input(&id, controller_version)?)));
+            }
+            passed = position;
+        }
+        Ok(None)
+    }
+
+    /// The target whose checkpoint the analysis of this input continues.
+    fn input_target(&self, id: &str) -> Result<String> {
+        let stored = self
+            .journal
+            .with_conn(|conn| stored::acknowledgement(conn, id))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        let source: CollectionDescription = decode(&stored.source)?;
+        let investigation = decode_investigation(stored.investigation.as_deref())?;
+        controller_target(&source, investigation.as_ref())?.telemetry_id()
+    }
+    pub(crate) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
+        let input = self.diagnostic_input_base(id, controller_version)?;
+        self.populate_original_history(input)
+    }
+
+    // Only a view returned by the canonical/restored body owner may supply these rows. The serialized
+    // commit still reloads its journal metadata/head and authenticates the complete historical priors.
+    pub(super) fn diagnostic_input_from_reference_rows(
+        &mut self,
+        original: &DiagnosticReferenceRows,
+        controller_version: u32,
+    ) -> Result<DiagnosticInput> {
+        let input = self.diagnostic_input_base_with_rows(
+            &original.parent.capture.observation_id,
+            controller_version,
+            Some(original),
+        )?;
+        self.populate_original_history(input)
+    }
+
+    fn populate_original_history(&mut self, mut input: DiagnosticInput) -> Result<DiagnosticInput> {
+        input.historical_episodes =
+            self.original_history_episodes(&input.source, &input.parent, &input.rows, input.original_history.as_ref())?;
+        input.historical_episodes.retain(|episode| {
+            !input
+                .checkpoint
+                .as_ref()
+                .is_some_and(|checkpoint| checkpoint.episodes.iter().any(|active| active.id == episode.id))
+        });
+        Ok(input)
+    }
+
+    fn pinned_predecessors(
+        &mut self,
+        parent: &DiagnosticCaptureRef,
+        max_count: u32,
+    ) -> Result<Vec<DiagnosticReferenceRows>> {
+        let id = &parent.capture.observation_id;
+        let limit = max_count.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+        let ids = self
+            .journal
+            .with_conn(|conn| capture_journal::pins::targets(conn, &format!("input:{id}"), Some(id), limit))?;
+        if ids.len() > max_count as usize {
+            return Err(locate_error!(integrity()));
+        }
+        ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect()
+    }
+
+    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationHistoryFrame>> {
+        self.pinned_predecessors(parent, REPLICATION_PRESSURE_CAPTURE_COUNT - 1)?
+            .into_iter()
+            .map(|original| {
+                ReplicationHistoryFrame::from_rows(&original.source, &original.parent, &original.original_rows())?
+                    .ok_or_else(|| locate_error!(integrity()))
+            })
+            .collect()
+    }
+
+    fn counter_predecessors(&mut self, parent: &DiagnosticCaptureRef, depth: u32) -> Result<Vec<CounterIncidentFrame>> {
+        self.pinned_predecessors(parent, depth)?
+            .into_iter()
+            .map(|original| {
+                let evidence =
+                    DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
+                evidence.into_counter_frame().ok_or_else(|| locate_error!(integrity()))
+            })
+            .collect()
+    }
+    pub(super) fn diagnostic_input_base(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
+        self.diagnostic_input_base_with_rows(id, controller_version, None)
+    }
+
+    fn diagnostic_input_base_with_rows(
+        &mut self,
+        id: &str,
+        controller_version: u32,
+        original: Option<&DiagnosticReferenceRows>,
+    ) -> Result<DiagnosticInput> {
+        let stored = self
+            .journal
+            .with_conn(|conn| stored::contents(conn, id))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
+        let parent: DiagnosticCaptureRef = decode(&stored.parent)?;
+        let source: CollectionDescription = decode(&stored.source)?;
+        let investigation = decode_investigation(stored.investigation.as_deref())?;
+        if !parent.is_valid()
+            || parent.capture.observation_id != id
+            || stored.version != controller_version
+            || source.captured_range()?.scope_id != parent.source_scope_id
+        {
+            return Err(locate_error!(integrity()));
+        }
+        let rows = if let Some(original) = original {
+            if original.parent != parent
+                || original.source != source
+                || encode_investigation(original.investigation.as_ref())?
+                    != encode_investigation(investigation.as_ref())?
+            {
+                return Err(locate_error!(integrity()));
+            }
+            rows::select_diagnostic_references(&source, investigation.as_ref(), &original.rows)?
+        } else if let Some(restored) = stored.restored {
+            if restored.len() > MAX_RESTORED_INPUT_BYTES
+                || stored.checksum.as_deref()
+                    != Some(restored_checksum(&parent, &source, investigation.as_ref(), &restored)?.as_str())
+            {
+                return Err(locate_error!(integrity()));
+            }
+            positioned_references(&parent, &source, decode(&restored)?, investigation.as_ref())?
+        } else {
+            let (validated, rows) = self.validated_rows(id, RowSelection::Diagnostic)?;
+            if validated.manifest_sha != parent.manifest_sha256
+                || validated.manifest.description.as_ref() != Some(&source)
+                || encode_investigation(validated.manifest.investigation.as_ref())?
+                    != encode_investigation(investigation.as_ref())?
+            {
+                return Err(locate_error!(integrity()));
+            }
+            referenced_rows(&parent, &source, rows, investigation.as_ref())?
+        };
+        let key = controller_key(&parent, controller_target(&source, investigation.as_ref())?, controller_version)?;
+        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &key))?;
+        let (expected_head, checkpoint) =
+            head.map(|(receipt, checkpoint)| (receipt.capture.observation_id, checkpoint)).unzip();
+        let original_history = stored.original_history.as_deref().map(decode).transpose()?;
+        Ok(DiagnosticInput {
+            original_history,
+            historical_episodes: vec![],
+            counter_predecessors: match counter_history_depth(&source) {
+                0 => Vec::new(),
+                depth => self.counter_predecessors(&parent, depth)?,
+            },
+            replication_predecessors: if source.replication_trend_context().is_some() {
+                self.replication_predecessors(&parent)?
+            } else {
+                vec![]
+            },
+            parent: parent.clone(),
+            source: source.clone(),
+            investigation,
+            connection: stored.connection,
+            rows,
+            controller_version,
+            checkpoint,
+            expected_head,
+        })
+    }
+
+    pub(in crate::collector::diagnostics) fn diagnostic_reference(
+        &mut self,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<(CollectionDescription, ExportedRecord)> {
+        self.diagnostic_reference_for(reference, ReferenceUse::Evidence)
+    }
+
+    fn diagnostic_reference_for(
+        &mut self,
+        reference: &DiagnosticEvidenceRef,
+        purpose: ReferenceUse,
+    ) -> Result<(CollectionDescription, ExportedRecord)> {
+        if !reference.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let DiagnosticReferenceRows { parent, source, rows, .. } =
+            self.diagnostic_reference_rows(&reference.capture.observation_id)?;
+        if parent != reference.capture_ref() {
+            return Err(locate_error!(integrity()));
+        }
+        let position =
+            rows.iter().position(|row| row.reference == *reference).ok_or_else(|| locate_error!(integrity()))?;
+        if matches!(purpose, ReferenceUse::ActivityAuthority) {
+            let NativeRecordIdentity::Activity(key) = &reference.native_key else {
+                return Err(locate_error!(integrity()));
+            };
+            let original = rows
+                .iter()
+                .map(|row| {
+                    let TelemetryRecord::Activity(observation) = &row.row.record else {
+                        return Err(locate_error!(integrity()));
+                    };
+                    Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let frame = ActivityFrameEvidence::new(&source, &original, true)?;
+            if !frame.has_session_generation_authority(&key.session) {
+                return Err(locate_error!(CollectionStop::SourceChanged.error()));
+            }
+        }
+        rows.into_iter().nth(position).map(|row| (source, row.row)).ok_or_else(|| locate_error!(integrity()))
+    }
+
+    pub(super) fn diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {
+        let restored = self.journal.with_conn(|conn| stored::contents(conn, id))?;
+        let (parent, source, investigation, rows) =
+            if let Some(stored) = restored.filter(|stored| stored.restored.is_some()) {
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    REFERENCE_BODY_READS.set(REFERENCE_BODY_READS.get() + 1);
+                }
+                let restored = stored.restored.as_deref().ok_or_else(|| locate_error!(integrity()))?;
+                let parent = decode::<DiagnosticCaptureRef>(&stored.parent)?;
+                let source = decode::<CollectionDescription>(&stored.source)?;
+                let investigation = decode_investigation(stored.investigation.as_deref())?;
+                if restored.len() > MAX_RESTORED_INPUT_BYTES
+                    || stored.checksum.as_deref()
+                        != Some(restored_checksum(&parent, &source, investigation.as_ref(), restored)?.as_str())
+                {
+                    return Err(locate_error!(integrity()));
+                }
+                let rows = positioned_references(&parent, &source, decode(restored)?, investigation.as_ref())?;
+                (parent, source, investigation, rows)
+            } else {
+                return self.canonical_diagnostic_reference_rows(id);
+            };
+        Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
+    }
+
+    pub(super) fn canonical_diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            REFERENCE_BODY_READS.set(REFERENCE_BODY_READS.get() + 1);
+        }
+        let (validated, rows) = self.validated_rows(id, RowSelection::All)?;
+        let parent = DiagnosticCaptureRef {
+            capture: validated.manifest.capture.clone(),
+            manifest_sha256: validated.manifest_sha.clone(),
+            source_scope_id: validated.range()?.scope_id,
+        };
+        let source = validated.manifest.description.ok_or_else(|| locate_error!(integrity()))?;
+        let investigation = validated.manifest.investigation;
+        let rows = referenced_rows(&parent, &source, rows, None)?;
+        Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
+    }
+
+    pub(crate) fn verify_focus_parent(&mut self, focus: &ActivityRequestFocus) -> Result<()> {
+        let (source, row) = self.diagnostic_reference_for(&focus.parent, ReferenceUse::ActivityAuthority)?;
+        let TelemetryRecord::Activity(original) = &row.record else {
+            return Err(locate_error!(integrity()));
+        };
+        if !focus.matches_parent(&source, original, &focus.parent) {
+            return Err(locate_error!(integrity()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_page_writer_focus(&mut self, focus: &PageWaitWriterFocus) -> Result<()> {
+        self.page_writer_contexts(focus).map(|_| ())
+    }
+
+    /// The original frame is authenticated before native page capture. Its member/role are never filled later.
+    pub(super) fn verified_page_task_activity(
+        &mut self,
+        activity: &DiagnosticCaptureRef,
+    ) -> Result<(DiagnosticInput, NativeReadContext, Vec<ActivityRequestSelector>)> {
+        if !activity.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let original = self.diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        if original.parent != *activity
+            || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
+        {
+            return Err(locate_error!(integrity()));
+        }
+        let frame = original.activity_frame()?;
+        if !MssqlDiagnosticFocus::supports_page_task_population(&frame) {
+            return Err(locate_error!(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::message!("collection.unsupported"),
+            )));
+        }
+        let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame)?;
+        let context = frame.context().clone();
+        Ok((original, context, requests))
+    }
+
+    pub(super) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Result<()> {
+        if !focus.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let parent =
+            self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        let frame = parent.activity_frame()?;
+        let (source, row) = self.diagnostic_reference(&focus.page)?;
+        source
+            .authenticates_task_holder(focus, &row.record, &frame)
+            .then_some(())
+            .ok_or_else(|| locate_error!(integrity()))
+    }
+
+    pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Result<Vec<DiagnosticEvidenceRef>> {
+        if !focus.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let original = &focus.waiter.participant;
+        let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        let frame = parent.activity_frame()?;
+        let (source, row) = self.diagnostic_reference(&focus.page)?;
+        source.writer_blocking_contexts(focus, &row.record, &frame)
+    }
+    pub(crate) fn verify_source_read_parent(
+        &mut self,
+        focus: &SourceReadFocus,
+        execution: &SourceReadExecutionScope,
+    ) -> Result<()> {
+        if !focus.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let purpose = if focus.basis.stream == TelemetryStream::ActivityObservations {
+            ReferenceUse::ActivityAuthority
+        } else {
+            ReferenceUse::Evidence
+        };
+        let (source, row) = self.diagnostic_reference_for(&focus.basis, purpose)?;
+        if !focus.matches_basis(&source, &row, execution) {
+            return Err(locate_error!(integrity()));
+        }
+        let Some(prerequisite) = focus.prerequisite.observation() else {
+            return Ok(());
+        };
+        let context = self.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        if let Some(participant) =
+            focus.prerequisite.activity_participant(&context.source).map_err(|_| locate_error!(integrity()))?
+        {
+            self.verify_focus_parent(participant)?;
+        }
+        if context.parent != prerequisite.capture_ref()
+            || !focus.matches_prerequisite_input(&source, &row, &context.source, &context.original_rows())
+        {
+            return Err(locate_error!(integrity()));
+        }
+        Ok(())
+    }
+    pub(crate) fn verify_investigation_intent(&mut self, intent: &DiagnosticInvestigationIntent) -> Result<()> {
+        if !intent.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        match &intent.focus {
+            DiagnosticFocus::SourceRead { focus } => {
+                let Some(execution) = intent.native_execution() else {
+                    return Err(locate_error!(integrity()));
+                };
+                self.verify_source_read_parent(focus, execution)?;
+            }
+            DiagnosticFocus::RecordedExecution { focus } => {
+                let (source, row) = self.diagnostic_reference(&focus.parent)?;
+                if !intent.matches_parent_record(&source, &row) {
+                    return Err(locate_error!(integrity()));
+                }
+            }
+            _ => self.verify_activity_focus(intent)?,
+        }
+        if let Some(owner) = &intent.shared_owner {
+            let (source, row) = self.diagnostic_reference(owner)?;
+            if !intent.matches_shared_owner(&source, &row) {
+                return Err(locate_error!(integrity()));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn diagnostic_owner(
+        &mut self,
+        identity: &CaptureIdentity,
+    ) -> Result<Option<(DiagnosticEvidenceRef, CollectionDescription, ExportedRecord)>> {
+        let (validated, rows) = self.validated_rows(&identity.observation_id, RowSelection::SharedOwner)?;
+        if validated.manifest.capture != *identity {
+            return Err(locate_error!(integrity()));
+        }
+        let source = validated.manifest.description.clone().ok_or_else(|| locate_error!(integrity()))?;
+        if !matches!(source.target, CollectionTarget::Shared(_)) {
+            return Ok(None);
+        }
+        if !shared_owner_source(&source) {
+            return Ok(None);
+        }
+        let parent = DiagnosticCaptureRef {
+            capture: identity.clone(),
+            manifest_sha256: validated.manifest_sha.clone(),
+            source_scope_id: source.captured_range()?.scope_id,
+        };
+        let rows = referenced_rows(&parent, &source, rows, None)?;
+        Ok(rows.into_iter().find_map(|row| {
+            let TelemetryRecord::Operational(observation) = &row.row.record else {
+                return None;
+            };
+            let positive = source.observation.snapshot()?.sources.iter().any(|coverage| {
+                coverage.source == observation.source
+                    && coverage.records > 0
+                    && matches!(
+                        coverage.state,
+                        culprit_model::SourceState::Collected | culprit_model::SourceState::Partial
+                    )
+            });
+            positive.then(|| (row.reference, source.clone(), row.row))
+        }))
+    }
+    #[cfg(test)]
+    pub(crate) fn restore_diagnostic_input(&mut self, input: RestoredInput) -> Result<()> {
+        let generation = self.journal.with_conn(super::retirement::generation)?;
+        self.restore_diagnostic_input_at_generation(input, generation)?.saved()
+    }
+    /// The archive said that this input is pending when the queue had this generation. It is stale if the queue has
+    /// retired anything since then, because that may have been the diagnosis of this input.
+    pub(crate) fn restore_diagnostic_input_at_generation(
+        &mut self,
+        input: RestoredInput,
+        generation: i64,
+    ) -> Result<HistoryStep<()>> {
+        self.install_diagnostic_input(input, InputInstallation::Pending { generation }, None)
+    }
+    pub(crate) fn cache_diagnostic_evidence(&mut self, input: RestoredInput) -> Result<()> {
+        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, None)?.saved()
+    }
+    /// Every archived capture clears what nobody holds. Without this, a queue that is being cleared could take the
+    /// evidence away again while the rest of the same history is still on its way.
+    pub(crate) fn hold_original_history(&mut self, evidence: RestoredInput, holder: &str) -> Result<()> {
+        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))?.saved()
+    }
+    pub(crate) fn release_original_histories(&mut self) -> Result<()> {
+        self.journal.with_tx(|tx| {
+            stored::release_histories(tx)?;
+            super::retirement::compact(tx)
+        })
+    }
+    fn install_diagnostic_input(
+        &mut self,
+        input: RestoredInput,
+        installation: InputInstallation,
+        holder: Option<&str>,
+    ) -> Result<HistoryStep<()>> {
+        if !matches!(&self.authority, RevisionAuthority::Recovery {store_id} if *store_id==input.store_id) {
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+        }
+        if !input.parent.is_valid()
+            || input.connection.is_empty()
+            || input.connection.len() > 256
+            || input.connection.chars().any(char::is_control)
+        {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        let investigation = encode_investigation(input.investigation.as_ref())?;
+        let accepted = match installation {
+            InputInstallation::Pending { .. } => eligible_source(&input.source, input.investigation.as_ref())?,
+            InputInstallation::EvidenceOnly => evidence_cache_source(&input.source, input.investigation.as_ref())?,
+        };
+        if !accepted {
+            return Err(locate_error!(integrity()));
+        }
+        let rows =
+            positioned_references(&input.parent, &input.source, input.rows.clone(), input.investigation.as_ref())?;
+        if rows.iter().any(|row| !row.row.record.is_valid()) {
+            return Err(locate_error!(integrity()));
+        }
+        if input.source.observation.is_source_read_result()
+            && !source_read_retains_rows(&input.source, input.investigation.as_ref())?
+            && !input.rows.is_empty()
+        {
+            return Err(locate_error!(integrity()));
+        }
+        let encoded = encode(&input.rows)?;
+        let checksum = restored_checksum(&input.parent, &input.source, input.investigation.as_ref(), &encoded)?;
+        let pending = installation != InputInstallation::EvidenceOnly;
+        if encoded.len() > MAX_RESTORED_INPUT_BYTES {
+            return Err(if pending { too_large() } else { locate_error!(problem(OutboxProblem::Capacity)) });
+        }
+        let parent_json = encode(&input.parent)?;
+        let source_json = encode(&input.source)?;
+        let lifecycle = self.lifecycle;
+        let limits = self.journal.limits().clone();
+        self.journal.with_accounted_tx(|tx| {
+            if let InputInstallation::Pending { generation } = installation
+                && super::retirement::generation(tx)? != generation
+            {
+                return Ok(HistoryStep::Stale(locate_error!(DeliveryProblem::Conflict.error())));
+            }
+            let room = queue_room(tx, &limits, None)?;
+            let added = stored::restore_input(
+                tx,
+                lifecycle,
+                stored::RestoredBody {
+                    metadata: stored::NewInput {
+                        observation_id: &input.parent.capture.observation_id,
+                        version: DIAGNOSTIC_CONTROLLER_VERSION,
+                        parent_json: &parent_json,
+                        source_json: &source_json,
+                        connection: &input.connection,
+                        investigation: investigation.as_deref(),
+                    },
+                    encoded: &encoded,
+                    checksum: &checksum,
+                    evidence_only: !pending,
+                },
+                |parent, source| {
+                    if decode::<DiagnosticCaptureRef>(parent)? != input.parent
+                        || decode::<CollectionDescription>(source)? != input.source
+                    {
+                        return Err(locate_error!(integrity()));
+                    }
+                    Ok(())
+                },
+            )?;
+            if pending {
+                admit_restored(&room, Space { captures: 0, bytes: added })?;
+            }
+            if let Some(holder) = holder {
+                super::original_history::hold(tx, holder, &input.parent.capture.observation_id)?;
+            }
+            pin_restored_input(tx, &input, installation)?;
+            Ok(HistoryStep::Saved(()))
+        })
+    }
+}
+
+/// Whoever waits for room has to get it at some time.
+fn admit_restored(room: &QueueRoom, body: Space) -> Result<()> {
+    if !room.could_admit(Entrant::Restored, body) {
+        return Err(too_large());
+    }
+    room.admit(Entrant::Restored, body)
+}
+
+/// The same error as for an object of the archive that is more than its reader may take at once.
+fn too_large() -> Error {
+    locate_error!(DeliveryProblem::Capacity.error())
+}
+
+fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {
+    let id = &input.parent.capture.observation_id;
+    let acknowledged = stored::acknowledged(tx, id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+    if acknowledged {
+        return Ok(());
+    }
+    capture_journal::pin(tx, &format!("input:{id}"), id)?;
+    if installation == InputInstallation::EvidenceOnly {
+        return Ok(());
+    }
+
+    let owner = format!("focus:{id}");
+    if let Some(activity) = input.source.page_wait_targets().and_then(|capture| capture.original_activity) {
+        capture_journal::pin(tx, &owner, &activity.capture.observation_id)?;
+    }
+    let observed;
+    let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
+        if let Some(shared) = &intent.shared_owner {
+            capture_journal::pin(tx, &owner, &shared.capture.observation_id)?;
+        }
+        Some(&intent.focus)
+    } else {
+        observed = input.source.diagnostic_focus();
+        observed.as_ref()
+    };
+    if let Some(focus) = focus {
+        for reference in focus.references() {
+            capture_journal::pin(tx, &owner, &reference.capture.observation_id)?;
+        }
+    }
+    Ok(())
+}
+
+impl CaptureStore {
+    pub(super) fn restore_diagnostic_checkpoint(
+        &mut self,
+        recovered: crate::collector::delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
+    ) -> Result<()> {
+        if !self.lifecycle.allows_restoration() {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        let (range, checkpoint) = recovered.into_parts();
+        if !matches!(&self.authority, RevisionAuthority::Recovery {store_id} if *store_id==range.store_id()) {
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+        }
+        let reference = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
+        if !checkpoint.is_valid()
+            || checkpoint.target != range.manifest().source.target
+            || encode(&checkpoint)?.len() > MAX_CHECKPOINT_BYTES
+        {
+            return Err(locate_error!(integrity()));
+        }
+        let key = checkpoint.key()?;
+        self.journal.with_accounted_tx(|tx| {
+            if let Some((before, previous)) = stored::saved_checkpoint::<DiagnosticEpisode>(tx, &key)? {
+                let prior = before.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                let current = reference.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+                if prior.outbox_id != current.outbox_id {
+                    return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                }
+                let rank = |revision: &CaptureRevision| -> Result<(u64, u64)> {
+                    Ok((
+                        revision.owner_epoch.parse().map_err(|_| locate_error!(integrity()))?,
+                        revision.sequence.parse().map_err(|_| locate_error!(integrity()))?,
+                    ))
+                };
+                match rank(current)?.cmp(&rank(prior)?) {
+                    std::cmp::Ordering::Less => return Ok(()),
+                    std::cmp::Ordering::Equal => {
+                        if before != reference || previous != checkpoint {
+                            return Err(locate_error!(integrity()));
+                        }
+                        return Ok(());
+                    }
+                    std::cmp::Ordering::Greater => {}
+                }
+            }
+            stored::replace_checkpoint(tx, &key, &checkpoint, &reference)
+        })
+    }
+}
+
+impl CaptureStore {
+    /// The current checkpoint of one database or shared resource.
+    pub(super) fn diagnostic_checkpoint(
+        &self,
+        target: &CollectionTarget,
+        version: u32,
+    ) -> Result<Option<DiagnosticCheckpoint>> {
+        let key = culprit_protocol::diagnostic_checkpoint_key(target, version)?;
+        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &key))?;
+        Ok(head.map(|(_, checkpoint)| checkpoint))
+    }
+    pub(super) fn diagnostic_checkpoints(
+        &self,
+        version: u32,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<DiagnosticCheckpointPage> {
+        let page = self.journal.with_conn(|conn| stored::checkpoint_page(conn, version, cursor, limit))?;
+        Ok(DiagnosticCheckpointPage { checkpoints: page.checkpoints, next_cursor: page.next_cursor })
+    }
+}
+
+mod page_focus;

@@ -7,8 +7,10 @@ import { t } from "../../lib/i18n";
 
 const CHUNKS_PER_PAGE = 20;
 
+const hypertableFacts = (table: TableStat) => table.native?.engine === "postgres" ? table.native.facts : undefined;
+
 export function schemaTableHeading(table: TableStat) {
-  const storage = table.storage?.hypertable;
+  const storage = hypertableFacts(table);
   return {
     badge: table.kind === "hypertable" ? t("ui.table_header.hypertable") : null,
     counts: storage && <TableFact
@@ -20,7 +22,7 @@ export function schemaTableHeading(table: TableStat) {
 }
 
 export function HypertableChunks({ table }: { table: TableStat }) {
-  const storage = table.storage?.hypertable;
+  const storage = hypertableFacts(table);
   return storage ? <ChunkList key={JSON.stringify([table.schema, table.name])} hypertable={storage} /> : null;
 }
 

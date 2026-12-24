@@ -8,7 +8,7 @@ fn native(code: &str, line: u64) -> Value {
         "state_code":code,"error_severity":"ERROR","dbname":"context-only-database",
         "pid":539,"session_id":"5e0bf100.21b","session_start":"2020-01-01 01:00:00 UTC",
         "line_num":line,"query_id":-9007199254740993_i64,
-        "message":"private-native-message-canary","remote_host":"private-client-canary",
+        "message":"private-native-message-canary","remote_host":"client-canary",
         "statement":"SELECT 'private-value-canary' FROM items WHERE id=42"
     })
 }
@@ -32,7 +32,7 @@ fn run(tag: &str, input: &str, arguments: &[&str]) -> Output {
 }
 
 #[test]
-fn supplied_failures_work_without_a_workspace_and_export_no_private_values_or_database_owner() {
+fn supplied_failures_work_without_a_workspace_and_name_the_client_and_no_private_values() {
     let result = run("native-logs-no-workspace", &native("53200", 1).to_string(), &[]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let result: Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -42,17 +42,14 @@ fn supplied_failures_work_without_a_workspace_and_export_no_private_values_or_da
     assert_eq!(result["report"]["entries"].as_array().unwrap().len(), 1);
     let native = &result["evidence"]["fact"]["data"]["observations"][0];
     assert_eq!(native["query_id"], "-9007199254740993");
-    assert_eq!(native["database"], Value::Null);
+    assert_eq!(
+        (&native["database"], &native["client"]["host"]),
+        (&json!("context-only-database"), &json!("client-canary"))
+    );
     assert_eq!(native["severity"], "ERROR");
     assert_eq!(native["timestamp_utc"], "2020-01-01T01:02:03.123000000Z");
     let text = result.to_string();
-    for private in [
-        "context-only-database",
-        "private-native-message-canary",
-        "private-client-canary",
-        "private-value-canary",
-        "a-file-name-is-not-a-database-identity",
-    ] {
+    for private in ["private-native-message-canary", "private-value-canary", "a-file-name-is-not-a-database-identity"] {
         assert!(!text.contains(private), "{private}");
     }
 }

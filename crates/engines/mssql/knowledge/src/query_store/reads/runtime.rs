@@ -1,10 +1,9 @@
 //! One native runtime relation and sufficient-statistics interpretation for raw fragments and summaries.
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_nonnegative_number as optional_number,
+    NativeRow, RowError, count, integer, invalid_data, optional_nonnegative_number as optional_number,
     required_nonnegative_number as number,
 };
-use culprit_model::time::canonical_time;
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
+use culprit_model::{Counter, NativePlanIdentity, NativeQueryIdentity, Result, UtcInstant};
 
 pub use crate::query_store::sql::{milliseconds, relation};
 
@@ -22,9 +21,9 @@ pub struct Moments {
     pub max_us: f64,
 }
 impl Moments {
-    pub fn decode(row: &NativeRow) -> Result<Self> {
+    pub fn decode(row: &NativeRow) -> Result<Self, RowError> {
         Ok(Self {
-            executions: crate::row::narrow(integer(row, "executions")?)?,
+            executions: count(row, "executions")?.get(),
             duration_us: number(row, "duration_us")?,
             cpu_us: number(row, "cpu_us")?,
             logical_reads: number(row, "logical_reads")?,
@@ -46,12 +45,12 @@ pub struct PlanSummary {
     pub moments: Moments,
     pub costs: ExecutionCosts,
     pub page_server_reads: culprit_mssql_portable::reports::page_reads::PageServerReadSummary,
-    pub first_seen: Option<String>,
-    pub last_seen: Option<String>,
+    pub first_seen: Option<UtcInstant>,
+    pub last_seen: Option<UtcInstant>,
     pub forced: Option<bool>,
 }
 impl PlanSummary {
-    pub fn decode(row: &NativeRow) -> Result<Self> {
+    pub fn decode(row: &NativeRow) -> Result<Self, RowError> {
         let identity = crate::query_store::identity::query_identity(row)
             .map_err(|_| culprit_protocol::CollectionStop::SourceChanged.error())?;
         let plan_identity = crate::query_store::identity::plan_identity_for_query(row, "", identity.clone())
@@ -81,11 +80,8 @@ impl PlanSummary {
         })
     }
 }
-fn timestamp(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    match row.str(name) {
-        Some(value) => canonical_time(&value).map(Some),
-        None => Ok(None),
-    }
+fn timestamp(row: &NativeRow, name: &str) -> Result<Option<UtcInstant>> {
+    row.str(name).map(|value| UtcInstant::parse(&value)).transpose()
 }
 /// Outcomes and log volume belong to exactly the rows that supplied the runtime denominator. A later read can
 /// contain a different execution cohort after a native reset, even with the same query identity and count.
@@ -101,9 +97,9 @@ pub struct ExecutionCosts {
 }
 
 impl ExecutionCosts {
-    fn decode(row: &NativeRow, executions: u64) -> Result<Self> {
-        let count = |name| crate::row::narrow(integer(row, name)?);
-        let known: u64 = count("known_executions")?;
+    fn decode(row: &NativeRow, executions: u64) -> Result<Self, RowError> {
+        let count = |name| count(row, name).map(Counter::get);
+        let known = count("known_executions")?;
         let value = Self {
             executions,
             aborted: count("aborted")?,
@@ -114,7 +110,7 @@ impl ExecutionCosts {
             log_complete: match integer(row, "log_complete")? {
                 0 => false,
                 1 => true,
-                _ => return Err(invalid_data()),
+                _ => return Err(invalid_data().into()),
             },
         };
         if known > executions
@@ -122,7 +118,7 @@ impl ExecutionCosts {
             || value.aborted == 0 && value.aborted_us > 0.0
             || !value.log_complete && value.log_bytes.is_some()
         {
-            return Err(invalid_data());
+            return Err(invalid_data().into());
         }
         Ok(value)
     }
@@ -240,3 +236,6 @@ pub const LAYOUT: &str = concat!(
     super::layout::columns!(),
     ",\n o.actual_state_desc FROM sys.database_query_store_options o"
 );
+
+#[cfg(test)]
+mod tests;

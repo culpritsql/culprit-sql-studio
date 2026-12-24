@@ -2,18 +2,18 @@
 use culprit_model::file_kind::FileKind;
 use culprit_model::storage_summary::{StorageField, StorageFileSummary};
 use culprit_model::time::canonical_time;
-use culprit_model::{SourceState, StateSourceCoverage, format, t};
+use culprit_model::{Counter, SourceState, StateSourceCoverage, format, t};
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 
 use crate::resources::{
     files::{MssqlDatabaseFile, StorageFileSizeBasis},
     space::{
         StoragePopulation,
-        read::{StorageEvidence, StorageRead, StorageRow},
+        read::{StoragePoint, StorageRead},
     },
 };
 
-impl<Sample: StorageEvidence> StorageRead<Sample> {
+impl StorageRead {
     pub fn file_census(&self) -> Option<Read<'_>> {
         let source = self
             .sources
@@ -22,17 +22,17 @@ impl<Sample: StorageEvidence> StorageRead<Sample> {
         let rows = self
             .observations
             .iter()
-            .filter(|row| row.sample_identity().source.as_str() == source.source)
-            .map(|row| match row.storage_row().map(|point| point.row) {
-                Some(StorageRow::DatabaseFile(file)) => Row::File(File {
+            .filter(|row| row.source == source.source)
+            .map(|row| match &row.body {
+                StoragePoint::DatabaseFile(file) => Row::File(File {
                     kind: file.kind,
                     observed_at: &file.observed_at,
                     database_id: &file.native_database_id,
                     allocated_size: file.size_basis == StorageFileSizeBasis::Allocated,
-                    size_pages: &file.size_pages,
-                    used_pages: file.used_pages.as_deref(),
+                    size_pages: file.size_pages,
+                    used_pages: file.used_pages,
                 }),
-                Some(StorageRow::OperationalSpace(space))
+                StoragePoint::OperationalSpace(space)
                     if space.population == StoragePopulation::WritableOnlineDataFilegroups =>
                 {
                     Row::WritableDataFilegroups { observed_at: &space.observed_at }
@@ -50,8 +50,8 @@ pub struct File<'a> {
     pub observed_at: &'a str,
     pub database_id: &'a str,
     pub allocated_size: bool,
-    pub size_pages: &'a str,
-    pub used_pages: Option<&'a str>,
+    pub size_pages: Counter,
+    pub used_pages: Option<Counter>,
 }
 
 pub enum Row<'a> {
@@ -73,9 +73,9 @@ pub struct Totals<'a> {
     pub data_files: u32,
     pub log_files: u32,
     pub other_files: u32,
-    pub data_allocated_bytes: Option<String>,
-    pub data_used_bytes: Option<String>,
-    pub log_catalog_allocated_bytes: Option<String>,
+    pub data_allocated_bytes: Option<Counter>,
+    pub data_used_bytes: Option<Counter>,
+    pub log_catalog_allocated_bytes: Option<Counter>,
 }
 
 pub fn explain(read: &Read<'_>) -> Option<Box<StorageFileSummary>> {
@@ -121,9 +121,9 @@ pub fn explain(read: &Read<'_>) -> Option<Box<StorageFileSummary>> {
         result.data_file_count = Some(census.data_files);
         result.log_file_count = Some(census.log_files);
         result.other_file_count = Some(census.other_files);
-        result.data_allocated_bytes = census.data_allocated_bytes;
-        result.data_used_bytes = census.data_used_bytes;
-        result.log_catalog_allocated_bytes = census.log_catalog_allocated_bytes;
+        result.data_allocated_bytes = census.data_allocated_bytes.map(String::from);
+        result.data_used_bytes = census.data_used_bytes.map(String::from);
+        result.log_catalog_allocated_bytes = census.log_catalog_allocated_bytes.map(String::from);
         if result.data_allocated_bytes.is_none()
             || result.data_used_bytes.is_none()
             || result.log_catalog_allocated_bytes.is_none()
@@ -188,31 +188,25 @@ impl<'a> Read<'a> {
         })
     }
 }
-fn allocated_bytes(files: &[File<'_>]) -> Option<String> {
+fn allocated_bytes(files: &[File<'_>]) -> Option<Counter> {
     page_bytes(files.iter().map(|file| {
         if !file.allocated_size {
             return None;
         }
-        file.size_pages.parse::<u128>().ok().filter(|pages| *pages > 0)
+        Some(file.size_pages.get()).filter(|pages| *pages > 0)
     }))
 }
-fn used_bytes(files: &[File<'_>]) -> Option<String> {
+fn used_bytes(files: &[File<'_>]) -> Option<Counter> {
     page_bytes(files.iter().map(|file| {
-        let used = file.used_pages?.parse::<u128>().ok()?;
-        if file.allocated_size {
-            let allocated = file.size_pages.parse::<u128>().ok()?;
-            if allocated > 0 && used > allocated {
-                return None;
-            }
-        }
-        Some(used)
+        let (used, allocated) = (file.used_pages?.get(), file.size_pages.get());
+        (!file.allocated_size || allocated == 0 || used <= allocated).then_some(used)
     }))
 }
-fn page_bytes(mut pages: impl Iterator<Item = Option<u128>>) -> Option<String> {
+fn page_bytes(mut pages: impl Iterator<Item = Option<u64>>) -> Option<Counter> {
     pages
-        .try_fold(0u128, |total, pages| total.checked_add(pages?))?
-        .checked_mul(u128::from(MssqlDatabaseFile::PAGE_SIZE_BYTES))
-        .map(|bytes| bytes.to_string())
+        .try_fold(0u64, |total, pages| total.checked_add(pages?))?
+        .checked_mul(MssqlDatabaseFile::PAGE_SIZE_BYTES.into())
+        .map(Counter::new)
 }
 fn fields(summary: &StorageFileSummary) -> Vec<StorageField> {
     vec![
@@ -259,3 +253,6 @@ fn field(key: &str, label: String, value: Option<String>) -> StorageField {
 fn number(key: &str, label: String, value: &Option<String>) -> StorageField {
     field(key, label, value.clone().map(format::digits))
 }
+
+#[cfg(test)]
+mod tests;

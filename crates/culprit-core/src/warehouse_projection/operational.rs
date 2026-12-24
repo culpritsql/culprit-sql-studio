@@ -1,5 +1,5 @@
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
-use crate::{WindowMemoryClerkPoint, WindowStoragePoint, telemetry::SnapshotDataset};
+use crate::{WindowStoragePoint, telemetry::SnapshotDataset};
 use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
@@ -49,16 +49,7 @@ impl WindowCapture<'_> {
                             report: *analysis.report,
                         });
                     }
-                    if let Ok(analysis) =
-                        crate::retained_synthesis::collected_resources::memory_clerks_in(capture, roster)
-                    {
-                        telemetry.memory_clerks.push(WindowMemoryClerkPoint {
-                            original: self.reference()?,
-                            native_clock: self.native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
-                        });
-                    }
+                    self.append_memory_clerks(telemetry)?;
                 }
                 SnapshotDataset::Jobs => {
                     let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;

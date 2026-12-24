@@ -20,3 +20,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
     }
     decode_gateways(rows.iter())
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

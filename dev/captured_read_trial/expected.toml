@@ -1,0 +1,41 @@
+# What the trial of a captured SQL Server read finds today. It fails when a gap opens, and also when one closes: then name
+# the guard that notices it, so the gap can't come back.
+hand_edits = 26
+
+# Hand edits outside the engine's own packages. `goal` is the plan's number for one more read.
+[outside]
+# The binding that gives the engine's frame the envelope of a capture, and its module line.
+"crates/culprit-core" = { now = 2, goal = 1 }
+# The arm that opens the read. Three tests also list or count the recipes.
+"crates/culprit-workspace" = { now = 4, goal = 1 }
+# The list of the types that the app's bindings hold.
+dev = { now = 1, goal = 0 }
+
+# The first guard that fails when a step is left out, in the order of captured_read_trial.py.
+[noticed_by]
+# dev/rule_mutation.py asks for them: no test then notices a change in the read's own rules.
+"own tests" = "UNNOTICED"
+"abandoned halfway" = "engine's tests"
+dataset = "compiler"
+read = "compiler"
+module = "compiler"
+dataset-row = "compiler"
+reader = "compiler"
+recipe = "engine's tests"
+outside-archive = "compiler"
+fact = "compiler"
+fact-definition = "compiler"
+fact-key = "compiler"
+fact-disposition = "compiler"
+fact-mask = "compiler"
+fact-sharing = "compiler"
+fact-validity = "compiler"
+fact-dataset = "compiler"
+type-export = "type bindings"
+type-list = "type bindings"
+request = "compiler"
+script-arm = "engine's tests"
+script = "engine's tests"
+binding = "compiler"
+binding-module = "compiler"
+workspace-arm = "compiler"

@@ -7,8 +7,8 @@ pub(super) type Reader<S = DatabaseScope> = ResourceReader<FakeRead, S>;
 
 pub(super) fn bounds() -> (DateTime<Utc>, DateTime<Utc>) {
     (
-        DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap().with_timezone(&Utc),
-        DateTime::parse_from_rfc3339("2020-01-01T06:01:00Z").unwrap().with_timezone(&Utc),
+        culprit_model::parse_utc_instant("2020-01-01T06:00:00Z").unwrap(),
+        culprit_model::parse_utc_instant("2020-01-01T06:01:00Z").unwrap(),
     )
 }
 

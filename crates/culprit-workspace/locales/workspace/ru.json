@@ -17,7 +17,10 @@
       "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
       "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece",
       "engine.store.sync_unconfirmed": "e8e89b374bda44c09f758424f3dbbf796f8e944672e84e63082c854c33aebca7",
-      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd"
+      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd",
+      "service.cli.send_again": "f939727b70a92c2121d18fb337715f992111229e5a30bd87fae2ec7628cfd8c2",
+      "service.cli.sent_again": "b4474d88f58dd2dac5820740f34585e20567347b59e8b6d863b25fcda850a09a",
+      "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c"
     }
   },
   "engine.agent.capture_requires_query": "Для этого анализа захвата требуется доступ на уровне запросов.",
@@ -36,5 +39,8 @@
   "engine.reports.snapshot_format": "Этот снимок использует формат {found}, а эта версия Culprit читает формат {expected}",
   "engine.ssh.target_refused": "Пересылка этого SSH-туннеля на неразрешённую цель отклонена",
   "engine.store.sync_unconfirmed": "Файл подключений изменён, но после перезапуска изменение может быть потеряно. Перед повторной попыткой обновите список подключений.",
-  "engine.workspace.wait_sample_duration": "Укажите длительность сбора данных об ожиданиях от {min} до {max} секунд."
+  "engine.workspace.wait_sample_duration": "Укажите длительность сбора данных об ожиданиях от {min} до {max} секунд.",
+  "service.cli.send_again": "При следующем запуске снова отправить записи сбора, которые отложила доставка. Сначала остановите сборщик.",
+  "service.cli.sent_again": "Записи сбора, которые сборщик снова отправит при следующем запуске: {count}.",
+  "service.cli.still_running": "Сборщик всё ещё использует этот каталог состояния. Сначала остановите его."
 }

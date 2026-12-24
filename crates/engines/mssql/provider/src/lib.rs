@@ -15,41 +15,21 @@ mod advice;
 mod backup_history {
     pub(crate) mod tests;
 }
-#[cfg(test)]
-mod cache_entry_memory;
-#[cfg(test)]
-mod cache_summary;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
-#[cfg(test)]
-mod cached_payload;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_statements;
-#[cfg(test)]
-mod cdc {
-    pub(crate) mod tests;
-}
-#[cfg(test)]
-mod change_feed {
-    pub(crate) mod tests;
-}
 mod check_constraints;
 mod collect;
 mod columns;
-mod columnstore_rowgroups;
-#[cfg(test)]
-mod compiler_gateways;
 mod conn;
-#[cfg(test)]
-mod database_identity;
 #[cfg(test)]
 mod database_properties;
 pub mod deadlocks;
 mod execution;
-mod foreign_keys;
-mod full_text_populations;
+mod failure;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
@@ -58,35 +38,29 @@ mod index_operations;
 mod indexes;
 #[cfg(any(test, feature = "native-test-support"))]
 mod instance;
+mod interactive;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod jobs;
+#[cfg(test)]
+#[path = "../../../../../tests/support/tds.rs"]
+mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
-pub use jobs::AgentJobsCapture;
-pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
-    MissingIndexCapture, OperationalCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture,
-    PoolSettingsCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture, SettingsCapture,
-};
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 #[cfg(any(test, feature = "native-test-support"))]
 mod local_source;
+mod lost_read;
 #[cfg(test)]
-mod memory_clerks;
-#[cfg(test)]
-mod memory_failures;
-#[cfg(test)]
-mod missing_indexes;
-#[cfg(any(test, feature = "native-test-support"))]
-mod native_counter_fields;
+mod memory_clerks {
+    mod native_tests;
+}
 mod native_failures;
-mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
-pub use native_failures::ExtendedEventsCapture;
-pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
-#[cfg(test)]
-mod numa_nodes;
-#[cfg(test)]
-mod oom_events;
+pub use telemetry::LogicalCapture;
 #[cfg(test)]
 mod open_transactions;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -99,25 +73,15 @@ mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod native_test_support;
-#[cfg(test)]
-mod plan_tests;
 mod pressure;
 mod probe;
-#[cfg(test)]
-mod processors;
 mod query_store;
-#[cfg(test)]
-mod queues;
 mod read;
 mod read_metrics;
 use culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics;
 pub use read_metrics::ReaderWork;
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-mod recorded;
 #[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
-#[cfg(test)]
-mod replica;
 #[cfg(test)]
 mod replication;
 #[cfg(test)]
@@ -139,6 +103,7 @@ pub(crate) use culprit_mssql_knowledge::sql_time;
 mod statement;
 mod statement_origin;
 mod statistics;
+mod stop;
 mod storage_io;
 #[cfg(any(test, feature = "native-test-support"))]
 mod tables;
@@ -148,28 +113,54 @@ pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
+    activity::reads::held::telemetry::{
+        HeldRequest,
+        pages::{HolderRequest, WriterRequest},
+        participants::{BlockingRequest, Census},
+        recovery::RecoveryRequest,
+        resources::{GrantRequest, TaskSpaceRequest},
+    },
+    agent_jobs::reads::inventory::AgentJobsRequest,
+    backup_history::reads::BackupHistoryRequest,
     capture_recipes,
-    catalog::capture::CatalogRead,
-    database_identity::profile::is_empty_profile_probe,
+    catalog::{
+        capture::CatalogRead,
+        reads::{
+            capture::CatalogRequest, missing_indexes::capture::MissingIndexesRequest,
+            settings::capture::SettingsRequest, table_memory::capture::TableMemoryRequest,
+        },
+    },
+    columnstore_rowgroups::MssqlColumnstoreTarget,
     local_point::LocalPoint,
+    native_failures::reads::NativeFailuresRequest,
+    operations::{
+        change_capture::MssqlChangeCaptureFamily,
+        full_text_populations::MssqlFullTextPopulationTarget,
+        reads::{cleanup::CleanupRequest, current::OperationalRequest},
+    },
+    plan_cache::{memory::CacheEntryMemoryFocus, reads::capture::CacheRequest},
     plan_capture::cache::{CacheFocus, CacheRead},
-    resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
+    replication::reads::capture::ReplicationRequest,
+    request_work::{self, execution_profile::NativeExecutionFocus},
+    resources::{
+        counter_capture::CounterRead, processor_capture::ProcessorRead,
+        reads::history::pool::settings::capture::PoolSettingsRequest,
+    },
+    session::{FrozenDeclaration, FrozenRequest, Opening, StreamRequest},
+    source_read::logical::capture::LogicalRequest,
 };
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
-    ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
+    DeclaredCapture, FrozenCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection,
+    ResourceHistoryCapture, ResourceHistorySelection, StreamedCapture,
 };
-#[cfg(test)]
-mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
 mod triggers;
 mod value;
 #[cfg(test)]
-mod version_store;
-#[cfg(test)]
-mod waits;
+mod version_store {
+    mod native_tests;
+}
 #[cfg(test)]
 mod words;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -178,12 +169,13 @@ mod workload;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
+    limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_knowledge::activity::live::LiveReading;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
-use conn::{MsClient, Pool, SessionKind};
+use conn::Pool;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> culprit_model::ComponentVersion {
@@ -225,23 +217,6 @@ impl MssqlProvider {
         })
     }
 
-    pub fn open_logical(
-        &self,
-        read: LogicalRead,
-        budget: &culprit_protocol::CollectionBudget,
-        focus: Option<LogicalFocus>,
-        guard: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<LogicalCapture> {
-        telemetry::open_logical(
-            self.pool.clone(),
-            read,
-            budget,
-            focus,
-            guard,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
     pub fn measure_compilation(
         &self,
         budget: &culprit_protocol::CollectionBudget,
@@ -249,16 +224,23 @@ impl MssqlProvider {
     ) -> Result<LogicalCapture> {
         telemetry::measure_compilation(self.pool.clone(), budget, focus, self.endpoint_host.clone(), self.endpoint_port)
     }
-
-    async fn user_session(&self) -> Result<MsClient> {
-        if let Some(observer) = &self.pool.observation {
-            observer.untracked_enrichment();
-        }
-        self.pool.connect(SessionKind::User).await
-    }
 }
 
 impl MssqlProvider {
+    /// Ask the server whether these sessions still do anything. Meant for a provider that has no other work.
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        lost_read::check(self.pool.clone(), sessions).await
+    }
+    pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.pool.journal_sessions(journal);
+    }
+    pub fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        self.pool.idle_sessions()
+    }
+
     pub async fn discover_resource(
         &self,
         kind: culprit_model::SharedResourceKind,
@@ -322,415 +304,61 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_activity_census(
+    /// Open the frozen read that answers a declared recipe.
+    pub fn open_frozen<D: FrozenRequest>(
         &self,
+        read: &capture_recipes::CaptureRead,
+        request: D,
         subject: &culprit_protocol::CollectionSubject,
         budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<ActivityCensusCapture> {
-        telemetry::activity::open(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
+        approval: Option<ActivityApproval>,
+    ) -> Result<FrozenCapture<D>> {
+        let requested = Opening {
+            subject: subject.clone(),
+            budget: budget.clone(),
+            host: self.endpoint_host.clone(),
+            port: self.endpoint_port,
+            approval: approval.as_ref().map(ActivityApproval::binding),
+        };
+        let guard = approval.map(|approval| approval.guard().clone());
+        telemetry::frozen::open(self.pool.clone(), read, request, requested, guard)
     }
 
-    pub fn open_blocking(
+    /// Open the stream that answers a declared recipe.
+    pub fn open_streamed<D: StreamRequest<Header: 'static, Row: 'static>>(
         &self,
-        lookup: culprit_mssql_knowledge::activity::blocking::BlockingLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<BlockingCapture> {
-        telemetry::open_blocking(
-            self.pool.clone(),
-            lookup,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_writers(
-        &self,
-        lookup: culprit_mssql_knowledge::request_work::page_waits::writers::WriterLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        size: culprit_mssql_knowledge::request_work::page_waits::writers::WriterWireSize,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PageWriterCapture> {
-        telemetry::open_page_writers(
-            self.pool.clone(),
-            lookup,
-            budget,
-            size,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_holders(
-        &self,
-        lookup: culprit_mssql_knowledge::request_work::page_waits::holders::HolderLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        size: culprit_mssql_knowledge::request_work::page_waits::holders::HolderWireSize,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PageHolderCapture> {
-        telemetry::open_page_holders(
-            self.pool.clone(),
-            lookup,
-            budget,
-            size,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_page_population(
-        &self,
-        population: culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulation,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<PagePopulationCapture> {
-        telemetry::open_page_population(
-            self.pool.clone(),
-            population,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_cleanup(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<CleanupCapture> {
-        telemetry::open_cleanup(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
-    }
-
-    pub fn open_agent_jobs(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<AgentJobsCapture> {
-        jobs::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    pub fn open_task_space(
-        &self,
-        scope: Option<culprit_protocol::LocalResourceReadScope>,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<TaskSpaceCapture> {
-        telemetry::open_task_space(
-            self.pool.clone(),
-            scope,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_recovery(
-        &self,
-        origin: culprit_protocol::request_work::NativeRequestOrigin,
-        scope: culprit_protocol::LocalResourceReadScope,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<RecoveryCapture> {
-        telemetry::open_recovery(
-            self.pool.clone(),
-            (origin, scope),
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_execution_profile(
-        &self,
-        focus: culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<ExecutionProfileCapture> {
-        telemetry::open_execution_profile(
-            self.pool.clone(),
-            focus,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_current_work(
-        &self,
-        origin: culprit_protocol::request_work::NativeRequestOrigin,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CurrentWorkCapture> {
-        telemetry::open_current_work(
-            self.pool.clone(),
-            origin,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_worker(
-        &self,
-        expected: culprit_mssql_knowledge::request_work::workers::WorkerReadScope,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<WorkerCapture> {
-        telemetry::open_worker(
-            self.pool.clone(),
-            expected,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_compiler(
-        &self,
-        lookup: culprit_mssql_knowledge::request_work::compiler::CompilerLookup,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CompilerCapture> {
-        telemetry::open_compiler(
-            self.pool.clone(),
-            lookup,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_request_memory(
-        &self,
-        lookup: Option<culprit_mssql_knowledge::request_work::memory::capture::GrantLookup>,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<GrantCapture> {
-        telemetry::open_request_memory(
-            self.pool.clone(),
-            lookup,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-
-    pub fn open_cache(
-        &self,
-        read: CacheRead,
-        budget: &culprit_protocol::CollectionBudget,
-        focus: Option<CacheFocus>,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CacheCapture> {
-        telemetry::open_cache(
-            self.pool.clone(),
-            read,
-            budget,
-            focus,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_catalog(
-        &self,
-        read: CatalogRead,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CatalogCapture> {
-        telemetry::open_catalog(
-            self.pool.clone(),
-            read,
-            budget,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_cache_entry(
-        &self,
-        focus: culprit_mssql_knowledge::plan_cache::memory::CacheEntryMemoryFocus,
+        read: &capture_recipes::CaptureRead,
+        request: D,
         budget: &culprit_protocol::CollectionBudget,
         guard: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CacheEntryCapture> {
-        telemetry::open_cache_entry(
-            self.pool.clone(),
-            focus,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            guard,
-        )
-    }
-    pub fn open_operational(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<OperationalCapture> {
-        telemetry::open_operational(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-    pub fn open_counter_capture(
-        &self,
-        point: CounterRead,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<CounterCapture> {
-        telemetry::open_counter_capture(
-            self.pool.clone(),
-            point,
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-            profile,
-        )
-    }
-    pub fn open_processor_capture(
-        &self,
-        point: ProcessorRead,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ProcessorCapture> {
-        telemetry::open_processor_capture(self.pool.clone(), point, subject, budget)
-    }
-    pub fn open_local_point(
-        &self,
-        point: LocalPoint,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<LocalPointCapture> {
-        telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_settings(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<SettingsCapture> {
-        telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
+    ) -> Result<StreamedCapture<D>> {
+        let requested = Opening {
+            subject: culprit_protocol::CollectionSubject::Database,
+            budget: budget.clone(),
+            host: self.endpoint_host.clone(),
+            port: self.endpoint_port,
+            approval: None,
+        };
+        telemetry::open_streamed(self.pool.clone(), read, request, requested, guard)
     }
 
-    pub fn open_columnstore(
+    /// Open the held read that answers a declared recipe.
+    pub fn open_declared<D: HeldRequest + 'static>(
         &self,
-        target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::ColumnstoreCapture> {
-        telemetry::open_columnstore(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_full_text(
-        &self,
-        target: culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::FullTextPopulationCapture> {
-        telemetry::open_full_text(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_table_memory(
-        &self,
-        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<telemetry::TableMemoryCapture> {
-        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_pool_settings(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<PoolSettingsCapture> {
-        telemetry::open_pool_settings(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_missing_indexes(
-        &self,
+        read: &capture_recipes::CaptureRead,
+        request: D,
         budget: &culprit_protocol::CollectionBudget,
         profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<MissingIndexCapture> {
-        telemetry::open_missing_indexes(
+    ) -> Result<DeclaredCapture<D>> {
+        telemetry::open_declared(
             self.pool.clone(),
+            read,
+            request,
             budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
             profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
         )
-    }
-    pub fn open_query_plan(
-        &self,
-        point: QueryPlanPoint,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<QueryPlanCapture> {
-        telemetry::open_query_plan(
-            self.pool.clone(),
-            point,
-            budget,
-            profile,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-    pub fn open_change_capture(
-        &self,
-        family: culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ChangeCapture> {
-        telemetry::open_change_capture(
-            self.pool.clone(),
-            family,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
-    }
-
-    pub fn open_replication(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<ReplicationCapture> {
-        telemetry::open_replication(self.pool.clone(), budget, profile, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    pub fn open_extended_events(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<ExtendedEventsCapture> {
-        native_failures::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
-        telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub async fn telemetry_definitions(
@@ -782,11 +410,17 @@ impl MssqlProvider {
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
-        let mut client = self.user_session().await?;
-        match mode {
-            ExplainMode::Estimated => statement::estimated_plan(&mut client, sql).await,
-            ExplainMode::Analyze => statement::actual_plan(&mut client, sql).await,
-        }
+        let sql = sql.to_owned();
+        let within = if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT };
+        interactive::until_settled(&self.pool, within, move |client, progress| {
+            Box::pin(async move {
+                match mode {
+                    ExplainMode::Estimated => statement::estimated_plan(client, &sql, progress).await,
+                    ExplainMode::Analyze => statement::actual_plan(client, &sql, progress).await,
+                }
+            })
+        })
+        .await
     }
 
     pub async fn live(&self) -> Result<LiveReading> {
@@ -882,72 +516,45 @@ impl MssqlProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
-        let mut client = self.user_session().await?;
-        statement::run_read_only(&mut client, statement, limit).await
+        self.read_only(sql, limit, QUERY_TIMEOUT).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
-        let mut client = self.user_session().await?;
-        let sql = statement.to_owned();
-        let pool = self.pool.clone();
-        let transport = self.pool.transport_owner();
-        // The task retains the client so dropping its caller still sends Attention and closes the session.
-        let (owner, canceled) = tokio::sync::oneshot::channel::<()>();
-        let task = tokio::spawn(async move {
-            // Keep an SSH route alive long enough to deliver cancellation after its provider has been dropped.
-            let _transport = transport;
-            let result = tokio::select! {
-                biased;
-                _ = canceled => None,
-                result = tokio::time::timeout(culprit_model::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
-            };
-            match result {
-                Some(Ok(result)) => result,
-                _ => {
-                    if !matches!(
-                        tokio::time::timeout(std::time::Duration::from_secs(1), client.cancel_query()).await,
-                        Ok(Ok(()))
-                    ) {
-                        pool.mark_uncertain();
-                        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-                    }
-                    Err(culprit_model::limits::timeout_error())
-                }
-            }
-        });
-        let result = task.await.map_err(|_| {
-            self.pool.mark_uncertain();
-            preview_stopped()
-        })?;
-        drop(owner);
-        result
+        self.read_only(sql, limit, PREVIEW_TIMEOUT).await
+    }
+
+    async fn read_only(&self, sql: &str, limit: usize, within: std::time::Duration) -> Result<ResultSet> {
+        let sql = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?.to_owned();
+        interactive::until_settled(&self.pool, within, move |client, progress| {
+            Box::pin(async move { statement::run_read_only(client, &sql, limit, progress).await })
+        })
+        .await
     }
 
     pub async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
-        let mut client = self.user_session().await?;
-        statement::statement_types(&mut client, sql).await
+        let sql = sql.to_owned();
+        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, move |client, progress| {
+            Box::pin(async move { statement::statement_types(client, &sql, progress).await })
+        })
+        .await
     }
 
     /// SQL Server has no read-only transactions, so reads and writes share one path (autocommit); the Workspace only
     /// sends statements here that the classifier proved read, or that the person confirmed.
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let mut client = self.user_session().await?;
-        if !statement::returns_rows(sql, self.pool.engine()) {
-            // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
-            return statement::run_changes(&mut client, sql).await;
-        }
-        let mut result = statement::run(&mut client, sql, limit).await?;
-        result.messages.push(statement::committed());
-        Ok(result)
+        let returns_rows = statement::returns_rows(sql, self.pool.engine());
+        let sql = sql.to_owned();
+        interactive::until_settled(&self.pool, QUERY_TIMEOUT, move |client, progress| {
+            Box::pin(async move {
+                if !returns_rows {
+                    // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
+                    return statement::run_changes(client, &sql).await;
+                }
+                let mut result = statement::run(client, &sql, limit, progress).await?;
+                result.messages.push(statement::committed());
+                Ok(result)
+            })
+        })
+        .await
     }
 }
-
-/// The task running a table preview ended without an answer.
-pub(crate) fn preview_stopped() -> culprit_model::Error {
-    culprit_model::Error::internal(culprit_model::t!("provider.mssql.preview_stopped"))
-}
-
-#[cfg(test)]
-mod plan_fixture;

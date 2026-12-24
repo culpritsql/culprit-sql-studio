@@ -18,7 +18,7 @@ scan-heavy        Tables read in full over and over
 tuning-advice     SQL Server's own tuning advice
                   SQL Server · Plan-forcing and index recommendations from automatic tuning, forced plans (those that stopped applying, and those that scan where an index added since could seek), Query Store hints that stopped applying, and automatic plan correction left off.
 query-family      Statements with literals baked in
-                  SQL Server, PostgreSQL, YugabyteDB · The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.
+                  SQL Server, PostgreSQL · The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.
 logged-errors     SQL errors recorded by the application
                   SQLite · Recognized error codes in structured query logs, including errors with no duration. Counts describe log records, not failed business requests or zero-cost executions.
 repeated-request  Repeated statements within logged requests
@@ -215,6 +215,7 @@ SQL Server
   settings                  settings · adds detail
   database settings         database configuration and status · adds detail
   database-properties       Selected database catalog · adds detail
+  unencrypted-sessions      the number of unencrypted sessions · adds detail
   database scoped settings  database scoped configurations · adds detail
   server settings           configured and active server settings · adds detail
   query store settings      Query Store configuration and status · adds detail
@@ -259,11 +260,17 @@ PostgreSQL
   settings                  settings · adds detail
   database statistics       pg_stat_database · adds detail
   checkpoints               checkpoint counters · adds detail
+  connection-use            connections in use and their limit · adds detail
+  wal-buffers               how often the WAL buffers were full (14+) · adds detail
+  unencrypted-sessions      the number of unencrypted sessions · adds detail
   open transactions         open transactions · adds detail
   cleanup slots             replication slots retaining row or catalog cleanup · adds detail
   cleanup prepared          prepared transactions retaining cleanup · adds detail
+  statement-reset           when the statement statistics began, and how often statements were dropped (14+) · adds detail
   query costs               statement costs · adds detail
+  query_families            query families · adds detail
   table storage             table storage · adds detail
+  bloat-estimate            estimated table bloat · adds detail
   constraints               constraints · adds detail
   advice settings           the settings advice depends on · adds detail
   file latency              file latency · adds detail
@@ -307,10 +314,15 @@ MySQL
   settings                  settings · adds detail
   waits                     wait totals · adds detail
   global status             global status · adds detail
+  running-statements        the number of running statements · adds detail
+  connection-limit          the connection limit · adds detail
+  undo-history              the length of the undo history · adds detail
   open transactions         open transactions · adds detail
   signals                   the signals' connection · adds detail
   query errors              statement errors · adds detail
   histograms                column statistics · adds detail
+  triggers                  triggers · adds detail
+  partitions                partitions · adds detail
   file latency              file latency · adds detail
   connections               connection counters · adds detail
   server variables          server variables · adds detail
@@ -448,15 +460,15 @@ Health ("since start" covers 6 h 59 min)
     Deadlocks                                     1  since start A count over the statistics period, not deadlocks happening now. The deadlock finding uses the amount and period recorded.
     Checkpoints (whole server)                   32  since start
     Checkpoints forced early (whole server)     15.62%  since start Requested checkpoints include WAL-triggered checkpoints, manual CHECKPOINT, backups and CREATE DATABASE. This shared historical ratio does not identify their cause or establish current write pressure.
-    Connections in use (whole server)         6.19%  when scanned …
-    Oldest transaction holding cleanup        4.2 s  when scanned …
+    Connections in use (whole server)         6.19%  when scanned under 80% of max_connections is healthy
+    Oldest transaction holding cleanup        4.2 s  when scanned A cleanup holder observed at the scan's instant; no long-held-cleanup finding is supported by this scan.
 
 Storage (average per operation, since start)
-  [redacted]                         reads   untimed × 11      writes   untimed × 1.4K  
-  [redacted]                         reads      3 µs × 16.5M   writes      4 µs × 359K  
+  WAL                                reads   untimed × 11      writes   untimed × 1.4K  
+  Tables and indexes                 reads      3 µs × 16.5M   writes      4 µs × 359K  
 
 Replication
-  slot        [replica]#00000002           inactive · physical · 1.1 GB kept
+  slot        analytics_slot               inactive · physical · 1.1 GB kept
 
 ```
 $ culprit --format sarif top x --report <repo>/fixtures/pg-demo.report.json
@@ -500,7 +512,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.order_items.ix_order_items_order_id exists in mssql-demo-staging but not in mssql-demo."
+            "text": "shop.order_items has an index on (order_id) in mssql-demo-staging that mssql-demo lacks."
           },
           "ruleId": "drift:index"
         },
@@ -522,7 +534,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.support_tickets.ix_support_tickets_priority exists in mssql-demo but not in mssql-demo-staging."
+            "text": "shop.support_tickets has an index on (priority) in mssql-demo that mssql-demo-staging lacks."
           },
           "ruleId": "drift:index"
         },
@@ -544,7 +556,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, [redacted] in mssql-demo-staging."
+            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging."
           },
           "ruleId": "drift:index"
         },
@@ -610,7 +622,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "shop.customers.email is varchar(200) in mssql-demo and nvarchar(200) in mssql-demo-staging."
           },
           "ruleId": "drift:column"
         },
@@ -632,7 +644,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "compatibility_level is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "compatibility_level is 160 in mssql-demo and 150 in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },
@@ -654,7 +666,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "is_read_committed_snapshot_on is ? in mssql-demo and ? in mssql-demo-staging."
+            "text": "is_read_committed_snapshot_on is 0 in mssql-demo and 1 in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },
@@ -676,7 +688,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "mssql-demo runs 16.0.4295.3 and mssql-demo-staging runs 16.0.4175.1."
+            "text": "mssql-demo runs SQL Server 2022 16.0.4295.3 and mssql-demo-staging runs SQL Server 2022 16.0.4175.1."
           },
           "ruleId": "drift:version"
         }
@@ -732,7 +744,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
               }
             }
           ],
-          "version": "0.7.1"
+          "version": "0.7.2"
         }
       }
     }

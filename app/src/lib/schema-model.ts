@@ -6,6 +6,8 @@ import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import type { ColumnSort } from "../gen/ColumnSort";
 import { concernsTable } from "./findings";
+import { tableSignalWarning } from "./health";
+import { SOURCE_IDS } from "./health-sources";
 import { t } from "./i18n";
 
 type TableName = Pick<TableStat, "schema" | "name">;
@@ -100,7 +102,8 @@ export function columnMembership(indexes: IndexStat[], column: string): Membersh
 }
 
 
-export type Relation = { fk: ForeignKey; indexed: boolean | null };
+/** `warn` when a finding about this very key calls for attention: most keys without an index are fine without one. */
+export type Relation = { fk: ForeignKey; indexed: boolean | null; warn: boolean };
 
 /** Foreign keys from this table (with whether an index serves each, as the checks decide) and to it. */
 export function relations(report: Report, table: TableStat): { outgoing: Relation[]; incoming: ForeignKey[] } {
@@ -110,13 +113,22 @@ export function relations(report: Report, table: TableStat): { outgoing: Relatio
     const matches = report.summary.foreign_key_indexes.filter((v) => v.schema === fk.schema && v.table === fk.table && v.name === fk.name);
     return matches.length === 1 ? matches[0]!.indexed : null;
   };
-  const outgoing = foreign_keys.filter((fk) => matchesTable(table, fk.schema, fk.table)).map((fk) => ({ fk, indexed: verdict(fk) }));
+  const warn = (fk: ForeignKey) => tableSignalWarning(report, table, (f) =>
+    f.facts?.refine_role === "unindexed-foreign-key" &&
+    (f.facts.catalog_refs ?? []).some((ref) => ref.kind === "foreign-key" && ref.schema === fk.schema && ref.table === fk.table && ref.name === fk.name));
+  const outgoing = foreign_keys.filter((fk) => matchesTable(table, fk.schema, fk.table)).map((fk) => ({ fk, indexed: verdict(fk), warn: warn(fk) }));
   const incoming = foreign_keys.filter((fk) => matchesTable(table, fk.ref_schema, fk.ref_table));
   return { outgoing, incoming };
 }
 
 /** The foreign keys from a table (with whether an index serves each) and to it. */
 export type TableRelations = ReturnType<typeof relations>;
+
+/** Whether the scan read every foreign key. An engine without them has no such source. */
+export function foreignKeysRead({ snapshot }: Report): boolean {
+  const state = snapshot.sources?.find(({ source }) => source === SOURCE_IDS.FOREIGN_KEYS)?.state;
+  return state !== "partial" && state !== "unavailable";
+}
 
 /** Column name → the table it references through an unambiguous single-column foreign key. */
 export function referenceOf(outgoing: Relation[], column: string): ForeignKey | null {

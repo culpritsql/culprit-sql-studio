@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { desktopRejection } from "./api";
 import { observeResource, useResource, type ResourceState } from "./use-resource";
 
 test("disabled reads stay idle and rendering alone never starts a request", () => {
@@ -58,4 +59,14 @@ test("a live failure publishes the public error and a new attempt can succeed", 
   const stop = observeResource("key", async () => "ready", retried.resolve);
   expect(await retried.promise).toEqual({ status: "ready", value: "ready" });
   stop();
+});
+
+test("a failure keeps the database's own text only when the desktop sent it for this read", async () => {
+  const failure = { code: "query_failed", message: "Object missing", hint: null } as const;
+  for (const text of ['relation "orders" does not exist', undefined]) {
+    const failed = Promise.withResolvers<ResourceState<string>>();
+    const retire = observeResource("key", () => { throw desktopRejection(failure, text); }, failed.resolve);
+    expect(await failed.promise).toEqual({ status: "error", error: failure, ...(text && { nativeDetail: text }) });
+    retire();
+  }
 });

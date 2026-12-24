@@ -219,5 +219,8 @@ fn installed_replication_recipe_uses_builtin_safety_and_matches_driver_bounds() 
     };
     assert!(recipe.accepts(&request));
     WorkspaceReplicationHost.verify_recipe_admission();
-    assert_eq!(recipe.budget, culprit_mssql_provider::capture_budgets::replication(&CollectionBudget::upper_limits()));
+    assert_eq!(
+        recipe.budget,
+        culprit_mssql_provider::capture_budgets::bounded("mssql.replication", &CollectionBudget::upper_limits())
+    );
 }

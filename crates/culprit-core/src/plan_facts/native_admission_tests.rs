@@ -119,7 +119,7 @@ fn native_plan_records_claim_their_producer_in_the_composed_plan() {
     let mode = nodes.iter().find_map(|node| node.facts.estimated_execution_mode.as_ref()).unwrap();
     let rows = nodes.iter().find_map(|node| node.facts.access_rows.as_ref()).unwrap();
     let yugabyte: Snapshot = serde_json::from_str(YUGABYTE).unwrap();
-    let (index, docdb) = yugabyte.indexes.iter().find_map(|index| Some((index, index.docdb.as_ref()?))).unwrap();
+    let (index, docdb) = yugabyte.indexes.iter().find_map(|index| Some((index, index.docdb()?))).unwrap();
     let hash_columns = PlanIndexColumns {
         name: index.name.clone(),
         columns: index.key_names().into_iter().map(str::to_string).collect(),
@@ -497,7 +497,7 @@ fn typed_names_and_native_counters_survive_redaction_and_reopen() {
     let bytes = serde_json::to_vec(&redacted).unwrap();
     let reopened = Plan::decode_wire(&bytes, &roster, Some(&ids::MSSQL)).unwrap();
     let relation = reopened.root.names.relation.as_ref().unwrap();
-    assert!(relation.catalog.is_none());
+    assert_eq!(relation.catalog.as_ref().unwrap().as_str(), "local_catalog");
     assert_eq!(relation.schema.as_ref().unwrap().as_str(), "s.on");
     assert_eq!(relation.relation.as_str(), "a.b");
     assert_eq!(reopened.root.facts.relation_kind, Some(PlanRelationKind::IndexedView));

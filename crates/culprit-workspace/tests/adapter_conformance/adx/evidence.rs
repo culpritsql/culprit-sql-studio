@@ -19,9 +19,9 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::evidence::*;
-use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -263,8 +263,8 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
                 kinds.insert("space");
                 assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                 assert!(space.used_bytes.is_none());
-                assert_eq!(space.total_bytes.as_deref(), Some("1024"));
-                assert_eq!(space.parts[0].bytes.as_deref(), Some("0"));
+                assert_eq!(space.total_bytes, Some(culprit_model::Counter::new(1_024)));
+                assert_eq!(space.parts[0].bytes, Some(culprit_model::Counter::new(0)));
                 assert!(space.parts[1].bytes.is_none());
             }
             _ => panic!("unexpected fixture fact"),

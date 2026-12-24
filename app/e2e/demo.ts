@@ -13,13 +13,15 @@ export async function switchConnection(page: Page, name: string) {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboard");
 }
 
-/** Fixture injection owns a settled report so the initial background scan cannot replace its evidence. */
+/** Fixture injection owns a settled report so the initial background scan cannot replace its evidence. A wait that runs
+ * out says what the page was doing instead. */
 export async function waitForReport(page: Page) {
   await expect.poll(async () => page.evaluate(async (path) => {
     const { getState } = await import(path) as { getState: () => State };
-    const report = getState().report;
-    return report.status === "ready" && !report.scanning;
-  }, "/src/lib/store.ts")).toBe(true);
+    const { active, connections, report } = getState();
+    if (report.status === "ready" && !report.scanning) return "ready";
+    return `${report.status}${report.status === "ready" ? ", scanning" : ""}, ${active ?? "nothing"} open of ${connections.length}`;
+  }, "/src/lib/store.ts")).toBe("ready");
 }
 
 /** The open section, by its title. */

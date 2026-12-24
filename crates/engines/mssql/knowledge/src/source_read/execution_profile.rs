@@ -223,7 +223,7 @@ impl CurrentExecutionProfileAnswer {
                 causal_role: None,
                 identity: Some(DerivedQueryIdentity::Activity {
                     actor: point.focus.original.key.clone(),
-                    statement: Some(point.focus.statement_identity.clone()),
+                    statement: point.focus.statement_identity.clone(),
                 }),
                 sql: point.statement.clone(),
                 caller: DerivedCaller::from_qualified_request(&point.focus.original, &self.basis),

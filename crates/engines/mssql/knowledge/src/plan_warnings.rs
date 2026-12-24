@@ -81,26 +81,28 @@ impl NativeWarning for ConvertedColumn {
             .iter()
             .map(|column| MetricEvidence {
                 key: Some(MetricKey::parse(key!("check.plan_warnings.metric.column")).expect("declared metric key")),
-                value: MetricValue::Text(column.clone()),
+                value: MetricValue::Name(column.clone()),
             })
             .collect()
     }
     fn alternate_title(&self, column: &str) -> Option<String> {
-        self.conversion.effect.warning_title(column)
+        self.conversion.effect.warning_title(column).map(|title| title.render())
     }
     fn word(&self, _: &Wording<'_>, query: &str, tense: &str) -> Words {
         let mut f = Words::default();
         let conversion = &self.conversion;
         {
-            f.title = conversion.effect.warning_title(conversion.column.as_deref().unwrap_or_default()).unwrap_or_else(
-                || match &conversion.column {
+            f.title = conversion
+                .effect
+                .warning_title(conversion.column.as_deref().unwrap_or_default())
+                .map(|title| title.render())
+                .unwrap_or_else(|| match &conversion.column {
                     Some(c) if conversion.blocks_seek => {
                         t!("check.plan_warnings.title.conversion_stops_seek", column = c, query = query, tense = tense)
                     }
                     Some(c) => t!("check.plan_warnings.title.conversion", column = c, query = query, tense = tense),
                     None => t!("check.plan_warnings.title.conversion_unknown", query = query, tense = tense),
-                },
-            );
+                });
             f.summary = conversion_summary(conversion);
             f.fix = Some(Fix {
                 summary: conversion.advice.fix(conversion.column.as_deref(), conversion.target.as_deref()),

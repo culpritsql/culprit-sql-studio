@@ -1,12 +1,12 @@
 //! Open the production SQL Server binding on a fixture's already-owned connection pool.
 
 use super::MssqlBinding;
-use crate::collector::capture::{CaptureAdmission, SourceFactory};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::native_test_support::SourceEndpoint;
+use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFactory};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 

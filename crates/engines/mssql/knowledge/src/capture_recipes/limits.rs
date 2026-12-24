@@ -3,73 +3,11 @@ use super::CaptureLimit;
 use crate::{local_point::LocalPoint, resources::processor_capture::ProcessorRead};
 use culprit_protocol::CollectionBudget;
 
-pub const ACTIVITY: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::participants::census_budget);
-pub const AGENT_JOBS: CaptureLimit = CaptureLimit::Source(crate::agent_jobs::reads::bounded_budget);
-pub const BACKUP_HISTORY: CaptureLimit = CaptureLimit::Source(crate::backup_history::reads::bounded_budget);
-pub const BLOCKING: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::participants::blocking_budget);
-pub const CACHE_ENTRY_MEMORY: CaptureLimit =
-    CaptureLimit::Source(crate::plan_cache::reads::cache_entry_memory::bounded_budget);
-pub const CATALOG: CaptureLimit = CaptureLimit::Source(catalog);
-impl crate::catalog::capture::CatalogRead {
-    pub const fn capture_limit(self) -> CaptureLimit {
-        match self {
-            Self::Indexes | Self::Columns | Self::Statistics => CaptureLimit::Source(paged_catalog),
-            _ => CATALOG,
-        }
-    }
-}
-pub const CHANGE_CAPTURE: CaptureLimit = CaptureLimit::Source(crate::operations::reads::change_capture::bounded_budget);
-pub const CLEANUP: CaptureLimit = CaptureLimit::Source(cleanup);
-pub const COLUMNSTORE_ROWGROUPS: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::columnstore_rowgroups::capture::bounded_budget);
-pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
-pub const COMPILER_ADMISSION: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::resources::compiler_budget);
-pub const CURRENT_EXECUTION_PROFILE: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::execution_budget);
-pub const CURRENT_REQUEST_WORK: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::request_budget);
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
-pub const EXTENDED_EVENTS: CaptureLimit = CaptureLimit::Source(crate::native_failures::reads::bounded_budget);
-pub const FOCUSED_PAGE_WAITS: CaptureLimit =
-    CaptureLimit::Source(crate::request_work::page_waits::budget::focused_budget);
-pub const FULL_TEXT_POPULATIONS: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::full_text_populations::capture::bounded_budget);
-pub const HYPERSCALE_LOG_COMPONENTS: CaptureLimit =
-    CaptureLimit::Source(crate::resources::hyperscale_log_components::bounded_budget);
-pub const LOCAL_POINT: CaptureLimit = CaptureLimit::Inclusive(crate::local_point::database_counter_budget);
 pub const MANAGED_INSTANCE: CaptureLimit = CaptureLimit::Inclusive(crate::resources::managed_instance::bounded_budget);
-pub const MEMORY_FAILURE: CaptureLimit = CaptureLimit::Source(memory_failure);
-pub const NUMA_NODES: CaptureLimit = CaptureLimit::Inclusive(numa_nodes);
-pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
-pub const PAGE_HOLDERS: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::page_targets::holders::bounded_budget);
-pub const PAGE_WAITS: CaptureLimit = CaptureLimit::Source(crate::request_work::page_waits::budget::bounded_budget);
-pub const PAGE_WRITERS: CaptureLimit = CaptureLimit::Source(crate::request_work::page_waits::budget::writer_budget);
-pub const POOL_CURRENT: CaptureLimit = WAIT_COUNTER;
-pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
-pub const POOL_SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::resources::pool::settings::bounded_budget);
-pub const PROCESS_CPU: CaptureLimit = CaptureLimit::Inclusive(process_cpu);
-pub const QUERY_TUNING: CaptureLimit = CaptureLimit::Source(query_tuning);
-pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
-pub const REPLICATION: CaptureLimit = CaptureLimit::Source(crate::replication::reads::capture::bounded_budget);
 pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
-pub const REQUEST_MEMORY: CaptureLimit = CaptureLimit::Source(crate::scan::areas::request_memory::bounded_budget);
-pub const RETAINED_DEFINITIONS: CaptureLimit =
-    CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
-pub const SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
-pub const SUSPECT_PAGES: CaptureLimit = CaptureLimit::Inclusive(suspect_pages);
-pub const TABLE_MEMORY: CaptureLimit =
-    CaptureLimit::Source(crate::catalog::reads::table_memory::capture::bounded_budget);
-pub const TASK_SPACE: CaptureLimit = CaptureLimit::Source(crate::scan::areas::task_space::bounded_budget);
-pub const WAIT_COUNTER: CaptureLimit = CaptureLimit::Inclusive(crate::resources::counter_capture::wait_budget);
-pub const WORKER_STARVATION: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::resources::worker_budget);
 
 fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.
@@ -88,7 +26,7 @@ fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
     const MAX_PAGE_BYTES: u32 = 32 * 1024;
     CollectionBudget {
@@ -131,7 +69,7 @@ fn event_budget(requested: &CollectionBudget, query_limit: u32, event_limit: u32
     }
 }
 
-fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
     // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.
     const MAX_READER_QUERIES: u32 = 19;
@@ -153,7 +91,7 @@ fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
     // Azure profile1 + three native anchor/process/roster observations3x3 + five pressure admissions5
     // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 = 21.
     const MAX_READER_QUERIES: u32 = 21;
@@ -174,7 +112,7 @@ fn pool_operational(caller: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn operational(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn operational(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(36),
         max_snapshot_rows: requested.max_snapshot_rows.min(512),
@@ -203,7 +141,7 @@ fn query_history(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn catalog(requested: &CollectionBudget) -> CollectionBudget {
+pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     const CATALOG_READER_QUERIES: u32 = 12;
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),
@@ -218,28 +156,25 @@ fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
-    // At most ten native pages, each charged once for admission and once for
-    // the seek. Keep the existing statement and whole-capture deadlines.
-    const MAX_NATIVE_PAGES: u32 = 10;
-    const AUTHORITY_AND_RECHECK: u32 = 10;
+pub(super) fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
+    // Each page is charged once for admission and once for the seek. The statement and whole-capture deadlines stay.
     CollectionBudget {
-        max_queries: requested.max_queries.min(AUTHORITY_AND_RECHECK + 2 * MAX_NATIVE_PAGES),
+        max_queries: requested.max_queries.min(crate::catalog::reads::capture::cursor::MAX_QUERIES),
         ..catalog(requested)
     }
 }
 
-fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     crate::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS)
 }
 
-fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
     ProcessorRead::ProcessCpu.budget(caller)
 }
-fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
     ProcessorRead::NumaNodes.budget(caller)
 }
-fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
+pub(super) fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
     LocalPoint::SuspectPages.budget(caller)
 }

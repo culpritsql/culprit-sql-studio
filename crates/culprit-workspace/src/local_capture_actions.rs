@@ -50,7 +50,18 @@ impl Workspace {
     /// Standalone historical reads by id are for inspection only, even when the alias still matches.
     pub fn capture_local_scan(&self, alias: &str, attachment: ScanAttachment) -> Result<LocalCaptureScan<'_>> {
         let route = self.connections().saved_route(alias)?;
-        Ok(LocalCaptureScan { workspace: self, route, attachment })
+        Ok(LocalCaptureScan::on(self, route, attachment))
+    }
+}
+
+#[cfg(feature = "collector")]
+impl<'a> LocalCaptureScan<'a> {
+    pub(crate) fn on(
+        workspace: &'a Workspace,
+        route: crate::connection::SavedRoute,
+        attachment: ScanAttachment,
+    ) -> Self {
+        Self { workspace, route, attachment }
     }
 }
 

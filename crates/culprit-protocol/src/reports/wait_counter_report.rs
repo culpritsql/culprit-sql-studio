@@ -1,6 +1,6 @@
 //! Exact source wait counters remain independent from categories, sampled deltas and statement time.
 use crate::{ObservationReadContext, wait_semantics::WaitCounterObservation};
-use culprit_model::{Metric, SourceOutcome};
+use culprit_model::{Counter, Metric, SourceOutcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,7 +17,7 @@ pub enum WaitCounterIssue {
 pub struct WaitCounterEntry {
     pub observation: WaitCounterObservation,
     /// Checked total minus signal; unavailable when original native values contradict that subtraction.
-    pub resource_wait_time_ms: Option<String>,
+    pub resource_wait_time_ms: Option<Counter>,
     pub issues: Vec<WaitCounterIssue>,
     pub title: String,
     pub explanation: String,

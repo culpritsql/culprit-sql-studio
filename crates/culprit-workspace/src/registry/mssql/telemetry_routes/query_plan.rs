@@ -1,6 +1,7 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -10,7 +11,7 @@ use culprit_core::{
 };
 use culprit_model::{
     coverage::SourceState,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{ResetMarker, SourceContinuity},
@@ -168,7 +169,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
         .unwrap();
     assert_eq!(forced.plan_scope, QueryStoreScope::Local);
     assert_eq!(forced.forcing.as_deref(), Some("MANUAL"));
-    assert_eq!(forced.failures, "0");
+    assert_eq!(forced.failures, Counter::new(0));
     assert_eq!(forced.reset, ResetMarker::Unknown);
     for record in records {
         export_roundtrip(&description, "boxed-tuning", record);
@@ -185,7 +186,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
 #[tokio::test]
 async fn completed_permission_failures_and_unknown_replica_attribution_preserve_independent_facts() {
     let mut rows = replies();
-    rows[10] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied")));
+    rows[10] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, _) = source(rows, &request(), Some(1));
     let description = source.describe().await.unwrap();
     let coverage = &description.observation.snapshot().unwrap().sources;

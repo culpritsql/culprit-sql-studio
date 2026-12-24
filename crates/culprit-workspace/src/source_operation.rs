@@ -23,6 +23,9 @@ pub(crate) struct SourceOperation<'a> {
     admission: RouteAdmission<'a>,
     observation: ProviderOperationObservation,
     native_started: bool,
+    /// Where the provider writes down its sessions, for an operation of the collector.
+    #[cfg(feature = "collector")]
+    sessions: Option<Arc<dyn culprit_protocol::lost_read::SessionJournal>>,
 }
 pub(crate) fn admission_path(paths: &Paths) -> std::path::PathBuf {
     paths.data.join("source-admission")
@@ -203,6 +206,8 @@ enum ProviderRef {
 pub(crate) struct ObservedProvider<'a> {
     provider: ProviderRef,
     operation: SourceOperation<'a>,
+    connections: Connections<'a>,
+    route: SavedRoute,
 }
 impl ObservedProvider<'_> {
     pub fn provider(&self) -> &dyn Provider {
@@ -212,12 +217,23 @@ impl ObservedProvider<'_> {
             ProviderRef::Shared(provider) => provider.as_ref(),
         }
     }
+    /// Settle the work, then hand over what was read. Refused if the connection is no longer the one it was read from.
     pub async fn finish<T>(self, result: Result<T>) -> Result<T> {
-        self.finish_call(result).await.into_result()
+        self.finish_settled(result).await?
     }
-    pub(crate) async fn finish_call<T>(self, result: Result<T>) -> ProviderCall<T> {
+    /// Like `finish`. The outer error means the source may still be working.
+    pub(crate) async fn finish_settled<T>(self, result: Result<T>) -> Result<Result<T>> {
+        let (connections, route) = (self.connections, self.route.clone());
+        let settled = self.settle(result).await?;
+        Ok(connections.require_current_route(&route).and(settled))
+    }
+    /// For work that changed the server: what happened is reported even if the connection has changed since.
+    pub(crate) async fn finish_effect<T>(self, result: Result<T>) -> Result<T> {
+        self.settle(result).await?
+    }
+    async fn settle<T>(self, result: Result<T>) -> Result<Result<T>> {
         let shutdown = self.provider().source_shutdown();
-        self.operation.finish_call(result, shutdown).await
+        self.operation.finish_call(result, shutdown).await.into_settled()
     }
 }
 impl<'a> Connections<'a> {
@@ -227,23 +243,22 @@ impl<'a> Connections<'a> {
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation_on(route, ProviderOperationObservation::unobserved()).await?;
-        let observed = operation.opened_provider(self.provider_at_route_in(route, roster).await).await?;
+        let provider = match self.provider_at_route_in(route, roster).await {
+            Ok(provider) => ProviderRef::Owned(provider),
+            Err(error) => return operation.finish(Err(error), SourceShutdown::Quiescent).await,
+        };
+        let observed = ObservedProvider { provider, operation, connections: *self, route: route.clone() };
         if let Err(error) = self.require_current_route(route) {
             return observed.finish(Err(error)).await;
         }
         Ok(observed)
     }
 
-    pub(crate) async fn observed_provider_in(&self, name: &str, roster: &Roster) -> Result<ObservedProvider<'a>> {
-        let route = self.saved_route(name)?;
-        self.observed_provider_at_route_in(&route, roster).await
-    }
-
     #[cfg(feature = "collector")]
     pub(crate) async fn observed_provider_admitted(
         &self,
         name: &str,
-        admission: &crate::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         admission.window.check_start()?;
@@ -261,7 +276,11 @@ impl<'a> Connections<'a> {
         };
         match result {
             Ok(provider) => {
-                let observed = ObservedProvider { provider: ProviderRef::Shared(provider), operation };
+                if let (Some(sessions), Ok(telemetry)) = (&operation.sessions, provider.telemetry()) {
+                    telemetry.journal_sessions(sessions.clone());
+                }
+                let provider = ProviderRef::Shared(provider);
+                let observed = ObservedProvider { provider, operation, connections: *self, route: route.clone() };
                 if let Err(error) = self.require_current_route(&route) {
                     return observed.finish(Err(error)).await;
                 }
@@ -343,6 +362,14 @@ impl<'a> Connections<'a> {
             Some(id) => id,
             None => culprit_admission::observation_identity()?.observation_id,
         };
+        #[cfg(feature = "collector")]
+        let sessions = match (admitted_start_before, route) {
+            (Some(_), OperationRoute::Saved { route, .. }) => {
+                Some(admission.journal.started_on(id, start, self.idle_sessions(route)).await?)
+            }
+            _ => admission.journal.started(id, start).await.map(|()| None)?,
+        };
+        #[cfg(not(feature = "collector"))]
         admission.journal.started(id, start).await?;
         // A start record is bookkeeping until the exact saved revision is checked again after the write.
         let authorized = route.require_current(self).and_then(|_| observation.require_open()).and_then(|()| {
@@ -357,7 +384,14 @@ impl<'a> Connections<'a> {
         }
         permit.begin()?;
         observation.admitted();
-        Ok(SourceOperation { permit, admission, observation, native_started: false })
+        Ok(SourceOperation {
+            permit,
+            admission,
+            observation,
+            native_started: false,
+            #[cfg(feature = "collector")]
+            sessions,
+        })
     }
 }
 
@@ -366,13 +400,6 @@ thread_local! {
     static BEFORE_SOURCE_GATE: std::cell::Cell<Option<std::sync::Arc<tokio::sync::Notify>>> = const { std::cell::Cell::new(None) };
 }
 impl<'a> SourceOperation<'a> {
-    async fn opened_provider(self, result: Result<Box<dyn Provider>>) -> Result<ObservedProvider<'a>> {
-        match result {
-            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation: self }),
-            Err(error) => self.finish(Err(error), SourceShutdown::Quiescent).await,
-        }
-    }
-
     pub(crate) fn observation(&self) -> &ProviderOperationObservation {
         &self.observation
     }
@@ -384,8 +411,8 @@ impl<'a> SourceOperation<'a> {
         self.finish_call(result, shutdown).await.into_result()
     }
     pub(crate) async fn finish_call<T>(mut self, result: Result<T>, shutdown: SourceShutdown) -> ProviderCall<T> {
-        let uncertain =
-            shutdown == SourceShutdown::Unconfirmed || result.as_ref().err().is_some_and(native_shutdown_uncertain);
+        let uncertain = shutdown == SourceShutdown::Unconfirmed
+            || result.as_ref().err().is_some_and(culprit_read::shutdown_unknown);
         let shutdown = if uncertain { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent };
         let (settlement, finalization) = self.settle(shutdown).await;
         let disposition = if settlement == SourceShutdown::Unconfirmed {
@@ -411,14 +438,3 @@ impl<'a> SourceOperation<'a> {
 
 #[cfg(all(test, feature = "collector"))]
 mod tests;
-
-/// Untyped outer timeouts retire a provider future without proving its native shutdown. A typed read timeout can
-/// retain its native completion proof; the provider's aggregate state is checked separately before clearing debt.
-pub(crate) fn native_shutdown_uncertain(error: &culprit_model::error::Error) -> bool {
-    CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed
-        || (error.code == culprit_model::error::ErrorCode::Timeout
-            && !matches!(
-                error.detail,
-                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
-            ))
-}

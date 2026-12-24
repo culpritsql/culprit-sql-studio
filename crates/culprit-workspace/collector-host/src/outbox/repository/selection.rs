@@ -2,7 +2,7 @@
 //! never a second copy of the sequence or a table name to join against.
 use super::{
     CaptureIdentity, CaptureRevision, CaptureTx, CapturedRange, DiagnosticCaptureRef, JournalRead, OutboxCaptureState,
-    OutboxProblem, TelemetryCollection, decode, encode, journal_failure, problem, storage, valid_id,
+    OutboxProblem, TelemetryCollection, decode, encode, problem, valid_id,
 };
 use culprit_model::{Result, locate_error};
 use rusqlite::params;
@@ -42,10 +42,7 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
     limit: u32,
     mut visit: impl FnMut(ReadyEntry<D>) -> Result<()>,
 ) -> Result<()> {
-    let owner: String = tx
-        .db()
-        .query_row("SELECT id FROM metadata", [], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let owner: String = tx.db().query_row("SELECT id FROM metadata", [], |row| row.get(0)).map_err(failed_here!())?;
     let mut statement = tx
         .db()
         .prepare(
@@ -53,7 +50,7 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
          WHERE state=?1 AND (epoch,sequence)>(?2,?3)
          ORDER BY epoch,sequence LIMIT ?4",
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     let rows = statement
         .query_map(params![encode(&OutboxCaptureState::Ready)?, after.epoch, after.sequence, limit], |row| {
             Ok((
@@ -64,10 +61,9 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
                 row.get::<_, String>(5)?,
             ))
         })
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     for row in rows {
-        let (id, position, collection, manifest_sha256, range) =
-            row.map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        let (id, position, collection, manifest_sha256, range) = row.map_err(failed_here!())?;
         let range: CapturedRange = decode(&range)?;
         visit(ReadyEntry {
             position,
@@ -100,26 +96,24 @@ pub(crate) fn oldest_candidate(conn: &JournalRead<'_>, candidates: &[String]) ->
             |row| row.get(0),
         )
         .map(Some)
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 pub fn contains(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
     conn.db()
         .query_row("SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1)", [id], |row| row.get(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))
+        .map_err(failed_here!())
 }
 
 /// The single unfinished reservation retains its replay state even if the primary retires first.
 pub(crate) fn unfinished_id(conn: &JournalRead<'_>) -> Result<Option<String>> {
-    let mut statement = conn
-        .db()
-        .prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2")
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let mut statement =
+        conn.db().prepare("SELECT observation_id FROM captures WHERE state=?1 LIMIT 2").map_err(failed_here!())?;
     let mut ids = statement
         .query_map([encode(&OutboxCaptureState::Capturing)?], |row| row.get::<_, String>(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    let first = ids.next().transpose().map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    if ids.next().transpose().map_err(|error| journal_failure(locate_error!(storage()), &error))?.is_some() {
+        .map_err(failed_here!())?;
+    let first = ids.next().transpose().map_err(failed_here!())?;
+    if ids.next().transpose().map_err(failed_here!())?.is_some() {
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     Ok(first)

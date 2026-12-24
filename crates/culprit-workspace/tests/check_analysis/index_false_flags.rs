@@ -1,7 +1,7 @@
 //! Index advice that has to hold: each test plants, on a demo snapshot, a case where an index check or the index
 //! advisor used to say something the database contradicts, and checks what is said now.
 
-use culprit_core::{Finding, IndexStat, QueryStat, Report, SnapshotDraft as Snapshot, TableStorage};
+use culprit_core::{Finding, IndexStat, QueryStat, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::{CandidateSource, CleanupKind};
 use culprit_model::{
     Severity,
@@ -525,10 +525,7 @@ fn hot_updates_are_not_index_upkeep() {
         let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         t.inserts = Some(100_000.0);
         t.updates = Some(9_900_000.0);
-        t.storage = Some(TableStorage {
-            base: culprit_model::catalog::TableStorage { hot_updates: hot, ..Default::default() },
-            ..Default::default()
-        });
+        t.storage = Some(culprit_model::catalog::TableStorage { hot_updates: hot, ..Default::default() });
         {
             let snapshot = s;
             let roster =

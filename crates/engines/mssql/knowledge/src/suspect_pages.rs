@@ -2,9 +2,7 @@
 
 use culprit_model::{
     Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceState, StateSourceCoverage, UtcInstant,
-    coverage::source_outcome,
-    i18n::{Message, MessageValue},
-    message,
+    coverage::source_outcome, i18n::MessageValue, message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
@@ -22,7 +20,8 @@ use crate::{
 };
 
 mod section;
-pub use section::{build_section, coverage_only, from_retained, from_scan};
+pub(crate) use section::explain_scanned;
+pub use section::{SECTION, build_section, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
@@ -108,7 +107,6 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     admit: |description| description_context(description).map(drop),
     validate: validate_read,
     meaning: explain,
-    share: share_section,
 };
 
 fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
@@ -230,7 +228,7 @@ fn read_reason(source: &StateSourceCoverage) -> Option<LocalizedText> {
         Some(ErrorCode::Unsupported) => Some(message!("view.suspect_pages.unsupported").into()),
         code => source
             .stopped
-            .map(|stop| stop.error().message.into())
+            .map(|stop| stop.error().message_source().into())
             .or_else(|| code.map(|_| message!("view.suspect_pages.read_failed").into())),
     }
 }
@@ -344,24 +342,6 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
         .into();
     }
     Ok(Some(section))
-}
-
-/// Withhold the original aggregate on share, as before. The separate public outcome has no receipt coordinates.
-fn share_section(_: SuspectPagesSection) -> SuspectPagesSection {
-    unavailable_section(Some(sharing_withheld().into()))
-}
-
-pub fn sharing_withheld() -> Message {
-    message!("view.suspect_pages.sharing_withheld")
-}
-
-/// Snapshots can carry the aggregate, individual samples, or both. None are shareable.
-pub fn withdraw_original(
-    aggregate: &mut Option<SuspectPagesRead>,
-    had_samples: bool,
-) -> Option<(&'static str, Message)> {
-    let had_aggregate = aggregate.take().is_some();
-    (had_aggregate || had_samples).then(|| (SOURCE, sharing_withheld()))
 }
 
 #[cfg(test)]

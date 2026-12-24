@@ -9,15 +9,15 @@ use culprit_model::{ErrorDetail, Result};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_native_collector::collector::diagnostics::test_support::*;
+use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
+use culprit_native_collector::collector::outbox::{DiagnosticInput, Outbox};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,
     DiagnosticLifecycle, OutboxLimits, SourceShutdown,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, MIN_ACTIVITY_POLL_SECONDS},
 };
-use culprit_workspace::collector::diagnostics::test_support::*;
-use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
-use culprit_workspace::collector::outbox::{DiagnosticInput, Outbox};
 use tokio_util::sync::CancellationToken;
 mod blocking;
 mod originals;
@@ -31,9 +31,9 @@ use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect;
 use culprit_read::{FrozenSource, ObservationReader};
-use culprit_workspace::collector::capture::SourceFactory;
-use culprit_workspace::collector::capture::collect;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -43,7 +43,8 @@ use std::{
 };
 
 fn capture_admission()
--> Arc<dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
+-> Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+{
     Arc::new(culprit_portable_roster::builtin_roster())
 }
 
@@ -68,6 +69,7 @@ struct Frame {
 struct Factory {
     frame: Frame,
     calls: Arc<NativeCalls>,
+    question: Option<DiagnosticInvestigationIntent>,
 }
 struct Reader {
     frame: Frame,
@@ -79,9 +81,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<
-        dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
         capture_admission()
+    }
+    fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
+        self.question.as_ref()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -123,6 +128,8 @@ struct Harness {
     gate: SourceGate,
     calls: Arc<NativeCalls>,
     policies: DiagnosticPolicies,
+    /// What the next capture is to answer.
+    question: Option<DiagnosticInvestigationIntent>,
 }
 impl Harness {
     async fn new() -> Self {
@@ -160,6 +167,7 @@ impl Harness {
             gate: SourceGate::default(),
             calls: Arc::new(NativeCalls::default()),
             policies: DiagnosticPolicies::from_inventory(&inventory, "shard").unwrap(),
+            question: None,
         }
     }
     async fn capture(&mut self, frame: Frame) -> CaptureIdentity {
@@ -249,9 +257,9 @@ impl Harness {
                 CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
             },
             selection,
-            budget,
+            budget: self.question.as_ref().map_or(budget, |question| question.qualification.budget().clone()),
         };
-        let factory = Factory { frame, calls: self.calls.clone() };
+        let factory = Factory { frame, calls: self.calls.clone(), question: self.question.take() };
         let mut lease = self.outbox.reserve("fixture", &request).await.unwrap();
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
@@ -303,7 +311,7 @@ impl Harness {
                 epoch: native.epoch.clone().unwrap(),
                 original_observed_at: native.at.clone(),
                 original: original.as_ref().clone(),
-                statement_identity: original.statement_identity.clone().unwrap(),
+                statement_identity: original.statement_identity.clone(),
             },
             resource: original.wait.as_ref().unwrap().identified_resources[0].clone(),
         };
@@ -353,11 +361,11 @@ fn participant() -> ActivityObservation {
             .unwrap()
             .grammar(),
     ));
-    row.elapsed_ms = Some("10".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(10));
     row.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         identified_resources: vec![ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("7:1:4144").qualified("source", "native-wait-resource"),
@@ -411,6 +419,10 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
         },
         records: vec![],
     }
+}
+fn refusal(diagnosis: &culprit_core::evidence::CommittedRange) -> Option<&culprit_protocol::DiagnosisRefusal> {
+    let SourceObservation::Diagnostics(description) = &diagnosis.manifest().source.observation else { panic!() };
+    description.refusal.as_ref()
 }
 async fn replay(path: &Path, capture: &CaptureIdentity, directory: &Path) -> Vec<ExportedRecord> {
     let receipt = Outbox::replay(capture_admission(), path, &capture.observation_id, directory).await.unwrap();
@@ -473,25 +485,23 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
 }
 
 #[tokio::test]
-async fn a_complete_empty_baseline_keeps_pending_history_until_the_later_focus_finishes_analysis() {
+async fn a_complete_empty_poll_closes_the_question_and_a_later_result_changes_nothing() {
     let mut harness = Harness::new().await;
     let original = harness.capture(baseline(0, vec![participant()])).await;
     assert_eq!(harness.work(1).await, 1);
     let focus = harness.focus(&original).await;
-    harness.capture(baseline(10, vec![])).await;
+    let empty = harness.capture(baseline(10, vec![])).await;
     assert_eq!(harness.work(1).await, 1);
-    let recovered = harness.checkpoint().await.episodes.remove(0);
-    assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(recovered.analysis, DiagnosticAnalysisStatus::Pending);
-    assert!(matches!(recovered.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    let revisions = harness.revisions(&empty).await;
+    let [ended] = revisions.as_slice() else { panic!("the poll ends one incident") };
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert!(matches!(ended.episode.recovery, Some(DiagnosticRecoveryProof::CompleteScope { .. })));
+    assert_eq!(ended.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(ended.episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert!(harness.checkpoint().await.episodes.is_empty());
     let later = harness.capture(missing(focus, 20)).await;
     assert_eq!(harness.work(1).await, 1);
-    let revisions = harness.revisions(&later).await;
-    assert_eq!(revisions.len(), 1);
-    assert_eq!(revisions[0].episode.first, recovered.first);
-    assert_eq!(revisions[0].episode.recovery, recovered.recovery, "the first qualified recovery proof is immutable");
-    assert_eq!(revisions[0].episode.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert!(harness.checkpoint().await.episodes.is_empty());
+    assert!(harness.revisions(&later).await.is_empty());
 }
 
 #[tokio::test]
@@ -501,11 +511,11 @@ async fn a_delayed_middle_parent_is_authenticated_after_a_newer_baseline_without
     assert_eq!(harness.work(1).await, 1);
     let first_focus = harness.focus(&first).await;
     let mut row = participant();
-    row.elapsed_ms = Some("20".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(20));
     let middle = harness.capture(baseline(10, vec![row.clone()])).await;
     assert_eq!(harness.work(1).await, 1);
     let focus = harness.focus(&middle).await;
-    row.elapsed_ms = Some("30".into());
+    row.elapsed_ms = Some(culprit_model::Counter::new(30));
     let latest = harness.capture(baseline(20, vec![row])).await;
     assert_eq!(harness.work(1).await, 1);
     let latest_focus = harness.focus(&latest).await;

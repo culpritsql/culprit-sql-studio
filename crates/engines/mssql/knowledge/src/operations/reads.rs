@@ -17,6 +17,8 @@ use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 pub const MAX_OPERATION_ROWS: usize = 10_000;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod log;
 pub mod suspect_pages;
 
@@ -70,15 +72,15 @@ pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> 
     }
     match kind {
         Kind::Filegroups => {
-            let mut spaces = Vec::new();
-            let mut files = Vec::new();
-            for row in &rows {
+            let (mut spaces, mut files, mut unread_counts) = (Vec::new(), Vec::new(), Vec::new());
+            crate::row::decode_rows(&rows, &mut unread_counts, |row| {
                 match integer(row, "row_kind")? {
                     0 => spaces.push(SpaceReading::decode(row, StoragePopulation::WritableOnlineDataFilegroups)?),
                     1 => files.push(MssqlDatabaseFile::decode(row)?),
-                    _ => return Err(invalid_data()),
+                    _ => return Err(invalid_data().into()),
                 }
-            }
+                Ok(())
+            })?;
             if files.is_empty() {
                 return Err(invalid_data());
             }
@@ -86,7 +88,7 @@ pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> 
             if files.iter().any(|file| !ids.insert(file.file_id.clone())) {
                 return Err(invalid_data());
             }
-            Ok(Facts::Files { spaces, files })
+            Ok(Facts::Files { spaces, files, unread_counts })
         }
         Kind::Log => read_space(&rows, StoragePopulation::DatabaseTransactionLog),
         Kind::Temp => read_space(&rows, StoragePopulation::SharedTempdbDataFiles),
@@ -139,3 +141,6 @@ pub const TEMP_SQL: &str =
  FROM tempdb.sys.dm_db_file_space_usage";
 
 use crate::catalog::sql::SEQUENCES_SQL;
+
+#[cfg(test)]
+mod tests;

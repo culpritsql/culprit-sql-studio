@@ -1,80 +1,70 @@
 //! Current observations and cold history have independent, bounded metadata admission.
+//!
+//! The archive admits each range as it commits it, so new evidence never waits for a scan. The scans find what was
+//! committed before this process started, and what the journal had no room for.
 use super::driver::DeliveryPolicy;
 use super::journal::DeliveryJournal;
-use super::journal::HydrationPriority;
-use super::recovery::RecoveryStore;
-use super::worker::fatal;
+use super::journal::{HydrationPriority, unread};
+use super::recovery::{RecoveryStore, is_lost};
+use super::worker::{Report, fatal};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
-use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::locate_error;
-use culprit_protocol::RangeDomain;
+use culprit_model::{Result, locate_error};
+use culprit_protocol::{DeliveryPhase, RangeDomain};
+use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
-const CURRENT_DISCOVERY_WINDOW: u32 = 32;
+const DISCOVERY_PAGE: u32 = 128;
+const COMPACTED_A_TURN: u32 = 32;
 
-pub(super) struct Hydration<D: RangeDomain + PartialEq> {
+pub(super) struct Scans<'a, D: RangeDomain + PartialEq> {
+    journal: &'a DeliveryJournal,
+    store: &'a dyn RecoveryStore<D>,
+    policy: DeliveryPolicy,
     current: Lane<D>,
     historical: Lane<D>,
 }
-impl<D: RangeDomain + PartialEq> Default for Hydration<D> {
-    fn default() -> Self {
+impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
+    pub fn new(journal: &'a DeliveryJournal, store: &'a dyn RecoveryStore<D>, policy: DeliveryPolicy) -> Self {
         Self {
-            current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current, CURRENT_DISCOVERY_WINDOW),
-            historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical, u32::MAX),
+            journal,
+            store,
+            policy,
+            current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current),
+            historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
         }
     }
-}
-impl<D: RangeDomain + PartialEq> Hydration<D> {
-    pub async fn step(
-        &mut self,
-        journal: &DeliveryJournal,
-        store: &dyn RecoveryStore<D>,
-        policy: DeliveryPolicy,
-        now: i64,
-        committed: bool,
-    ) -> Result<()> {
-        self.current.restart_requested |= committed;
-        let current = self.current.step(journal, store, policy, now).await;
+    pub async fn step(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
+        self.journal.bind_store(self.store.id()).await?;
+        // Only here, before a page is read: a range that this forgets is no longer on any page that follows, so it
+        // can't be taken for one that delivery never had.
+        self.journal.compact_retired(COMPACTED_A_TURN).await?;
+        let current = self.current.step(self.journal, self.store, self.policy, now, cancellation, report).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
         }
-        let historical = self.historical.step(journal, store, policy, now).await;
+        let historical = self.historical.step(self.journal, self.store, self.policy, now, cancellation, report).await;
         if historical.as_ref().err().is_some_and(fatal) {
             return historical;
         }
         current.and(historical)
     }
 }
-struct Candidate<D: RangeDomain + PartialEq> {
-    committed: CommittedRange<D>,
-    next_cursor: Option<String>,
-}
+/// Admits one unknown range a turn. A page is read again until delivery holds all of it, because a range that was
+/// published since the page was read must not be sent twice.
 struct Lane<D: RangeDomain + PartialEq> {
     order: RecoveryOrder,
     priority: HydrationPriority,
-    window: u32,
-    remaining: u32,
     cursor: Option<String>,
     next_scan: i64,
     next_attempt: i64,
-    restart_requested: bool,
-    candidate: Option<Candidate<D>>,
+    /// Verified, but the journal has no room for it yet.
+    candidate: Option<CommittedRange<D>>,
 }
 impl<D: RangeDomain + PartialEq> Lane<D> {
-    fn new(order: RecoveryOrder, priority: HydrationPriority, window: u32) -> Self {
-        Self {
-            order,
-            priority,
-            window,
-            remaining: 0,
-            cursor: None,
-            next_scan: 0,
-            next_attempt: 0,
-            restart_requested: false,
-            candidate: None,
-        }
+    fn new(order: RecoveryOrder, priority: HydrationPriority) -> Self {
+        Self { order, priority, cursor: None, next_scan: 0, next_attempt: 0, candidate: None }
     }
     async fn step(
         &mut self,
@@ -82,67 +72,80 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
         store: &dyn RecoveryStore<D>,
         policy: DeliveryPolicy,
         now: i64,
+        cancellation: &CancellationToken,
+        report: &Report<'_>,
     ) -> Result<()> {
         if now < self.next_attempt {
             return Ok(());
         }
-        if self.candidate.is_some() {
-            return self.admit(journal, policy, now).await;
-        }
-        if self.restart_requested
-            || (now >= self.next_scan && (self.remaining == 0 || self.order == RecoveryOrder::NewestFirst))
-        {
-            self.cursor = None;
-            self.remaining = self.window;
-            self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
-            self.restart_requested = false;
-        }
-        if self.remaining == 0 {
-            return Ok(());
-        }
-        let page = store.pending_ranges(self.cursor.as_deref(), 1, self.order).await?;
-        if page.ranges.len() > 1 {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        for manifest in &page.ranges {
-            match journal.status(&manifest.range_id).await {
-                Ok(_) => continue,
-                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::NotReady)) => {
+        let candidate = match self.candidate.take() {
+            Some(candidate) => candidate,
+            None if now < self.next_scan => return Ok(()),
+            None => {
+                let page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order);
+                let Some(mut page) = until_stopped(cancellation, page).await? else {
+                    return Ok(());
+                };
+                for index in &page.lost {
+                    let lost = DeliveryProblem::Integrity.error();
+                    pass_over(journal, index, locate_error!(lost, "delivery.archive.commit_index"), report).await?;
                 }
-                Err(error) => return Err(error),
+                loop {
+                    let Some(id) = journal.first_unknown(page.range_ids.clone()).await? else {
+                        self.finish_page(page.next_cursor, now);
+                        return Ok(());
+                    };
+                    let range = culprit_evidence::delivery::recovery::reopen(store, &id);
+                    match until_stopped(cancellation, range).await {
+                        // It stays on the list, so the ranges behind it can't wait for it.
+                        Err(error) if is_lost(&error) => {
+                            pass_over(journal, &id, error, report).await?;
+                            page.range_ids.retain(|other| *other != id);
+                        }
+                        Err(error) => return Err(error),
+                        Ok(Some(range)) => break range,
+                        Ok(None) => return Ok(()),
+                    }
+                }
             }
-            let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
-            if committed.manifest() != manifest {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            // Each lane retains at most one verified manifest while its metadata budget drains.
-            self.candidate = Some(Candidate { committed, next_cursor: page.next_cursor });
-            return self.admit(journal, policy, now).await;
-        }
-        self.advance(page.next_cursor, now);
-        Ok(())
-    }
-    async fn admit(&mut self, journal: &DeliveryJournal, policy: DeliveryPolicy, now: i64) -> Result<()> {
-        let candidate = self.candidate.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        match journal.restore(&candidate.committed, self.priority).await {
-            Ok(()) => (),
+        };
+        match journal.restore(&candidate, self.priority, now).await {
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
                 self.next_attempt = now.saturating_add(i64::from(policy.retry_delay_ms));
-                return Ok(());
+                self.candidate = Some(candidate);
+                Ok(())
             }
-            Err(error) => return Err(error),
+            result => result,
         }
-        let candidate = self.candidate.take().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        self.next_attempt = 0;
-        self.advance(candidate.next_cursor, now);
-        Ok(())
     }
-    fn advance(&mut self, cursor: Option<String>, now: i64) {
-        self.cursor = cursor;
-        self.remaining = if self.cursor.is_some() { self.remaining.saturating_sub(1) } else { 0 };
-        if self.remaining == 0 {
-            self.cursor = None;
+    fn finish_page(&mut self, next: Option<String>, now: i64) {
+        // Only the newest page is worth looking at first. The other lane reaches everything behind it.
+        self.cursor = next.filter(|_| self.order == RecoveryOrder::OldestFirst);
+        if self.cursor.is_none() {
             self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
         }
     }
 }
+
+/// None when a stop came first. A page of a slow archive takes longer than a stop may, and reading changes nothing.
+async fn until_stopped<T>(
+    cancellation: &CancellationToken,
+    read: impl Future<Output = Result<T>>,
+) -> Result<Option<T>> {
+    tokio::select! {biased;()=cancellation.cancelled()=>Ok(None),read=read=>read.map(Some)}
+}
+/// The archive can't give it back. That is said once.
+async fn pass_over(
+    journal: &DeliveryJournal,
+    id: &str,
+    error: culprit_model::Error,
+    report: &Report<'_>,
+) -> Result<()> {
+    if journal.pass_over(id, &error).await? {
+        report.emit(Some(&unread(id, DeliveryPhase::Committed)), Err(error))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

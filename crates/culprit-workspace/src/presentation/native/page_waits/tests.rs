@@ -69,7 +69,7 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
             sql: original.sql,
             client: original.client,
         }),
-        blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+        blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
         title: "Observed task wait".into(),
         explanation: ReportText::display_only("The task waited on its later resource."),
         investigation: ReportText::display_only("Keep earlier context distinct."),
@@ -145,7 +145,7 @@ fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_e
             .grammar(),
     ));
     report.recorded_incident.as_mut().unwrap().client.as_mut().unwrap().application =
-        Some(format!("label\n\x1b[31m{}", "x".repeat(500)));
+        Some(format!("label\n\x1b[31m{}", "x".repeat(500)).into());
     let output = page_waits(&report);
     assert!(output.contains(culprit_model::REDACTED_PLACEHOLDER));
     assert!(!output.contains("dbo.hidden_tail"));
@@ -210,7 +210,7 @@ fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
     ));
     let mut entry = report.entries.remove(0);
     let request = entry.recorded_request.as_mut().unwrap();
-    request.client.as_mut().unwrap().application = Some(format!("label\n\x1b[31m{}", "x".repeat(1000)));
+    request.client.as_mut().unwrap().application = Some(format!("label\n\x1b[31m{}", "x".repeat(1000)).into());
     for index in 0..8 {
         let mut row = entry.clone();
         row.title = format!("task-{index}");

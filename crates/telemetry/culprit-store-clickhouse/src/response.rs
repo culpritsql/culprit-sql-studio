@@ -1,5 +1,6 @@
 //! A complete typed JSONCompact document is mandatory; HTTP 200 alone cannot prove query success.
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_evidence::analytical::answer::check_answer;
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,19 +39,21 @@ pub fn parse(bytes: &[u8], columns: &[Column], row_limit: usize, byte_limit: usi
     {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let response: Response = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let response: Response = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
     let _ = (response.rows_before_limit_at_least, response.statistics);
-    if response.meta != columns
-        || response.rows != response.data.len()
-        || response.data.len() > row_limit
-        || response.data.iter().any(|row| row.len() != columns.len())
-    {
-        return Err(invalid());
+    if response.rows != response.data.len() || response.data.iter().any(|row| row.len() != response.meta.len()) {
+        return Err(unreadable());
     }
+    check_answer(named(columns), named(&response.meta), response.data.len(), row_limit)?;
     Ok(QueryTable { columns: response.meta, rows: response.data, response_bytes: bytes.len() })
 }
-fn invalid() -> culprit_model::Error {
-    DeliveryProblem::Integrity.error()
+fn named(columns: &[Column]) -> impl Iterator<Item = (&str, &str)> {
+    columns.iter().map(|column| (column.name.as_str(), column.kind.as_str()))
+}
+/// It says nothing about the range that was asked for. A gateway can answer like this during an outage, so the question
+/// is asked again as after any failed request.
+pub(crate) fn unreadable() -> culprit_model::Error {
+    locate_error!(DeliveryProblem::Transport.error(), "delivery.clickhouse.answer_readable")
 }
 #[cfg(test)]
 mod tests;

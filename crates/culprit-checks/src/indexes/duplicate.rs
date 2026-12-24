@@ -2,16 +2,14 @@ use super::*;
 use culprit_check_kit::evidence::requirements::Requirement;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("duplicate-index").expect("declared check ID"),
-        Category::Indexes,
-        &[Requirement::IndexCatalog],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.duplicate_index.info.title"),
-            description: culprit_model::t!("check.duplicate_index.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().duplicate_index);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::DuplicateIndex, Category::Indexes, &[Requirement::IndexCatalog], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.duplicate_index.info.title"),
+                description: culprit_model::t!("check.duplicate_index.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];
     declaration

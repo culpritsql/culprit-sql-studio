@@ -39,7 +39,7 @@ fn health_drilldown_preserves_positive_retained_history_without_a_checksum_event
     history.header.provenance.database = scan.snapshot.identity.clone();
     scan.set_generic(vec![history.clone()]);
     let shown = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
-    assert_eq!(shown["sections"][0], json!(public_generic(&history)));
+    assert_eq!(shown["sections"][0], crate::presentation::sections::brief_json(&history));
     SuspectPageHistoryCase::Active.assert_public_section(&shown["sections"][0], true);
 }
 
@@ -51,21 +51,7 @@ fn waits_report_public_section_matches_the_mcp_golden() {
     )))
     .unwrap();
     let response = crate::presentation::waits::wire::render_granted_fixture_report(&report).unwrap();
-    let expected: Value = serde_json::from_str(include_str!("section-publication-before.json")).unwrap();
+    let mut expected: Value = serde_json::from_str(include_str!("section-publication-before.json")).unwrap();
+    expected["suspect_pages"]["entries"] = json!({"available": 0, "presented": 0});
     assert_eq!(response["sections"], json!([expected["suspect_pages"]]));
-}
-
-#[test]
-fn redacted_waits_report_public_section_matches_redacted_expectation_without_database_name() {
-    let report: Report = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
-    )))
-    .unwrap();
-    let response = crate::presentation::waits::wire::render_redacted_fixture_report(&report).unwrap();
-    let expected: Value = serde_json::from_str(include_str!("section-publication-redacted.json")).unwrap();
-    assert_eq!(response["sections"], json!([expected["suspect_pages"]]));
-    let serialized = serde_json::to_string(&response["sections"]).unwrap();
-    assert!(!serialized.contains("culprit_demo"));
-    assert!(!serialized.contains("agent.example"));
 }

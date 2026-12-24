@@ -31,8 +31,11 @@ impl SavedRoute {
 
     /// The exact saved route that must have authorized an attached original.
     #[cfg(feature = "collector")]
-    pub(crate) fn capture_route(&self) -> crate::collector::outbox::CaptureRoute<'_> {
-        crate::collector::outbox::CaptureRoute { id: &self.stored.id, generation: &self.stored.generation }
+    pub(crate) fn capture_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {
+        culprit_native_collector::collector::outbox::CaptureRoute {
+            id: &self.stored.id,
+            generation: &self.stored.generation,
+        }
     }
 
     #[cfg(feature = "collector")]
@@ -66,7 +69,7 @@ pub(crate) struct RouteStore {
 }
 
 pub(crate) struct RouteCommitGuard<'a> {
-    _store: std::fs::File,
+    _store: crate::private_fs::FileLock,
     _route: &'a SavedRoute,
     #[cfg(feature = "collector")]
     _qualifications: crate::qualification_bindings::QualificationFence<'a>,
@@ -93,7 +96,7 @@ impl RouteStore {
 }
 
 #[cfg(feature = "collector")]
-pub(crate) struct CaptureRoutePublication {
+pub struct CaptureRoutePublication {
     routes: RouteStore,
     route: SavedRoute,
 }
@@ -112,7 +115,7 @@ impl CaptureRoutePublication {
 }
 
 #[cfg(feature = "collector")]
-impl crate::collector::outbox::CapturePublication for CaptureRoutePublication {
+impl culprit_native_collector::collector::outbox::CapturePublication for CaptureRoutePublication {
     fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T> {
         let _current = self.routes.lock_current(&self.route)?;
         capture()

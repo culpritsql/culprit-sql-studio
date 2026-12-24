@@ -7,6 +7,9 @@ use crate::row::NativeRow;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn population_sql(population: Population) -> crate::query_store::sql::PopulationSql {
     crate::query_store::sql::PopulationSql {
         predicate: population.predicate("rs"),
@@ -25,3 +28,6 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Option<Catalog>
         .map_err(ReadError::into_error)?;
     if rows.is_empty() { Ok(None) } else { decode_catalog(&rows).map(Some) }
 }
+
+#[cfg(test)]
+mod tests;

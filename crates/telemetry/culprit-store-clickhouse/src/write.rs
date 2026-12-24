@@ -73,6 +73,10 @@ pub struct WriteDestination {
 }
 
 impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
+    fn store(&self) -> &'static str {
+        "ClickHouse"
+    }
+
     fn destination(&self) -> &str {
         &self.id
     }

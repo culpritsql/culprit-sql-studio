@@ -1,21 +1,8 @@
 //! Counter and definition rows use the same source identity and independent SQL projections.
 
-use culprit_model::Counter;
-
 pub use crate::read_sql::statements::{
     CapturedStatement, StatementDefinition, StatementIdentity, definition, identity, integer, nonnegative,
 };
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct StatementCounters {
-    pub identity: StatementIdentity,
-    pub calls: Counter,
-    pub total_time_ms: Option<f64>,
-    pub rows: Option<Counter>,
-    pub shared_blocks_hit: Option<Counter>,
-    pub shared_blocks_read: Option<Counter>,
-}
 
 /// Standard native identity fields for any selected statement point.
 pub fn entry_columns(capture_clock: bool, top_level: bool) -> Vec<String> {

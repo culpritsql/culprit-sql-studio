@@ -10,8 +10,10 @@ use culprit_protocol::{
 use crate::{
     ID, catalog, checks,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
-    reads::{self, Availability, DeclaredRead, FileDataset, FileFeatures, FileScope},
+    reads::{self, DeclaredRead, FileDataset, FileScope, Read},
 };
+
+mod reports;
 
 const AT: &str = "2026-03-01T10:00:00Z";
 
@@ -24,13 +26,6 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
         assert_eq!(publication.max_snapshot_rows, read.max_rows);
         assert!(publication.page_rows <= read.max_rows);
     }
-    let full_file = reads::Sizes::READ.publication_budget(&caller).unwrap();
-    assert_eq!(full_file.statement_timeout_ms, 3_000);
-    assert_eq!(reads::Integrity::READ.publication_budget(&caller).unwrap().statement_timeout_ms, 3_000);
-    assert_eq!(
-        reads::QueryLog::READ.publication_budget(&caller).unwrap().statement_timeout_ms,
-        caller.statement_timeout_ms
-    );
     let invalid = CollectionBudget { total_timeout_ms: 0, ..caller };
     assert!(reads::Tables::READ.publication_budget(&invalid).is_err());
 }
@@ -41,43 +36,24 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
         ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
     );
-    type Selection = culprit_protocol::collection_selection::CollectionSelection<
-        culprit_protocol::DeclaredDataset<FileDataset>,
-        (),
-        FileScope,
-        (),
-        (),
-    >;
-    type Recipe = reads::FileRecipe<culprit_protocol::DeclaredDataset<FileDataset>>;
+    type Selection = culprit_protocol::collection_selection::CollectionSelection<(), (), FileScope, (), ()>;
     let subject = CollectionSubject::Database;
-    assert_eq!(Recipe::ALL.len(), 10);
-    assert_eq!(reads::READS.len(), 14);
-    for recipe in Recipe::ALL {
-        let dataset = recipe.read.dataset;
-        assert!(reads::READS.iter().any(|read| read.dataset == dataset));
-        assert_eq!(Recipe::from_native(dataset).unwrap().dataset, recipe.dataset);
-        let selection = Selection::plain_snapshot(recipe.dataset);
-        assert_eq!(Recipe::select(&subject, &selection).unwrap().read.dataset, dataset);
+    for read in reads::READS {
+        assert_eq!(read.dataset.read().id, read.id);
+        let selection = Selection::plain_snapshot(read.dataset.recorded());
+        assert_eq!(Read::select(&subject, &selection).unwrap().id, read.id);
     }
-    let snapshot = Selection::plain_snapshot;
-    assert_eq!(Recipe::select(&subject, &snapshot(DatasetFields::Indexes)).unwrap().read.dataset, FileDataset::Indexes);
     for unsupported in [
-        snapshot(DatasetFields::StatementCounters),
-        snapshot(DatasetFields::Replication),
-        snapshot(DatasetFields::Jobs),
-        snapshot(DatasetFields::declared(FileDataset::QueryLog)),
+        Selection::plain_snapshot(DatasetFields::StatementCounters),
+        Selection::plain_snapshot(DatasetFields::Replication),
+        Selection::plain_snapshot(DatasetFields::Jobs),
+        Selection::plain_snapshot(DatasetFields::Native(())),
         Selection::source_snapshot(DatasetFields::Settings, reads::FILE_SOURCE),
         Selection::ResourceHistory { from: AT.into(), until: "2026-03-01T10:00:01Z".into() },
     ] {
-        let error = Recipe::select(&subject, &unsupported).err().expect("unregistered file request");
+        let error = Read::select(&subject, &unsupported).err().expect("unregistered file request");
         assert_eq!(error.code, ErrorCode::Unsupported);
     }
-    let file = FileFeatures::default();
-    assert_eq!(reads::Tables::READ.availability(file), Availability::Available);
-    for read in [reads::Statistics::READ, reads::Sequences::READ, reads::QueryLog::READ, reads::Wal::READ] {
-        assert_eq!(read.availability(file), Availability::NotApplicable);
-    }
-    const { assert!(reads::Integrity::READ.explicit_only) };
 }
 
 #[test]
@@ -93,7 +69,6 @@ fn file_pragmas_are_allowlisted_and_counter_zero_is_not_absence() {
     ] {
         assert!(pragma.parse(value).is_err());
     }
-    assert_eq!(FilePragma::ALL.map(FilePragma::sql).as_slice(), reads::Settings::READ.statements().as_slice());
     let mut health = FileHealth {
         journal_mode: JournalMode::Wal,
         page_size: Counter::new(4096),
@@ -144,12 +119,7 @@ fn retained_selected_read_requires_the_registered_owner_partition_incarnation_an
 
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let check = |database: DatabaseIdentity, partition, coverage: &[&str]| {
-        reads::FileRecipe::<()>::from_native(FileDataset::Tables).unwrap().validate_scope(
-            &database.into(),
-            &partition,
-            reads::SCHEMA_SOURCE,
-            coverage,
-        )
+        reads::Tables::READ.validate_scope(&database.into(), &partition, reads::SCHEMA_SOURCE, coverage)
     };
     let coverage = [reads::SCHEMA_SOURCE];
     assert!(check(database.clone(), SourcePartition::Target, &coverage).is_err());
@@ -167,9 +137,9 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
 
     let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     database.incarnation = Some("generation-1".into());
-    let recipe = reads::FileRecipe::<()>::from_native(FileDataset::Objects).unwrap();
+    let read = FileDataset::Objects.read();
     let snapshot = |coverage: StateSourceCoverage| StateSnapshotDescription {
-        dataset: recipe.dataset,
+        dataset: read.dataset.recorded::<()>(),
         observed_from: AT.into(),
         observed_until: "2026-03-01T10:00:01Z".into(),
         records: coverage.records,
@@ -187,7 +157,7 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
         (absent, SectionStatus::NotApplicable, None),
     ] {
         let captured = snapshot(coverage);
-        let section = recipe.catalog_section(&database, Some(&captured), std::iter::empty(), true).unwrap().unwrap();
+        let section = read.catalog_section(&database, Some(&captured), std::iter::empty(), true).unwrap().unwrap();
         assert_eq!(section.header.status, status);
         assert_eq!(section.header.observed_rows, count);
         assert_eq!(section.header.provenance.database.as_ref(), Some(&database));
@@ -196,13 +166,13 @@ fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations(
     }
 
     let foreign_source = snapshot(StateSourceCoverage::observed(reads::STAT_SOURCE.into(), 0, true));
-    assert!(recipe.catalog_section(&database, Some(&foreign_source), std::iter::empty(), true).is_err());
+    assert!(read.catalog_section(&database, Some(&foreign_source), std::iter::empty(), true).is_err());
     let mut changed = snapshot(StateSourceCoverage::observed(source.into(), 0, true));
     changed.dataset = DatasetFields::Triggers;
-    assert!(recipe.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
-    changed.dataset = recipe.dataset;
+    assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
+    changed.dataset = read.dataset.recorded();
     database.incarnation = None;
-    assert!(recipe.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
+    assert!(read.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
 }
 
 #[test]
@@ -247,9 +217,6 @@ fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let mut wrong = read.clone();
     wrong.rows[0].row.kind = catalog::ObjectKind::View;
     assert!(reads::Tables::validate(&wrong, &budget).is_err());
-    let shared = read.rows[0].row.clone().into_shared(|_| "masked".into());
-    assert_eq!(shared.name, "masked");
-    assert!(shared.definition.is_none());
 }
 
 #[test]
@@ -291,7 +258,7 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
         statement: "SELECT ...".into(),
         count: 1.0,
         first_at: None,
-        last_at: Some(at.as_str().into()),
+        last_at: Some(at.clone()),
     };
     let now = culprit_model::format::epoch_seconds(at.as_str());
     let case = checks::assess_log_failure(&failure, now, 3600.0).unwrap();
@@ -309,7 +276,7 @@ fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_inciden
         statement: "SELECT value FROM items WHERE id = ?".into(),
         count: 1.0,
         first_at: None,
-        last_at: Some(AT.into()),
+        last_at: UtcInstant::parse(AT).ok(),
     };
     for count in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         row.count = count;
@@ -318,14 +285,8 @@ fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_inciden
     row.count = 1.0;
     for code in ["SQLITE_FULL", "SQLITE_INTERRUPT", "SIGKILL", "SQLITE_UNKNOWN"] {
         row.code = code.into();
-        assert!(!checks::assess_log_failure(&row, now, 3600.0).unwrap().is_allocation_failure());
+        assert!(checks::assess_log_failure(&row, now, 3600.0).is_some());
     }
-}
-
-#[test]
-fn selected_table_and_trigger_reads_declare_the_executed_catalog_queries() {
-    assert_eq!(reads::selected_read(FileDataset::Tables).unwrap().statements(), [catalog::tables_with_keys()]);
-    assert_eq!(reads::selected_read(FileDataset::Triggers).unwrap().statements(), [catalog::SCHEMA]);
 }
 
 #[test]

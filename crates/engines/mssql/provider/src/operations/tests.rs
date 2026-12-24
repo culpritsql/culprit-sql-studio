@@ -1,10 +1,10 @@
 use super::*;
-use crate::{
-    operations::native::test_support::{file_row, space_row, temp_space_row},
-    resources::test_support::FakeRead,
-    value::Rec,
-};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, ServerInfo};
+use crate::operations::native::test_support::temp_space_row;
+use crate::resources::test_support::FakeRead;
+use crate::resources::test_support::refusal;
+use crate::value::Rec;
+use culprit_model::{DatabaseIdentity, ErrorCode, ServerInfo};
+use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
 use culprit_protocol::{CollectionStop, CollectionTarget, SourceShutdown};
 
 fn target() -> CollectionTarget {
@@ -21,7 +21,7 @@ fn replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![space_row(), file_row()]),
         Ok(vec![temp_space_row()]),
         Ok(vec![]),
-        Ok(vec![native::suspect_pages::tests::row(0, 0)]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 0)]),
     ]
 }
 
@@ -122,7 +122,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     assert!(history.rows.is_empty() && !history.read_complete);
 
     let mut responses = replies();
-    responses[1] = Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+    responses[1] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut io = FakeRead::new(responses);
     let t = target();
     let identity = t.database().cloned();
@@ -145,7 +145,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
 async fn retained_history_statuses_stay_visible_without_becoming_cumulative_checksum_failures() {
     for (active, total) in [(0, 3), (2, 4)] {
         let mut rows = replies();
-        rows[4] = Ok(vec![native::suspect_pages::tests::row(active, total)]);
+        rows[4] = Ok(vec![culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(active, total)]);
         let mut io = FakeRead::new(rows);
         let probe = crate::probe::tests::probe(3, false);
         let t = target();

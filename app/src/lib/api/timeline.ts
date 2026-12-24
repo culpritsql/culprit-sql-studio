@@ -5,25 +5,26 @@ import type { EventLog } from "../../gen/EventLog";
 import type { EventsRequest } from "../../gen/EventsRequest";
 import type { Mark } from "../../gen/Mark";
 import type { Invoke } from "../owned-requests";
+import { savedConnectionTarget, type SavedConnectionTarget } from "../saved-target";
 
 export interface TimelineApi {
   /** What changed between two periods: Query Store intervals, or Culprit's own scans. */
-  changes(name: string, request: ChangeRequest): Promise<Changes>;
+  changes(connection: SavedConnectionTarget, request: ChangeRequest): Promise<Changes>;
   /** What changed around a connection: marks, schema, settings, restarts and cloud throttling. */
-  events(name: string, request: EventsRequest): Promise<EventLog>;
+  events(connection: SavedConnectionTarget, request: EventsRequest): Promise<EventLog>;
   /** What the cloud measured for the server (CloudWatch, Azure Monitor); `unsupported` for other hosts. */
-  cloud(name: string, request: EventsRequest): Promise<CloudSignals>;
+  cloud(connection: SavedConnectionTarget, request: EventsRequest): Promise<CloudSignals>;
   /** Put a moment (a deploy, a migration) on the connection's timeline. */
-  mark(name: string, text: string, at: string | null): Promise<Mark>;
-  unmark(name: string, id: string): Promise<Mark>;
+  mark(connection: SavedConnectionTarget, text: string, at: string | null): Promise<Mark>;
+  unmark(connection: SavedConnectionTarget, id: string): Promise<Mark>;
 }
 
 export function desktopTimeline(invoke: Invoke): TimelineApi {
   return {
-    changes: (name, request) => invoke("changes", { name, request }),
-    events: (name, request) => invoke("events", { name, request }),
-    cloud: (name, request) => invoke("cloud", { name, request }),
-    mark: (name, text, at) => invoke("mark", { name, text, at }),
-    unmark: (name, id) => invoke("unmark", { name, id }),
+    changes: (connection, request) => invoke("changes", { target: savedConnectionTarget(connection), request }),
+    events: (connection, request) => invoke("events", { target: savedConnectionTarget(connection), request }),
+    cloud: (connection, request) => invoke("cloud", { target: savedConnectionTarget(connection), request }),
+    mark: (connection, text, at) => invoke("mark", { target: savedConnectionTarget(connection), text, at }),
+    unmark: (connection, id) => invoke("unmark", { target: savedConnectionTarget(connection), id }),
   };
 }

@@ -68,7 +68,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
             out.plan_diff(&diff, &name_a, &name_b);
         }
         PlanCommand::Export { a, b, html, native, no_redact, out: path } => {
-            let options = ExportOptions { redact: !no_redact, notes: Vec::new() };
+            let options = if no_redact { ExportOptions::for_local_reader() } else { ExportOptions::default() };
             let format = if html {
                 ExportFormat::Html
             } else if native {

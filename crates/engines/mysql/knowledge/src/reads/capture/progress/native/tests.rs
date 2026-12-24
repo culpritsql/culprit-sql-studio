@@ -3,6 +3,7 @@ use crate::{
     reads::capture::progress::test_support::{stage as stage_row, statement as statement_row},
     reads::testing::Read,
 };
+use culprit_model::Counter;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
@@ -35,8 +36,8 @@ fn current_statement_counters_use_the_shared_native_actor_projection_and_preserv
             panic!()
         };
         assert_eq!(point.observation.actor.session.generation, "107");
-        assert_eq!(point.observation.work.rows_examined.as_deref(), Some("9007199254740993"));
-        assert_eq!(point.observation.work.rows_sent.as_deref(), Some("0"));
+        assert_eq!(point.observation.work.rows_examined, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(point.observation.work.rows_sent, Some(Counter::new(0)));
         assert!(point.observation.work.sort_merge_passes.is_none());
         assert_eq!(
             point.observation.statement_identity,
@@ -99,8 +100,8 @@ fn untimed_native_stage_and_zero_work_estimate_are_preserved_without_a_completio
             panic!()
         };
         assert!(event.timer_start_ps.is_none() && event.timer_wait_ps.is_none());
-        assert_eq!(event.work_completed.as_deref(), Some("9"));
-        assert_eq!(event.work_estimated.as_deref(), Some("0"));
+        assert_eq!(event.work_completed, Some(Counter::new(9)));
+        assert_eq!(event.work_estimated, Some(Counter::new(0)));
         let mut io = Read::with(vec![Ok(vec![stage_row(&[("timer_start_ps", 1u64.into())])])]);
         assert!(matches!(
             super::stage(&mut io, &request(), Flavor::Mysql, "8.4.0").await.unwrap(),
@@ -177,7 +178,7 @@ fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native_work_
             point.observation.statement,
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
         );
-        assert_eq!(point.observation.work.created_tmp_tables.as_deref(), Some("1"));
+        assert_eq!(point.observation.work.created_tmp_tables, Some(Counter::new(1)));
     });
 }
 

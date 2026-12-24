@@ -6,6 +6,7 @@ use crate::statements::SOURCE;
 pub(crate) use crate::statements::decode_temporary_work as temporary_work;
 use crate::{
     family::statements as family,
+    probe::Probe,
     statement_metrics::Instruments,
     statements::{
         RELATION_COLUMNS_SQL, StatementLayout, TRUSTED_EXTENSION_FUNCTION_SQL, decode_statement_counters,
@@ -57,19 +58,27 @@ impl Layout {
         Ok(Self(StatementLayout::from_columns(function, columns)?))
     }
 
+    /// The layout of a server that has every column a capture can use.
+    pub(crate) fn known(probe: &Probe) -> Result<Self> {
+        let schema = probe.statement_schema.as_deref().ok_or_else(invalid)?;
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        let function = crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements")?;
+        Ok(Self(StatementLayout::from_columns(function, crate::statements::known_columns())?))
+    }
+
     pub fn query(
         &self,
-        meta: &Metadata,
+        probe: &Probe,
         definitions: bool,
         limit: usize,
         sql_bytes: usize,
         grammar: &culprit_model::GrammarProfile,
     ) -> Result<String> {
-        let instruments = Instruments { storage: meta.probe.metrics, rpc: meta.probe.rpc_metrics };
+        let instruments = Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
         self.0.query(
-            meta.probe.oid,
-            meta.probe.statement_schema.as_deref(),
-            meta.probe.statement_role,
+            probe.oid,
+            probe.statement_schema.as_deref(),
+            probe.statement_role,
             instruments,
             definitions,
             limit,

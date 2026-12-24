@@ -2,7 +2,7 @@
 
 use super::{iso_micros, statements::NativeStatementText};
 use culprit_model::{
-    Result,
+    ClientName, Counter, Result,
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
     plan::digest,
     time::canonical_time,
@@ -27,15 +27,15 @@ pub struct ActivityRow {
     pub database_oid: Option<String>,
     pub database: Option<String>,
     pub backend_type: Option<String>,
-    pub username: Option<String>,
-    pub application_name: Option<String>,
-    pub host: Option<String>,
+    pub username: Option<ClientName>,
+    pub application_name: Option<ClientName>,
+    pub host: Option<ClientName>,
     pub state: String,
     pub wait: Option<String>,
     pub waiting_on_lock: Option<bool>,
     pub query_id: Option<String>,
-    pub elapsed_ms: Option<String>,
-    pub transaction_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
+    pub transaction_ms: Option<Counter>,
     pub open_transaction: bool,
 }
 
@@ -72,9 +72,9 @@ impl ActivityRow {
             database_oid: oid.map(str::to_owned),
             database: row.value("database").ok_or_else(invalid)?.map(str::to_owned),
             backend_type: row.value("backend_type").ok_or_else(invalid)?.map(str::to_owned),
-            username: raw("username").map(str::to_owned),
-            application_name: raw("application_name").map(str::to_owned),
-            host: raw("host").map(str::to_owned),
+            username: raw("username").map(ClientName::from),
+            application_name: raw("application_name").map(ClientName::from),
+            host: raw("host").map(ClientName::from),
             state: state.into(),
             wait: native_wait(row),
             waiting_on_lock: waiting_on_lock(row),
@@ -99,11 +99,8 @@ fn required<'a>(row: &'a impl NativeRow, field: &str) -> Result<&'a str> {
     row.value(field).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid)
 }
 
-pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<String>> {
-    row.value(name)
-        .flatten()
-        .map(|raw| raw.parse::<u64>().map(|value| value.to_string()).map_err(|_| invalid()))
-        .transpose()
+pub fn optional_counter(row: &impl NativeRow, name: &str) -> Result<Option<Counter>> {
+    row.value(name).flatten().map(|raw| raw.parse().map(Counter::new).map_err(|_| invalid())).transpose()
 }
 
 pub fn waiting_on_lock(row: &impl NativeRow) -> Option<bool> {
@@ -230,6 +227,7 @@ where
         .collect()
 }
 
+/// The class of a wait written `type: event`. An event with no class of its own stays unclassified.
 pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> {
     use culprit_model::waits::WaitClass;
     let upper = native_type.to_ascii_uppercase();
@@ -243,8 +241,12 @@ pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> 
         Some(WaitClass::Latch)
     } else if upper.starts_with("CLIENT:") {
         Some(WaitClass::Network)
-    } else if upper.starts_with("IPC:") {
-        Some(WaitClass::Parallelism)
+    } else if let Some(event) = upper.strip_prefix("IPC: ") {
+        // Other processes a backend waits for, such as a synchronous standby, aren't its parallel workers.
+        ["BGWORKER", "EXECUTEGATHER", "PARALLEL", "HASH", "MESSAGEQUEUE"]
+            .iter()
+            .any(|work| event.starts_with(work))
+            .then_some(WaitClass::Parallelism)
     } else {
         None
     }

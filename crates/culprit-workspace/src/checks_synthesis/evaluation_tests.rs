@@ -3,6 +3,7 @@ use culprit_model::{
     CheckAssessment, CheckStatus, NativeIdentity,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryPopulation},
     finding::LockedCheck,
+    message,
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_EVALUATION_BYTES};
@@ -55,14 +56,7 @@ fn real_saved_check_shapes_share_state_and_bound_large_multi_population_details_
         assert_eq!(state.status, CheckStatus::Unavailable);
         assert_eq!(state.missing, lock.missing);
         let original = assessments.iter().find(|assessment| assessment.check == lock.check.id.as_str()).unwrap();
-        assert_eq!(
-            state.reason,
-            original.reason.as_ref().map(|reason| culprit_model::sql::redact_prose_for_grammar(
-                reason,
-                crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
-                culprit_model::sql::ProseSource::Engine,
-            ))
-        );
+        assert_eq!(state.reason.as_deref(), original.reason.as_deref(), "nothing in the demo's reasons is private");
     }
     assert_eq!(compact.assessments.len() as u32 + compact.omitted_assessments, 100);
     assert!(compact.omitted_assessments > 0, "the manifest budget preserves explicit omitted coverage");
@@ -85,7 +79,9 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     .unwrap();
     let lock: LockedCheck = serde_json::from_value(report["locked"][0].clone()).unwrap();
     assert_eq!(assessment.check, lock.check.id.as_str());
-    assessment.reason = Some("private-assessment-reason-4891".into());
+    let private = "private-assessment-reason-4891";
+    let sentence = |reason: &str| message!("evidence.schema_incomplete", reason = reason);
+    assessment.reason = Some(sentence(private).into());
     let mut assessments = vec![assessment.clone()];
     let mut locks = vec![lock.clone()];
     let mut inventory = Evaluations::default();
@@ -93,8 +89,9 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     let compact = inventory.finish();
     assert_eq!(compact.checks.len(), 1);
     assert_eq!(compact.assessments[0].checks.len(), 1);
-    assert_eq!(compact.checks[0].reason.as_deref(), Some("…"));
-    assert!(!serde_json::to_string(&compact).unwrap().contains(assessment.reason.as_deref().unwrap()));
+    let told = sentence(culprit_model::REDACTED_PLACEHOLDER).render();
+    assert_eq!(compact.checks[0].reason.as_ref(), Some(&told), "the sentence stays, its private part is hidden");
+    assert!(!serde_json::to_string(&compact).unwrap().contains(private));
     assert_eq!(compact.checks[0].missing, lock.missing);
     assert_eq!(compact.checks[0].status, CheckStatus::Unavailable);
     let mut refused = Evaluations::default();

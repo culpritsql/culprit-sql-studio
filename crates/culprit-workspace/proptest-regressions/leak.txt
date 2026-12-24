@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2915f9aece9c85b9ec5d597136c8c993b4dec9e4aa365015da61cc1e51001fe4 # shrinks to engine = EngineId("mssql"), offset = 0, syntax = 0

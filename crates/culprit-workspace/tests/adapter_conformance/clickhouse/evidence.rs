@@ -33,13 +33,13 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
     client::{QueryRequest, QueryTransport},
     response::QueryTable,
     schema::Schema,
 };
-use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -291,7 +291,7 @@ async fn query_runtime_keeps_typed_temporary_space_units_averages_and_exact_nati
         let space = runtime.metric(&RuntimeMetricKey::TemporaryStorage).unwrap();
         assert_eq!(space.unit, RuntimeMetricUnit::Pages { bytes_per_page: 16384 });
         assert_eq!(space.average, Some(1.25));
-        assert_eq!(runtime.executions, "9007199254740993");
+        assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
     }
     assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();

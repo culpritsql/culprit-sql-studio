@@ -95,7 +95,7 @@ impl MssqlDiagnosticSignal {
         let original = &focus.participant;
         Some(Self::PageTaskWait {
             key: original.original.key.clone(),
-            statement_identity: original.statement_identity.clone(),
+            statement_identity: original.statement_identity.clone()?,
             parent: Box::new(original.parent.clone()),
             page: Box::new(focus.page.clone()),
             task: Box::new(focus.task.clone()),
@@ -112,7 +112,7 @@ impl MssqlDiagnosticSignal {
         let original = &focus.participant;
         focus.is_valid()
             && point.actor == &original.original.key
-            && point.statement == &original.statement_identity
+            && Some(point.statement) == original.statement_identity.as_ref()
             && point.parent == &original.parent
             && point.page == &focus.page
             && point.task == &focus.task

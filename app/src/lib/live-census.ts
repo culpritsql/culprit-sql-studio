@@ -1,6 +1,7 @@
 import type { ActivityKey } from "../gen/ActivityKey";
 import type { LiveState } from "../gen/LiveState";
 import type { Session } from "../gen/Session";
+import { svgSeries } from "./svg";
 
 /** Presentation equality only; native generations and action authentication remain backend-owned. */
 export function activityPresentationKey(key: ActivityKey): string {
@@ -8,6 +9,20 @@ export function activityPresentationKey(key: ActivityKey): string {
 }
 export function sessionPresentationKey(session: Session): string {
   return session.activity_key ? activityPresentationKey(session.activity_key) : session.id;
+}
+
+/** What a chart of live reads keeps of one: nobody knows how many were blocked in an incomplete read. */
+export type Sample = { at: number; active: number; blocked: number | null };
+
+/** The samples of the last `span` milliseconds, with one more. */
+export function appendSample(samples: readonly Sample[], next: Sample, span: number): Sample[] {
+  return [...samples.filter((sample) => sample.at > next.at - span), next];
+}
+
+/** One count of the live reads over time. A pause, a hidden window or failed reads leave a gap; a single late read
+ * doesn't. */
+export function sampledSeries(samples: readonly Sample[], count: "active" | "blocked", interval: number, scale: Omit<Parameters<typeof svgSeries>[1], "longest">) {
+  return svgSeries(samples.map((sample) => ({ at: sample.at, value: sample[count] })), { ...scale, longest: 3 * interval });
 }
 
 /** One linear projection joins display rows to original typed idle facts and keeps MARS requests separate. */
@@ -29,7 +44,8 @@ export function liveSessionPresentation(state: LiveState | null) {
   };
   const active = state?.session_census?.observed_active_sessions
     ?? new Set(state?.sessions.filter((row) => !isIdle(row)).map((row) => row.id)).size;
-  const blocked = state?.session_census?.observed_blocked_sessions
-    ?? new Set(state?.sessions.filter((row) => row.blocked_by).map((row) => row.id)).size;
-  return { isIdle, canInspect, inspectable, active, blocked };
+  const waiting = state?.blocking?.waiting ?? 0;
+  // Someone who waits may be missing from an incomplete read, so its count is a minimum and no measurement.
+  const blocked = state && !state.blocking_incomplete ? waiting : null;
+  return { isIdle, canInspect, inspectable, active, waiting, blocked };
 }

@@ -1,8 +1,10 @@
 //! Compiler admission pressure and suitably recent compiler-memory observations.
 
+use crate::MssqlCheck;
 use crate::query_store::compilation::report::BoundCompilationCase;
 use std::{sync::LazyLock, time::Duration};
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, Scan, Tense, Verdict, Wording,
     Words, evidence::requirements::Requirement, workload_finding::number,
@@ -10,17 +12,16 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::{
-    CheckId, EngineOwners, Fix, MetricKey, ObservationBounds, Result, SectionProvenance, Severity, Unit, format, key, t,
+    EngineOwners, Fix, MetricKey, ObservationBounds, Result, SectionProvenance, Severity, Unit, format, key, t,
 };
 
-pub const ID: &str = "compile-queue";
 const RECENT_COMPILE_LOOKBACK: Duration = Duration::from_secs(5 * 60);
 const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::CompileQueue,
         Category::Queries,
         &[Requirement::CurrentDatabaseQueue(signal_id::COMPILATION_WAITING)],
         || culprit_check_kit::CheckText {
@@ -39,8 +40,7 @@ pub struct CompilationQueueDiagnosis<'a>(Contributed<Vec<RecentCompiler<'a>>>);
 impl<'a> CompilationQueueDiagnosis<'a> {
     pub(super) fn bind(origin: SectionProvenance, mut candidates: Vec<RecentCompiler<'a>>) -> Self {
         candidates.sort_by(|a, b| b.memory_bytes.total_cmp(&a.memory_bytes).then_with(|| a.query_id.cmp(b.query_id)));
-        candidates.truncate(MAX_CANDIDATES);
-        Self(Contributed::new(origin, candidates))
+        Self(Contributed::new(origin, first_few(MAX_CANDIDATES, candidates)))
     }
 }
 
@@ -146,7 +146,7 @@ fn words(case: &CompilationQueue<'_>) -> Words {
                 Some(t!(
                     "check.compile_queue.candidate",
                     memory = format::bytes(candidate.memory_bytes),
-                    at = candidate.compiled_at
+                    at = format::moment(candidate.compiled_at)
                 ))
             })
             .collect(),

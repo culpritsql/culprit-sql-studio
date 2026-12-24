@@ -1,6 +1,6 @@
 //! Foreground requests, process list and InnoDB lock observations. A native wait is not a query attribution.
 
-use culprit_model::{Counter, EngineOwners, UtcInstant};
+use culprit_model::{ClientName, Counter, EngineOwners, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -44,14 +44,6 @@ pub fn instrumented_query(limit: u32) -> String {
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') LIMIT {limit}")
 }
 
-pub const PROCESSLIST: &str = "/* culprit */ SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db,
-    p.COMMAND AS command, p.TIME AS seconds, p.STATE AS state, p.INFO AS info,
-    TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms
-    FROM information_schema.PROCESSLIST p
-    LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
-    WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-      AND p.USER<>'system user' AND p.DB=? LIMIT ?";
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -62,8 +54,8 @@ pub struct ActivityRow {
     pub event_id: Option<Counter>,
     pub timer_start: Option<Counter>,
     pub observed_at: UtcInstant,
-    pub actor: Option<String>,
-    pub client: Option<String>,
+    pub actor: Option<ClientName>,
+    pub client: Option<ClientName>,
     pub command: String,
     pub state: Option<String>,
     pub elapsed_seconds: Option<Counter>,
@@ -111,27 +103,6 @@ pub struct ActivitySummary {
     pub wait_on_lock: Option<bool>,
     pub elapsed_seconds: Option<Counter>,
     pub transaction_ms: Option<f64>,
-}
-
-pub const MYSQL_DATA_LOCKS: &str = "/* culprit */ SELECT REQUESTING_THREAD_ID, REQUESTING_EVENT_ID,
-    BLOCKING_THREAD_ID, BLOCKING_EVENT_ID FROM performance_schema.data_lock_waits LIMIT ?";
-pub const MARIADB_INNODB_LOCKS: &str = "/* culprit */ SELECT requesting_trx_id, blocking_trx_id
-    FROM information_schema.INNODB_LOCK_WAITS LIMIT ?";
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(tag = "format", rename_all = "kebab-case", deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum LockWaitRow {
-    Threads { waiter: Counter, waiter_event: Option<Counter>, blocker: Counter, blocker_event: Option<Counter> },
-    Transactions { waiter: String, blocker: String },
-}
-impl LockWaitRow {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Threads { waiter, blocker, .. } => waiter.get() != 0 && blocker.get() != 0 && waiter != blocker,
-            Self::Transactions { waiter, blocker } => label(waiter) && label(blocker) && waiter != blocker,
-        }
-    }
 }
 
 #[cfg(test)]

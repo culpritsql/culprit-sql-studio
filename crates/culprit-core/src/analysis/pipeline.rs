@@ -40,6 +40,7 @@ mod maintenance_progress;
 pub(crate) mod mssql;
 mod mysql;
 mod operational_reports;
+pub use operational_reports::shared_sections;
 pub(crate) mod postgres_cleanup;
 use culprit_protocol::capture_history as recorded_operational;
 mod replication;
@@ -152,6 +153,11 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("measurement context identifies this database and its clock", |snapshot, _| measurement_context(snapshot)),
         step("observed runtime groups do not establish complete membership", |snapshot, _| {
             runtime_populations::qualify(snapshot)
+        }),
+        step("statement trends name the buckets that don't account for them", |snapshot, _| {
+            if let Some(workload) = &mut snapshot.workload {
+                workload.mark_unknown_trend_buckets();
+            }
         }),
         step("index availability and maintenance follow the engine", |s, context| {
             let profile = context.engine.profile();
@@ -350,12 +356,7 @@ impl Pipeline {
         if scan.dashboard_signals().is_some() {
             return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
         }
-        if let Some(history) = jobs_report {
-            sections.insert(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
-        }
-        if let Some(jobs) = scan.jobs() {
-            sections.insert(crate::ReportSection::Jobs(Box::new(jobs.clone())))?;
-        }
+        operational_reports::add_jobs(sections, snapshot, jobs_report, scan.jobs().cloned())?;
         for section in scan.sections() {
             sections.contribute(section.clone())?;
         }
@@ -364,9 +365,9 @@ impl Pipeline {
             &self.checks,
             &snapshot.server,
             roster,
-            |check| check.admitted_info_in(engines),
+            |check| check.admitted_info_in(engines, source.policies()),
             |check| check.evidence_in(snapshot, source.access()),
-            |check| check.run_prepared(&checks),
+            |check| Ok(checks.with_unlisted(check.run_prepared(&checks)?)),
         )?;
         let refinement =
             crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut detection.findings, roster))?;
@@ -430,7 +431,11 @@ impl Pipeline {
             roster.admit_value(&(&findings, &decisions))?;
             refinement.extend(decisions);
         }
-        finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base);
+        let workload = snapshot.workload.as_ref();
+        let by_first_scan = |last: &str| {
+            workload.is_some_and(|workload| culprit_check_kit::evidence::last_ran_by_first_scan(workload, last))
+        };
+        finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base, by_first_scan);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings, engine);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
         crate::analysis::plan_advice::annotate_admitted_plans_with_policies(
@@ -498,6 +503,7 @@ mod tests {
     use super::{Arc, Pipeline, Prepare, PrepareContext, Snapshot, preparation, t};
     use crate::WaitStat;
     use culprit_model::Capability;
+    use culprit_model::Counter;
 
     fn compilation_snapshot() -> Snapshot {
         use crate::telemetry::*;
@@ -526,7 +532,7 @@ mod tests {
                 ]
                 .into(),
             },
-            compilations: "9007199254740993".into(),
+            compilations: Counter::new(9_007_199_254_740_993),
             last_compile_at: "2020-01-01T11:59:00.1533333Z".into(),
             average_duration_us: 1500.5,
             timings: Default::default(),
@@ -554,7 +560,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Collected,
-            reason: Some(culprit_model::LocalizedText::raw("independently retained database compilation totals")),
+            reason: Some(culprit_model::LocalizedText::engine("independently retained database compilation totals")),
         });
         snapshot
     }
@@ -602,6 +608,22 @@ mod tests {
                 && metric.text.as_deref() == Some("9007199254740993"))
         );
         assert!(entry.metrics.iter().any(|metric| metric.is("common.metric.compile_memory_last") && metric.text.as_deref() == Some("0 KiB")));
+    }
+
+    #[test]
+    fn a_report_carries_which_trend_buckets_account_for_a_statement() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        let timeline = snapshot.workload.as_mut().unwrap().timeline.as_mut().unwrap();
+        let mut unknown = vec![false; timeline.len()];
+        unknown[0] = true;
+        timeline.unknown = Some(unknown);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let trends: Vec<_> = report.snapshot.queries().iter().filter_map(|query| query.trend.as_ref()).collect();
+        assert!(!trends.is_empty());
+        assert!(trends.iter().all(|trend| trend.unknown.as_ref().is_some_and(|unknown| unknown[0])));
     }
 
     #[test]
@@ -760,7 +782,7 @@ mod tests {
                     else {
                         panic!()
                     };
-                    compilation.compilations = "9007199254740994".into();
+                    compilation.compilations = Counter::new(9_007_199_254_740_994);
                     assert!(repeated.is_valid());
                     native.observations.push(repeated);
                 }
@@ -801,7 +823,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Empty,
-            reason: Some(culprit_model::LocalizedText::raw("native task read was empty")),
+            reason: Some(culprit_model::LocalizedText::engine("native task read was empty")),
         });
         let report = {
             let snapshot = snapshot.clone();
@@ -963,7 +985,7 @@ mod tests {
         snapshot.sources.push(SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("bounded coordinator observations")),
+            reason: Some(culprit_model::LocalizedText::engine("bounded coordinator observations")),
         });
         let report = {
             let snapshot = snapshot.clone();
@@ -1013,8 +1035,9 @@ mod tests {
         use culprit_protocol::{NativeReadContext, SourcePartition};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut grant = crate::analysis::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
-        crate::analysis::views::request_memory::tests::associated(&mut grant);
+        let mut grant: crate::telemetry::ExecutionGrantObservation =
+            culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
+        culprit_mssql::test_support::request_memory::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
         snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
             context: NativeReadContext {
@@ -1035,7 +1058,8 @@ mod tests {
             observed_at: grant.observed_at.clone(),
             observations: vec![grant.clone()],
         });
-        let mut page = crate::analysis::views::page_waits::tests::observation("61", WaitResourceKind::MemoryPage);
+        let mut page: crate::telemetry::PageWaitObservation =
+            culprit_mssql::test_support::page_waits::waiting("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
         crate::facts::mssql::set_page_waits(
             &mut snapshot,

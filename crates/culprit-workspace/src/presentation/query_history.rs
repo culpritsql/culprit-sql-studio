@@ -1,10 +1,7 @@
 //! Publish query-history fragments selected from qualified originals.
 
 use super::reference;
-use culprit_core::{
-    ResolvedReport, SectionSet, query_runtime_report::QueryRuntimeFragmentReport,
-    query_wait_report::QueryWaitFragmentReport,
-};
+use culprit_core::{query_runtime_report::QueryRuntimeFragmentReport, query_wait_report::QueryWaitFragmentReport};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::captured_snapshot::CapturedReadRef;
 use serde_json::{Value, json};
@@ -16,64 +13,6 @@ pub enum Fragment<'a> {
     Waits(&'a QueryWaitFragmentReport),
 }
 
-fn fragments<'a>(
-    runtime: Option<&'a QueryRuntimeFragmentReport>,
-    waits: Option<&'a QueryWaitFragmentReport>,
-) -> impl Iterator<Item = Fragment<'a>> {
-    [runtime.map(Fragment::Runtime), waits.map(Fragment::Waits)].into_iter().flatten()
-}
-
-/// A fresh, prepared scan already carries explanations produced by the owner from the qualified originals.
-pub fn prepared(report: &SectionSet) -> impl Iterator<Item = Fragment<'_>> {
-    fragments(report.runtime_fragments(), report.query_wait_fragments())
-}
-
-pub struct RetainedHistory {
-    runtime: Option<QueryRuntimeFragmentReport>,
-    waits: Option<QueryWaitFragmentReport>,
-}
-
-impl RetainedHistory {
-    /// A saved report's cached wording does not qualify its measurements or its original references.
-    pub fn from_report(report: &ResolvedReport<'_>) -> Self {
-        let wire = report.wire();
-        let original = report.snapshot().wire();
-        Self {
-            runtime: selected(
-                crate::query_runtime_fragments::explain_snapshot(original),
-                wire.sections.runtime_fragments().is_some(),
-                crate::query_runtime_fragments::invalid_original,
-            ),
-            waits: selected(
-                crate::query_wait_fragments::explain_snapshot(original),
-                wire.sections.query_wait_fragments().is_some(),
-                crate::query_wait_fragments::invalid_original,
-            ),
-        }
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = Fragment<'_>> {
-        fragments(self.runtime.as_ref(), self.waits.as_ref())
-    }
-
-    pub fn write_json(&self, output: &mut Value) -> Result<()> {
-        let selected =
-            self.iter().map(|fragment| Ok((fragment.key(), fragment.public_json()?))).collect::<Result<Vec<_>>>()?;
-        for (key, value) in selected {
-            output[key] = value;
-        }
-        Ok(())
-    }
-}
-
-fn selected<T>(original: Result<Option<T>>, previously_present: bool, unavailable: impl FnOnce() -> T) -> Option<T> {
-    match original {
-        Ok(Some(report)) => Some(report),
-        Ok(None) if !previously_present => None,
-        Ok(None) | Err(_) => Some(unavailable()),
-    }
-}
-
 pub struct FragmentClocks<'a> {
     pub window: Option<(&'a str, &'a str)>,
     pub collected_from: Option<&'a str>,
@@ -81,13 +20,6 @@ pub struct FragmentClocks<'a> {
 }
 
 impl<'a> Fragment<'a> {
-    fn key(&self) -> &'static str {
-        match self {
-            Self::Runtime(_) => "runtime_fragments",
-            Self::Waits(_) => "query_wait_fragments",
-        }
-    }
-
     pub fn clocks(&self) -> FragmentClocks<'a> {
         let (description, collected_from, collected_until) = match *self {
             Self::Runtime(report) => (&report.description, &report.collected_from, &report.collected_until),
@@ -173,11 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_invalid_and_empty_fragments_have_distinct_publication_outcomes() {
-        assert_eq!(selected(Ok(None), false, || 1), None);
-        assert_eq!(selected(Ok(None), true, || 1), Some(1));
-        assert_eq!(selected(Err(DeliveryProblem::Integrity.error()), false, || 1), Some(1));
-        assert_eq!(selected(Ok(Some(0)), true, || 1), Some(0));
+    fn entries_need_their_read_and_an_empty_list_does_not() {
         let error = reference(std::collections::BTreeMap::from([((1, 2), 0)])).unwrap_err();
         assert_eq!(json!(error), json!(DeliveryProblem::Integrity.error()));
         assert!(entries::<()>(&[], None, |_, _| unreachable!()).unwrap().is_empty());

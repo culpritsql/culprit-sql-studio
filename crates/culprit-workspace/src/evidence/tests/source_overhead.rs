@@ -67,7 +67,7 @@ async fn original_overhead_is_authenticated_without_rows_audit_proofs_or_payload
     assert!(!json.contains("overhead_preview_canary"));
     assert!(json.contains("9007199254740993"));
     assert_eq!(analysis.metrics.queries, 1);
-    assert_ne!(analysis.metrics.response_bytes.to_string(), original.templates[0].charged_value_bytes);
+    assert_ne!(analysis.metrics.response_bytes as u64, original.templates[0].charged_value_bytes.get());
 }
 
 #[tokio::test]

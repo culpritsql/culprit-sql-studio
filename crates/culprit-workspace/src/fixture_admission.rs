@@ -1,23 +1,13 @@
 //! Test-only admission and plan construction shared by both Workspace test targets.
-pub mod cases;
-pub mod recorded;
-pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
+pub use culprit_core::telemetry::fixture::{
+    ReadOnlyFixture, Recovery, cases, fixture_engine, fixture_roster, recorded,
+};
 use culprit_plans::PlanReadError;
-use std::sync::OnceLock;
 
 use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
-use culprit_model::{Engine, EngineId, Roster};
+use culprit_model::EngineId;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
-
-pub fn fixture_roster() -> &'static Roster {
-    static ROSTER: OnceLock<Roster> = OnceLock::new();
-    ROSTER.get_or_init(culprit_portable_roster::builtin_roster)
-}
-
-pub fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> Engine {
-    fixture_roster().require(id.borrow()).unwrap()
-}
 
 /// Use the same owner-specific private presentation as the front doors when pinning fixture SQL.
 pub fn granted_advice(engine: &EngineId, sql: Option<&culprit_model::AdviceSql>) -> Option<String> {

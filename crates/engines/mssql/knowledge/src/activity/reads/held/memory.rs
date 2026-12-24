@@ -3,6 +3,8 @@
 //! another request's wait, and absent/masked Resource Governor identifiers never become Azure pool identities.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql
 pub mod fields;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod focus;
 pub mod resource;
 pub mod sql;
@@ -16,7 +18,7 @@ use crate::request_work::memory::{
     RequestGrantAssociation,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::DefinitionPayload;
@@ -243,8 +245,7 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
     ) else {
         return Ok(RequestGrantAssociation::InsufficientEvidence);
     };
-    let parse =
-        |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data());
+    let parse = |value: &str| culprit_model::time::parse_local_time(value).ok_or_else(invalid_data);
     let login = parse(&login)?;
     let start = parse(&start)?;
     let requested = parse(requested)?;
@@ -340,3 +341,6 @@ fn decode(
     }
     Ok(Some((grant, request)))
 }
+
+#[cfg(test)]
+mod tests;

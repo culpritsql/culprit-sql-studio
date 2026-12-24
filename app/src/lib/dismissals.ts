@@ -2,7 +2,7 @@ import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
 import { savedTargetKey } from "./saved-target";
 
-/** Legacy keys identified only the finding, so they cannot be assigned to any target safely. */
+/** A dismissal belongs to a finding on one target. */
 const STORAGE_KEY = "culprit.dismissed.v2";
 const EMPTY: ReadonlySet<string> = new Set();
 

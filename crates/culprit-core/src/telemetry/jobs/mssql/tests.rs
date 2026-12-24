@@ -281,27 +281,14 @@ fn incomplete_archive_bodies_preserve_original_source_population_and_never_becom
     assert!(changed.is_valid_read(true));
 }
 #[test]
-fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_explicit_gap() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_the_agent_jobs() {
     let read = read();
-    let before = read.clone();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_agent_jobs(&mut snapshot, Some((Box::new(read), true))).unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(crate::facts::mssql::agent_jobs(&shared).is_none());
-    let marker = shared.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
-    assert_eq!(marker.state, SourceState::Unavailable);
-    assert_eq!(
-        marker.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
-        Some(culprit_model::message!("view.mssql_agent_jobs.sharing_withheld"))
-    );
-    assert!(!serde_json::to_string(&shared).unwrap().contains("PRIVATE-"));
-    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(repeated.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE), Some(marker));
-    let (original, _) = crate::facts::mssql::agent_jobs(&snapshot).unwrap();
-    assert_eq!(original, &before);
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::agent_jobs(&shared), crate::facts::mssql::agent_jobs(&snapshot));
 }
 
 #[test]
@@ -387,4 +374,13 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
         }
         assert!(pairs(&altered, &middle, &summary).is_empty(), "{change}");
     }
+}
+
+#[test]
+fn the_recorded_scope_makes_the_capture_a_jobs_read() {
+    let read = read();
+    crate::telemetry::jobs::tests::assert_jobs_capture(&description(&read));
+    let context = read.context.clone();
+    let fact = EngineFact::Mssql(MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true });
+    assert_eq!(fact.jobs_context(), Some(&context));
 }

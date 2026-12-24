@@ -1,5 +1,6 @@
 //! Native request-work counters and presentation over a qualified point.
 
+use culprit_model::Counter;
 use culprit_model::{i18n::ReportText, message};
 pub mod copy;
 
@@ -79,13 +80,13 @@ pub struct PostgresCopyProgress {
     pub relation_oid: String,
     pub command: PostgresCopyCommand,
     pub io_type: PostgresCopyIo,
-    pub bytes_processed: Option<String>,
+    pub bytes_processed: Option<Counter>,
     /// Native zero means unavailable and never establishes a completion denominator.
-    pub bytes_total: Option<String>,
-    pub tuples_processed: Option<String>,
-    pub tuples_excluded: Option<String>,
+    pub bytes_total: Option<Counter>,
+    pub tuples_processed: Option<Counter>,
+    pub tuples_excluded: Option<Counter>,
     /// Absent on versions without the native counter; zero is retained only when reported.
-    pub tuples_skipped: Option<String>,
+    pub tuples_skipped: Option<Counter>,
 }
 
 impl PostgresCopyProgress {
@@ -98,17 +99,17 @@ impl PostgresCopyProgress {
         oid(&self.database_oid, true)
             && oid(&self.relation_oid, false)
             && (self.relation_oid != "0" || self.command == PostgresCopyCommand::To)
-            && (self.command != PostgresCopyCommand::To || self.bytes_total.as_deref().is_none_or(|value| value == "0"))
+            && (self.command != PostgresCopyCommand::To || self.bytes_total.is_none_or(|bytes| bytes.get() == 0))
             && [
-                &self.bytes_processed,
-                &self.bytes_total,
-                &self.tuples_processed,
-                &self.tuples_excluded,
-                &self.tuples_skipped,
+                self.bytes_processed,
+                self.bytes_total,
+                self.tuples_processed,
+                self.tuples_excluded,
+                self.tuples_skipped,
             ]
             .into_iter()
             .flatten()
-            .all(|value| value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value))
+            .all(|value| i64::try_from(value.get()).is_ok())
     }
 }
 
@@ -138,11 +139,11 @@ impl culprit_check_kit::request_work::ExplainRequestWork for copy::PostgresCopyW
             ),
         ];
         metrics.extend(counter_metrics([
-            (key!("view.current_request_work.copy.metric.bytes_processed"), &progress.bytes_processed),
-            (key!("view.current_request_work.copy.metric.bytes_total"), &progress.bytes_total),
-            (key!("view.current_request_work.copy.metric.tuples_processed"), &progress.tuples_processed),
-            (key!("view.current_request_work.copy.metric.tuples_excluded"), &progress.tuples_excluded),
-            (key!("view.current_request_work.copy.metric.tuples_skipped"), &progress.tuples_skipped),
+            (key!("view.current_request_work.copy.metric.bytes_processed"), progress.bytes_processed),
+            (key!("view.current_request_work.copy.metric.bytes_total"), progress.bytes_total),
+            (key!("view.current_request_work.copy.metric.tuples_processed"), progress.tuples_processed),
+            (key!("view.current_request_work.copy.metric.tuples_excluded"), progress.tuples_excluded),
+            (key!("view.current_request_work.copy.metric.tuples_skipped"), progress.tuples_skipped),
         ]));
         let explanation = if progress.relation_oid == "0" {
             ReportText::from(message!("view.current_request_work.copy.entry.query"))

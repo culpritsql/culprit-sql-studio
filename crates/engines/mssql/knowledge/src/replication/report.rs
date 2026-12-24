@@ -5,6 +5,7 @@ use super::samples::{
     MssqlAzureReplicaState, MssqlReplicaDatabaseProgress, Sample,
 };
 use culprit_check_kit::replication::{Details, native};
+use culprit_model::Counter;
 use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, format, t};
 use culprit_model::{i18n::Message, message};
@@ -52,7 +53,7 @@ fn availability(sample: &AvailabilityReplicaSample) -> Details {
     let conditions = availability_conditions(sample);
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.availability.title"),
+        message!("view.replication.mssql.availability.title"),
         availability_explanation(sample, &conditions),
     );
     result.conditions = conditions;
@@ -127,8 +128,11 @@ fn geo(sample: &GeoReplicationSample) -> Details {
     } else if sample.state == Some(1) {
         words.push(message!("view.replication.mssql.geo.seeding"));
     }
-    let mut result =
-        Details::new(MeasurementScope::Database, t!("view.replication.mssql.geo.title"), Message::paragraph(words));
+    let mut result = Details::new(
+        MeasurementScope::Database,
+        message!("view.replication.mssql.geo.title"),
+        Message::paragraph(words),
+    );
     result.conditions = conditions;
     let primary = sample.role == Some(0);
     result.fields = vec![
@@ -146,7 +150,7 @@ fn geo(sample: &GeoReplicationSample) -> Details {
         number(
             "lag_seconds",
             t!("view.replication.mssql.field.geo_lag"),
-            if primary { sample.lag_seconds.as_deref() } else { None },
+            if primary { sample.lag_seconds } else { None },
         ),
         native(
             "last_replication_at",
@@ -177,7 +181,7 @@ fn geo(sample: &GeoReplicationSample) -> Details {
 fn hyperscale(sample: &MssqlHyperscaleReplica) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.hyperscale.title"),
+        message!("view.replication.mssql.hyperscale.title"),
         message!("view.replication.mssql.hyperscale.explanation"),
     );
     result.fields = vec![
@@ -225,7 +229,7 @@ fn hyperscale(sample: &MssqlHyperscaleReplica) -> Details {
 fn azure_local(point: &MssqlAzureReplicaState) -> Details {
     let mut result = Details::new(
         MeasurementScope::Database,
-        t!("view.replication.mssql.azure_local.title"),
+        message!("view.replication.mssql.azure_local.title"),
         message!("view.replication.mssql.azure_local.explanation"),
     );
     result.conditions = database_conditions(&point.progress);
@@ -264,6 +268,6 @@ fn azure_local(point: &MssqlAzureReplicaState) -> Details {
 }
 
 /// Exact integer and decimal measurements are formatted directly from native text, without an f64 round trip.
-fn number(key: &str, label: String, value: Option<&str>) -> ReplicationField {
+fn number(key: &str, label: String, value: Option<Counter>) -> ReplicationField {
     ReplicationField { key: key.into(), label, value: value.map(|value| format::digits(value.into())) }
 }

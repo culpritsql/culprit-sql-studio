@@ -1,11 +1,15 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
+use crate::resources::test_support::refusal;
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogDeclaration;
 use culprit_mssql_knowledge::catalog::reads::capture::{
     CatalogRecipe, columns::Columns, index_operations::IndexOperations, tables::Tables,
 };
+use culprit_mssql_knowledge::row::RowError;
+use culprit_mssql_knowledge::session::{SqlServerSession, StreamQuery};
+use culprit_protocol::SnapshotRecheck;
 use culprit_read::NativePagedCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -13,7 +17,7 @@ const UNTIL: &str = "2020-01-01T06:02:01Z";
 
 fn local_authority(edition: i64, at: &str) -> Rec {
     replace(
-        &crate::activity::database_context::fixture::row(edition),
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition),
         &[
             ("database_name", Val::Text("fixture".into())),
             ("catalog_database_name", Val::Text("fixture".into())),
@@ -22,7 +26,7 @@ fn local_authority(edition: i64, at: &str) -> Rec {
             ("selected_database_id", Val::Int(5)),
             ("catalog_database_id", Val::Int(5)),
             ("observed_at", Val::Text(at.into())),
-            ("major", Val::Int(if edition == 8 { 12 } else { 16 })),
+            ("major", Val::Int(if matches!(edition, 5 | 8) { 12 } else { 16 })),
             ("updateability", Val::Text("READ_WRITE".into())),
         ],
     )
@@ -46,11 +50,12 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(FROM)]));
     }
-    replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     if D::READ == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![crate::index_operations::fixture::layout_row(true, &[])]));
+        replies
+            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
     }
-    replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
     if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(UNTIL)]));
@@ -66,7 +71,8 @@ fn azure_replies(read: CatalogRead) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![pressure()]),
     ];
     if read == CatalogRead::IndexOperations {
-        replies.push(Ok(vec![crate::index_operations::fixture::layout_row(true, &[])]));
+        replies
+            .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
     }
     replies.extend([Ok(vec![pressure()]), Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
@@ -80,7 +86,15 @@ fn reader<D: CatalogRecipe>(
     budget: CollectionBudget,
 ) -> StreamReader<StreamingRead, CatalogDeclaration<D>> {
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
-    StreamReader::bind(io, CatalogDeclaration::new(recipe, catalog_budget(&budget), "fixture.invalid".into(), 1433))
+    StreamReader::bind(
+        io,
+        CatalogDeclaration::new(
+            recipe,
+            crate::capture_budgets::bounded("mssql.tables", &budget),
+            "fixture.invalid".into(),
+            1433,
+        ),
+    )
 }
 
 #[tokio::test]
@@ -107,8 +121,8 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
         let io = StreamingRead {
             native: FakeRead::new(azure_replies(CatalogRead::Statistics))
                 .with_generation(1)
-                .with_profile(approval.guard().clone()),
-            batches: vec![batch(crate::statistics::fixture::row(), true)].into(),
+                .with_binding(approval.guard().clone()),
+            batches: vec![batch(culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(), true)].into(),
             starts: 0,
             pause_batches: false,
         };
@@ -116,7 +130,7 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             io,
             CatalogDeclaration::new(
                 Statistics,
-                catalog_budget(&CollectionBudget::default()),
+                crate::capture_budgets::bounded("mssql.tables", &CollectionBudget::default()),
                 "fixture.invalid".into(),
                 1433,
             ),
@@ -145,8 +159,10 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
 #[tokio::test]
 async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_columns_and_index_operations() {
     let budget = CollectionBudget { max_sql_bytes: 1024, max_snapshot_rows: 17, ..Default::default() };
-    let row =
-        replace(&crate::columns::fixture::row(), &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)]);
+    let row = replace(
+        &culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
+        &[("default_bytes", Val::Int(2048)), ("default_value", Val::Null)],
+    );
     let mut columns =
         reader(Columns, FakeRead::new(azure_replies(CatalogRead::Columns)), vec![batch(row, true)], false, budget);
     let header = columns.describe().await.unwrap();
@@ -177,7 +193,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     let mut ops = reader(
         IndexOperations,
         FakeRead::new(azure_replies(CatalogRead::IndexOperations)),
-        vec![batch(crate::index_operations::fixture::row(), true)],
+        vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)],
         false,
         CollectionBudget::default(),
     );
@@ -199,15 +215,20 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
         replies.insert(5, Ok(vec![replace(&pressure(), &[("avg_instance_cpu_percent", Val::Float(load))])]));
         let columns = |begin, end| {
             (begin..=end)
-                .map(|column| replace(&crate::columns::fixture::row(), &[("column_id", Val::Int(column))]))
+                .map(|column| {
+                    replace(
+                        &culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
+                        &[("column_id", Val::Int(column))],
+                    )
+                })
                 .collect()
         };
         let batches = vec![
-            Ok(ReadBatch { rows: columns(1, 123), complete: false }),
-            Ok(ReadBatch { rows: columns(124, 400), complete: true }),
-            Ok(ReadBatch { rows: columns(401, 402), complete: true }),
+            Ok(ReadBatch { rows: columns(1, 23), complete: false }),
+            Ok(ReadBatch { rows: columns(24, 50), complete: true }),
+            Ok(ReadBatch { rows: columns(51, 52), complete: true }),
         ];
-        let budget = CollectionBudget { max_snapshot_rows: 410, ..Default::default() };
+        let budget = CollectionBudget { max_snapshot_rows: 60, ..Default::default() };
         let mut source = reader(Columns, FakeRead::new(replies), batches, false, budget);
         source.describe().await.unwrap();
         source.begin().await.unwrap();
@@ -228,7 +249,7 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
             assert_eq!(call.limit, 11);
             assert!(matches!(
                 call.parameters.as_slice(),
-                [Parameter::Integer(11), Parameter::Integer(100), Parameter::Integer(400)]
+                [Parameter::Integer(11), Parameter::Integer(100), Parameter::Integer(50)]
             ));
             assert!(source.recheck().await.unwrap().unchanged);
         }
@@ -236,9 +257,172 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
     }
 }
 
+fn table(object: i64, rows: &str) -> Rec {
+    replace(
+        &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
+        &[
+            ("object_id", Val::Int(object)),
+            ("full_text_object_id", Val::Int(object)),
+            ("row_count", Val::Text(rows.into())),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_counts_them_across_batches() {
+    let batches = vec![
+        Ok(ReadBatch { rows: vec![table(100, "5"), table(101, "-5")], complete: false }),
+        Ok(ReadBatch { rows: vec![table(102, "-6")], complete: true }),
+    ];
+    let native = FakeRead::new(azure_replies(CatalogRead::Tables));
+    let mut source = reader(Tables, native, batches, false, CollectionBudget::default());
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        for row in source.next_batch().await.unwrap().rows {
+            let CatalogRow::Table(table) = row else { panic!("decoded table") };
+            counts.push(table.estimated_rows.map(culprit_model::Counter::get));
+        }
+    }
+    assert_eq!(counts, [Some(5), None, None]);
+    let recheck = source.recheck().await.unwrap();
+    let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] = recheck.scopes.as_slice()
+    else {
+        panic!("one readable source")
+    };
+    let [unread] = unread_counts.as_slice() else { panic!("one column") };
+    assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_again() {
+    let page = Ok(ReadBatch { rows: (1..=4).map(|id| table(id, "5")).collect(), complete: true });
+    let native = FakeRead::new(azure_replies(CatalogRead::Tables));
+    let budget = CollectionBudget { max_snapshot_rows: 3, ..Default::default() };
+    let mut source = reader(Tables, native, vec![page], false, budget);
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let batch = source.next_batch().await.unwrap();
+    assert_eq!((batch.rows.len(), batch.complete), (3, true));
+    let recheck = source.recheck().await.unwrap();
+    let [culprit_protocol::SnapshotScope::Available { complete: false, error_code: None, part: Some(part), .. }] =
+        recheck.scopes.as_slice()
+    else {
+        panic!("an incomplete source without an error")
+    };
+    assert_eq!((&part.after, &part.through), (&None, &Some(vec![3])));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// A table list that leaves out a table whose row count can't be read.
+struct CountedTables;
+#[async_trait::async_trait]
+impl CatalogRecipe for CountedTables {
+    type Layout = <Tables as CatalogRecipe>::Layout;
+    const READ: CatalogRead = CatalogRead::Tables;
+    async fn layout<R: SqlServerSession>(&self, io: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
+        Tables.layout(io, budget).await
+    }
+    fn query(&self, layout: &Self::Layout) -> String {
+        Tables.query(layout)
+    }
+    fn decode(&self, row: &Rec, layout: &Self::Layout) -> Result<CatalogRow, RowError> {
+        Tables.decode(row, layout).map_err(RowError::required)
+    }
+}
+
+#[tokio::test]
+async fn a_full_page_is_followed_by_the_next_one_even_if_some_or_all_of_its_rows_were_left_out() {
+    // The page of 50 tables ends with one that is left out, or has nothing else.
+    for first_left_out in [50, 1] {
+        let page = |objects: std::ops::RangeInclusive<i64>| {
+            objects.map(|id| table(id, if id < first_left_out { "5" } else { "-5" })).collect()
+        };
+        let batches = vec![
+            Ok(ReadBatch { rows: page(1..=23), complete: false }),
+            Ok(ReadBatch { rows: page(24..=50), complete: true }),
+            batch(table(51, "5"), true),
+        ];
+        let mut replies = azure_replies(CatalogRead::Tables);
+        replies.insert(5, Ok(vec![pressure()]));
+        let mut source = reader(CountedTables, FakeRead::new(replies), batches, false, CollectionBudget::default());
+        source.describe().await.unwrap();
+        source.begin().await.unwrap();
+        let mut read = Vec::new();
+        loop {
+            let batch = source.next_batch().await.unwrap();
+            assert!(batch.complete || !batch.rows.is_empty(), "the receiver refuses an empty batch before the end");
+            read.extend(batch.rows.iter().map(|row| {
+                let CatalogRow::Table(table) = row else { panic!("decoded table") };
+                table.identity.object_id
+            }));
+            if batch.complete {
+                break;
+            }
+        }
+        assert!(read.iter().map(|id| i64::from(*id)).eq((1..first_left_out).chain([51])));
+        assert_eq!(source.io.starts, 2);
+        let next = source.io.native.calls.last().unwrap();
+        assert!(
+            matches!(next.parameters.as_slice(), [_, Parameter::Integer(51)]),
+            "it goes on after the last row sent"
+        );
+        let recheck = source.recheck().await.unwrap();
+        let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] =
+            recheck.scopes.as_slice()
+        else {
+            panic!("one readable source")
+        };
+        let [unread] = unread_counts.as_slice() else { panic!("one column") };
+        assert_eq!((unread.rows, unread.rows_left_out), (51 - first_left_out as u32, true));
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Leaves out every row whose number is negative.
+struct Numbers;
+#[async_trait::async_trait]
+impl StreamDeclaration for Numbers {
+    type Header = ();
+    type Row = i64;
+    async fn describe<S: SqlServerSession>(&mut self, _: &mut S) -> Result<()> {
+        Ok(())
+    }
+    async fn begin<S: SqlServerSession>(&self, _: &mut S) -> Result<Option<StreamQuery>> {
+        Ok(Some(StreamQuery { sql: String::new(), parameters: vec![], row_limit: 1 }))
+    }
+    fn decode(&mut self, rows: &[Rec]) -> Result<Vec<i64>> {
+        Ok(rows.iter().filter_map(|row| crate::read::integer(row, "number").ok()).collect())
+    }
+    async fn recheck<S: SqlServerSession>(&self, _: &mut S) -> Result<SnapshotRecheck<std::convert::Infallible>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn a_page_whose_rows_are_all_left_out_does_not_end_the_read() {
+    let number = |value, complete| batch(Rec::of(&[("number", Val::Int(value))]), complete);
+    let io = StreamingRead {
+        native: FakeRead::new(vec![]),
+        batches: vec![number(-1, false), number(-2, false), number(3, false), number(-4, true)].into(),
+        starts: 0,
+        pause_batches: false,
+    };
+    let mut source = StreamReader::bind(io, Numbers);
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let first = source.next_batch().await.unwrap();
+    assert_eq!((first.rows, first.complete), (vec![3], false));
+    let last = source.next_batch().await.unwrap();
+    assert_eq!((last.rows, last.complete), (vec![], true));
+}
+
 #[tokio::test]
 async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_errors_and_shutdown() {
-    let foreign = replace(&crate::tables::fixture::row(), &[("database_id", Val::Int(6))]);
+    let foreign =
+        replace(&culprit_mssql_knowledge::catalog::reads::tables::fixture::row(), &[("database_id", Val::Int(6))]);
     let mut scoped = reader(
         Tables,
         FakeRead::new(local_replies::<Tables>(8)).with_generation(1),
@@ -260,11 +444,7 @@ async fn catalog_reader_rejects_foreign_database_rows_and_preserves_original_err
             Some(CollectionStop::CancellationUnconfirmed),
             SourceShutdown::Unconfirmed,
         ),
-        (
-            ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "denied")),
-            None,
-            SourceShutdown::Quiescent,
-        ),
+        (refusal(ErrorCode::PermissionDenied, 300), None, SourceShutdown::Quiescent),
     ] {
         let mut native = FakeRead::new(local_replies::<Tables>(8)).with_generation(1);
         native.shutdown = shutdown;

@@ -4,6 +4,8 @@ use super::{
     participant::RequestObservation,
     task_space::{TaskRequestCheck, TaskRequestContext},
 };
+use crate::row::{is_address, is_bigint, is_nonzero_address};
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
@@ -129,10 +131,10 @@ pub struct MssqlWorkerBinding {
 }
 impl MssqlWorkerBinding {
     pub fn is_valid(&self) -> bool {
-        address(&self.address)
-            && self.task_address.as_deref().is_none_or(native_address)
-            && self.created_ms_ticks.as_deref().is_none_or(native_ticks)
-            && self.task_bound_ms_ticks.as_deref().is_none_or(native_ticks)
+        is_nonzero_address(&self.address)
+            && self.task_address.as_deref().is_none_or(is_address)
+            && self.created_ms_ticks.as_deref().is_none_or(is_bigint)
+            && self.task_bound_ms_ticks.as_deref().is_none_or(is_bigint)
             && self.state.as_deref().is_none_or(|state| !state.is_empty() && state.len() <= 60)
     }
     pub fn is_assigned_to(&self, task: &MssqlWorkerTask) -> bool {
@@ -157,7 +159,7 @@ pub struct MssqlWorkerWait {
     pub execution_context_id: Option<u32>,
     pub native_type: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub elapsed_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub request_id: Option<u32>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -175,11 +177,10 @@ pub struct MssqlWorkerWait {
 }
 impl MssqlWorkerWait {
     pub fn is_valid(&self) -> bool {
-        address(&self.task_address)
+        is_nonzero_address(&self.task_address)
             && !self.native_type.is_empty()
             && self.native_type.len() <= 60
-            && self.elapsed_ms.as_deref().is_none_or(counter)
-            && self.blocking_task_address.as_deref().is_none_or(native_address)
+            && self.blocking_task_address.as_deref().is_none_or(is_address)
             && self.request.as_ref().is_none_or(|request| {
                 request.is_valid()
                     && self.session_id.and_then(|id| u32::try_from(id).ok()).map(|id| id.to_string()).as_deref()
@@ -202,7 +203,7 @@ pub struct MssqlWorkerTask {
     #[serde(deserialize_with = "Option::deserialize")]
     pub parent_node_id: Option<u32>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub scheduler_work_queue_count: Option<String>,
+    pub scheduler_work_queue_count: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub session_id: Option<i16>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -219,10 +220,9 @@ pub struct MssqlWorkerTask {
 }
 impl MssqlWorkerTask {
     pub fn is_valid(&self) -> bool {
-        address(&self.address)
+        is_nonzero_address(&self.address)
             && !self.state.is_empty()
             && self.state.len() <= 60
-            && self.scheduler_work_queue_count.as_deref().is_none_or(counter)
             && self.worker.as_ref().is_none_or(MssqlWorkerBinding::is_valid)
             && self.wait.as_ref().is_none_or(|wait| {
                 wait.is_valid()
@@ -392,19 +392,6 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     }
 }
 
-fn counter(value: &str) -> bool {
-    value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
-}
-fn native_ticks(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
-}
-fn native_address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-fn address(value: &str) -> bool {
-    native_address(value) && !value.bytes().all(|byte| byte == b'0')
-}
-
 /// Native SQL Server lock-wait grammar shared by Activity and task diagnosis.
 pub fn mssql_lock_wait_type(wait_type: &str) -> bool {
     wait_type.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("LCK_"))
@@ -445,7 +432,7 @@ mod tests {
                 state: "running".into(),
                 database: Some("shop".into()),
                 command: Some("SELECT".into()),
-                elapsed_ms: Some("100".into()),
+                elapsed_ms: Some(Counter::new(100)),
                 waiting_on_lock: Some(false),
                 wait: None,
                 query_hash: None,
@@ -465,7 +452,7 @@ mod tests {
             state: state.into(),
             scheduler_id: Some(0),
             parent_node_id: Some(0),
-            scheduler_work_queue_count: Some("1".into()),
+            scheduler_work_queue_count: Some(Counter::new(1)),
             session_id: Some(42),
             request_id: Some(0),
             execution_context_id: Some(0),
@@ -524,7 +511,7 @@ mod tests {
                 session_id: Some(42),
                 execution_context_id: Some(0),
                 native_type: "THREADPOOL".into(),
-                elapsed_ms: Some("100".into()),
+                elapsed_ms: Some(Counter::new(100)),
                 request_id: Some(0),
                 scheduler_id: Some(0),
                 parent_node_id: Some(0),

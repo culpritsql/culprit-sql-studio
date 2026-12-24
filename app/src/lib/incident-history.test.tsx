@@ -66,7 +66,7 @@ test("tempdb context uses the existing historical disclosure with explicit compe
   for (const name of ["temporary", "temporary_partial"] as const) {
     const entry = incidentHistoryCase(name).entries[0]!;
     const html = renderToStaticMarkup(<IncidentRevision entry={entry} />);
-    expect(entry.analysis).toBe("unresolved");
+    expect(entry.analysis).toBe("recorded");
     expect(html).toContain(t("view.tempdb_question.summary"));
     expect(html).toContain(t("view.tempdb_question.spill"));
     expect(html).toContain(t("view.tempdb_question.role"));
@@ -82,7 +82,7 @@ test("the persisted compilation answer keeps exact lifetime context and competin
     const report = incidentHistoryCase(name);
     const entry = report.entries[0]!;
     const html = renderToStaticMarkup(<IncidentRevision entry={entry} />);
-    expect(entry.analysis).toBe("unresolved");
+    expect(entry.analysis).toBe("recorded");
     expect(entry.lifecycle).toBe("uncertain");
     expect(html).toContain(t("view.incident_history.compilation.independent"));
     expect(html).toContain(t("view.incident_history.compilation.gap.work"));

@@ -82,21 +82,16 @@ pub(crate) fn catalog_clock_is_checkdb_sentinel(value: &str) -> Option<bool> {
     if !(19..=23).contains(&value.len())
         || !value.is_ascii()
         || value.get(..4).is_none_or(|year| year < "1753" || !year.bytes().all(|byte| byte.is_ascii_digit()))
-        || !culprit_model::time::valid_local_time(value)
     {
         return None;
     }
-    let time = culprit_model::parse_utc_instant(&format!("{value}Z")).ok()?;
-    if time.timestamp_subsec_nanos() >= 1_000_000_000 {
-        return None;
-    }
-    let sentinel = culprit_model::parse_utc_instant("1900-01-01T00:00:00Z").ok()?;
-    Some(time == sentinel)
+    let time = culprit_model::time::parse_local_time(value)?;
+    Some(time == culprit_model::time::parse_local_time("1900-01-01T00:00:00")?)
 }
 
 /// SQL Server's datetime identities are local native values, not UTC instants. Preserve ticks without inventing a zone.
 pub fn native_time(value: &str) -> culprit_model::Result<String> {
-    let value = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data())?;
+    let value = culprit_model::time::parse_local_time(value).ok_or_else(invalid_data)?;
     native_tick_text(value)
 }
 

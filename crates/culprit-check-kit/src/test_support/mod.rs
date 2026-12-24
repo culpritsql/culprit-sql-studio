@@ -1,0 +1,18 @@
+//! A small scan for a rule's own tests, so the package that decides a rule can also notice when it changes.
+//!
+//! [`ScanFixture::healthy`] is a scan with nothing wrong and nothing in it: every shared source was read, every
+//! capability is there and the counters cover ten days. A test adds only the rows its rule reads.
+
+mod fixture;
+mod measurements;
+mod plans;
+pub mod profile;
+mod reports;
+
+pub use fixture::{FixtureScan, ScanFixture};
+pub use measurements::{Places, is_blanked, is_measured, places};
+pub use plans::{plan_of, step};
+pub use reports::{
+    Run, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity, unsorted_arguments,
+    unsorted_in, unworded_finding, without_a_recipe,
+};

@@ -1,12 +1,10 @@
 //! Native Query Store rows and stream controls for host binding tests.
 use super::{compilation_fixture as original, fixture_stream::observed::ObservedStream, *};
-use crate::{
-    read::scripted_input::{FakeRead, traced::ReadTrace},
-    value::Rec,
-};
+use crate::value::Rec;
 use culprit_mssql_knowledge::{
     activity::MssqlActivityPoint,
     row::{NativeRow, Val},
+    session::scripted::{FakeRead, traced::ReadTrace},
 };
 use culprit_protocol::NativeReadContext;
 
@@ -17,11 +15,14 @@ pub fn authority(at: &str) -> NativeRow {
     original::authority(at)
 }
 pub fn row() -> NativeRow {
-    crate::test_support::archive_rows::compilation_row()
+    culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()
 }
 pub fn original_waiter() -> (NativeReadContext, MssqlActivityPoint) {
     (
-        crate::local_source::scripted_azure_context(&crate::activity::database_context::fixture::row(5)).unwrap(),
+        crate::local_source::scripted_azure_context(
+            &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        )
+        .unwrap(),
         crate::activity::fixture_metadata::compiler_waiter(),
     )
 }

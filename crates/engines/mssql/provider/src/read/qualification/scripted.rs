@@ -56,7 +56,7 @@ impl ScriptedSession {
             let bytes = row.value_bytes();
             self.admission.charge(bytes).map_err(ReadError::Stopped)?;
             let (_, progress) = self.pending.as_ref().unwrap();
-            progress.rows.fetch_add(1, Ordering::Relaxed);
+            progress.row_arrived();
             progress.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         }
         Ok(())
@@ -162,7 +162,10 @@ pub(super) fn login(id: i64) -> String {
     format!("2020-01-01T05:30:00.{:03}0000", id - 68)
 }
 pub(super) fn authority(at: &str, id: i64, cpu: i64) -> Rec {
-    let row = replace(&crate::activity::database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))]);
+    let row = replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        &[("observed_at", Val::Text(at.into()))],
+    );
     let mut fields = row.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("collector_session_id", Val::Int(id)),
@@ -176,10 +179,7 @@ pub(super) fn authority(at: &str, id: i64, cpu: i64) -> Rec {
     Rec::of(&fields)
 }
 pub(super) fn platform() -> Rec {
-    replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
-    )
+    crate::instance::test_support::azure_metadata()
 }
 fn sampled(at: &str, cpu: i64) -> Rec {
     Rec::of(&[

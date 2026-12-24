@@ -8,12 +8,11 @@ use super::{
         MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE,
         MssqlChangeFeedObservation,
     },
-    valid_counter,
 };
 use crate::dataset::MssqlDataset;
 use crate::facts::snapshot::SnapshotSample;
 use culprit_model::SourceContinuity;
-use culprit_model::{Result, SourceState, StateSourceCoverage, locate_error};
+use culprit_model::{Counter, Result, SourceState, StateSourceCoverage, format, locate_error};
 use culprit_protocol::captured_snapshot::population;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -247,9 +246,11 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(super) fn counter(value: &Option<String>) -> bool {
-    value.as_deref().is_none_or(valid_counter)
+/// A recorded counter as a report prints it.
+pub(super) fn digits(value: Counter) -> String {
+    format::digits(value.into())
 }
+
 pub(super) fn local_time(value: &Option<String>) -> bool {
     value.as_deref().is_none_or(culprit_model::time::valid_local_time)
 }
@@ -258,3 +259,6 @@ pub(super) fn lsn(value: &Option<String>) -> bool {
         !value.is_empty() && value.len() <= 23 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b':')
     })
 }
+
+#[cfg(test)]
+mod tests;

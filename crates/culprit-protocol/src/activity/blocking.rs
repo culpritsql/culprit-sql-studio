@@ -1,6 +1,6 @@
 //! A native blocking owner at one observation, including its qualified current request population.
 use super::{ActivityFrameEntry, ActivityWaitOwner};
-use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_model::{ActivityKey, Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -51,9 +51,9 @@ pub struct NativeBlockingOwnerContext {
     pub actor: Option<ActivityKey>,
     pub statement: Option<NativeIdentity>,
     pub native_wait: Option<String>,
-    pub wait_ms: Option<String>,
+    pub wait_ms: Option<Counter>,
     /// All native current requests of this exact session generation, across databases. None stays unknown.
-    pub current_requests: Option<String>,
+    pub current_requests: Option<Counter>,
     pub complete_request_population: bool,
 }
 impl NativeBlockingOwnerContext {
@@ -72,12 +72,11 @@ impl NativeBlockingOwnerContext {
                     && !native.chars().any(char::is_control)
                     && self.actor.is_some()
             })
-            && self.wait_ms.as_deref().is_none_or(|value| native_count(value) && self.native_wait.is_some())
-            && self.current_requests.as_deref().is_none_or(native_count)
+            && (self.wait_ms.is_none() || self.native_wait.is_some())
             && (!self.complete_request_population || self.current_requests.is_some())
-            && self.current_requests.as_deref().is_none_or(|count| match count {
-                "0" => self.actor.as_ref().is_none_or(|actor| actor.request.is_none()) && self.statement.is_none(),
-                "1" => true,
+            && self.current_requests.is_none_or(|count| match count.get() {
+                0 => self.actor.as_ref().is_none_or(|actor| actor.request.is_none()) && self.statement.is_none(),
+                1 => true,
                 _ => {
                     self.actor.is_none()
                         && self.statement.is_none()
@@ -100,14 +99,10 @@ impl NativeBlockingOwnerContext {
     }
     pub fn has_single_current_request(&self) -> bool {
         self.complete_request_population
-            && self.current_requests.as_deref() == Some("1")
+            && self.current_requests == Some(Counter::new(1))
             && self.actor.as_ref().is_some_and(|actor| actor.request.is_some())
     }
 }
-fn native_count(value: &str) -> bool {
-    value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,8 +139,8 @@ mod tests {
             }),
             statement: Some(NativeIdentity::new("observed-statement")),
             native_wait: Some("ASYNC_NETWORK_IO".into()),
-            wait_ms: Some("37".into()),
-            current_requests: Some("1".into()),
+            wait_ms: Some(Counter::new(37)),
+            current_requests: Some(Counter::new(1)),
             complete_request_population: true,
         }
     }
@@ -159,7 +154,7 @@ mod tests {
         assert!(unknown.is_valid());
         assert!(!unknown.has_single_current_request());
         let mut multiple = original.clone();
-        multiple.current_requests = Some("2".into());
+        multiple.current_requests = Some(Counter::new(2));
         assert!(!multiple.is_valid(), "no selected request may represent a multiple-request owner");
         multiple.actor = None;
         multiple.statement = None;

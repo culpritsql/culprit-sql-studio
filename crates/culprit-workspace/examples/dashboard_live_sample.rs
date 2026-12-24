@@ -67,6 +67,7 @@ fn main() {
         incomplete.sessions.clear();
         incomplete.blocking = None;
         incomplete.notes = vec!["Lock instrumentation unavailable".into()];
+        incomplete.finish_read(engine.spec());
         cases.insert(
             "incomplete".into(),
             culprit_core::analysis::dashboard::refresh(engine.spec(), dashboard.clone(), Ok(incomplete)),

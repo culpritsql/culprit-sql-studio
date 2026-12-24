@@ -4,6 +4,7 @@ use crate::DocdbRead;
 use culprit_model::{
     SourceOutcome, catalog_key,
     coverage::source_problem,
+    format,
     reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus},
     t,
 };
@@ -21,15 +22,18 @@ pub fn nodes(resources: Option<&NodeResources>, sources: &[SourceOutcome]) -> Op
     };
     let available = resources.nodes.iter().filter(|node| node.available).count();
     let (status, headline) = if available > 0 {
-        (TileStatus::Info, t!("view.dashboard.health.nodes", n = available, count = available.to_string()))
+        (
+            TileStatus::Info,
+            t!("view.dashboard.health.nodes", n = available, count = format::digits(available.to_string())),
+        )
     } else {
         (TileStatus::Unavailable, t!("view.dashboard.health.no_nodes"))
     };
     let mut detail = vec![t!(
         "view.dashboard.health.nodes_observed",
         source = &resources.source,
-        from = &resources.observed_from,
-        until = &resources.observed_until
+        from = format::moment(&resources.observed_from),
+        until = format::moment(&resources.observed_until)
     )];
     if resources.partial {
         detail.push(t!("view.dashboard.partial_read"));
@@ -69,13 +73,13 @@ pub fn terminations(history: Option<&TerminationHistory>, sources: &[SourceOutco
     let headline = if count == 0 {
         t!("view.dashboard.failures.terminations_none")
     } else {
-        t!("view.dashboard.failures.terminations", n = count, count = count.to_string())
+        t!("view.dashboard.failures.terminations", n = count, count = format::digits(count.to_string()))
     };
     let mut detail = vec![t!(
         "view.dashboard.failures.terminations_period",
         source = &history.source,
-        start = &history.requested_start,
-        end = &history.requested_end,
+        start = format::moment(&history.requested_start),
+        end = format::moment(&history.requested_end),
         visibility = &history.visibility
     )];
     if history.partial {
@@ -97,8 +101,8 @@ pub fn terminations(history: Option<&TerminationHistory>, sources: &[SourceOutco
         .take(MAX_PRESENTED_TERMINATIONS)
         .enumerate()
         .map(|(i, event)| {
-            let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label());
-            item.value = Some(event.ended_at.clone());
+            let mut item = TileItem::new(ItemKind::Signal, i.to_string(), event.reason.label()).named("event");
+            item.value = Some(format::moment(&event.ended_at));
             item
         })
         .collect();
@@ -115,7 +119,7 @@ mod tests {
         SourceOutcome {
             source: SourceId::parse(read.source().name).unwrap(),
             state: SourceState::Unavailable,
-            reason: Some(LocalizedText::raw("not collected")),
+            reason: Some(LocalizedText::engine("not collected")),
         }
     }
 
@@ -129,7 +133,7 @@ mod tests {
         assert_eq!(missing.detail.as_deref(), Some("not collected"));
         assert!(missing.metrics.is_empty());
         let resources = NodeResources {
-            source: LocalizedText::raw("resources"),
+            source: LocalizedText::engine("resources"),
             observed_from: "2026-03-04T06:00:00Z".into(),
             observed_until: "2026-03-04T06:00:01Z".into(),
             nodes_expected: None,
@@ -151,12 +155,12 @@ mod tests {
         let missing = terminations(None, &[unavailable(DocdbRead::Terminations)]).unwrap();
         assert_eq!(missing.status, TileStatus::Unavailable);
         let mut history = TerminationHistory {
-            source: LocalizedText::raw("terminations"),
+            source: LocalizedText::engine("terminations"),
             requested_start: "2026-03-04T06:00:00Z".into(),
             requested_end: "2026-03-04T06:01:00Z".into(),
             scope: CounterScope::Node,
             nodes: vec!["n1".into()],
-            visibility: LocalizedText::raw("observed"),
+            visibility: LocalizedText::engine("observed"),
             partial: false,
             notes: vec![],
             events: vec![],

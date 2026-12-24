@@ -10,7 +10,6 @@ use culprit_model::finding::{
     AdviceDisposition, ApplicationAdvice, BriefRules, Category, Finding, FindingRole, FixActionKind, FixStatementClass,
     StatementQuote, SubjectKind, VerificationBasis,
 };
-use culprit_model::sql::main_statement;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Profile, format};
 use culprit_plans::insights::PlanInput;
@@ -105,9 +104,9 @@ fn word_codebase<P, C, V, W, Facts: PortableFacts>(
         // long before it, and the deploy that changed them may be an earlier one.
         let by_first_scan = finding
             .last_seen
-            .as_deref()
+            .as_ref()
             .zip(workload)
-            .is_some_and(|(last, w)| culprit_check_kit::evidence::last_ran_by_first_scan(w, last));
+            .is_some_and(|(last, w)| culprit_check_kit::evidence::last_ran_by_first_scan(w, last.as_str()));
         said.push(format!(
             "{} Before changing anything, find the code that sends them today: if it no longer does, or no longer has \
              the problem, there is nothing to do.",
@@ -883,7 +882,7 @@ fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'
             }
             StatementTables::Write(target) => {
                 record(&mut written, culprit_model::plan::format_plan_relation_for_grammar(&target, grammar));
-                if !matches!(first_verb(main_statement(&query.text)), Some((0, "insert"))) {
+                if !matches!(first_verb(&query.text, grammar), Some((0, "insert"))) {
                     continue;
                 }
                 for key in input.foreign_keys {
@@ -902,3 +901,6 @@ fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'
 fn named_tables(tables: &[String]) -> String {
     format::list(&tables.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>())
 }
+
+#[cfg(test)]
+mod tests;

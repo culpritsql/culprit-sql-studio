@@ -216,7 +216,7 @@ fn same_query_store_native_interval_plan_outcome_reconciles_all_original_fragmen
     assert_eq!(second.revisions[0].inputs.len(), 2);
     let TelemetryRecord::QueryRuntime(row) = &mut corrected[0] else { unreachable!() };
     row.key.native.id = "9998".into();
-    row.executions = "2".into();
+    row.executions = culprit_model::Counter::new(2);
     source_at(&mut source, 4);
     let third = observe(&source, &corrected, Some(&second.checkpoint), "history-correction");
     assert_eq!(third.checkpoint.episodes.len(), 1);
@@ -393,7 +393,7 @@ fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reve
     let evidence = DiagnosticOriginalEvidence::new(&source, &input, &reversed).unwrap();
     assert!(evidence.starts_episode(&revision.episode).unwrap());
     assert!(evidence.matches_episode(&revision.episode));
-    let reopened = evidence.observe(None, &[], &revision.analyzed_at).unwrap();
+    let reopened = evidence.observe(None, &[], revision.analyzed_at.as_str()).unwrap();
     assert_eq!(reopened.revisions, expected.revisions);
     assert_eq!(reopened.checkpoint, expected.checkpoint);
 }
@@ -440,7 +440,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
     assert!(!evidence.matches_episode(&omitted), "the complete same-input population owns group admission");
     let mut changed = exports;
     let TelemetryRecord::QueryRuntime(row) = &mut changed[0].record else { unreachable!() };
-    row.executions = "8".into();
+    row.executions = culprit_model::Counter::new(8);
     let originals = changed
         .iter()
         .zip(&update.revisions[0].inputs)
@@ -452,7 +452,10 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 #[tokio::test]
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
-    use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_native_collector::collector::delivery::{
+        object_store::{ObjectRecoveryStore, files::FileObjects},
+        recovery::RecoveryStore,
+    };
     let (mut cleanup_source, cleanup_records) = diagnostic_original_evidence(Case::CleanupEmpty);
     source_at(&mut cleanup_source, 2);
     for (initial, recovered) in [
@@ -469,14 +472,16 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
             digest(b"original-source-schema"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-        harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         let (source, records) = initial;
         let native = harness.capture(Frame { source, records }).await;
         assert_eq!(harness.work(1).await, 1);
-        super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &native).await;
+        super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &native).await;
         let derived = harness
             .outbox
             .status(10, None)
@@ -487,20 +492,20 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
             .find(|entry| matches!(entry.request.selection, CollectionSelection::Diagnostics { .. }))
             .unwrap()
             .capture;
-        super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived).await;
+        super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
         let expected_calls = if recovered.is_some() { [2; 4] } else { [1; 4] };
         if let Some((source, records)) = recovered {
             let cleared = harness.capture(Frame { source, records }).await;
             assert_eq!(harness.work(1).await, 1);
-            super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &cleared).await;
+            super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &cleared).await;
             let latest = harness.outbox.status(20, None).await.unwrap().entries.into_iter().find(|entry| {
                 matches!(&entry.request.selection, CollectionSelection::Diagnostics { parent, .. } if parent.capture == cleared)
             }).unwrap().capture;
-            super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &latest).await;
+            super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &latest).await;
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         assert_eq!(heads.heads.len(), 1);
-        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
             &store,
             &heads.heads[0],
         )
@@ -611,7 +616,10 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
 
 #[tokio::test]
 async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_archived_incident_work() {
-    use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_native_collector::collector::delivery::{
+        object_store::{ObjectRecoveryStore, files::FileObjects},
+        recovery::RecoveryStore,
+    };
     let (source, records) = diagnostic_original_evidence(Case::HistoryUnresolved);
     let archive = tempfile::tempdir().unwrap();
     let contract = Contract::new(
@@ -621,20 +629,20 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
         digest(b"history-original-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let identity = harness.capture(Frame { source: source.clone(), records: records.clone() }).await;
     assert_eq!(harness.work(1).await, 0, "no unrepresentable original is pinned as diagnostic debt");
-    let committed =
-        super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &identity).await;
+    let committed = super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &identity).await;
     let original = culprit_evidence::delivery::recovery::reopen(&store, &committed.manifest().range_id).await.unwrap();
     assert!(original.manifest().reference_coverage.integrity_complete);
     assert!(!original.manifest().reference_coverage.complete);
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     assert!(
-        culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input(
+        culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input(
             &store,
             &committed.manifest().range_id
         )

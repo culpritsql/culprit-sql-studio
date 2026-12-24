@@ -1139,7 +1139,10 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
 #[test]
 fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconfirmed_source_debt() {
-    use culprit_workspace::collector::health::CollectorHealth;
+    use culprit_native_collector::collector::{
+        health::CollectorHealth,
+        service::{GroupWait, WaitReason},
+    };
     let inventory = FleetInventory {
         targets: vec![FleetTarget {
             id: "orders".into(),
@@ -1166,27 +1169,34 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             work: FleetWork::Capture,
             status: CollectionStatus::Complete,
             native_coverage: Some(culprit_model::coverage::SourceState::Collected),
+            untracked_sessions: None,
             capture: None,
             error_code: None,
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
+            refused_followup: None,
+            followup_delay_ms: None,
         })
         .unwrap();
     health
         .archive_backlog(DeliveryBacklog {
-            quarantine_rules: Default::default(),
             pending: 1,
-            quarantined: 0,
             oldest_pending_collection_ms: Some(1_000),
+            ..Default::default()
         })
         .unwrap();
     health
-        .backlog(DeliveryBacklog {
-            quarantine_rules: Default::default(),
-            pending: 2,
-            quarantined: 0,
-            oldest_pending_collection_ms: Some(2_000),
-        })
+        .backlog(
+            "ADX",
+            DeliveryBacklog {
+                pending: 2,
+                oldest_pending_collection_ms: Some(2_000),
+                oldest_unsent_collection_ms: Some(3_000),
+                ..Default::default()
+            },
+            3,
+        )
         .unwrap();
     health
         .outbox(&OutboxStatus {
@@ -1196,6 +1206,8 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             charged_bytes: 512,
             captures: 1,
             ready: 1,
+            unarchived: 0,
+            oldest_unarchived_ms: None,
             unfinished: 0,
             connection_controls_pending: 0,
             source_debts: 0,
@@ -1213,6 +1225,8 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         "culprit_collector_schedule_native_coverage",
         "culprit_collector_archive_pending_ranges 1",
         "culprit_collector_delivery_pending_ranges 2",
+        "culprit_collector_delivery_oldest_unsent_age_seconds",
+        "culprit_collector_undelivered_ranges 3",
         "culprit_collector_outbox_unconfirmed_sources 0",
         "culprit_collector_source_fenced 0",
         "culprit_collector_ready 1",
@@ -1220,7 +1234,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         assert!(metrics.contains(independent_metric), "missing metric {independent_metric} in:\n{metrics}");
     }
 
-    // Unconfirmed native source work immediately marks readiness false and remains fenced without timer auto-clear.
+    // A lost read holds the only group that this collector reads, so nothing is left that would make it ready.
     health
         .outbox(&OutboxStatus {
             quarantine_rules: Default::default(),
@@ -1229,6 +1243,8 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             charged_bytes: 512,
             captures: 1,
             ready: 1,
+            unarchived: 0,
+            oldest_unarchived_ms: None,
             unfinished: 0,
             connection_controls_pending: 0,
             source_debts: 1,
@@ -1237,8 +1253,15 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             next_cursor: None,
         })
         .unwrap();
-    assert!(!health.ready().unwrap());
-    health.source_paused().unwrap();
+    health
+        .group_wait(&GroupWait {
+            group: "orders".into(),
+            connection: "fixture".into(),
+            reason: WaitReason::MayStillRun { observation_id: "a".repeat(32), answer: None, unreadable: None },
+            waited: std::time::Duration::ZERO,
+            next: Some(std::time::Duration::from_secs(60)),
+        })
+        .unwrap();
     let fenced = health.reply().unwrap();
     assert!(!fenced.ready);
     let fenced_metrics = String::from_utf8(fenced.metrics).unwrap();

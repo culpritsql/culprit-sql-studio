@@ -1,11 +1,12 @@
 //! PostgreSQL configuration and `pg_stat_statements` eviction diagnoses.
 use std::sync::LazyLock;
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
-    evidence::{counter_rate_per_day, severity_for_workload_time},
-    settings::{CounterClock, setting_change, setting_decision, setting_words},
+    evidence::severity_for_workload_time,
+    settings::{CounterClock, counter_rate_per_day, setting_change, setting_decision, setting_words},
     workload_finding::number as numeric,
 };
 use culprit_model::{
@@ -16,8 +17,9 @@ use culprit_model::{
     format,
     span::span_words,
     t,
+    time::RATE_MIN_HOURS,
     waits::WaitClass,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
+    workload::{PER_DAY_MIN_HOURS, Workload},
 };
 
 use crate::{
@@ -118,7 +120,7 @@ impl<'s> VacuumScaleAdvice<'s> {
                 .then_with(|| a.table.name.cmp(&b.table.name))
         });
         let more_tables = targets.len() > MAX_VACUUM_TARGETS;
-        let mut selected = targets.into_iter().take(MAX_VACUUM_TARGETS);
+        let mut selected = first_few(MAX_VACUUM_TARGETS, targets).into_iter();
         Some(Self {
             configured_factor: configured.value.clone(),
             largest: selected.next()?,
@@ -134,7 +136,7 @@ impl<'s> VacuumScaleAdvice<'s> {
             t!("check.config.autovacuum_scale.title", share = format::percent(trigger / rows), table = &table.name),
             t!(
                 "check.config.autovacuum_scale.summary",
-                factor = &self.configured_factor,
+                factor = format::digits(self.configured_factor.clone()),
                 table = table.qualified(),
                 rows = format::count(rows),
                 changed = format::count(trigger)
@@ -241,7 +243,7 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         .as_ref()
         .and_then(|p| p.signal(&culprit_model::MetricKey::from_static("wal-buffers-full")))
         .map(|s| s.value)
-        && counter_rate_per_day(Some(full), uptime_hours).is_some_and(|r| r >= 24_000.0)
+        && counter_rate_per_day(uptime_hours, full).is_some_and(|r| r >= 24_000.0)
         && value(base, &["wal_buffers"]).and_then(bytes).is_none_or(|b| b < 64.0 * 1024.0 * 1024.0)
     {
         out.push(Case::WalBuffers { full, current: value(base, &["wal_buffers"]) });
@@ -379,7 +381,7 @@ fn words<P, C, V, W>(
         }
         Case::WalBuffers { full, current } => {
             let current = match current {
-                Some(current) => current.to_string(),
+                Some(current) => format::name(current),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
             let change =
@@ -489,11 +491,11 @@ impl Evictions {
             Some(per_day) if per_day > 0.0 => room / per_day,
             _ => 7.0,
         };
-        fill.clamp(20.0 / 24.0, 7.0)
+        fill.clamp(SCANS_DAY, 7.0)
     }
 }
 
-/// Days of Culprit's scans from which an eviction count says "a day" (`PER_DAY_MIN_HOURS`).
+/// What counts as a day between scans, for an eviction count and for a quiet stretch (`PER_DAY_MIN_HOURS`).
 const SCANS_DAY: f64 = PER_DAY_MIN_HOURS / 24.0;
 
 /// The entries one round evicts from a full table of `limit`: the least-used 5%, at least 10.
@@ -543,7 +545,7 @@ fn statements_evicted_words<P, C, V, W>(
     let mine = workload.map(|w| w.query_count).filter(|n| *n > 0.0);
     let others = mine.zip(max).filter(|(n, limit)| *n * 4.0 <= *limit).map(|(n, _)| n);
     let fills = mine.zip(max).is_some_and(|(n, limit)| n * 4.0 > limit);
-    let max_said = max.map(|m| format!("{m:.0}")).unwrap_or_default();
+    let max_said = max.map(|m| format::digits(format!("{m:.0}"))).unwrap_or_default();
     let per_day = workload.and_then(|w| w.per_day_measured(entries)).filter(|_| !over_scans);
     // The rounds since Culprit's scan: (rounds, entries, when), and the sentence that says them.
     let recent = recent_rounds(since).map(|window| {
@@ -570,9 +572,15 @@ fn statements_evicted_words<P, C, V, W>(
     let whose = if others.is_some() { "yes" } else { "no" };
     let fix = match raised_from {
         Some(d) if recent.is_some() => {
-            t!("check.config.statements_evicted.fix.raised_growing", default = format!("{d:.0}"), whose = whose)
+            t!(
+                "check.config.statements_evicted.fix.raised_growing",
+                default = format::digits(format!("{d:.0}")),
+                whose = whose
+            )
         }
-        Some(d) => t!("check.config.statements_evicted.fix.raised", default = format!("{d:.0}"), whose = whose),
+        Some(d) => {
+            t!("check.config.statements_evicted.fix.raised", default = format::digits(format!("{d:.0}")), whose = whose)
+        }
         None => t!("check.config.statements_evicted.fix.keep_more", whose = whose),
     };
     let title = match &recent {
@@ -613,7 +621,7 @@ fn statements_evicted_words<P, C, V, W>(
             per_round = format::count(per_round),
             per_round_default = raised_from.map(|d| format::count(per_round_at(d))).unwrap_or_default(),
             max = &max_said,
-            default = raised_from.map(|d| format!("{d:.0}")).unwrap_or_default(),
+            default = raised_from.map(|d| format::digits(format!("{d:.0}"))).unwrap_or_default(),
             estimate = estimate,
             entries = format::count(entries),
             rated = if per_day.is_some() { "yes" } else { "no" },
@@ -640,7 +648,7 @@ fn statements_evicted_words<P, C, V, W>(
             cost: Some(t!(
                 "check.config.statements_evicted.fix_cost",
                 size = format::bytes(room * 512.0),
-                room = format!("{room:.0}")
+                room = format::digits(format!("{room:.0}"))
             )),
         },
     );
@@ -663,11 +671,11 @@ fn statements_evicted_words<P, C, V, W>(
     let mut verify = vec![t!(
         "check.config.statements_evicted.verify.rescan",
         span = span,
-        days = format!("{:.0}", quiet.ceil()),
-        rounds = exact_rounds.to_string()
+        days = format::digits(format!("{:.0}", quiet.ceil())),
+        rounds = format::digits(exact_rounds.to_string())
     )];
     match entries_per_day {
-        _ if quiet <= 20.0 / 24.0 => {}
+        _ if quiet <= SCANS_DAY => {}
         Some(a_day) => {
             verify.push(t!(
                 "check.config.statements_evicted.verify.room_fills",
@@ -692,7 +700,7 @@ fn statements_evicted_words<P, C, V, W>(
         (Some(m), Some(_)) => words.caveats.push(t!(
             "check.config.statements_evicted.caveat.floor",
             per_round = format::count(per_round),
-            max = format!("{m:.0}"),
+            max = format::digits(format!("{m:.0}")),
             per_round_now = format::count(per_round_at(m))
         )),
         (Some(_), None) if default.is_none() => {

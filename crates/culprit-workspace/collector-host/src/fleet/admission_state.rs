@@ -34,6 +34,10 @@ pub struct FocusedJob {
     pub family: String,
     pub budget: CollectionBudget,
     pub cooldown_seconds: u32,
+    /// When a poll first saw the live request, if this is the first question about it. The request can be gone at any
+    /// moment, so this question goes first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_seen_at: Option<DateTime<Utc>>,
 }
 impl FocusedJob {
     pub fn is_valid(&self) -> bool {
@@ -48,6 +52,7 @@ impl FocusedJob {
             && self.subject.validate().is_ok()
             && self.budget.validate().is_ok()
             && valid_cooldown(self.cooldown_seconds)
+            && self.first_seen_at.is_none_or(valid_wall)
             && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
     }
     pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {
@@ -107,8 +112,6 @@ pub const MAX_SCHEDULE_FAMILIES: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULE
 pub struct ScheduleClock {
     pub revision: u64,
     pub sequence: u64,
-    /// Alternate competing investigations with regular work across restarts.
-    pub yield_to_background: bool,
     pub wall: DateTime<Utc>,
     /// An uncompleted backend call has no established native end, regardless of elapsed wall time.
     pub pending_job: Option<WorkKey>,
@@ -154,12 +157,20 @@ impl Delay {
             .ok_or_else(|| locate_error!(state_failed()))
     }
 }
+/// What the next batch of an unfinished query-history interval reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NextBatch {
+    /// The SQL and plans of the interval's costliest queries.
+    TopQueries,
+    Rest,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobState {
     pub delay: Delay,
     pub protected_deadline: Delay,
-    pub continuation: bool,
+    pub continuation: Option<NextBatch>,
     pub attempts: u32,
     pub failures: u32,
     pub turn: u64,
@@ -264,6 +275,8 @@ pub struct FocusState {
     pub failures: u32,
     pub turn: u64,
     pub status: FocusStatus,
+    /// The database took the question, whatever came of it. A pool that was at its limit didn't.
+    pub asked: bool,
     pub last_attempt: Option<CaptureIdentity>,
     pub source_work: SourceWorkState,
 }
@@ -275,6 +288,7 @@ impl FocusState {
             && self.last_attempt.as_ref().is_none_or(valid_attempt)
             && (self.attempts > 0
                 || (self.status == FocusStatus::Pending
+                    && !self.asked
                     && self.last_attempt.is_none()
                     && self.source_work == SourceWorkState::NotStarted))
             && match &self.status {
@@ -300,6 +314,7 @@ pub struct FocusFamilyState {
     pub recipe_id: String,
     pub cooldown_seconds: u32,
     pub delay: Delay,
+    pub first_delay: Delay,
 }
 impl FocusFamilyState {
     pub fn key(&self) -> Result<String> {
@@ -313,6 +328,7 @@ impl FocusFamilyState {
             && identifier(&self.recipe_id)
             && valid_cooldown(self.cooldown_seconds)
             && valid_wall(self.delay.observed_at)
+            && valid_wall(self.first_delay.observed_at)
     }
 }
 

@@ -41,7 +41,9 @@ mod tests {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
+        let scan =
+            Scan::open(inputs.base(), source.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
         let context = super::CheckContext::new(source, &scan).unwrap();
         let scans = context.scans().unwrap();
         let statement_count = scan.base().queries().len();
@@ -54,7 +56,9 @@ mod tests {
         shortened.workload.as_mut().unwrap().queries.pop();
         let other = crate::ResolvedSnapshot::resolve(&shortened, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(other).unwrap();
-        let incomplete = Scan::open(inputs.base(), other.engine(), &contributions).unwrap();
+        let incomplete =
+            Scan::open(inputs.base(), other.engine(), &contributions, crate::engines::builtin_analysis_policies())
+                .unwrap();
         assert_eq!(incomplete.base().queries().len(), statement_count - 1);
         assert!(check.run(&incomplete).is_err());
     }
@@ -92,6 +96,23 @@ mod tests {
         foreign.id.push_str("-foreign");
         longer.workload.as_mut().unwrap().queries.push(foreign);
         assert!(run(&longer).is_err());
+    }
+
+    /// The same rows can be a second of the database's day or most of it.
+    #[test]
+    fn rows_read_without_a_known_share_of_time_stay_low() {
+        let mut snapshot = frequent_table_scans();
+        snapshot.tables[0].seq_rows_read = Some(100_000_000_000.0);
+        for query in &mut snapshot.workload.as_mut().unwrap().queries {
+            query.plan = None;
+        }
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let findings = super::run(&super::CheckContext::new(source, &scan).unwrap()).unwrap();
+        assert_eq!(findings.iter().map(|finding| finding.severity).collect::<Vec<_>>(), [culprit_model::Severity::Low]);
     }
 
     #[test]

@@ -1,16 +1,16 @@
 //! Checks over the workload timeline: queries that got slower at a point in time.
 
-use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
+use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement, timeline_problem};
 use std::sync::LazyLock;
 
-use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time, severity_for_share};
+use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time};
 use culprit_check_kit::index_findings::{score_for_share, subject};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
 use culprit_check_kit::workload_finding::query_refs;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole,
@@ -20,7 +20,7 @@ pub use culprit_model::format::{short_when, when_phrase};
 use culprit_model::workload::{
     PER_DAY_MIN_HOURS, PlanVariant, QueryStat, QueryTrend, Timeline, TimelineSource, VariantIdentity, Workload,
 };
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
+use culprit_model::{Fix, MetricKey, Result, Severity, Unit, WorkloadKind, format, key, t};
 
 /// A bucket counts as slow at 1.5× the old average; most buckets after the change must be slow, few before it.
 const SLOW_BUCKET: f64 = 1.5;
@@ -142,18 +142,14 @@ pub struct Regression<
     pub restarted: bool,
 }
 
-/// The six statements that got slower by the most, of those whose step is a real part of the workload.
+/// The statements that got slower, by the most first, of those whose step is a real part of the workload.
 pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
     workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
 ) -> Vec<Regression<'s, P, C, V, W>> {
-    let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
-    // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
-    // the statement getting slower while its typical run didn't change.
-    if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog) {
-        return Vec::new();
-    }
+    let shown = |timeline: &&Timeline| timeline_problem(Some(timeline)).is_none();
+    let Some(timeline) = workload.timeline.as_ref().filter(shown) else { return Vec::new() };
     let mut cases: Vec<Regression<'s, P, C, V, W>> = queries
         .filter_map(|q| {
             // Only the buckets that account for the statement (`Timeline::statement_bucket`): never one the source
@@ -162,12 +158,11 @@ pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
             let (time_ms, executions) = (0..timeline.len())
                 .map(|i| timeline.statement_bucket(trend, i).map_or((None, None), |(t, r)| (Some(t), Some(r))))
                 .unzip();
-            let s = shift(&QueryTrend { time_ms, executions }, timeline.len())?;
+            let s = shift(&QueryTrend { time_ms, executions, ..Default::default() }, timeline.len())?;
             regression_of(workload, started_at, timeline, q, s)
         })
         .collect();
     cases.sort_by(|a, b| b.score.total_cmp(&a.score));
-    cases.truncate(6);
     cases
 }
 
@@ -192,14 +187,9 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
         return None;
     }
     let plan = plan_change(timeline, q, &s);
-    let factor = s.factor();
     // Runs that came in bursts are graded on their total, never extrapolated to a day.
     let hours = if workload.cadence(q).is_burst() { after_hours.max(24.0) } else { after_hours };
-    let amount = severity_for_recent_time(hours, s.after_time_ms, 1.0);
-    let mut severity = severity_for_share(share_after).min(amount);
-    if factor >= 3.0 && extra_share >= 0.05 {
-        severity = severity.max(Severity::Medium.min(amount));
-    }
+    let mut severity = severity_for_recent_time(hours, s.after_time_ms, share_after);
     let mut confidence =
         if timeline.source.is_complete_interval_history() { Confidence::High } else { Confidence::Medium };
     // A server that started just before the step runs its first hours on a cold cache: slower, and not for good. Under
@@ -223,7 +213,7 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
         db_time_share: workload.statement_share(q).min(1.0),
         workload_kind: workload.kind(),
         automatic_plan_correction: None,
-        score: score_for_share(share_after.max(extra_share)),
+        score: score_for_share(share_after),
         severity,
         confidence,
         restarted,
@@ -247,7 +237,7 @@ fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict 
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("regression").expect("declared check ID"),
+        SharedCheck::Regression,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Timeline)],
         || culprit_check_kit::CheckText {
@@ -255,7 +245,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.regression.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().regression);
+    declaration.applicability = Applicability::OptIn;
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
@@ -268,6 +258,10 @@ impl Diagnosis for RegressionDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(6))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -369,7 +363,7 @@ fn words(
             when = server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }
-    let query = capitalize(&wording.query_handle_of(q).words());
+    let query = wording.query_handle_of(q).leading_words();
     words.title = match &regression.plan {
         Some(_) => t!("check.regression.title.plan_changed", query = query, factor = factor, when = when.clone()),
         None => t!("check.regression.title", query = query, factor = factor, when = when.clone()),
@@ -449,7 +443,7 @@ pub fn step_sentence_message<P, C, V, W>(
     let per_day = MessageValue::Duration(s.extra_ms() * 24.0 / after_hours);
     let total = MessageValue::Duration(s.extra_ms());
     let span = hours_phrase_message(*after_hours);
-    match (*after_hours >= 20.0, told_elsewhere) {
+    match (*after_hours >= PER_DAY_MIN_HOURS, told_elsewhere) {
         (true, false) => culprit_model::message!(
             "check.regression.summary.per_day",
             until = until,
@@ -492,24 +486,6 @@ pub fn step_sentence_message<P, C, V, W>(
 }
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
-pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W>(
-    workload: &'s Workload<P, C, V, W>,
-    started_at: Option<&str>,
-    query: &str,
-    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
-    time_noun: String,
-) -> Option<String> {
-    regression_timeline_message_with(
-        workload,
-        started_at,
-        query,
-        queries,
-        culprit_model::i18n::Message::from(time_noun),
-    )
-    .map(|message| message.render())
-}
-
-/// Typed catalog-message form of [`regression_timeline_with`].
 pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
     workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
@@ -565,22 +541,15 @@ fn hours_phrase_message(hours: f64) -> culprit_model::i18n::Message {
     }
 }
 
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{QueryTrend, measured_time, shift, short_when, times, when_phrase};
+    use super::{QueryTrend, hours_phrase_message, measured_time, shift, short_when, times, when_phrase};
 
     fn trend(means: &[f64], runs: f64) -> QueryTrend {
         QueryTrend {
             time_ms: means.iter().map(|m| Some(m * runs)).collect(),
             executions: means.iter().map(|_| Some(runs)).collect(),
+            ..Default::default()
         }
     }
 
@@ -606,6 +575,25 @@ mod tests {
         assert!(shift(&trend(&[10.0, 10.0, 10.0, 30.0, 30.0], 2.0), 5).is_none(), "too few runs to tell");
     }
 
+    /// Two measured buckets on each side, with 20 runs before the step and 10 after it.
+    #[test]
+    fn a_step_needs_enough_runs_on_both_sides() {
+        let found = |buckets: &[Option<(f64, f64)>]| {
+            let trend = QueryTrend {
+                time_ms: buckets.iter().map(|bucket| bucket.map(|(runs, average)| runs * average)).collect(),
+                executions: buckets.iter().map(|bucket| bucket.map(|(runs, _)| runs)).collect(),
+                ..Default::default()
+            };
+            shift(&trend, buckets.len()).map(|shift| shift.start)
+        };
+        let (fast, slow) = (|runs| Some((runs, 10.0)), |runs| Some((runs, 60.0)));
+        assert_eq!(found(&[fast(10.0), fast(10.0), slow(5.0), slow(5.0)]), Some(2));
+        assert_eq!(found(&[fast(10.0), fast(9.0), slow(5.0), slow(5.0)]), None);
+        assert_eq!(found(&[fast(10.0), fast(10.0), slow(5.0), slow(4.0)]), None);
+        assert_eq!(found(&[None, fast(100.0), slow(100.0), slow(100.0)]), None);
+        assert_eq!(found(&[fast(100.0), fast(100.0), slow(100.0), None]), None);
+    }
+
     #[test]
     fn unknown_buckets_are_skipped() {
         let mut t = trend(&[10.0, 10.0, 10.0, 30.0, 30.0, 30.0], 20.0);
@@ -619,5 +607,7 @@ mod tests {
         assert_eq!(short_when("2026-10-09T14:00:00Z"), "Oct 9, 14:00 UTC");
         assert_eq!(when_phrase("2026-10-09T14:00:00Z"), "on Oct 9 at 14:00 UTC");
         assert_eq!((times(3.42), times(2.0), times(12.4)), ("3.4×".into(), "2×".into(), "12×".into()));
+        assert_eq!(hours_phrase_message(1.4).render(), "84 minutes");
+        assert_eq!(hours_phrase_message(1.5).render(), "2 hours");
     }
 }

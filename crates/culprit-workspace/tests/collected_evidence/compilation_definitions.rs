@@ -114,7 +114,7 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
         assert_eq!(native.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
         assert_eq!(
             entry.metrics.iter().find(|metric| metric.is("view.compilation.metric.count")).unwrap().text.as_deref(),
-            Some(native.compilations.as_str())
+            Some(native.compilations.to_string().as_str())
         );
         if let Some(definitions) = &definitions {
             let context = result.definition_context.as_ref().unwrap();

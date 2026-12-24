@@ -53,16 +53,8 @@ snapshot_opt_ins! {
 
 impl SnapshotOptIn {
     /// A matching source outcome or an engine-owned typed assessment answers an explicit request.
-    pub fn is_assessed(self, snapshot: &Snapshot) -> bool {
-        self.is_assessed_for(snapshot, snapshot.server.engine.clone())
-    }
-
     pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::Engine) -> bool {
-        self.is_assessed_for(snapshot, engine.id())
-    }
-
-    fn is_assessed_for(self, snapshot: &Snapshot, id: culprit_model::EngineId) -> bool {
-        let scan = crate::engines::native_spec_for_id(&id).scan();
+        let scan = crate::engines::native_spec_for_id(&engine.id()).scan();
         let declared = scan.opt_in_sources(self);
         snapshot
             .sources

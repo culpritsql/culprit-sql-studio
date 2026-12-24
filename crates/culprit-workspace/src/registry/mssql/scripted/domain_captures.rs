@@ -530,7 +530,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 tempdb_version_stores += 1;
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlPersistentVersionStore(pvs))) => {
-                assert_eq!(pvs.off_row_kibibytes.as_deref(), Some("9007199254740993"));
+                assert_eq!(pvs.off_row_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(pvs.minimum_transaction_timestamp.as_deref(), Some("-1"));
                 assert_eq!(pvs.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T07:58:30.1533333"));
                 pvs_records += 1;
@@ -602,15 +602,18 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Queue(ref queue))) => {
                     assert!(observation.is_valid());
                     assert_eq!(queue.scope, MeasurementScope::Database);
-                    observed_queues.push((queue.kind, queue.count.clone()));
+                    observed_queues.push((queue.kind, queue.count));
                 }
                 _ => {}
             }
         }
     }
     for kind in [QueueKind::MemoryGrants, QueueKind::WorkerTasks, QueueKind::CompilationRequests] {
-        for count in ["0", "9007199254740993"] {
-            assert!(observed_queues.contains(&(kind, count.into())), "missing bound queue {kind:?} count={count}");
+        for count in [0, 9_007_199_254_740_993] {
+            assert!(
+                observed_queues.contains(&(kind, Counter::new(count))),
+                "missing bound queue {kind:?} count={count}"
+            );
         }
     }
     assert_eq!(hs_io["2:1"].context.read, IoAccounting::PageServerResponse);
@@ -796,7 +799,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         .collect();
     for name in rbio_names {
         let row = db_counters.iter().find(|row| row.wait_type == name).unwrap();
-        assert_eq!(row.wait_time_ms, "9007199254740993");
+        assert_eq!(row.wait_time_ms, Counter::new(9_007_199_254_740_993));
         assert!(row.mechanism.is_some(), "{name}");
     }
     assert_eq!(db_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
@@ -859,26 +862,24 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         })
         .collect();
     let writelog = server_counters.iter().find(|row| row.wait_type == "WRITELOG").unwrap();
-    assert_eq!(writelog.wait_time_ms, "9007199254740993");
-    assert_eq!(writelog.waiting_tasks_count, "9007199254740993");
+    assert_eq!(writelog.wait_time_ms, Counter::new(9_007_199_254_740_993));
+    assert_eq!(writelog.waiting_tasks_count, Counter::new(9_007_199_254_740_993));
     let output_wait = server_counters.iter().find(|row| row.wait_type == "ASYNC_NETWORK_IO").unwrap();
     assert_eq!(output_wait.mechanism, Some(WaitMechanism::ClientResultOutput));
-    assert_eq!(output_wait.wait_time_ms, "100");
+    assert_eq!(output_wait.wait_time_ms, Counter::new(100));
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "NET_WAIT").unwrap().mechanism, None);
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
     let inconsistent = server_counters.iter().find(|row| row.wait_type == "BACKGROUND_NATIVE_WAIT").unwrap();
-    assert_eq!(inconsistent.wait_time_ms, "1");
-    assert_eq!(inconsistent.signal_wait_time_ms, "2");
+    assert_eq!(inconsistent.wait_time_ms, Counter::new(1));
+    assert_eq!(inconsistent.signal_wait_time_ms, Counter::new(2));
     assert_eq!(inconsistent.resource_wait_time_ms(), None);
     assert!(description.wait_counter_snapshot(server_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 
-    let denied = culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "fixture denied");
-    for (input, expected) in
-        [(Ok(vec![]), SourceState::Empty), (Err(ScriptError::Source(denied)), SourceState::Unavailable)]
-    {
+    let denied = scripted::refusal(culprit_model::error::ErrorCode::PermissionDenied, 300);
+    for (input, expected) in [(Ok(vec![]), SourceState::Empty), (Err(denied), SourceState::Unavailable)] {
         let (mut source, trace) = super::source(server_replies(input), &server_request, Some(1));
         let description = source.describe().await.unwrap();
         let snapshot = description.observation.snapshot().unwrap();

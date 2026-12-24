@@ -3,8 +3,8 @@ use crate::declared_read::ReadRoute;
 use crate::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
 use crate::resources::performance::PROFILE;
 use crate::row::invalid_data;
-use crate::session::{SqlServerSession, source_failure};
-use crate::subject::observation::{DatabaseObservation, DatabasePoint, ObservedDatabase};
+use crate::session::{FrozenRequest, Opening, SqlServerSession, source_failure};
+use crate::subject::observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture};
 use crate::subject::{DatabaseAuthority, Identity};
 use crate::suspect_pages::{READ, SuspectPageSample};
 use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds};
@@ -49,6 +49,13 @@ async fn suspect_pages<R: SqlServerSession>(
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(point)
+}
+
+impl FrozenRequest for LocalPoint {
+    type Capture = PointCapture<Self>;
+    fn capture(self, Opening { host, port, .. }: Opening) -> Result<Self::Capture> {
+        Ok(PointCapture::new(self, host, port))
+    }
 }
 
 #[async_trait::async_trait]

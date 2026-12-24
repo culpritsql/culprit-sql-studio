@@ -54,9 +54,9 @@ fn original() -> (CollectionDescription, crate::Observation) {
         index_type: 5,
         delta_store_hobt_id: None,
         state: 3,
-        total_rows: Some("2".into()),
-        deleted_rows: Some("0".into()),
-        size_bytes: Some("9007199254740993".into()),
+        total_rows: Some(culprit_model::Counter::new(2)),
+        deleted_rows: Some(culprit_model::Counter::new(0)),
+        size_bytes: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
     };
     let row = crate::Observation::sample(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
@@ -162,37 +162,6 @@ fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_h
     assert_eq!(denied.source.state, SourceState::Unavailable);
     assert_eq!(denied.summary, t!("view.columnstore_rowgroups.unavailable"));
 }
-#[test]
-fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
-    let (source, row) = original();
-    for change in ["member", "kind", "target", "clock"] {
-        let mut other = source.clone();
-        if change == "member" {
-            let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.partition else { panic!() };
-            member.native.id = "foreign".into();
-        } else {
-            let SourceObservation::Snapshot {
-                snapshot,
-                header: None,
-                scope:
-                    Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                        target,
-                        index_type,
-                        ..
-                    })),
-            } = &mut other.observation
-            else {
-                panic!()
-            };
-            match change {
-                "kind" => *index_type = 6,
-                "target" => target.index_id = 2,
-                _ => snapshot.observed_until = snapshot.observed_from.clone(),
-            }
-        }
-        assert!(report(&other, &[&row], true).is_err(), "{change}");
-    }
-}
 
 #[test]
 fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zero() {
@@ -209,7 +178,7 @@ fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zer
     else {
         panic!("native columnstore row");
     };
-    point.deleted_rows = Some("3".into());
+    point.deleted_rows = Some(culprit_model::Counter::new(3));
     assert!(roster.admit_value(&admitted).is_err());
     assert!(report(&source, &[&admitted], true).is_err());
 }

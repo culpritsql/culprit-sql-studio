@@ -7,7 +7,7 @@
         "reason": null
       }
     ],
-    "format": 73,
+    "format": 74,
     "id": "20261011T120002.000Z",
     "connection": "mysql-section-fixture",
     "environment": "local",
@@ -40,13 +40,9 @@
     "notes": [],
     "pressure": null,
     "query_families": [],
-    "plan_cache": null,
-    "tuning": null,
     "deadlocks": null,
     "constraints": [],
     "histograms": null,
-    "escalations_before": null,
-    "contention_before": null,
     "evictions_before": null,
     "sizes_before": null,
     "identity": {
@@ -72,11 +68,11 @@
     "top_share": null,
     "headline": "",
     "no_workload": null,
-    "runs_said": [],
-    "over_scans": [],
     "index_notes": [],
     "index_counting": "",
-    "foreign_key_indexes": []
+    "foreign_key_indexes": [],
+    "storage": null,
+    "new_plans": []
   },
   "sections": [
     {

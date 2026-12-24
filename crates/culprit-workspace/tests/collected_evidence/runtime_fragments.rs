@@ -41,7 +41,7 @@ async fn unrepresentable_native_count_keeps_exact_count_and_native_extrema_witho
     let mut first = true;
     for record in &mut records {
         if let TelemetryRecord::QueryRuntime(runtime) = record {
-            runtime.executions = if first { "9007199254740993".into() } else { "0".into() };
+            runtime.executions = culprit_model::Counter::new(if first { 9_007_199_254_740_993 } else { 0 });
             first = false;
         }
     }

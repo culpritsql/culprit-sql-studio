@@ -74,8 +74,10 @@ pub struct GrammarProfile {
     pub redact_template_leads: &'static [&'static str],
     /// Closed per-grammar modifier keywords allowed between `CREATE`/`ALTER`/`DROP` and a template DDL kind (S5).
     pub redact_ddl_modifiers: &'static [&'static str],
-    /// Whether a leading `(@name type, ...)` parameter header is admitted before a template statement (S5).
-    pub redact_parameter_header: bool,
+    /// Whether a whole text is the parameters of a statement as this engine declares them, with names and types only.
+    /// Where one is declared, `(@name type, ...)` can also stand before a template statement (S5). `None` for an engine
+    /// that keeps no such text.
+    pub declares_parameters: Option<fn(&str) -> bool>,
     /// Closed per-grammar `EXPLAIN` option sequences admitted before a template statement (S5).
     pub redact_explain_forms: &'static [&'static [&'static str]],
     /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
@@ -96,10 +98,6 @@ pub struct GrammarProfile {
     pub redact_parameter_markers: &'static [&'static str],
     /// Declared pattern operators directly preceding a single-quoted literal whose `%` wildcard shape is kept (S2).
     pub redact_pattern_operators: &'static [&'static str],
-    /// Whether a two-part relation name leads with a database rather than a schema (N2).
-    pub two_part_relation_leads_with_database: bool,
-    /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
-    pub redact_two_part_builtin_qualifiers: &'static [&'static str],
     /// Optional statement-level recompile directive extracted as a typed boolean at ingress before cut clauses run.
     pub compilation_recheck_directive: Option<CompilationDirective>,
 }
@@ -254,6 +252,12 @@ pub struct UnicodeQuotes {
 }
 
 impl GrammarProfile {
+    /// Declared parameters as a shared copy shows them. It's all or nothing: they are no expression, so the masking of SQL
+    /// would take a value for a name.
+    pub fn shown_parameters<'a>(&self, declared: &'a str) -> Option<&'a str> {
+        self.declares_parameters?(declared).then_some(declared)
+    }
+
     pub fn starts_unicode_quote(&self, tail: &str) -> bool {
         self.unicode_quotes.as_ref().is_some_and(|q| tail.starts_with([q.string.0, q.identifier.0]))
     }
@@ -699,25 +703,15 @@ pub enum Online {
     Unknown,
 }
 
-/// An index to suggest. `target` is the table name as it should appear in SQL. Catalog
-/// callers qualify it with [`Dialect::qualified`]. Lint callers supply the original target token.
-/// `name` is rendered by the dialect. Catalog keys can carry a trailing " DESC", as `IndexStat::columns` writes it.
+/// An index that rewrites one from a statement. The table and the keys are the statement's own tokens. `name` is
+/// rendered by the dialect.
 pub struct NewIndex<'a> {
     pub target: &'a str,
-    pub unique: bool,
+    /// The table's schema, which the statement may leave out.
+    pub table_schema: &'a str,
     pub name: &'a str,
-    pub keys: &'a [String],
-    pub include: &'a [String],
-    /// The rows it keeps (a filtered or partial index), written as the engine keeps filters.
-    pub filter: Option<&'a str>,
+    pub keys: &'a [&'a str],
     pub online: Online,
-}
-
-/// Index keys from catalog statistics or from the original DDL.
-#[derive(Clone, Copy)]
-pub enum IndexKeys<'a> {
-    Catalog,
-    Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
 /// An identifier with no characters. Quoters refuse it instead of emitting an empty quoted name.
@@ -766,14 +760,9 @@ pub trait Dialect: Send + Sync {
         Ok(quoted.join("."))
     }
 
-    /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
-    /// when the engine does not build conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
-        self.create_index_with_keys(index, IndexKeys::Catalog)
-    }
-
-    /// Build an index using the selected source's column spelling.
-    fn create_index_with_keys(&self, _index: &NewIndex, _keys: IndexKeys<'_>) -> Option<String> {
+    /// The `CREATE INDEX` of a statement, rewritten with the statement's own table and key tokens so that it doesn't
+    /// block writes where the engine can build it that way.
+    fn create_index_with_keys(&self, _index: &NewIndex) -> Option<String> {
         None
     }
 
@@ -782,33 +771,24 @@ pub trait Dialect: Send + Sync {
         crate::OnlineIndexDdlKind::None
     }
 
-    /// `DROP INDEX`, without blocking where the engine can.
-    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String;
-
     /// Rewrite a table-local drop using exactly the table and index tokens from the statement.
     fn drop_index_from_tokens(&self, _table: &str, _index: &str) -> Option<String> {
         None
     }
-
-    /// Recompute a table's optimizer statistics, with the engine's defaults (`target` already qualified); `None` when
-    /// the engine has no table-level statistics refresh statement.
-    fn refresh_statistics(&self, target: &str) -> Option<String>;
-
-    /// End another session (rolling its transaction back), by the id the engine shows for it; `None` when the engine
-    /// has no sessions to end or the target session id lacks required node/generation qualification.
-    fn end_session(&self, session: &str) -> Option<String>;
 
     /// Optional syntax for native expressions embedded in plans.
     fn plan_expressions(&self) -> Option<&dyn crate::plan::PlanExpressions> {
         None
     }
 
-    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor).
+    /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor), built without
+    /// blocking writes where the engine (and, for SQL Server, the edition) can; `None` when the engine does not build
+    /// conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
     fn create_index_advice(&self, _index: &crate::NewIndexSpec<'_>) -> Option<crate::AdviceSql> {
         None
     }
 
-    /// Typed product-generated `DROP INDEX` advice.
+    /// Typed product-generated `DROP INDEX` advice, without blocking where the engine can.
     fn drop_index_advice(&self, _schema: &str, _table: &str, _index: &str) -> Option<crate::AdviceSql> {
         None
     }
@@ -823,7 +803,9 @@ pub trait Dialect: Send + Sync {
         None
     }
 
-    /// Typed product-generated session termination advice (`KILL`, `pg_terminate_backend`, `KILL QUERY`).
+    /// Typed advice that ends another session and rolls its transaction back (`KILL`, `pg_terminate_backend`,
+    /// `KILL QUERY`), by the id the engine shows for it. `None` when the engine has no sessions to end or the id lacks
+    /// the node and generation that it needs.
     fn end_session_advice(&self, _session: &str) -> Option<crate::AdviceSql> {
         None
     }
@@ -858,34 +840,4 @@ pub fn strip_asc_desc(column: &str) -> (&str, bool) {
 
 pub fn strip_direction(column: &str) -> &str {
     column.strip_suffix(" DESC").unwrap_or(column)
-}
-
-/// The included columns that aren't keys already, quoted.
-pub fn included(d: &dyn Dialect, index: &NewIndex) -> Result<Vec<String>, EmptyIdentifier> {
-    index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
-}
-
-impl IndexKeys<'_> {
-    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> Result<String, EmptyIdentifier> {
-        let asc = if force_order { " ASC" } else { "" };
-        let parts = match self {
-            Self::Catalog => {
-                let mut parts = Vec::with_capacity(index.keys.len());
-                for key in index.keys {
-                    let name = strip_direction(key);
-                    let descending =
-                        if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
-                    let direction = if descending { " DESC" } else { asc };
-                    parts.push(format!("{}{direction}", dialect.quote(name)?));
-                }
-                parts
-            }
-            Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
-        };
-        Ok(parts.join(", "))
-    }
-}
-
-pub fn unique(index: &NewIndex) -> &'static str {
-    if index.unique { "UNIQUE " } else { "" }
 }

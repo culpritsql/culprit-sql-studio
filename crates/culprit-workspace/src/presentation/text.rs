@@ -31,3 +31,12 @@ pub fn append_brief_items(text: &mut String, items: impl Iterator<Item = String>
 pub fn compact_label(text: &str, max_chars: usize) -> String {
     brief_detail(&text.split_whitespace().collect::<Vec<_>>().join(" "), max_chars)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clipping_collapses_whitespace_and_marks_the_cut() {
+        assert_eq!(super::compact_label("SELECT  a,\n  b\tFROM t", 100), "SELECT a, b FROM t");
+        assert_eq!(super::compact_label("abcdef", 3), "abc…");
+    }
+}

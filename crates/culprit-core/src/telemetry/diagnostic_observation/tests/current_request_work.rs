@@ -12,10 +12,12 @@ use crate::telemetry::{
     RecipeSelector, analyze_diagnostic_current_request_work,
 };
 use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
+use culprit_model::Counter;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();
@@ -27,7 +29,7 @@ fn current_actor() -> ActivityObservation {
         });
     row.wait = None;
     row.state = "executing".into();
-    row.elapsed_ms = Some("120000".into());
+    row.elapsed_ms = Some(Counter::new(120_000));
     row
 }
 
@@ -104,7 +106,9 @@ fn later_token_loss_preserves_the_pinned_original_question_without_borrowing_a_r
     ));
     assert_eq!(
         episode.plan_focus(&later.0, &later.2[0].1, &later.2[0].0).unwrap(),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Statement
+        })
     );
 }
 
@@ -121,18 +125,18 @@ fn result(
         actor: focus.original.key.clone(),
         database: "app".into(),
         scope: focus.original.scope,
-        statement_identity: focus.statement_identity.clone(),
+        statement_identity: focus.statement_identity.clone().unwrap(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: focus.original.key.session.generation.clone(),
             statement_event_id: request.id.clone(),
             timer_start_ps: request.generation.clone(),
-            timer_wait_ps: Some("9007199254740993".into()),
-            rows_examined: Some("9007199254740993".into()),
-            rows_sent: Some("1".into()),
-            created_tmp_tables: Some("3".into()),
-            created_tmp_disk_tables: Some("2".into()),
-            sort_merge_passes: Some("7".into()),
+            timer_wait_ps: Some(Counter::new(9_007_199_254_740_993)),
+            rows_examined: Some(Counter::new(9_007_199_254_740_993)),
+            rows_sent: Some(Counter::new(1)),
+            created_tmp_tables: Some(Counter::new(3)),
+            created_tmp_disk_tables: Some(Counter::new(2)),
+            sort_merge_passes: Some(Counter::new(7)),
             stage: MysqlStageObservation::NotObserved,
         }),
     };
@@ -223,7 +227,7 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
     let update = observe(&frame, None);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
-    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.first, frame.2[0].0);
     assert_eq!(episode.latest, frame.2[0].0);
@@ -238,7 +242,7 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         epoch: "native-epoch".into(),
         original_observed_at: frame.0.observation.activity().unwrap().at.clone(),
         original: frame.2[0].1.clone(),
-        statement_identity: frame.2[0].1.statement_identity.clone().unwrap(),
+        statement_identity: frame.2[0].1.statement_identity.clone(),
     };
     assert!(focus.is_current_request_work_focus(), "logical scope is a valid standalone unverified lookup");
     assert!(!episode.matches_current_request_work_focus(&focus));
@@ -260,7 +264,9 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         question.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
         assert_eq!(
             question.plan_focus(&frame.0, &frame.2[0].1, &frame.2[0].0).unwrap(),
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                part: MissingIdentity::Member
+            })
         );
     }
     assert!(!episode.analysis.needs_work(), "reporting missing authority does not reopen a terminal stage");
@@ -275,7 +281,10 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         let frame = current_frame(1, vec![actor], true);
         let update = observe(&frame, None);
         assert!(update.focuses.is_empty());
-        assert_eq!(update.checkpoint.episodes[0].issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        assert_eq!(
+            update.checkpoint.episodes[0].issue,
+            Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+        );
         let observed = &update.checkpoint.episodes[0];
         assert_eq!(observed.analysis, DiagnosticAnalysisStatus::Unresolved);
         assert_eq!(
@@ -291,11 +300,13 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         .unwrap();
         assert_eq!(
             pending.plan_focus(&frame.0, &frame.2[0].1, &frame.2[0].0).unwrap(),
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                part: MissingIdentity::Statement
+            })
         );
     }
     let mut ordinary = actor();
-    ordinary.elapsed_ms = Some("120000".into());
+    ordinary.elapsed_ms = Some(Counter::new(120_000));
     ordinary.wait = None;
     let unsupported = frame(1, vec![ordinary], true);
     let update = observe(&unsupported, None);
@@ -361,26 +372,35 @@ fn missing_changed_unverified_and_partial_points_preserve_the_incident_and_analy
 }
 
 #[test]
-fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or_rewrite_it() {
+fn a_request_that_ended_keeps_what_was_read_about_it_and_a_late_result_changes_nothing() {
     let (first, focus) = original();
-    let recovered = observe(&current_frame(3, vec![], true), Some(&first.checkpoint));
-    let recovery = recovered.checkpoint.episodes[0].recovery.clone();
-    let unavailable =
-        result(&focus, FocusedRequestBinding::ParticipantMissing, FocusedRequestMembership::NotObserved, false);
-    let partial = apply(&unavailable, &recovered.checkpoint);
-    let next = &partial.checkpoint.episodes[0];
-    assert_eq!(next.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(next.analysis, DiagnosticAnalysisStatus::Partial);
-    assert_eq!(next.recovery, recovery);
-    assert!(next.retained_in_checkpoint());
-    let captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let analyzed = apply(&captured, &partial.checkpoint);
-    assert!(analyzed.checkpoint.episodes.is_empty());
-    let historical = &analyzed.revisions[0].episode;
-    assert_eq!(historical.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(historical.recovery, recovery);
-    assert_eq!(historical.first, first.checkpoint.episodes[0].first);
-    assert!(historical.report.is_some());
+    let read = |membership, complete| result(&focus, FocusedRequestBinding::Matched, membership, complete);
+    for (answer, analysis, issue) in [
+        (None, DiagnosticAnalysisStatus::Unresolved, DiagnosticAnalysisIssue::NativeContextGone),
+        (
+            Some(read(FocusedRequestMembership::NotObserved, false)),
+            DiagnosticAnalysisStatus::Unresolved,
+            DiagnosticAnalysisIssue::NativeContextGone,
+        ),
+        (
+            Some(read(FocusedRequestMembership::Observed, false)),
+            DiagnosticAnalysisStatus::Partial,
+            DiagnosticAnalysisIssue::EvidenceUnavailable,
+        ),
+    ] {
+        let before =
+            answer.map_or_else(|| first.checkpoint.clone(), |answer| apply(&answer, &first.checkpoint).checkpoint);
+        let ended = observe(&current_frame(3, vec![], true), Some(&before));
+        let [revision] = ended.revisions.as_slice() else { panic!("the poll ends one incident") };
+        let closed = &revision.episode;
+        assert_eq!(closed.lifecycle, DiagnosticLifecycle::Resolved);
+        assert_eq!((closed.analysis, closed.issue.clone()), (analysis, Some(issue)));
+        assert_eq!(closed.report, before.episodes[0].report);
+        assert_eq!(closed.first, first.checkpoint.episodes[0].first);
+        assert!(ended.checkpoint.episodes.is_empty());
+        let late = apply(&read(FocusedRequestMembership::Observed, true), &ended.checkpoint);
+        assert!(late.revisions.is_empty() && late.checkpoint.episodes.is_empty());
+    }
 }
 
 #[test]
@@ -394,7 +414,7 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
     else {
         panic!()
     };
-    point.work.created_tmp_disk_tables = Some("999".into());
+    point.work.created_tmp_disk_tables = Some(Counter::new(999));
     let records = super::operational_records(&captured.2);
     let rows = super::original_rows(&captured.2, &records);
     assert!(

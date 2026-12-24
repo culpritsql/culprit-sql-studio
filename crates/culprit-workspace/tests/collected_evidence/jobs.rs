@@ -8,7 +8,6 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::SectionStatus;
 use culprit_model::coverage::SourceState;
-use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -218,7 +217,7 @@ async fn current_validation_function_survives_authenticated_readback_without_att
 }
 
 #[tokio::test]
-async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withhold_private_catalog_binding_for_share() {
+async fn scheduled_events_preserve_original_unknown_results_and_body_gaps_and_a_shared_scan_keeps_them() {
     use crate::capture_fixtures::mysql_events::MysqlEventsCase;
     use crate::capture_fixtures::mysql_events::mysql_events_evidence;
     let (source, records) = mysql_events_evidence(MysqlEventsCase::Disabled);
@@ -263,12 +262,9 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
         let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
     };
-    assert!(shared.jobs_fact().unwrap().is_none());
-    assert!(
-        shared
-            .sources
-            .iter()
-            .any(|source| source.source == MYSQL_SCHEDULED_EVENTS_SOURCE && source.state == SourceState::Unavailable)
+    assert_eq!(
+        serde_json::to_value(shared.jobs_fact().unwrap().unwrap()).unwrap(),
+        serde_json::to_value(report.snapshot.jobs_fact().unwrap().unwrap()).unwrap()
     );
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-event-catalog-canary"));
+    assert!(serde_json::to_string(&shared).unwrap().contains("private-event-catalog-canary"));
 }

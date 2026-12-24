@@ -8,7 +8,6 @@ use culprit_core::{
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::{
     error::Result,
-    error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
     time::TelemetryInterval,
 };
@@ -32,7 +31,7 @@ pub(super) fn value(report: &IncidentReadReport) -> Result<Value> {
     let mut output = Presentation::new(report);
     while !super::super::response::admits(&output)? {
         if !output.trim() {
-            return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
+            return Err(super::super::response::presentation_too_large());
         }
     }
     super::super::response::value(output)
@@ -218,9 +217,9 @@ impl<'a> HistoryEntry<'a> {
             scope_label: preview(&entry.scope_label),
             title: preview(&entry.title),
             phase: preview(&entry.phase),
-            first_seen_at: &entry.first_seen_at,
-            last_seen_at: &entry.last_seen_at,
-            recorded_at: &entry.recorded_at,
+            first_seen_at: entry.first_seen_at.as_str(),
+            last_seen_at: entry.last_seen_at.as_str(),
+            recorded_at: entry.recorded_at.as_str(),
             original: &entry.original,
             issue: &entry.issue,
             reasons: entry.reasons.iter().take(CONTEXT_LIMIT).map(|text| preview(text)).collect(),
@@ -405,8 +404,8 @@ impl<'a> Sql<'a> {
     }
 }
 pub(in crate::tools) fn preview(text: &str) -> String {
-    culprit_model::format::escaped_preview(text, TEXT_CHARS).text
+    culprit_model::format::excerpt(text, TEXT_CHARS).text
 }
 pub(in crate::tools) fn truncated(text: &str) -> bool {
-    culprit_model::format::escaped_preview(text, TEXT_CHARS).truncated
+    culprit_model::format::excerpt(text, TEXT_CHARS).truncated
 }

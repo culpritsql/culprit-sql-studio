@@ -30,7 +30,7 @@
       "core.waits.category.log.meaning.yugabyte": "8d58a4d0939e75a6c2b67174c976688a1bef512776bcd1e3fdda975869f5931c",
       "support.lock_holder.log.yugabyte": "37ededfa4e03f96b69a487169860f2e250d4e0a6e94f1bbff067383bb2bba197",
       "support.lock_holder.yugabyte": "69063dcd47ccd94bb603ddef7b7336d782e7c3ad0e006fda20cad537c617c8a6",
-      "support.since.cluster_nodes": "20fb38f5b97cf063954d6fa18dc7818b24f3a5e38db06fbc58e0dd0ca4a3884a",
+      "support.since.cluster_nodes": "8110869b51a7941a0afc43f535072560053a555a8696958ec62e3697b2f50b9f",
       "ui.deadlocks.source.yugabyte": "1da86b571336a1ea9678c43f69e904245ae234e5dfed818289d7dcc2761fb651",
       "ui.indexes.yugabyte_pk_size": "bbeb559e2070e34bcdade4edb34ab4cfac774e2f86ed5b13cafc389e6a113014",
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
@@ -65,7 +65,7 @@
   "core.waits.category.log.meaning.yugabyte": "DocDB 복제 및 Raft 로그 영속성을 기다리는 커밋 대기입니다. 트랜잭션 지연 시간을 관련 태블릿 및 복제본과 대조해 보세요.",
   "support.lock_holder.log.yugabyte": "YSQL 구문 로그 및 DocDB 대기 큐 증거",
   "support.lock_holder.yugabyte": "트랜잭션, 노드 및 시각을 기준으로 YSQL 구문 로그와 DocDB 대기 큐 증거를 상호 대조하세요. YugabyteDB 관리 기능을 통해 지원되는 로깅을 구성하세요.",
-  "support.since.cluster_nodes": "각 노드의 데이터베이스 카운터가 초기화된 이후 클러스터 노드 전반 기준(공통 집계 기간 알 수 없음)",
+  "support.since.cluster_nodes": "각 노드의 데이터베이스 카운터가 초기화된 이후(공통 집계 기간 알 수 없음)",
   "ui.deadlocks.source.yugabyte": "DocDB 분산 교착 상태를 확인하려면 YSQL 오류 및 YB-TServer 증거가 필요합니다. PostgreSQL 힙 교착 상태 카운터로는 이 데이터베이스의 분산 교착 상태를 판단할 수 없습니다.",
   "ui.indexes.yugabyte_pk_size": "기본 키 저장 공간은 기본 테이블에 포함되며 별도의 인덱스 크기로 집계되지 않습니다",
   "ui.waits_panel.no_history.yugabyte": "DocDB RPC 타이밍은 서로 겹칠 수 있어 배타적인 과거 대기 비중을 제공하지 않습니다. 네이티브 스토리지 메트릭을 확인하거나 활성 YSQL 세션을 샘플링하세요."

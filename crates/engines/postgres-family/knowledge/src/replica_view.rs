@@ -69,7 +69,7 @@ pub fn explain(sample: &NativeSample) -> Option<Details> {
 fn sender(sample: &NativeSample) -> Details {
     let mut result = Details::new(
         sample.measurements.scope,
-        t!("view.replication.postgres.sender.title"),
+        message!("view.replication.postgres.sender.title"),
         message!("view.replication.postgres.sender.explanation"),
     );
     result.fields = vec![
@@ -111,7 +111,7 @@ fn sender(sample: &NativeSample) -> Details {
 fn standby(sample: &NativeSample) -> Details {
     let mut result = Details::new(
         sample.measurements.scope,
-        t!("view.replication.postgres.standby.title"),
+        message!("view.replication.postgres.standby.title"),
         message!("view.replication.postgres.standby.explanation"),
     );
     result.fields = vec![
@@ -163,7 +163,7 @@ fn slot(sample: &NativeSample) -> Details {
     let synced = property(sample, "synced") == Some("true");
     let mut result = Details::new(
         sample.measurements.scope,
-        t!("view.replication.postgres.slot.title"),
+        message!("view.replication.postgres.slot.title"),
         if synced {
             message!("view.replication.postgres.slot.synced_explanation")
         } else {

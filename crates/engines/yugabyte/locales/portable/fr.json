@@ -1,8 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.connection_churn.detail.yugabyte": "63d12cfa60123738d5bb813debb938ec85cf40acae414c370bb3ef130e5fe8d7",
-      "check.connection_churn.fix.yugabyte": "4373d92a8c7284f1f237afab5073237a0d99f1647dd51a6300bd2000efdb66f5",
       "check.untrusted_constraint.fix.cost_ysql": "c368407db572680fffa71152c9a58a93ff3ebbcb3cc50e587b4b29566d7e468d",
       "check.untrusted_constraint.fix.validate_ysql": "6dcd5c99525ef848908962926516ebf5b7209014024d05492a2f4f3efd5f14e0",
       "check.untrusted_constraint.summary.deferred": "4ed1c7845131d9a150caf17ef88260fee38a1fb2b1d538773ffcdbeecd2e213f",
@@ -44,14 +42,12 @@
       "provider.yugabyte.plan.redacted_constants": "39f406cf4eb84b7784a0d7aa8071d527db5a3b571b5802ec452c52b746deb5e4",
       "support.lock_holder.log.yugabyte": "37ededfa4e03f96b69a487169860f2e250d4e0a6e94f1bbff067383bb2bba197",
       "support.lock_holder.yugabyte": "69063dcd47ccd94bb603ddef7b7336d782e7c3ad0e006fda20cad537c617c8a6",
-      "support.since.cluster_nodes": "20fb38f5b97cf063954d6fa18dc7818b24f3a5e38db06fbc58e0dd0ca4a3884a",
+      "support.since.cluster_nodes": "8110869b51a7941a0afc43f535072560053a555a8696958ec62e3697b2f50b9f",
       "ui.deadlocks.source.yugabyte": "1da86b571336a1ea9678c43f69e904245ae234e5dfed818289d7dcc2761fb651",
       "ui.indexes.yugabyte_pk_size": "bbeb559e2070e34bcdade4edb34ab4cfac774e2f86ed5b13cafc389e6a113014",
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
     }
   },
-  "check.connection_churn.detail.yugabyte": "Un client logique YSQL peut partager un backend physique via Connection Manager ; ces chiffres seuls n’indiquent pas comment les clients sont mis en pool.",
-  "check.connection_churn.fix.yugabyte": "Réutilisez les connexions via le pool de l’application ou YSQL Connection Manager ; comparez la latence d’établissement des connexions et le nombre de clients et de backends avant de modifier la taille des pools.",
   "check.untrusted_constraint.fix.cost_ysql": "Parcours de table distribués et verrous de validation",
   "check.untrusted_constraint.fix.validate_ysql": "Validez les lignes existantes pendant une fenêtre de maintenance planifiée, après avoir vérifié la prise en charge de la validation par cette version de YugabyteDB. La validation peut lancer des parcours distribués et prendre des verrous. Elle échoue si une ligne enfreint une contrainte ; corrigez d’abord ces lignes. Ne présumez pas des garanties de PostgreSQL en matière de verrous ou d’écritures concurrentes.",
   "check.untrusted_constraint.summary.deferred": "{names} {n, plural, one {a été ajoutée} other {ont été ajoutées}} NOT VALID. YugabyteDB vérifie les lignes nouvelles et modifiées, mais n’a pas vérifié les lignes qui existaient lors de l’ajout de ces contraintes. Certaines anciennes lignes les enfreignent peut-être. Une validation différée peut être voulue pendant une migration ; cet état du catalogue n’établit pas de régression de plan de requête.",
@@ -93,7 +89,7 @@
   "provider.yugabyte.plan.redacted_constants": "Ce plan YSQL conservé masque les constantes ; les valeurs d’origine ne peuvent pas établir la sélectivité des filtres.",
   "support.lock_holder.log.yugabyte": "les journaux d’instructions YSQL et les éléments de la file d’attente DocDB",
   "support.lock_holder.yugabyte": "Corrélez les journaux d’instructions YSQL et les éléments de la file d’attente DocDB par transaction, nœud et moment. Configurez la journalisation prise en charge via l’administration de YugabyteDB.",
-  "support.since.cluster_nodes": "sur les nœuds du cluster, depuis la réinitialisation des compteurs de base de données de chaque nœud ; aucune période de comptage commune n’est connue",
+  "support.since.cluster_nodes": "depuis la réinitialisation des compteurs de base de données de chaque nœud ; aucune période de comptage commune n’est connue",
   "ui.deadlocks.source.yugabyte": "Les interblocages distribués de DocDB nécessitent des erreurs YSQL et des éléments de YB-TServer. Les compteurs d’interblocages du heap PostgreSQL n’établissent pas les interblocages distribués de cette base de données.",
   "ui.indexes.yugabyte_pk_size": "Le stockage de la clé primaire est inclus dans la table de base ; aucune taille d’index distincte n’est comptée",
   "ui.waits_panel.no_history.yugabyte": "Les durées des RPC DocDB peuvent se chevaucher et ne fournissent pas de répartition historique exclusive des attentes. Examinez les métriques natives du stockage ou échantillonnez les sessions YSQL actives."

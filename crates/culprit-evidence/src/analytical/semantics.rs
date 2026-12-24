@@ -29,7 +29,8 @@ pub fn stream_semantics(stream: TelemetryStream) -> Result<StreamSemantics> {
     Ok(StreamSemantics { latest_revision, current })
 }
 
-/// Namespace views reuse exact publication/membership policy; they are offered only for derived outputs.
+/// Namespace views reuse exact publication/membership policy. The caller selects the resource: derived outputs carry
+/// it, and the Query Store views find it by its label.
 #[derive(Clone, Copy)]
 pub enum EligibilityScope {
     Resource,

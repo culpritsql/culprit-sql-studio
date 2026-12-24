@@ -3,7 +3,6 @@ import { engineBadgeLogo } from "./lib/product-ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import "./components/plan-type-schema.css";
 import { PlanViewerHostProvider } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "./lib/clipboard";
 import { App } from "./App";

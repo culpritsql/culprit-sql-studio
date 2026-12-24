@@ -10,50 +10,81 @@ impl Message {
     /// Product wording consists solely of registered templates and closed punctuation.
     pub fn is_catalog_message(&self) -> bool {
         let mut remaining = MAX_MESSAGE_NODES;
-        self.valid_catalog_tree(0, &mut remaining)
+        self.valid_catalog_tree(0, &mut remaining, false)
+    }
+
+    /// Product wording that can hold somebody else's words, such as an engine's message, in place of an argument.
+    pub fn is_our_sentence(&self) -> bool {
+        let mut remaining = MAX_MESSAGE_NODES;
+        self.valid_catalog_tree(0, &mut remaining, true)
     }
 
     /// The saved language can differ from the current reader's language.
     pub fn matches_rendering(&self, text: &str) -> bool {
-        self.is_catalog_message() && self.renders_as(text)
+        !super::recording::holds_a_token(text) && self.is_catalog_message() && self.renders_as(text)
     }
 
     pub(crate) fn renders_as(&self, text: &str) -> bool {
-        self.render() == text
-            || languages().iter().any(|language| self.render_in(&LanguageContext::new(&language.code)) == text)
+        super::recording::paused(|| {
+            self.render() == text
+                || languages().iter().any(|language| self.render_in(&LanguageContext::new(&language.code)) == text)
+        })
     }
 
-    fn valid_catalog_tree(&self, depth: usize, remaining: &mut usize) -> bool {
+    fn valid_catalog_tree(&self, depth: usize, remaining: &mut usize, foreign: bool) -> bool {
         if depth > MAX_MESSAGE_DEPTH || *remaining == 0 {
             return false;
         }
         *remaining -= 1;
+        if let Self::Text { .. } = self {
+            return foreign && depth > 0;
+        }
         if let Self::Sequence { messages, separator } = self {
             return !messages.is_empty()
                 && is_allowed_sequence_separator(separator)
-                && messages.iter().all(|message| message.valid_catalog_tree(depth + 1, remaining));
+                && messages.iter().all(|message| message.valid_catalog_tree(depth + 1, remaining, foreign));
         }
         let Some((key, arguments)) = self.as_catalog() else { return false };
         let english = english();
         let Some(template) = english.message_by_text(key) else { return false };
-        let Ok(kinds) = argument_kinds(template) else { return false };
+        let (Ok(kinds), Ok(branches)) = (argument_kinds(template), select_only_branches(template)) else {
+            return false;
+        };
         if !arguments.keys().eq(kinds.keys()) {
             return false;
         }
         arguments.iter().all(|(name, value)| match (kinds[name], value) {
-            ("select", MessageValue::Keyword(keyword)) => select_only_branches(template)
-                .is_ok_and(|branches| branches.get(name).is_some_and(|values| values.contains(keyword.as_str()))),
+            ("select", value) => match (branches.get(name), value) {
+                (Some(declared), MessageValue::Keyword(keyword)) => declared.contains(keyword.as_str()),
+                (Some(_), _) => false,
+                // The sentence also prints this one, so it is any text.
+                (None, value) => valid_scalar(value),
+            },
             ("plural", MessageValue::Number(number)) => number.is_finite(),
-            ("text", MessageValue::Message(nested)) => nested.valid_catalog_tree(depth + 1, remaining),
+            ("text", MessageValue::Message(nested)) => nested.valid_catalog_tree(depth + 1, remaining, foreign),
             ("text", value) => valid_scalar(value),
             _ => false,
         })
     }
 }
 
+impl MessageValue {
+    /// As [`Message::matches_rendering`], for text that may be one measurement on its own. Plain text is no recipe.
+    pub fn matches_rendering(&self, text: &str) -> bool {
+        match self {
+            Self::Message(message) => message.matches_rendering(text),
+            Self::Text(_) | Self::EngineError(_) | Self::Keyword(_) | Self::Word(_) => false,
+            measured => {
+                let same = || measured.render_text() == text;
+                valid_scalar(measured) && (same() || languages().iter().any(|lang| super::scope(&lang.code, same)))
+            }
+        }
+    }
+}
+
 fn valid_scalar(value: &MessageValue) -> bool {
     match value {
-        MessageValue::Text(_) | MessageValue::EngineError(_) => true,
+        MessageValue::Text(_) | MessageValue::EngineError(_) | MessageValue::Word(_) => true,
         MessageValue::Digits(value) => is_valid_digits(value),
         MessageValue::Timestamp(value) => is_valid_timestamp(value),
         MessageValue::DateSpan { from, to } => is_valid_timestamp(from) && is_valid_timestamp(to),
@@ -87,7 +118,7 @@ mod tests {
             MessageValue::Digits("canary".into()),
             MessageValue::Timestamp("2026-02-31T12:00:00Z".into()),
             MessageValue::Count(f64::INFINITY),
-            Message::from("raw nested text").into(),
+            MessageValue::Message(Box::new("raw nested text".into())),
         ] {
             let forged = crate::message!("common.list.pair", first = bad, last = "two");
             assert!(!forged.is_catalog_message(), "{forged:?}");
@@ -96,13 +127,19 @@ mod tests {
 
     #[test]
     fn selects_and_plurals_require_declared_branches_and_finite_numbers() {
-        let scope = |scope: MessageValue| crate::message!("view.incident_history.native_scope", scope = scope);
-        let explicit = scope(MessageValue::keyword("database"));
-        assert!(explicit.is_catalog_message());
-        let ordinary_text = scope(MessageValue::from("database"));
-        assert!(!ordinary_text.is_catalog_message());
-        let fallback = scope(MessageValue::keyword("other"));
-        let unknown = scope(MessageValue::keyword("undeclared"));
+        let written = |scope: &str| crate::message!("view.incident_history.native_scope", scope = scope);
+        assert!(written("database").is_catalog_message());
+        // Saved bytes can hold what the product never writes.
+        let saved = |scope: MessageValue| {
+            let mut message = written("database");
+            *message.as_catalog_mut().unwrap().1.get_mut("scope").unwrap() = scope;
+            message
+        };
+        assert_eq!(saved(MessageValue::keyword("database")), written("database"));
+        assert!(!saved("database".into()).is_catalog_message());
+        let fallback = written("undeclared");
+        assert_eq!(fallback, saved(MessageValue::keyword("other")));
+        let unknown = saved(MessageValue::keyword("undeclared"));
         assert_eq!(fallback.render(), unknown.render());
         assert!(fallback.is_catalog_message());
         assert!(!unknown.matches_rendering(&fallback.render()));

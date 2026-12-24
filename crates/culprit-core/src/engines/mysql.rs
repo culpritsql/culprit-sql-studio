@@ -30,6 +30,20 @@ impl NativeEngineSpec for Mysql {
         source_vocabulary: NativeSourceVocabulary,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        snapshot_redaction: NativeSnapshotRedaction,
+        statements: NativeStatementCounters,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
@@ -48,6 +62,10 @@ impl NativeEngineSpec for Mysql {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -193,8 +211,8 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
 impl super::NativeCheckEvidence for Mysql {}
 
 impl super::NativeScan for Mysql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mysql_knowledge::reads::sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_mysql_knowledge::reads::sources::SCAN_SOURCES
     }
 
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
@@ -210,26 +228,6 @@ impl super::NativeSourceVocabulary for Mysql {
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
         culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
     }
-
-    fn declares_native_source(&self, source: &str) -> bool {
-        source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_mysql_knowledge::redact::public_evidence_issues(source)
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mysql_knowledge::redact::replica_statuses(role)
-    }
-
-    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
-    }
 }
 
 impl super::NativeReplication for Mysql {
@@ -237,8 +235,8 @@ impl super::NativeReplication for Mysql {
         culprit_mysql_knowledge::replication::view_owner(source).is_some()
     }
 
-    fn owns_database_source(&self) -> bool {
-        true
+    fn known_property(&self) -> Option<fn(&str) -> bool> {
+        Some(culprit_mysql_knowledge::replication::known_property)
     }
 
     fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {

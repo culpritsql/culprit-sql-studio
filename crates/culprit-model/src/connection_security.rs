@@ -67,52 +67,8 @@ pub struct ConnectionSecurityMode {
 }
 
 impl ConnectionSecurityMode {
-    pub fn new(value: &str, label: &str, description: &str) -> Self {
-        Self {
-            value: value.into(),
-            aliases: Vec::new(),
-            raw_aliases: &[],
-            label: label.into(),
-            description: description.into(),
-            allows_plaintext: false,
-            verifies_identity: false,
-            verifies_chain: false,
-            certificate_options: true,
-            uses_ca: false,
-            allows_trust_certificate: false,
-            ca_verifies_certificate: false,
-        }
-    }
-
     pub fn raw_aliases(&self) -> &[&str] {
         self.raw_aliases
-    }
-
-    pub fn ca_verifies_certificate(mut self) -> Self {
-        self.ca_verifies_certificate = true;
-        self
-    }
-
-    pub fn aliases(mut self, values: &[&str]) -> Self {
-        self.aliases = values.iter().map(|value| (*value).into()).collect();
-        self
-    }
-
-    pub fn permits_plaintext(mut self) -> Self {
-        self.allows_plaintext = true;
-        self
-    }
-    pub fn verifies_identity(mut self) -> Self {
-        self.verifies_identity = true;
-        self
-    }
-    pub fn without_certificates(mut self) -> Self {
-        self.certificate_options = false;
-        self
-    }
-    pub fn permits_trust_override(mut self) -> Self {
-        self.allows_trust_certificate = true;
-        self
     }
 
     fn offers_tls(&self) -> bool {

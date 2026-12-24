@@ -43,6 +43,31 @@ async fn dropping_unsettled_work_preserves_debt_and_requires_the_exact_observati
 }
 
 #[tokio::test]
+async fn an_unfinished_record_says_whether_somebody_owns_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let unfinished = || async {
+        let found = SourceAdmission::unfinished_records(root.clone()).await.unwrap();
+        assert!(found.unreadable.is_empty());
+        found
+            .records
+            .into_iter()
+            .map(|found| (found.record.status.observation_id.unwrap(), found.owned))
+            .collect::<Vec<_>>()
+    };
+    assert!(!SourceAdmission::is_recorded(root.clone(), saved()).await.unwrap());
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    assert!(unfinished().await.is_empty());
+    owner.started(FIRST.into(), saved_start("production")).await.unwrap();
+    assert_eq!(unfinished().await, [(FIRST.to_owned(), true)]);
+    drop(owner);
+    assert_eq!(unfinished().await, [(FIRST.to_owned(), false)]);
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_| None).await.unwrap();
+    assert!(unfinished().await.is_empty());
+    assert!(SourceAdmission::is_recorded(root.clone(), saved()).await.unwrap(), "a quiet record is still a record");
+}
+
+#[tokio::test]
 async fn a_live_owner_prevents_replacement_and_operator_acknowledgement() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("admission");
@@ -76,6 +101,35 @@ async fn corrupt_or_unsupported_safety_state_never_admits_new_work() {
         assert!(SourceAdmission::acquire(root.clone(), saved()).await.is_err());
         assert!(SourceAdmission::inspect(root).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn an_unreadable_record_refuses_its_own_connection_and_hides_no_other_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let bad = SourceAdmissionScope::saved("bad-id");
+    drop(SourceAdmission::acquire(root.clone(), bad.clone()).await.unwrap());
+    fs::write(bad.record_file(&root), b"not-json").unwrap();
+    let stray = root.join("stray");
+    fs::write(&stray, b"").unwrap();
+    let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
+    owner.started(FIRST.into(), saved_start("production")).await.unwrap();
+    drop(owner);
+
+    let found = SourceAdmission::unfinished_records(root.clone()).await.unwrap();
+    assert_eq!(found.records.len(), 1);
+    let mut expected = vec![
+        UnreadableFile { path: bad.record_file(&root), scope: Some(bad.clone()) },
+        UnreadableFile { path: stray, scope: None },
+    ];
+    expected.sort_by(|left, right| left.path.cmp(&right.path));
+    assert_eq!(found.unreadable, expected);
+    assert!(SourceAdmission::acquire(root.clone(), bad.clone()).await.is_err());
+    SourceAdmission::acknowledge(root.clone(), FIRST, |_| None).await.unwrap();
+    drop(SourceAdmission::acquire(root.clone(), saved()).await.unwrap());
+    // Deleting the file is what an operator can do after a look at the server.
+    fs::remove_file(bad.record_file(&root)).unwrap();
+    drop(SourceAdmission::acquire(root, bad).await.unwrap());
 }
 
 #[tokio::test]
@@ -322,4 +376,66 @@ async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() 
         drop(_previous_owner);
         assert_eq!(fs::read(artifact).unwrap(), bytes);
     }
+}
+
+fn session(name: &str) -> culprit_protocol::lost_read::RecordedSession {
+    culprit_protocol::lost_read::RecordedSession::new(name.into()).unwrap()
+}
+
+#[tokio::test]
+async fn a_killed_collector_leaves_the_sessions_that_it_may_have_read_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let saved = || async {
+        let (_, sessions) = SourceAdmission::lost_sessions(root.clone(), FIRST).await.unwrap().unwrap();
+        let known = sessions.known.iter().map(|session| session.as_str().to_owned()).collect::<Vec<_>>();
+        (sessions.opening, known, sessions.unnamed)
+    };
+    let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![]).await.unwrap();
+    // Every state is what a kill at that moment leaves behind.
+    assert_eq!(saved().await, (1, vec![], false));
+    journal.opening().await.unwrap();
+    assert_eq!(saved().await, (1, vec![], false), "the record said so before");
+    assert!(!journal.names(&session("51")));
+    journal.opened(Some(session("51"))).await.unwrap();
+    assert_eq!(saved().await, (0, vec!["51".into()], false));
+    assert!(journal.names(&session("51")));
+    journal.opening().await.unwrap();
+    assert_eq!(saved().await, (1, vec!["51".into()], false));
+    journal.opened(None).await.unwrap();
+    assert_eq!(saved().await, (0, vec!["51".into()], true), "this engine gives its sessions no name");
+
+    drop(owner);
+    assert!(journal.opening().await.is_err() && journal.opened(Some(session("52"))).await.is_err());
+    let target = target("production", "orders-id");
+    let asked = RecordedSessions { opening: 1, known: vec![session("60")], unnamed: false };
+    SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
+    assert_eq!(saved().await, (1, vec!["60".into()], false));
+    assert!(SourceAdmission::set_lost_sessions(root.clone(), &target, SECOND, &asked).await.is_err());
+
+    // Each question writes to the record. The read is as old as before.
+    let file = self::saved().record_file(&root);
+    let mut record = serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap();
+    record["work"]["since"] = 5.into();
+    fs::write(&file, record.to_string()).unwrap();
+    SourceAdmission::set_lost_sessions(root.clone(), &target, FIRST, &asked).await.unwrap();
+    assert_eq!(SourceAdmission::pending_records(root).await.unwrap()[0].recorded_at_unix_seconds, Some(5));
+}
+
+#[tokio::test]
+async fn a_read_on_an_open_session_is_written_down_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("admission");
+    let owner = SourceAdmission::acquire(root.clone(), self::saved()).await.unwrap();
+    let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![session("51")]).await.unwrap();
+    assert!(journal.names(&session("51")));
+    let (_, sessions) = SourceAdmission::lost_sessions(root.clone(), FIRST).await.unwrap().unwrap();
+    assert_eq!(sessions, RecordedSessions { opening: 0, known: vec![session("51")], unnamed: false });
+
+    // What an operation that writes nothing down leaves behind can't be asked about.
+    owner.confirmed_quiet().await.unwrap();
+    owner.started(SECOND.into(), saved_start("production")).await.unwrap();
+    let (_, sessions) = SourceAdmission::lost_sessions(root, SECOND).await.unwrap().unwrap();
+    assert_eq!(sessions, RecordedSessions::unnamed());
 }

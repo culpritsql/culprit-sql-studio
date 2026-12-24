@@ -12,7 +12,7 @@ use culprit_protocol::{
 };
 
 fn waiter() -> NativeRow {
-    replace(&activity_metadata_row(42), &[("edition", Val::Int(3)), ("replica_id", Val::Null)])
+    replace(&activity_metadata_row(42), &[("edition", Val::Int(3)), ("major", Val::Int(16)), ("replica_id", Val::Null)])
 }
 
 fn owner() -> NativeRow {
@@ -20,6 +20,7 @@ fn owner() -> NativeRow {
         &activity_metadata_row(55),
         &[
             ("edition", Val::Int(3)),
+            ("major", Val::Int(16)),
             ("replica_id", Val::Null),
             ("request_id", Val::Null),
             ("request_generation", Val::Null),
@@ -135,7 +136,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         source: description.source.clone(),
         epoch: native.epoch.clone().unwrap(),
         original_observed_at: native.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original: *original,
     }
 }
@@ -247,7 +248,7 @@ async fn tighter_allowance_and_incomplete_final_proof_never_publish_a_verified_c
         selection: CollectionSelection::focused_blocking(focus.clone()),
         budget: CollectionBudget { max_queries: 9, ..Default::default() },
     };
-    capped.budget = culprit_mssql_provider::capture_budgets::blocking(&capped.budget);
+    capped.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.blocking", &capped.budget);
     let (mut source, _) = source(blocking_replies(vec![waiter(), owner()], true, true), &capped, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 8);

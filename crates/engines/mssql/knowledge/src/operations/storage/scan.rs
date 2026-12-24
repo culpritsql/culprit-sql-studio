@@ -1,32 +1,34 @@
 //! Settle each native source independently, then admit the complete storage envelope.
-use super::{FILE_CAPACITY, OperationalRows, OperationalSample, OperationalScan, SettledOperation};
+use super::{FILE_CAPACITY, OperationalRows, OperationalScan, SettledOperation};
 use crate::{
     resources::space::read::{StorageRead, recognizes},
     row::invalid_data,
     sources::{SEQUENCE_CAPACITY, SUSPECT_PAGES},
     suspect_pages::SuspectPagesRead,
 };
-use culprit_model::{Coverage, Result, StateSourceCoverage, resources::SequenceCapacity};
+use culprit_model::{Coverage, Result, StateSourceCoverage, coverage::UnreadCount, resources::SequenceCapacity};
 use culprit_protocol::CollectionStop;
 
-pub struct StorageScan<Row> {
-    pub storage: Option<StorageRead<Row>>,
+pub struct StorageScan {
+    pub storage: Option<StorageRead>,
     pub sequences: Vec<SequenceCapacity>,
     pub suspect_pages: Option<SuspectPagesRead>,
     pub coverage: Coverage,
 }
 
 impl OperationalScan {
-    pub fn into_evidence<Row: OperationalSample>(self) -> StorageScan<Row> {
+    pub fn into_evidence(self) -> StorageScan {
         let mut coverage = self.coverage;
         let mut sources = Vec::new();
         let mut observations = Vec::new();
         let mut sequences = Vec::new();
         for SettledOperation { source, result } in self.reads {
             if recognizes(source.name) {
-                let rows = result.and_then(|rows| rows.into_samples::<Row>(source.name));
-                sources.push(storage_outcome(source.name, &rows));
+                let unread = result.as_ref().map(|rows| rows.unread_counts().to_vec()).unwrap_or_default();
+                let rows = result.and_then(|rows| rows.into_storage(source.name));
+                sources.push(storage_outcome(source.name, &rows, &unread));
                 if let Some(rows) = coverage.read_rows(source, rows) {
+                    coverage.unread_counts(source, &unread);
                     observations.extend(rows);
                 }
             } else if let Some(rows) = coverage.read(source, result) {
@@ -61,9 +63,11 @@ impl OperationalScan {
     }
 }
 
-fn storage_outcome<Row>(source: &str, rows: &Result<Vec<Row>>) -> StateSourceCoverage {
+fn storage_outcome<Row>(source: &str, rows: &Result<Vec<Row>>, unread: &[UnreadCount]) -> StateSourceCoverage {
     match rows {
-        Ok(rows) => StateSourceCoverage::collected(source.into(), rows.len() as u32),
+        Ok(rows) => {
+            StateSourceCoverage::collected(source.into(), rows.len() as u32).with_unread_counts(unread.to_vec())
+        }
         Err(error) => {
             StateSourceCoverage::unavailable(source.into(), error.code, Some(CollectionStop::from_error(error)))
         }

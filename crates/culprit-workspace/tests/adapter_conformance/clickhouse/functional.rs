@@ -8,25 +8,28 @@ use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
+use culprit_evidence::analytical::write_store::AnalyticalStore as _;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_native_collector::collector::analytical::sink::AnalyticalSink;
+use culprit_native_collector::collector::delivery::sink::DeliveryAttempt;
+use culprit_native_collector::collector::delivery::sink::TelemetrySink;
+use culprit_native_collector::collector::delivery::sink::VerificationBudget;
+use culprit_native_collector::collector::delivery::sink::dispatch_range;
+use culprit_native_collector::collector::delivery::sink::verify;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
     client::{ClickHouseConfig, Credentials, QueryRequest, QueryTransport},
     deployment::DeploymentAssets,
     ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy},
     response::Column,
+    sink::ClickHouseStore,
 };
-use culprit_workspace::collector::analytical::sink::AnalyticalSink;
-use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
-use culprit_workspace::collector::delivery::sink::TelemetrySink;
-use culprit_workspace::collector::delivery::sink::VerificationBudget;
-use culprit_workspace::collector::delivery::sink::dispatch_range;
-use culprit_workspace::collector::delivery::sink::verify;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
 mod evidence;
+mod query_store;
 mod waits;
 struct Server {
     origin: String,
@@ -53,18 +56,24 @@ impl Server {
         Self { origin, client, ingestion }
     }
     fn execute(&self, sql: &str) {
-        let agent = culprit_http::direct_agent(false, std::time::Duration::from_secs(30));
-        let mut response = agent
+        let body = self.send(sql, &[], 30);
+        assert!(body.trim().is_empty(), "owned fixture DDL failed: {body}");
+    }
+    fn send(&self, sql: &str, settings: &[(&str, &str)], seconds: u64) -> String {
+        let agent = culprit_http::direct_agent(false, std::time::Duration::from_secs(seconds));
+        let mut request = agent
             .post(format!("{}/", self.origin))
             .header("X-ClickHouse-User", USER)
             .header("X-ClickHouse-Key", PASSWORD)
-            .query("database", "culprit_fixture")
-            .send(format!("/* culprit */ {sql}"))
-            .unwrap();
+            .query("database", "culprit_fixture");
+        for (name, value) in settings {
+            request = request.query(name, value);
+        }
+        let mut response = request.send(format!("/* culprit */ {sql}")).unwrap();
         let status = response.status().as_u16();
         let body = response.body_mut().with_config().limit(1024 * 1024).read_to_string().unwrap();
         assert_eq!(status, 200, "owned fixture SQL failed: {body}");
-        assert!(body.trim().is_empty(), "owned fixture DDL failed: {body}");
+        body
     }
     async fn values(
         &self,
@@ -142,7 +151,7 @@ impl Scenario {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(Blobs::default());
         let scratch = tempfile::tempdir().unwrap();
-        let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+        let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
             range.manifest().contract.clone(),
             recovery.clone(),
             std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes.clone())),
@@ -160,7 +169,7 @@ impl Scenario {
     async fn dispatch(&self) {
         dispatch_range(&self.sink, &self.range, &DeliveryAttempt::new(1).unwrap()).await.unwrap();
     }
-    async fn publish(&self) -> culprit_workspace::collector::delivery::sink::Publication {
+    async fn publish(&self) -> culprit_native_collector::collector::delivery::sink::Publication {
         let verified = verify(&self.sink, &self.range, VerificationBudget::default()).await.unwrap();
         let publication = self.sink.publish(&verified, &DeliveryAttempt::new(2).unwrap()).await.unwrap();
         assert!(self.sink.publication_visible(&publication, &self.range).await.unwrap());
@@ -177,6 +186,7 @@ impl Scenario {
 async fn functional_contract_and_canonical_sets() {
     let server = Server::new();
     server.deploy();
+    missing_tables_and_columns(&server).await;
     let catalog = SchemaCatalog::new().unwrap();
     query_helpers::run(&server, &catalog).await;
     native_scalar_roundtrip(&server).await;
@@ -188,6 +198,19 @@ async fn functional_contract_and_canonical_sets() {
     pool_history(&server, &catalog).await;
     observed_wait_resources(&server, &catalog).await;
     native_compilation_memory(&server, &catalog).await;
+}
+
+/// The statements that `docs/collector.md` gives for the upgrade to 0.7.2 add the two columns again.
+async fn missing_tables_and_columns(server: &Server) {
+    let store = ClickHouseStore::new(server.client.clone(), server.ingestion.clone()).unwrap();
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
+    server.execute("ALTER TABLE CulpritCollectorConnectionsV1 DROP COLUMN Purpose");
+    server.execute("RENAME TABLE CulpritFindingsV1 TO SetAsideFindings");
+    let missing = store.missing_columns().await.unwrap();
+    assert_eq!(missing, ["CulpritCollectorConnectionsV1.Purpose (String)", "CulpritFindingsV1"]);
+    server.execute("ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String");
+    server.execute("RENAME TABLE SetAsideFindings TO CulpritFindingsV1");
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
 }
 
 async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
@@ -399,7 +422,7 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     let Scenario { sink, recovery, range, indexes, scratch } = first;
     drop(sink);
     *recovery.fault.lock().unwrap() = Fault::Stall;
-    let resumed = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let resumed = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery.clone(),
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes)),

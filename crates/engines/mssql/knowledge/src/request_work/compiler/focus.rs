@@ -154,7 +154,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             && request.partition == context.partition
             && request.database_writable == context.database_writable
             && request.original.key == actor.key
-            && actor.statement_identity.as_ref() == Some(&request.statement_identity)
+            && actor.statement_identity == request.statement_identity
             && context.has_qualified_local_owner()
             && request.target.same_resource(&context.target)
             && request.is_compilation_admission_focus()
@@ -212,3 +212,6 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

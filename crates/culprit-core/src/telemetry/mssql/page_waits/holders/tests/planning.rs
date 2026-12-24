@@ -1,4 +1,4 @@
-use super::{WaitResourceKind, fixture};
+use super::fixture;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
@@ -6,9 +6,11 @@ use crate::telemetry::{
 };
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use culprit_model::error::Result;
+use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{identity::SessionLifecycle, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 mod incidents;
@@ -207,7 +209,9 @@ fn present_page_payload_digest_or_receipt_scope_mismatch_is_integrity_failure_ev
     for field in ["counter", "payload", "scope", "ordinal"] {
         let mut scenario = Scenario::new();
         match field {
-            "counter" => scenario.page.task_wait.as_mut().unwrap().wait_duration_ms = Some("1001".into()),
+            "counter" => {
+                scenario.page.task_wait.as_mut().unwrap().wait_duration_ms = Some(culprit_model::Counter::new(1001))
+            }
             "payload" => scenario.page_ref.payload_sha256 = digest(b"not-the-original-page"),
             "scope" => scenario.page_ref.source_scope_id = digest(b"another-scope"),
             _ => scenario.page_ref.row_ordinal = 1,
@@ -292,7 +296,9 @@ fn io_tasks_and_absent_statement_binding_remain_distinct_from_an_admitted_holder
     missing.rebind_page();
     assert_eq!(
         missing.plan(true).unwrap(),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Statement
+        })
     );
 }
 

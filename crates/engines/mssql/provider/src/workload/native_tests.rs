@@ -7,6 +7,7 @@ use crate::{
     test_support::{batch, config},
     value::Rec,
 };
+use culprit_mssql_knowledge::query_store::reads::workload::history::fixture::from_query_store;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;

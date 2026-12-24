@@ -20,6 +20,10 @@ impl NativeRequests for Mssql {
     fn reports_sql_agent_step(&self) -> bool {
         true
     }
+
+    fn waits_between_statements(&self) -> bool {
+        true
+    }
 }
 
 impl NativeOperationalReports for Mssql {

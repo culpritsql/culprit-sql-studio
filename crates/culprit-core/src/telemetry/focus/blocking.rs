@@ -4,7 +4,7 @@ use super::{
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
@@ -22,11 +22,12 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() || !matches!(self.signal, DiagnosticSignal::LockWait { .. }) {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(focus) = self.original_request_focus(source, original, reference)? else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        let focus = match self.original_request_focus(source, original, reference)? {
+            Ok(focus) => focus,
+            Err(part) => return Ok(part.into()),
         };
         if !focus.is_blocking_focus() {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(MissingIdentity::Wait.into());
         }
         if !self.matches_blocking_focus(&focus) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

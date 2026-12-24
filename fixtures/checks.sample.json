@@ -132,8 +132,7 @@
     "description": "The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.",
     "engines": [
       "mssql",
-      "postgres",
-      "yugabyte"
+      "postgres"
     ],
     "id": "query-family",
     "requires": [],

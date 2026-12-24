@@ -4,6 +4,7 @@ use crate::{
     operations::{GroupCounter, GroupKind},
     reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
 };
+use culprit_model::Counter;
 use culprit_model::{
     Error, ErrorCode, Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds,
 };
@@ -23,13 +24,8 @@ pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uuid AS server_uuid,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
-    AvailabilityRule::GroupReplication.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
+    AvailabilityRule::GroupReplication.available(ServerFeatures { flavor, version, performance_schema })
+        == Availability::Available
 }
 
 pub fn unsupported() -> Error {
@@ -71,9 +67,8 @@ pub fn decode_point(
     let member_id = uuid(&row_text(row, "member_id")?)?;
     let channel = row_text(row, "channel")?;
     let observed_at = row_text(row, "observed_at")?;
-    let count = |counter: GroupCounter| -> Result<Option<String>> {
-        Ok(row.unsigned(counter.alias())?.map(|value| value.to_string()))
-    };
+    let count =
+        |counter: GroupCounter| -> Result<Option<Counter>> { Ok(row.unsigned(counter.alias())?.map(Counter::new)) };
     let point = match kind {
         GroupKind::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
             group_id,
@@ -205,21 +200,21 @@ pub struct MysqlGroupStatistics {
     #[serde(deserialize_with = "Option::deserialize")]
     pub view_id: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub certification_queue: Option<String>,
+    pub certification_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub checked: Option<String>,
+    pub checked: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub conflicts: Option<String>,
+    pub conflicts: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_validating: Option<String>,
+    pub rows_validating: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub applier_queue: Option<String>,
+    pub applier_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub remote_applied: Option<String>,
+    pub remote_applied: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub local_proposed: Option<String>,
+    pub local_proposed: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub local_rollback: Option<String>,
+    pub local_rollback: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -272,22 +267,7 @@ impl MysqlGroupReplicationPoint {
                         && row.role.as_deref().is_none_or(valid_key)
                         && row.version.as_deref().is_none_or(valid_key)
                 }
-                Self::Statistics(row) => {
-                    row.view_id.as_deref().is_none_or(valid_key)
-                        && [
-                            &row.certification_queue,
-                            &row.checked,
-                            &row.conflicts,
-                            &row.rows_validating,
-                            &row.applier_queue,
-                            &row.remote_applied,
-                            &row.local_proposed,
-                            &row.local_rollback,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .all(|value| value.parse::<u64>().is_ok_and(|n| n.to_string() == *value))
-                }
+                Self::Statistics(row) => row.view_id.as_deref().is_none_or(valid_key),
             }
     }
     pub fn key(&self) -> Result<String> {
@@ -332,22 +312,5 @@ impl GroupRow {
             return Err(invalid());
         }
         Ok(())
-    }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.observer = mask_name(&self.observer);
-        let (group, member, channel) = match &mut self.point {
-            MysqlGroupReplicationPoint::Member(row) => (&mut row.group_id, &mut row.member_id, &mut row.channel),
-            MysqlGroupReplicationPoint::Statistics(row) => {
-                if let Some(view) = &mut row.view_id {
-                    *view = mask_name(view);
-                }
-                (&mut row.group_id, &mut row.member_id, &mut row.channel)
-            }
-        };
-        for name in [group, member, channel] {
-            *name = mask_name(name);
-        }
-        self
     }
 }

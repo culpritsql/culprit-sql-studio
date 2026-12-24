@@ -47,9 +47,13 @@ export function GroupPanels<Props extends object>({ layout, group, props }: { la
   })}</>;
 }
 
-/** Which question a portable section answers, from its typed kind; generic sections without one sit under "More". */
-export function sectionGroup(section: ReportSection): HealthGroup {
+/** Under which question an engine's sections of labels and values sit, by section id. */
+export type SectionGroups = Readonly<Record<string, HealthGroup>>;
+
+/** Which question a portable section answers, from its typed kind or its engine; the others sit under "More". */
+export function sectionGroup(section: ReportSection, groups: SectionGroups = {}): HealthGroup {
   switch (section.kind) {
+    case "generic": return groups[section.header.id] ?? "other";
     case "jobs": return "failures";
     case "shared": return section.detail.kind === "maintenance_progress" ? "maintenance" : "other";
     default: return "other";

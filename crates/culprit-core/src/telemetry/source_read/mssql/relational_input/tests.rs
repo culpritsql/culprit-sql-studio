@@ -8,6 +8,7 @@ use crate::telemetry::{
     SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     SourceReadStageState, StateSnapshotDescription, analyze_diagnostic_current_request_work,
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
     SourceContinuity, StateSourceCoverage,
@@ -100,7 +101,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     actor.wait = None;
     actor.idle = false;
     actor.state = "running".into();
-    actor.elapsed_ms = Some("120000".into());
+    actor.elapsed_ms = Some(Counter::new(120_000));
     let basis_source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),
@@ -136,7 +137,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         database_writable: Some(database_writable),
         epoch: basis_source.partition.native_epoch().unwrap().into(),
         original_observed_at: context.observed_until,
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
         original: actor.clone(),
     };
     let point = MssqlCurrentRequestWorkObservation {
@@ -144,15 +145,15 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         actor: actor.key.clone(),
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
-        statement_identity: request.statement_identity.clone(),
+        statement_identity: request.statement_identity.clone().unwrap(),
         statement: actor.statement.clone(),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
             checked_until: "2020-01-01T12:00:01.6Z".into(),
             elapsed_ms: Some(120000),
             cpu_ms: Some(0),
-            reads: Some("0".into()),
-            writes: Some("0".into()),
+            reads: Some(Counter::new(0)),
+            writes: Some(Counter::new(0)),
             logical_reads: None,
             rows_returned: None,
             request_plan: Some(
@@ -275,7 +276,7 @@ fn result(
                 current_type_schema: None,
                 relational_input_proof: None,
                 parameter_context_proof: None,
-                statement_executions: Some("0".into()),
+                statement_executions: Some(Counter::new(0)),
                 last_start_without_offset: None,
                 database_last_query_plan_stats: None,
                 batch_plan: missing,

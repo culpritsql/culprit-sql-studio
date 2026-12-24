@@ -12,13 +12,16 @@ use culprit_protocol::activity::ActivityWaitClass;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_focused_compiler_admission(
         &mut self,
         lookup: &CompilerLookup,
     ) -> Result<(crate::local_source::Context, CompilerRead)> {
         let origin = lookup.origin.as_origin();
-        if RequestLocator::from_identity(origin.statement_identity).is_none() {
+        if origin.statement_identity.and_then(RequestLocator::from_identity).is_none() {
             return Err(invalid_data());
         }
         if origin.database_writable.is_none() {
@@ -59,7 +62,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let current = frame.records.first().map(|record| Check::from_record(record, &frame.context.at));
             membership = match current.as_ref().map(|check| {
-                check.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref())
+                check.verified_state(origin.actor, origin.statement_identity, lookup.query_hash.as_deref())
             }) {
                 Some(RequestState::SameStatement)
                     if frame.records[0]
@@ -142,3 +145,6 @@ fn native_id(value: &str) -> Result<i64> {
     }
     Ok(i64::from(id))
 }
+
+#[cfg(test)]
+mod tests;

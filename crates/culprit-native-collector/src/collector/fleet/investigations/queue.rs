@@ -1,0 +1,546 @@
+//! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
+
+use super::*;
+use crate::collector::delivery::recovery::is_unusable;
+use crate::collector::diagnostics::{check_archive_answers, read_recovery, resolve_evidence};
+use crate::collector::fleet::FleetBackend;
+use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::admission_state::FocusStatus;
+use crate::collector::fleet::admission_state::state_failed;
+use crate::collector::fleet::schedule::Scheduler;
+use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
+use crate::collector::fleet::storage::CaptureStorage;
+use crate::collector::outbox::DiagnosticInputState;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
+use culprit_model::locate_error;
+use culprit_protocol::recipes::recipe_catalog_is_valid;
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
+use std::{collections::BTreeSet, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+const MAX_MAINTENANCE_JOBS: usize = 8;
+const RECEIPT_SCAN_CADENCE: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(super) struct Maintenance {
+    after: Option<String>,
+    receipts: Option<BTreeSet<String>>,
+    next_receipt_scan: Duration,
+}
+
+pub struct QueueOwners<'a, 'storage> {
+    pub backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
+    pub journal: &'a FleetJournal,
+    pub storage: &'a mut CaptureStorage<'storage, NativeRange>,
+    pub scheduler: &'a mut Scheduler,
+}
+
+impl Investigations {
+    pub async fn prepare(
+        &mut self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
+        self.bindings.refusals.forget_old(started.elapsed());
+        let prepared = planning::prepare(
+            backend,
+            journal,
+            storage.outbox,
+            storage.recovery,
+            &self.targets,
+            &self.bindings,
+            cancellation,
+        )
+        .await?;
+        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await
+    }
+
+    /// A wait that a poll saw can be over in seconds, and a busy fleet may have no idle round for a long time. So the
+    /// poll's own database is planned at once, until the next poll is due.
+    pub async fn follow_poll(
+        &mut self,
+        mut owners: QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        target: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let limit = planning::PLANNING_TIME.min(owners.scheduler.until_next_poll(started.elapsed()));
+        if limit.is_zero() || cancellation.is_cancelled() {
+            return Ok(());
+        }
+        self.bindings.refusals.forget_old(started.elapsed());
+        let stopped = CancellationToken::new();
+        let work = Box::pin(self.plan_polled(&mut owners, started, target, &stopped));
+        let prepared = planning::within(limit, cancellation, &stopped, work).await?;
+        let QueueOwners { journal, storage, scheduler, .. } = owners;
+        self.enqueue(prepared, journal, storage, scheduler, started, cancellation).await.map(drop)
+    }
+
+    async fn plan_polled(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        target: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<planning::PreparedInvestigation>> {
+        let (Some(target), Some(binding)) =
+            (self.targets.iter().find(|configured| configured.id == target), self.bindings.get(target))
+        else {
+            return Ok(Vec::new());
+        };
+        let outbox = &mut *owners.storage.outbox;
+        let checkpoint = outbox.diagnostic_checkpoint(&binding.source.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        let Some(checkpoint) = checkpoint else { return Ok(Vec::new()) };
+        let mut queued = BTreeSet::new();
+        for intent in owners.journal.focused_intents().await? {
+            let state = owners.scheduler.focused_state(&intent.key()?).ok_or_else(|| locate_error!(state_failed()))?;
+            // Only what still owes something stays in the checkpoint. The poll saw the others end.
+            let ended = state.job.target == target.id
+                && intent.focus.activity_participant().is_some()
+                && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id);
+            if ended && is_idle(&state) && !cancellation.is_cancelled() {
+                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            } else {
+                queued.insert(intent.episode_id);
+            }
+        }
+        let targets = std::slice::from_ref(target);
+        let recovery = owners.storage.recovery;
+        let round =
+            planning::Round::new(owners.backend, owners.journal, recovery, targets, &self.bindings, cancellation);
+        planning::after_poll(round, owners.storage.outbox, &checkpoint, &queued).await
+    }
+
+    async fn enqueue(
+        &self,
+        prepared: Vec<planning::PreparedInvestigation>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
+        let mut enqueued = false;
+        for candidate in prepared {
+            if cancellation.is_cancelled() {
+                break;
+            }
+            let key = candidate.intent.key()?;
+            if self
+                .bindings
+                .get(&candidate.job.target)
+                .is_none_or(|binding| binding.revision != candidate.route_revision)
+            {
+                continue;
+            }
+            storage.outbox.pin_investigation_parent(&candidate.intent).await?;
+            match scheduler.enqueue_focus(candidate.job, started.elapsed(), culprit_collector::clock::now())? {
+                FocusEnrollment::Enqueued(update) => {
+                    let clock = journal.enqueue_focused(candidate.intent, *update).await?;
+                    scheduler.persisted(clock)?;
+                    enqueued = true;
+                }
+                FocusEnrollment::Existing { key: existing } if existing == key => {}
+                FocusEnrollment::Capacity => {
+                    crate::collector::diagnostics::defer_question(
+                        storage.outbox,
+                        &candidate.intent,
+                        DiagnosticAnalysisIssue::Capacity,
+                    )
+                    .await?;
+                    storage.outbox.release_investigation_parent(&key).await?;
+                }
+                FocusEnrollment::Existing { .. } => {
+                    storage.outbox.release_investigation_parent(&key).await?;
+                }
+            }
+        }
+        Ok(enqueued)
+    }
+
+    /// The connections whose follow-ups don't fit between the polls.
+    pub fn crowded(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        scheduler: &Scheduler,
+    ) -> Result<BTreeSet<String>> {
+        let mut crowded = BTreeSet::new();
+        for target in &self.targets {
+            let Some(binding) = self.bindings.get(&target.id) else { continue };
+            if binding.budget(backend, target)?.is_some_and(|budget| !scheduler.leaves_gap(&budget)) {
+                crowded.insert(target.connection.clone());
+            }
+        }
+        Ok(crowded)
+    }
+
+    /// Use the complete bounded canonical inventory; a crash between pin and enrollment leaves only a safe orphan.
+    pub async fn reconcile(
+        &mut self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        scheduler: &mut Scheduler,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let intents = journal.focused_intents().await?;
+        let keys = intents.iter().map(DiagnosticInvestigationIntent::key).collect::<Result<BTreeSet<_>>>()?;
+        if scheduler.focused_keys().into_iter().collect::<BTreeSet<_>>() != keys {
+            return Err(locate_error!(state_failed()));
+        }
+        for key in storage.outbox.investigation_parent_keys().await? {
+            if !keys.contains(&key) {
+                storage.outbox.release_investigation_parent(&key).await?;
+            }
+        }
+        // Startup reconciles local owners only. Pending parents are authenticated/pinned by selected revalidation;
+        // no cold queue may perform hundreds of recovery reads before the first fresh native baseline.
+        if cancellation.is_cancelled() || scheduler.wait_allowed(started.elapsed(), |_| false) < planning::PLANNING_TIME
+        {
+            return Ok(());
+        }
+        let stopped = CancellationToken::new();
+        let mut owners = QueueOwners { backend, journal, storage, scheduler };
+        let work = Box::pin(self.maintain(&mut owners, started, &stopped, intents));
+        planning::within(planning::PLANNING_TIME, cancellation, &stopped, work).await
+    }
+
+    async fn maintain(
+        &mut self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+        mut intents: Vec<DiagnosticInvestigationIntent>,
+    ) -> Result<()> {
+        if let Some(after) = &self.maintenance.after {
+            let split = intents.partition_point(|intent| intent.key().is_ok_and(|key| key <= *after));
+            intents.rotate_left(split);
+        }
+        for intent in intents.into_iter().take(MAX_MAINTENANCE_JOBS) {
+            if cancellation.is_cancelled() {
+                return Ok(());
+            }
+            let key = intent.key()?;
+            // A slow/missing artifact cannot monopolize every later metadata pass.
+            self.maintenance.after = Some(key.clone());
+            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
+            if !crate::collector::fleet::schedule::matches_intent(&state.job, &intent) {
+                return Err(locate_error!(state_failed()));
+            }
+            if let FocusStatus::Completed { result } = &state.status {
+                if self.result_consumed(owners.storage, &intent, result, cancellation).await? {
+                    let update =
+                        owners.scheduler.retire_focused(&key, started.elapsed(), culprit_collector::clock::now())?;
+                    owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
+                    owners.storage.outbox.release_investigation_parent(&key).await?;
+                }
+            } else if state.status == FocusStatus::Pending
+                && matches!(intent.focus, DiagnosticFocus::SourceRead { .. })
+                && matches!(state.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
+                && self.reconcile_source_read(owners, started, cancellation, &intent).await?
+            {
+                continue;
+            } else if is_idle(&state) && self.bindings.get(&state.job.target).is_some() {
+                self.cancel_stale(owners, started, cancellation, &intent, &state.job).await?;
+            }
+        }
+        if cancellation.is_cancelled() {
+            return Ok(());
+        }
+        for family in owners.scheduler.focused_family_keys() {
+            if cancellation.is_cancelled() {
+                return Ok(());
+            }
+            if let Some(update) =
+                owners.scheduler.retire_focused_family(&family, started.elapsed(), culprit_collector::clock::now())?
+            {
+                let clock = owners.journal.update_scheduler(update).await?;
+                owners.scheduler.persisted(clock)?;
+            }
+        }
+        self.prune_receipts(owners.journal, owners.storage.outbox, started.elapsed(), cancellation).await
+    }
+
+    async fn reconcile_source_read(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Result<bool> {
+        let Some(result) = owners.storage.outbox.consumed_source_read_result(intent).await? else {
+            return Ok(false);
+        };
+        if !self.result_consumed(owners.storage, intent, &result, cancellation).await? {
+            return Ok(false);
+        }
+        let key = intent.key()?;
+        let update = owners.scheduler.reconcile_completed_focus(
+            &key,
+            &result,
+            started.elapsed(),
+            culprit_collector::clock::now(),
+        )?;
+        owners.scheduler.persisted(owners.journal.update_scheduler(update).await?)?;
+        Ok(true)
+    }
+
+    async fn cancel_stale(
+        &self,
+        owners: &mut QueueOwners<'_, '_>,
+        started: tokio::time::Instant,
+        cancellation: &CancellationToken,
+        intent: &DiagnosticInvestigationIntent,
+        job: &crate::collector::fleet::admission_state::FocusedJob,
+    ) -> Result<()> {
+        let evidence = match resolve_evidence(
+            owners.storage.outbox,
+            &job.connection,
+            intent.focus.parent(),
+            owners.storage.recovery,
+            cancellation,
+        )
+        .await
+        {
+            Ok(evidence) => evidence,
+            Err(error) if super::evidence::evidence_unavailable(&error) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let Some((source, row)) = evidence else {
+            return Ok(());
+        };
+        if !intent.matches_parent_record(&source, &row) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        let current = owners
+            .storage
+            .outbox
+            .diagnostic_input(&intent.focus.parent().capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+            .await?;
+        let Some(checkpoint) = current.checkpoint else {
+            return Ok(());
+        };
+        let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
+        if episode.is_some_and(|episode| !episode.matches_focus(&intent.focus)) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
+        let issue = match owed {
+            None if episode.is_none() && intent.focus.activity_participant().is_some() => {
+                DiagnosticAnalysisIssue::NativeContextGone
+            }
+            None => DiagnosticAnalysisIssue::PolicyChanged,
+            Some(episode) => {
+                let Some(issue) = self.metadata_issue(owners.backend, job, intent, episode)? else {
+                    return Ok(());
+                };
+                issue
+            }
+        };
+        if cancellation.is_cancelled() {
+            return Ok(());
+        }
+        if owed.is_some() {
+            crate::collector::diagnostics::defer_question(owners.storage.outbox, intent, issue.clone()).await?;
+        }
+        let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), culprit_collector::clock::now())?;
+        owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;
+        owners.storage.outbox.release_investigation_parent(&job.key).await
+    }
+
+    fn metadata_issue(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        job: &crate::collector::fleet::admission_state::FocusedJob,
+        intent: &DiagnosticInvestigationIntent,
+        episode: &DiagnosticEpisode,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
+        let Some(target) = self.targets.iter().find(|target| target.id == job.target) else {
+            return Ok(Some(DiagnosticAnalysisIssue::PolicyChanged));
+        };
+        let binding = self.bindings.get(&job.target).ok_or_else(|| locate_error!(state_failed()))?;
+        if !binding.matches_scope(intent.qualification.scope()) {
+            return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
+        }
+        let Some(revision) = planning::metadata(backend.route_revision(&target.connection))?.flatten() else {
+            return Ok(Some(DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }));
+        };
+        if revision != binding.revision {
+            return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
+        }
+        let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
+            return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
+        };
+        if !recipe_catalog_is_valid(&catalog) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let Some(recipe) = catalog.iter().find(|recipe| {
+            recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
+        }) else {
+            return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
+        };
+        let Some(component) = planning::metadata(backend.qualification_component(&target.connection))? else {
+            return Ok(Some(DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }));
+        };
+        let Some(component) = component else {
+            return Ok(Some(DiagnosticAnalysisIssue::CostUnqualified));
+        };
+        let budget = binding.budget(backend, target)?;
+        Ok(budget
+            .as_ref()
+            .is_none_or(|budget| !intent.matches_admission(episode, recipe, &component, budget))
+            .then_some(DiagnosticAnalysisIssue::PolicyChanged))
+    }
+
+    async fn prune_receipts(
+        &mut self,
+        journal: &FleetJournal,
+        outbox: &mut crate::collector::outbox::Outbox,
+        now: Duration,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let receipts = journal.focused_receipt_episode_ids().await?;
+        if receipts.is_empty() {
+            self.maintenance.receipts = Some(receipts);
+            return Ok(());
+        }
+        if self.maintenance.receipts.as_ref() == Some(&receipts) && now < self.maintenance.next_receipt_scan {
+            return Ok(());
+        }
+        let mut retained = BTreeSet::new();
+        let mut cursor = None;
+        loop {
+            if cancellation.is_cancelled() {
+                return Ok(());
+            }
+            let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, cursor.as_deref(), 1).await?;
+            for checkpoint in page.checkpoints {
+                retained.extend(
+                    checkpoint
+                        .episodes
+                        .into_iter()
+                        .map(|episode| episode.into_history().id)
+                        .filter(|id| receipts.contains(id)),
+                );
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        if !cancellation.is_cancelled() {
+            journal.prune_focused_receipts(&retained).await?;
+            self.maintenance.receipts = Some(retained);
+            self.maintenance.next_receipt_scan = now.saturating_add(RECEIPT_SCAN_CADENCE);
+        }
+        Ok(())
+    }
+
+    async fn result_consumed(
+        &self,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        intent: &DiagnosticInvestigationIntent,
+        result: &DiagnosticCaptureRef,
+        cancellation: &CancellationToken,
+    ) -> Result<bool> {
+        if cancellation.is_cancelled() {
+            return Ok(false);
+        }
+        let locally_consumed =
+            match storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await? {
+                DiagnosticInputState::Pending => return Ok(false),
+                state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
+                    let authenticated = async {
+                        let input = storage
+                            .outbox
+                            .diagnostic_input(&result.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
+                            .await?;
+                        let manifest = storage.outbox.verify(&result.capture.observation_id).await?;
+                        if input.parent != *result
+                            || !result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?
+                        {
+                            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                        }
+                        Ok(())
+                    }
+                    .await;
+                    match authenticated {
+                        Ok(()) => state == DiagnosticInputState::Consumed,
+                        // Archive acknowledgement may evict raw bytes before compacting their consumption row.
+                        // Only actual absence may use the configured archive; a corrupt local artifact still fails.
+                        Err(error)
+                            if storage.recovery.is_some()
+                                && error.detail
+                                    == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
+                        {
+                            false
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                DiagnosticInputState::Missing => false,
+            };
+        let Some(recovery) = storage.recovery else {
+            return Ok(locally_consumed);
+        };
+        if storage.outbox.recovery_store_id() != Some(recovery.id()) {
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+        }
+        let read = async {
+            check_archive_answers(recovery)?;
+            let manifest = recovery.capture_manifest(&result.capture).await?;
+            if culprit_evidence::delivery::heads::capture_reference(&manifest)? != *result
+                || !result_matches_intent(&manifest.source, manifest.investigation.as_ref(), intent)?
+            {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            let recovered =
+                crate::collector::delivery::diagnostic_recovery::load_diagnostic_input(recovery, &manifest.range_id)
+                    .await?;
+            let recovered = recovered.range();
+            if recovered.manifest_digest() != manifest.digest()?
+                || culprit_evidence::delivery::heads::capture_reference(recovered.manifest())? != *result
+                || !result_matches_intent(
+                    &recovered.manifest().source,
+                    recovered.manifest().investigation.as_ref(),
+                    intent,
+                )?
+            {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
+        };
+        match read_recovery(read, cancellation).await {
+            // Without the archived result nothing can tell whether it was used, and nobody can use it any more.
+            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => Ok(true),
+            Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
+            recovered => Ok(recovered?.unwrap_or(false)),
+        }
+    }
+}
+
+/// Nothing of it runs at the source, so it can be dropped.
+fn is_idle(state: &FocusedRuntimeState) -> bool {
+    state.status == FocusStatus::Pending
+        && matches!(state.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
+}
+
+#[cfg(test)]
+mod tests;
+
+pub(super) fn result_matches_intent(
+    source: &CollectionDescription,
+    lineage: Option<&DiagnosticInvestigationLineage>,
+    intent: &DiagnosticInvestigationIntent,
+) -> Result<bool> {
+    let Some(lineage) = lineage else {
+        return Ok(false);
+    };
+    let actual = lineage.checked_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    Ok(lineage.intent_key == intent.key()? && actual.matches_result_source(source))
+}

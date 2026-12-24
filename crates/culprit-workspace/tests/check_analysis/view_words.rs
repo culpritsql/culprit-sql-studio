@@ -2,6 +2,7 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_core::{IndexStat, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::drift::Drift;
@@ -102,6 +103,12 @@ fn names(v: &[&str]) -> Vec<String> {
 
 /// Everything the advisor says, one line a part, for the tables `only` names (every table when empty).
 fn advice_words(a: &IndexAdvice, only: &[&str]) -> String {
+    let (candidates, cleanups, tables) = (&a.candidates, &a.cleanups, &a.tables);
+    let said = (candidates.iter().flat_map(|c| [&c.reason].into_iter().chain(&c.write_cost).chain(&c.verify)))
+        .chain(cleanups.iter().flat_map(|c| [&c.reason].into_iter().chain(&c.caveats)))
+        .chain(tables.iter().map(|t| &t.reason));
+    let unsorted: Vec<_> = said.filter_map(|text| text.source()).flat_map(unsorted_in).collect();
+    assert!(unsorted.is_empty(), "{}", unsorted.join("\n"));
     let shown = |table: &str| only.is_empty() || only.contains(&table);
     let mut out = vec![format!("counters: {}", a.counters)];
     for c in a.candidates.iter().filter(|c| shown(&c.table)) {
@@ -720,7 +727,11 @@ fn drift_says_what_it_said() {
             culprit_model::engine_access::EngineAccess::admitted(current_owner),
         )
     }));
-    // One index apart; a side without column or index data; engines that differ.
+    // One index apart; a side whose columns or indexes weren't read; engines that differ.
+    let unread = |snapshot: &mut Snapshot, name: &str| {
+        let source = snapshot.sources.iter_mut().find(|source| source.source == name).unwrap();
+        source.state = culprit_model::SourceState::Unavailable;
+    };
     let mut one = a.clone();
     one.snapshot.connection = "one".into();
     let at = one.snapshot.indexes.iter().position(|i| !i.is_primary_key && !i.is_unique).unwrap();
@@ -744,6 +755,7 @@ fn drift_says_what_it_said() {
     let mut bare = a.clone();
     bare.snapshot.connection = "bare".into();
     bare.snapshot.columns.clear();
+    unread(&mut bare.snapshot, "columns");
     out.push(drift_words(&{
         let previous: &culprit_core::Report = &a;
         let current: &culprit_core::Report = &bare;
@@ -761,6 +773,7 @@ fn drift_says_what_it_said() {
         )
     }));
     bare.snapshot.indexes.clear();
+    unread(&mut bare.snapshot, "indexes");
     out.push(drift_words(&{
         let previous: &culprit_core::Report = &a;
         let current: &culprit_core::Report = &bare;
@@ -780,6 +793,7 @@ fn drift_says_what_it_said() {
     let mut no_indexes = a.clone();
     no_indexes.snapshot.connection = "no-indexes".into();
     no_indexes.snapshot.indexes.clear();
+    unread(&mut no_indexes.snapshot, "indexes");
     out.push(drift_words(&{
         let previous: &culprit_core::Report = &no_indexes;
         let current: &culprit_core::Report = &bare;
@@ -815,7 +829,7 @@ fn drift_says_what_it_said() {
     same(&out.join("\n---\n"), DRIFT);
 }
 
-const DRIFT: &str = r#"summary: 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name.
+const DRIFT: &str = r#"summary: 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name. Not fully compared: constraints. The scan of mssql-demo-staging didn't see all of them (check that login's permissions).
 Index OnlyB shop.order_items.ix_order_items_order_id: shop.order_items has an index on (order_id) in mssql-demo-staging that mssql-demo lacks. | a: - | b: ix_order_items_order_id (order_id)
 Index OnlyA shop.support_tickets.ix_support_tickets_priority: shop.support_tickets has an index on (priority) in mssql-demo that mssql-demo-staging lacks. | a: ix_support_tickets_priority (priority) | b: -
 Index Renamed shop.orders.ix_orders_channel: shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging. | a: ix_orders_channel (channel) | b: ix_orders_by_channel (channel)
@@ -826,7 +840,7 @@ Setting Different compatibility_level: compatibility_level is 160 in mssql-demo 
 Setting Different is_read_committed_snapshot_on: is_read_committed_snapshot_on is 0 in mssql-demo and 1 in mssql-demo-staging. | a: 0 | b: 1
 Version Different version: mssql-demo runs SQL Server 2022 16.0.4295.3 and mssql-demo-staging runs SQL Server 2022 16.0.4175.1. | a: SQL Server 2022 16.0.4295.3 | b: SQL Server 2022 16.0.4175.1
 ---
-summary: 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name.
+summary: 8 differences: 2 indexes, 2 tables, 1 column, 2 settings and 1 version. One index only differs by name. Not fully compared: constraints. The scan of mssql-demo-staging didn't see all of them (check that login's permissions).
 Index OnlyA shop.order_items.ix_order_items_order_id: shop.order_items has an index on (order_id) in mssql-demo-staging that mssql-demo lacks. | a: ix_order_items_order_id (order_id) | b: -
 Index OnlyB shop.support_tickets.ix_support_tickets_priority: shop.support_tickets has an index on (priority) in mssql-demo that mssql-demo-staging lacks. | a: - | b: ix_support_tickets_priority (priority)
 Index Renamed shop.orders.ix_orders_by_channel: shop.orders has the same index under different names: ix_orders_by_channel in mssql-demo-staging, ix_orders_channel in mssql-demo. | a: ix_orders_by_channel (channel) | b: ix_orders_channel (channel)
@@ -886,11 +900,11 @@ Version Different version: staging runs PostgreSQL 18.6 17.1 and pg-demo runs Po
 summary: 1 difference: 1 index.
 Index OnlyA public.events.events_customer_idx: public.events has an index on (customer_id) in pg-demo that one lacks. | a: events_customer_idx (customer_id) | b: -
 ---
-summary: No differences in tables, columns, indexes or settings. Not compared: bare has no column data (check that login's permissions).
+summary: No differences in tables, columns, indexes or settings. Not fully compared: columns. The scan of bare didn't see all of them (check that login's permissions).
 ---
-summary: No differences in tables, columns, indexes or settings. Not compared: bare has no column data, bare has no index data (check that login's permissions).
+summary: No differences in tables, columns, indexes or settings. Not fully compared: columns and indexes. The scan of bare didn't see all of them (check that login's permissions).
 ---
-summary: No differences in tables, columns, indexes or settings. Not compared: bare has no column data (check that login's permissions).
+summary: No differences in tables, columns, indexes or settings. Not fully compared: indexes. The scan of no-indexes didn't see all of them (check that login's permissions). Not fully compared: columns and indexes. The scan of bare didn't see all of them (check that login's permissions).
 ---
 summary: pg-demo is PostgreSQL and mssql-demo is SQL Server; Culprit compares databases of the same engine.
 Version Different engine: pg-demo is PostgreSQL and mssql-demo is SQL Server; Culprit compares databases of the same engine. | a: PostgreSQL | b: SQL Server"#;

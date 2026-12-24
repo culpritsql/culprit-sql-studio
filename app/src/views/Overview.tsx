@@ -1,6 +1,6 @@
 import { sectionBody } from "../lib/report-sections";
 import { extractNativeJobs } from "./job-evidence";
-import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
+import { resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { WaitsPanel, WhatChanged } from "./deferred-panels";
@@ -9,7 +9,7 @@ import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
-import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
+import { byPeriod, bytes, count, duration, percent } from "../lib/format";
 import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
@@ -27,8 +27,9 @@ import { HealthLine, WaitsVital, type WaitsTab } from "../components/Waits";
 import { EngineBoundary } from "../components/EngineBoundary";
 import { FindingDetail } from "./FindingDetail";
 import { actionability, actionLabel, isActionable } from "../lib/findings";
-import { can } from "../lib/engines";
+import { can, capabilityLabel } from "../lib/engines";
 import { queryHistoryEmptyState } from "../lib/query-history";
+import { lastRan } from "../lib/last-run";
 import { remember, rememberedChoice } from "../lib/prefs";
 
 const CATEGORIES: Category[] = ["indexes", "queries", "maintenance", "configuration", "posture"];
@@ -91,12 +92,10 @@ export default function Overview({ report }: { report: Report }) {
   // Chips count what their filter would list: dismissed findings only while they're shown.
   const listed = showDismissed ? report.findings : report.findings.filter((f) => !dismissed.has(f.id));
   const noOpportunities = listed.length > 0 && !listed.some(isActionable);
+  const unlistedCount = report.assessments.reduce((count, { unlisted }) => count + (unlisted?.length ?? 0), 0);
   const contextCount = listed.filter((f) => !isActionable(f)).length;
   const counted = showContext ? listed : listed.filter((f) => isActionable(f) || f.id === selected);
   const current = report.findings.find((f) => f.id === selected) ?? visible[0] ?? null;
-  // A source that keeps running totals (pg_stat_statements) is dated by Culprit's scans: the first one bounds when a
-  // statement that hasn't run since last ran.
-  const firstScan = report.snapshot.workload && !report.snapshot.workload.windowed ? (report.snapshot.workload.timeline?.starts[0] ?? null) : null;
 
   const move = (delta: number) => {
     if (visible.length === 0) return;
@@ -155,7 +154,7 @@ export default function Overview({ report }: { report: Report }) {
                   {actionability(f) === "optional-improvement" ? t("ui.overview.optional_improvements") : actionLabel(f)}
                 </div>
               )}
-              <FindingRow finding={f} selected={f.id === current?.id} dismissed={dismissed.has(f.id)} firstScan={firstScan} />
+              <FindingRow finding={f} selected={f.id === current?.id} dismissed={dismissed.has(f.id)} />
             </div>
           ))}
           {visible.length === 0 && (
@@ -164,6 +163,7 @@ export default function Overview({ report }: { report: Report }) {
               <p>{noOpportunities ? t("ui.overview.empty.no_opportunities_detail") : report.findings.length === 0 ? t("ui.overview.empty.nothing_detail") : t("ui.overview.empty.no_match_detail")}</p>
             </div>
           )}
+          {unlistedCount > 0 && <p className="muted">{t("model.findings.unlisted", { n: unlistedCount, count: String(unlistedCount) })}</p>}
           {contextCount > 0 && (
             <button type="button" className="btn ghost ov-list-toggle" onClick={() => setShowContext((v) => !v)}>
               {showContext ? t("ui.overview.hide_context", { count: String(contextCount) }) : t("ui.overview.show_context", { count: String(contextCount) })}
@@ -215,7 +215,7 @@ function Header({
     () => chartEvents(log?.events ?? [], compareRange),
     [log],
   );
-  const flags: Flag[] = w ? planFlags(w, compareSince) : [];
+  const flags: Flag[] = planFlags(summary.new_plans, compareSince);
   if (changes?.since) flags.push({ at: Date.parse(changes.since), label: t("ui.overview.since_flag"), tone: "anchor" });
   const hours = w?.window_hours ?? null;
   const daily = summary.workload_assessment?.per_day;
@@ -249,7 +249,7 @@ function Header({
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>
-        <WaitsVital report={report} onOpen={onOpenWaits} activity={extractNativeActivityHistory(report.snapshot)} />
+        <WaitsVital report={report} onOpen={onOpenWaits} />
         <div className="vital">
           <div className="label">{t("common.metric.size")}</div>
           <div className="value">{bytes(snapshot.server.database_size_bytes)}</div>
@@ -332,19 +332,11 @@ function headlineTail(report: Report): string {
   return t("ui.overview.headline.no_workload");
 }
 
-/** When an inactive finding's statements last ran. Unchanged since Culprit's first scan, that scan is only the latest
- * they can have run: they may have stopped long before, so it isn't "last ran". */
-function lastRan(lastSeen: string, firstScan: string | null): string {
-  const first = firstScan != null ? Date.parse(firstScan) : NaN;
-  if (Math.abs(first - Date.parse(lastSeen)) < 1000) return t("ui.overview.not_run_since_first_scan", { ago: ago(firstScan) });
-  return t("ui.overview.last_ran", { ago: ago(lastSeen) });
-}
-
 /** What a row adds to its title. The group heading says how much it matters, the filter chips its category, the bar
  * its share of database time; the row says when it stopped, what it is about, and its impact when there's no share. */
-function rowFacts(finding: Finding, firstScan: string | null): string[] {
+function rowFacts(finding: Finding): string[] {
   const facts: string[] = [];
-  if (finding.inactive && finding.last_seen) facts.push(lastRan(finding.last_seen, firstScan));
+  if (finding.inactive && finding.last_seen) facts.push(lastRan(finding));
   if (finding.impact.db_time_share == null && finding.impact.label) facts.push(finding.impact.label);
   if (finding.subject.kind !== "query") facts.push(finding.subject.name);
   return facts;
@@ -356,10 +348,10 @@ function rowTone(finding: Finding, dismissed: boolean): string {
   return isActionable(finding) ? "" : "context";
 }
 
-function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Finding; selected: boolean; dismissed: boolean; firstScan: string | null }) {
+function FindingRow({ finding, selected, dismissed }: { finding: Finding; selected: boolean; dismissed: boolean }) {
   const share = finding.impact.db_time_share;
   const fill = share != null ? Math.sqrt(share) : finding.impact.score / 100;
-  const facts = rowFacts(finding, firstScan);
+  const facts = rowFacts(finding);
   return (
     <button type="button"
       className={`frow ${selected ? "selected" : ""} ${rowTone(finding, dismissed)}`}
@@ -384,8 +376,9 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
   );
 }
 
-function Locked({ report }: { report: Report }) {
-  const [missing] = report.snapshot.server.missing;
+export function Locked({ report }: { report: Report }) {
+  const { engine, missing: [missing] } = report.snapshot.server;
+  const needs = new Set(report.locked.flatMap((l) => l.missing));
   return (
     <div className="notice ov-locked">
       <div>
@@ -393,7 +386,7 @@ function Locked({ report }: { report: Report }) {
         {t("ui.overview.locked_needs", {
           n: report.locked.length,
           checks: report.locked.map((l) => l.check.title).join(", "),
-          missing: [...new Set(report.locked.flatMap((l) => l.missing))].join(", "),
+          missing: [...needs].map((capability) => capabilityLabel(engine, capability)).join(", "),
         })}{" "}
         {(missing?.fix || missing?.action) && <span className="muted">{missing.reason.text}</span>}
       </div>

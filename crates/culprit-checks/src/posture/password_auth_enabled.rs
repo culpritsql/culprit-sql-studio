@@ -4,9 +4,9 @@ use super::*;
 use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
-    applicability: Applicability::Where(server_posture),
+    applicability: Applicability::OptIn,
     ..CheckDecl::new(
-        CheckId::parse("password-auth-enabled").expect("declared check ID"),
+        SharedCheck::PasswordAuthEnabled,
         Category::Posture,
         &[Requirement::Posture(PostureMeasure::PasswordAuth)],
         || culprit_check_kit::CheckText {

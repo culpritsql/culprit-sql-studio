@@ -1,6 +1,6 @@
 //! Complete acquired plans with the file format and interpretation registered by this engine.
 use culprit_model::{
-    EngineId, Error, Result,
+    EngineId, Error, Result, format,
     plan::{PlanKind, PlanRegistration, PlanWire},
     t,
 };
@@ -23,7 +23,10 @@ pub use plan::{guessed_selectivity, mark_generic, mark_planned_text, parameter_g
 
 pub fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<PostgresPlan> {
     if raw.len() > culprit_plans::MAX_PLAN_BYTES {
-        return Err(Error::invalid(t!("engine.plans.too_large", size = (raw.len() / (1024 * 1024)).to_string())));
+        return Err(Error::invalid(t!(
+            "engine.plans.too_large",
+            size = format::digits((raw.len() / (1024 * 1024)).to_string())
+        )));
     }
     let json = serde_json::from_str(raw).map_err(|error| {
         Error::internal(culprit_model::message!(

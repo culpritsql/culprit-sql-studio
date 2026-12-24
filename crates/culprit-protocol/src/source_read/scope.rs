@@ -2,7 +2,7 @@
 use super::ReadQuestion;
 use crate::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, NativeSourceReadScope,
-    SourcePartition, capture_digest, invalid_page,
+    SourcePartition, capture_digest, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
 };
 use culprit_model::{Result, SharedResourceIdentity};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,17 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
                 }
                 CollectionTarget::ConfiguredConnection(_) => false,
             }
+    }
+
+    /// Why [`Self::from_context`] refuses: a part that isn't recorded, or a server in a state the question excludes.
+    pub fn refusal(question: impl ReadQuestion, context: &NativeReadContext) -> DiagnosticAnalysisIssue {
+        if !Self::supports_target(question, &context.target) {
+            return DiagnosticAnalysisIssue::Unsupported;
+        }
+        match context.missing_part() {
+            Some(part) => DiagnosticAnalysisIssue::MissingNativeIdentity { part },
+            None => DiagnosticAnalysisIssue::SourceChanged,
+        }
     }
 
     pub fn from_context(question: impl ReadQuestion, context: &NativeReadContext) -> Result<Self> {

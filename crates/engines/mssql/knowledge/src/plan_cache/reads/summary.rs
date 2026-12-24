@@ -65,3 +65,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<PlanCacheSummar
     }
     Ok(summary)
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

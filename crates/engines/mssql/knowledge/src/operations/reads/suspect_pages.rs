@@ -5,6 +5,9 @@ use crate::suspect_pages::{READ, SuspectPageRow, SuspectPageSample, sample};
 use culprit_model::Counter;
 use culprit_model::time::canonical_time;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn query() -> String {
     READ.query.to_owned()
 }
@@ -29,3 +32,6 @@ pub fn decode(rows: &[crate::row::NativeRow]) -> Result<SuspectPageSample> {
     })?;
     sample(row_value, culprit_model::UtcInstant::try_from(canonical_time(&text(row, "observed_at")?)?)?)
 }
+
+#[cfg(test)]
+mod tests;

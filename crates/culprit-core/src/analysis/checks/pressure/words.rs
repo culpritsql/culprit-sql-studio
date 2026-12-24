@@ -3,12 +3,14 @@
 
 use super::startup_wait;
 use super::{
-    CHECKS, Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
+    Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::PRESSURE;
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SignalScope;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
@@ -119,7 +121,7 @@ fn stopped(s: &mut Snapshot) {
 
 #[test]
 fn every_pressure_check_describes_itself() {
-    let said: Vec<String> = CHECKS
+    let said: Vec<String> = PRESSURE
         .iter()
         .map(|c| {
             let info = {
@@ -218,9 +220,9 @@ fn memory_grant_words() {
     crate::analysis::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
     let row = &mut last_balanced.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some("102400".into());
-    row.last_used_kibibytes = Some("61440".into());
-    row.min_grant_kibibytes = Some("102400".into());
+    row.last_grant_kibibytes = Some(Counter::new(102_400));
+    row.last_used_kibibytes = Some(Counter::new(61_440));
+    row.min_grant_kibibytes = Some(Counter::new(102_400));
     let mut unknown = named.clone();
     let read = &mut unknown.pressure.as_mut().unwrap().native.grants[0];
     read.description.partition = culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None };
@@ -421,7 +423,7 @@ fn held_cleanup_words() {
         seconds: 7200.0,
         activity: TransactionActivity::Prepared,
         holder: CleanupHolder::PreparedTransaction,
-        program: program.map(str::to_string),
+        program: program.map(Into::into),
         xid_age: behind,
         ..OpenTransaction::default()
     };

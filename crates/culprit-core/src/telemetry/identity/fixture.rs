@@ -3,6 +3,19 @@ use crate::telemetry::{CollectionDescription, NativeRange, ObservationReferences
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_protocol::ReferenceCoverage;
 
+pub mod cases;
+#[cfg(feature = "test-support")]
+pub mod recorded;
+
+pub fn fixture_roster() -> &'static culprit_model::Roster {
+    static ROSTER: std::sync::OnceLock<culprit_model::Roster> = std::sync::OnceLock::new();
+    ROSTER.get_or_init(culprit_portable_roster::builtin_roster)
+}
+
+pub fn fixture_engine(id: impl std::borrow::Borrow<culprit_model::EngineId>) -> culprit_model::Engine {
+    fixture_roster().require(id.borrow()).unwrap()
+}
+
 pub struct NativeCases;
 
 impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {

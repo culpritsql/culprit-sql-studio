@@ -2,6 +2,42 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## 0.7.2
+
+### Collector
+
+- **One database no longer holds up the others.** A refused login, a lock timeout, a rejected statement, a full pool or a database that moved stops only the read it concerns. The collector reports each and tries again.
+- **Outages.** When the archive or the warehouse can't be reached, the collector keeps its queue and goes on when they are back. A full queue no longer stops it or prevents its start. Limits that leave no room to finish the queue are refused with the least that is needed. Query Store hours missed in an outage follow up to 24 hours back, and `culprit collect gaps` lists what is lost for good.
+- **Expensive queries first.** Each Query Store hour starts with the SQL and plans of its costliest queries. Settings, waits and other slower reads get their turn as often as their schedule says. An hour that can't be read makes way for the others and is tried again for a day.
+- **Large catalogs.** Tables and indexes arrive in parts of up to 10,000 rows instead of running into a time limit.
+- **Incidents.** A follow-up starts while the wait is still there, and also for a session without a running statement. A result names the exact evidence that is missing.
+- **Readiness.** `/ready` gives a reason for each problem, such as `every-read-failing`, `warehouse-sign-in`, `columns-missing` or `delivery-behind`. Nothing is sent before the warehouse has confirmed its columns. It answers 503 only when the collector needs help.
+- **ClickHouse as a warehouse.** The views for status and incidents start about 2.5 times faster.
+- **New commands.** `collect admission accept-database` accepts a database that was replaced or restored. `collect service send-again` sends captures again that delivery had set aside.
+
+### Changed
+
+- **Shared reports and restricted agents.** They hide values from your tables and statements. Names of databases, tables, logins, applications and hosts stay, so a report can be used to find the cause. Passwords are always cut out.
+- **JSON.** Facts of one engine about an index, a table or a query's cost are under `native`. Shares are fractions from 0 to 1. Index advice has `unjudged`, with a reason for each list, instead of `incomplete`. In MCP, `events` and `what_changed` return `title.text`, `detail.text` and `table`.
+- **Metrics.** `/metrics` labels connections, targets and schedules with their configured names instead of hashes. Update dashboards and alerts that select a hash.
+- **Commands.** `collect outbox acknowledge` is gone; use `collect admission acknowledge`. `explain` no longer takes `--yes-execute-on-production`. `collect notify` is marked experimental.
+- **Browser packages.** `@culpritsql/plans` and `@culpritsql/plan-viewer` get a new minor version, because some of their types changed.
+
+### Fixes
+
+- **A failed read is no longer an all clear.** "Fixed", "No advice" and the green check marks need a read that succeeded. Otherwise the report says what wasn't read. A finding that a long list left out doesn't count as fixed.
+- **Missing values.** Estimates, sizes, progress and chart samples that weren't read are shown as missing instead of 0. An unknown time window never raises a severity.
+- **PostgreSQL.** Settings and statement counters are collected again.
+- **Cancel.** SQL Server, MySQL, MariaDB, PostgreSQL and YugabyteDB stop a canceled statement on the server and roll back a change. When the server doesn't confirm it, Culprit says so.
+- **Blocking.** Every view counts blocked sessions the same way and lists the most urgent chain first. SQL Server's parallel workers no longer count as blocked.
+- **Unused and overlapping indexes.** 0.7.1 never showed them on a real server. They are back with low severity, once the server has counted reads for at least a week. Each says how long that is and reminds you to check your other servers, and there is no ready-made `DROP` as long as their reads are unknown.
+- **Duplicate indexes.** On PostgreSQL and YugabyteDB, an index that sorts NULLs to the other end is no longer called a duplicate.
+
+### Before upgrading
+
+- **Saved work.** This version can't open scans, captures or collector state from earlier versions. Scan again after the upgrade.
+- **Collector.** Update the warehouse first: two tables have a new column, and the collector sends nothing until they are there. Then start with an unused `persistence.generation` and a fresh recovery prefix. [Move a collector to 0.7.2](https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#move-a-collector-to-072) has the commands.
+
 ## 0.7.1
 
 ### Collector

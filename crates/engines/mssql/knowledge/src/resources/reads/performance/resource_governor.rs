@@ -15,6 +15,9 @@ use culprit_model::{NativeIdentity, ObservationBounds};
 use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 async fn counter_rows(
     reader: &mut impl SqlServerSession,
     selection: CounterRead,
@@ -299,3 +302,6 @@ fn header(
         properties,
     })
 }
+
+#[cfg(test)]
+mod tests;

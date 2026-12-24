@@ -3,8 +3,8 @@ use super::*;
 use crate::reads::session::Value;
 use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
-    UtcInstant,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, Error, ErrorCode, NativeActivityIdentity,
+    StateSourceCoverage, UtcInstant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -157,7 +157,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
     let lock_wait = waiting_on_lock(Some(&state), false);
     let wait_elapsed = if lock_wait.is_some() {
-        row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(|age| age.to_string())
+        row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(Counter::new)
     } else {
         None
     };
@@ -183,7 +183,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         state: state.clone(),
         database: if request.is_some() { request_db.or(default_database) } else { default_database },
         command: Some(command),
-        elapsed_ms: if request.is_some() { elapsed.map(|value| (value / 1_000_000_000).to_string()) } else { None },
+        elapsed_ms: if request.is_some() { elapsed.map(|value| Counter::new(value / 1_000_000_000)) } else { None },
         wait: lock_wait.map(|_| ActivityWait {
             native_type: Some(state),
             elapsed_ms: wait_elapsed,
@@ -196,8 +196,8 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         statement_identity,
         client: Some(ActivityClient {
             application: None,
-            user: row.native_text("user_name")?,
-            host: row.native_text("host")?,
+            user: row.native_text("user_name")?.map(ClientName::from),
+            host: row.native_text("host")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         statement_maintenance: None,

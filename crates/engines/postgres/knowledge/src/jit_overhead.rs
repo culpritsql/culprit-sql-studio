@@ -1,9 +1,11 @@
 //! Qualify observed JIT work and the settings advice those readings permit.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -15,18 +17,16 @@ use culprit_model::finding::{
     Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
 };
 use culprit_model::workload::{Cadence, QueryStat, Workload};
-use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("jit-overhead").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Jit)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.jit_overhead.info.title"),
-            description: culprit_model::t!("check.jit_overhead.info.description"),
-        },
-    );
+    let mut declaration =
+        CheckDecl::new(PostgresCheck::JitOverhead, Category::Queries, &[Requirement::Query(QueryMeasure::Jit)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.jit_overhead.info.title"),
+                description: culprit_model::t!("check.jit_overhead.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
@@ -39,6 +39,10 @@ impl Diagnosis for JitOverheadDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -60,8 +64,14 @@ impl Diagnosis for JitOverheadDiagnosis {
                     return None;
                 }
                 let severity = if share >= 0.5
-                    && workload_at_least(workload, scan.server(), scan.engine().spec(), q, jit, 60_000.0)
-                {
+                    && workload_at_least(
+                        workload,
+                        scan.server(),
+                        scan.engine().spec(),
+                        q,
+                        jit,
+                        culprit_check_kit::evidence::MEDIUM_MS_A_DAY,
+                    ) {
                     Severity::Medium
                 } else {
                     Severity::Low
@@ -87,7 +97,6 @@ impl Diagnosis for JitOverheadDiagnosis {
             _ => culprit_check_kit::severity_score(case.severity),
         };
         cases.sort_by(|a, b| score(b).total_cmp(&score(a)));
-        cases.truncate(5);
         Ok(cases.into_iter().map(evidence).collect())
     }
 
@@ -197,7 +206,7 @@ fn words(
             ran = case.burst.as_ref().and_then(Cadence::when).unwrap_or_else(|| window_words(case.workload))
         ),
         match case.threshold {
-            Some(threshold) => t!("check.jit_overhead.summary.threshold", threshold = threshold),
+            Some(threshold) => t!("check.jit_overhead.summary.threshold", threshold = format::name(threshold)),
             None => t!("check.jit_overhead.summary.threshold_unread"),
         },
         t!("check.jit_overhead.summary.pays_off"),

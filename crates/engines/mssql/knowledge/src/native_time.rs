@@ -1,5 +1,7 @@
 //! SQL Server clocks without offsets supply lower bounds on elapsed days.
 
+use culprit_model::time::{Clock, parse_clock};
+
 /// Worst-case positive local-to-UTC timezone offset on Earth (UTC+14, Line Islands).
 /// Subtracting 14 hours when comparing an offset-free local engine timestamp against a UTC observation clock
 /// guarantees unknown server timezones never exaggerate backup or `DBCC CHECKDB` age across check thresholds.
@@ -17,10 +19,8 @@ pub(crate) fn conservative_offset_free_age_days(without_offset: &str, observed_u
     {
         return None;
     }
-    let observed = chrono::DateTime::parse_from_rfc3339(observed_utc).ok()?.with_timezone(&chrono::Utc);
-    let naive = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f"))
-        .ok()?;
+    let observed = culprit_model::parse_utc_instant(observed_utc).ok()?;
+    let Some(Clock::Local(naive)) = parse_clock(trimmed) else { return None };
     let raw_secs = observed.naive_utc().signed_duration_since(naive).num_seconds();
     if raw_secs < -MAX_LOCAL_AHEAD_OF_UTC_SECS {
         return None;

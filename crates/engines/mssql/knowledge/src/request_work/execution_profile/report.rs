@@ -75,7 +75,7 @@ fn mechanisms(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     let mut messages = Vec::new();
     for node in &evidence.nodes {
         if node.rows_returned.uneven()
-            && let (Some(minimum), Some(maximum)) = (&node.rows_returned.minimum, &node.rows_returned.maximum)
+            && let (Some(minimum), Some(maximum)) = (node.rows_returned.minimum, node.rows_returned.maximum)
         {
             messages.push(culprit_model::message!(
                 "view.execution_profile.uneven",

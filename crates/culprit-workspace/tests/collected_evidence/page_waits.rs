@@ -222,7 +222,7 @@ async fn parallel_page_workers_survive_unrelated_or_absent_coordinator_waits_wit
         assert_eq!(entry.request_key, row.request.key);
         assert_eq!(entry.task, Some(culprit_mssql_portable::reports::page_waits::PageWaitTaskReference::from(task)));
         assert_eq!(entry.resource, task.resource);
-        assert_eq!(row.observed_wait().elapsed_ms, task.wait_duration_ms.as_deref());
+        assert_eq!(row.observed_wait().elapsed_ms, task.wait_duration_ms);
         let title = if task.wait_type.starts_with("PAGEIOLATCH_") {
             culprit_model::t!("view.page_waits.io.title")
         } else {
@@ -230,8 +230,8 @@ async fn parallel_page_workers_survive_unrelated_or_absent_coordinator_waits_wit
         };
         assert_eq!(entry.title, title);
     }
-    assert_eq!(first.task_wait.as_ref().unwrap().wait_duration_ms.as_deref(), Some("250"));
-    assert_eq!(second.task_wait.as_ref().unwrap().wait_duration_ms.as_deref(), Some("0"));
+    assert_eq!(first.task_wait.as_ref().unwrap().wait_duration_ms, Some(culprit_model::Counter::new(250)));
+    assert_eq!(second.task_wait.as_ref().unwrap().wait_duration_ms, Some(culprit_model::Counter::new(0)));
 }
 
 #[tokio::test]

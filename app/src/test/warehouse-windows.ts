@@ -2,7 +2,10 @@
 // Rust EvidenceService controls own actual canonical archive/EOF tests; this fixture exercises only UI text/lifetimes.
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
+import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
+import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { Finding } from "../gen/Finding";
+import type { QueryChange } from "../gen/QueryChange";
 import { partial } from "./fixtures";
 import { warehouseIncidentCase } from "./warehouse-incidents";
 export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "window finding"): WarehouseWindowReport {
@@ -27,7 +30,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
       inputs: [{ capture: original, role: "observation", catalog: null }], origin: "retained-input", input_read_complete: false,
       counts: { incidents: 0, findings: 1, changes: 1 }, output_coverage: { incidents: { state: "context-unavailable", reason: "no-diagnostic-revisions" }, findings: { state: "evaluated" }, changes: { state: "evaluated" } },
       finding_evaluations: { checks: [], assessments: [], assessment_count: 0, omitted_assessments: 0 }, change_evaluations: [], context_issues: [] } },
-      limitations: ["Original schema context unavailable"], copies: [gold], native_clock: { kind: "unknown" }, native_window_qualified: false,
+      limitations: ["Original schema context unavailable"], copies: [gold], native_clock: { kind: "unknown" }, native_window_qualified: false, conclusive_checks: ["presentation"],
       rules: { kind: "other-rules", expected: "current rules" }, read_complete: false,
       findings: [{ finding: { analysis_id: "d".repeat(64), database: request.resource.database,
         display: { connection_alias: "window archive", environment: null, database_name: null }, finding,
@@ -39,4 +42,11 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
           table: null, object: null, minor: false, by: null, job_execution: null } }, placement }],
     }], gaps: [], qualifications: ["Published page is partial; unknown is not a healthy empty window"],
     archive_work: { selected_rows: 2, queries: 3, pages: 1, returned_rows: 2, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n } };
+}
+
+/** One query the server judged slower. The fixture holds no numbers a view could judge it by. */
+export function windowComparisonCase(request: WarehouseWindowComparisonQuery, headline = "SLOWER_QUERY"): WarehouseWindowComparison {
+  const query = partial<QueryChange>({ query_id: "7", text: "SELECT '<script>archived</script>'", headline, status: "regressed" });
+  return { request, qualifications: [],
+    populations: [{ engine: "postgres", population: { kind: "unpartitioned" }, queries: [query], gaps: [] }] };
 }

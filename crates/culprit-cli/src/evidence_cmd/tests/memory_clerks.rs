@@ -4,7 +4,7 @@ use super::*;
 fn clerk_analysis_uses_existing_operational_evidence_without_implicit_payload_or_companion_reads() {
     for (options, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("memory-clerks", options);
-        assert!(args.analysis == Analysis::MemoryClerks);
+        assert!(matches!(args.analysis, Analysis::Section(section) if section.name == "memory-clerks"));
         args.validate_selection().unwrap();
         let request = args.common.request(args.analysis.families(), format).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

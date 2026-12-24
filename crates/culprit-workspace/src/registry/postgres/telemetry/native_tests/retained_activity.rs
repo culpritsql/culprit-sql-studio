@@ -2,6 +2,7 @@
 
 use super::owned_fixture;
 use culprit_core::telemetry::*;
+use culprit_postgres_provider::recipes::Route;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use tokio_util::sync::CancellationToken;
@@ -56,7 +57,7 @@ impl Original {
                 CollectionRequest {
                     subject: CollectionSubject::Database,
                     selection: CollectionSelection::focused_blocking(self.focus.clone()),
-                    budget: crate::registry::postgres::telemetry::blocking::bounded_budget(&budget),
+                    budget: Route::Blocking.bounded(&budget),
                 },
                 cancellation,
             )
@@ -97,7 +98,7 @@ pub(super) async fn original(specification: &ConnectionSpec, pid: i32, cancellat
         epoch: frame.epoch.clone().unwrap(),
         original_observed_at: frame.at.clone(),
         original: row.as_ref().clone(),
-        statement_identity: row.statement_identity.clone().unwrap(),
+        statement_identity: row.statement_identity.clone(),
     };
     assert!(focus.matches_parent(source, row, &captured.reference(index)));
     assert!(matches!(focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));

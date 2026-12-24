@@ -21,6 +21,7 @@ impl<Native> QuestionDefinition<crate::DatasetFields<Native>> {
                 source: ReadSource::Fixed(crate::READABLE_SECONDARY_RECOVERY_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
+                missing_right: None,
             },
             dataset: crate::DatasetFields::ReadableSecondaryRecovery,
             rows: SnapshotRows::Restricted,

@@ -22,9 +22,6 @@ use ureq::{
 /// Upper bound applied to TCP/TLS connection establishment unless a caller sets a shorter global timeout.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Default response-size ceiling for bounded HTTP body reads when a caller does not specify a tighter cap.
-pub const DEFAULT_MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
-
 /// Hard upper bound on HTTP redirect hops even when redirects are explicitly enabled.
 pub const MAX_REDIRECTS: u32 = 10;
 
@@ -48,7 +45,6 @@ pub struct HttpClientOptions {
     proxy: ProxyPolicy,
     max_redirects: u32,
     connect_timeout: Option<Duration>,
-    read_timeout: Option<Duration>,
     global_timeout: Option<Duration>,
     user_agent: Option<&'static str>,
     root_certs: Option<Arc<Vec<Certificate<'static>>>>,
@@ -62,7 +58,6 @@ impl HttpClientOptions {
             proxy: ProxyPolicy::Direct,
             max_redirects: 0,
             connect_timeout: Some(timeout.min(DEFAULT_CONNECT_TIMEOUT)),
-            read_timeout: None,
             global_timeout: Some(timeout),
             user_agent: None,
             root_certs: None,
@@ -84,18 +79,6 @@ impl HttpClientOptions {
     /// Override the connection establishment timeout.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = Some(timeout);
-        self
-    }
-
-    /// Set a per-phase response header and body read timeout.
-    pub fn read_timeout(mut self, timeout: Duration) -> Self {
-        self.read_timeout = Some(timeout);
-        self
-    }
-
-    /// Override the overall request timeout.
-    pub fn global_timeout(mut self, timeout: Duration) -> Self {
-        self.global_timeout = Some(timeout);
         self
     }
 
@@ -142,8 +125,6 @@ impl HttpClientOptions {
                 .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
                 .http_status_as_error(false)
                 .timeout_connect(self.connect_timeout)
-                .timeout_recv_response(self.read_timeout)
-                .timeout_recv_body(self.read_timeout)
                 .timeout_global(self.global_timeout)
                 .proxy(proxy);
             if let Some(user_agent) = self.user_agent {
@@ -445,14 +426,6 @@ pub fn rejection_class<T>(response: &Response<T>, received_at: DateTime<Utc>) ->
     FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
 }
 
-/// Read an HTTP response body into memory while enforcing a hard byte ceiling.
-pub fn read_bounded_bytes(
-    response: &mut Response<ureq::Body>,
-    limit: u64,
-) -> std::result::Result<Vec<u8>, ureq::Error> {
-    response.body_mut().with_config().limit(limit).read_to_vec()
-}
-
 /// Read a UTF-8 HTTP response body into memory while enforcing a hard byte ceiling.
 pub fn read_bounded_string(
     response: &mut Response<ureq::Body>,
@@ -464,8 +437,8 @@ pub fn read_bounded_string(
 #[cfg(test)]
 mod tests {
     use crate::{
-        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_bytes,
-        read_bounded_string, rejection_class,
+        DEFAULT_CONNECT_TIMEOUT, HttpClientOptions, MAX_REDIRECTS, ProxyPolicy, direct_agent, read_bounded_string,
+        rejection_class,
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
@@ -859,7 +832,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         let agent = HttpClientOptions::direct(Duration::from_secs(300))
             .proxy(ProxyPolicy::Ambient)
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(20))
             .max_redirects(5)
             .user_agent("culprit-test/1.0")
             .build();
@@ -868,8 +840,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         assert_eq!(config.max_redirects(), 5);
         assert!(!config.http_status_as_error());
         assert_eq!(config.timeouts().connect, Some(Duration::from_secs(10)));
-        assert_eq!(config.timeouts().recv_response, Some(Duration::from_secs(20)));
-        assert_eq!(config.timeouts().recv_body, Some(Duration::from_secs(20)));
         assert_eq!(config.timeouts().global, Some(Duration::from_secs(300)));
         assert!(!config.tls_config().disable_verification());
 
@@ -882,12 +852,6 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
 
     #[test]
     fn bounded_body_readers_enforce_their_byte_cap() {
-        let mut ok = Response::builder().status(200).body(Body::builder().data(b"hello".to_vec())).unwrap();
-        assert_eq!(read_bounded_bytes(&mut ok, 5).unwrap(), b"hello");
-
-        let mut too_large = Response::builder().status(200).body(Body::builder().data(b"hello!".to_vec())).unwrap();
-        assert!(read_bounded_bytes(&mut too_large, 5).is_err());
-
         let mut text = Response::builder().status(200).body(Body::builder().data(b"ok".to_vec())).unwrap();
         assert_eq!(read_bounded_string(&mut text, 2).unwrap(), "ok");
     }

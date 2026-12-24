@@ -99,6 +99,11 @@ pub fn decode_rows(rows: &[impl NativeRow], started_at: &str, limit: usize) -> R
         .collect()
 }
 
+/// The properties that `decode_values` writes beside the counters.
+pub fn known_counter_property(name: &str) -> bool {
+    [NAME_COLUMN, OFFSET_COLUMN].contains(&name)
+}
+
 pub fn decode_values(values: &str, started_at: &str) -> Result<NativeCounterSet> {
     let values: serde_json::Value = serde_json::from_str(values).map_err(|_| invalid())?;
     let values = values.as_object().ok_or_else(invalid)?;

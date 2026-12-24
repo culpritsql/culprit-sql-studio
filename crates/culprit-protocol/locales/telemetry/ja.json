@@ -1,6 +1,9 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.file_error": "46acb0668de80cc109e3ab211dc5079bfc41ae8ebf98185f4ef04507732fc1c5",
       "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee",
@@ -29,9 +32,13 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
+  "collection.admission.accept_database": "保存済みの接続先が別のデータベースになったことを承認します。その後、コレクターは最初から読み取ります。",
+  "collection.admission.accept_database_state": "待機中のコレクターの状態ディレクトリ。ログと /ready に表示されます。",
+  "collection.admission.database_accepted": "{connection} の {database} を承認しました。実行中のコレクターは 1 分以内に、停止中のコレクターは起動時に、最初から読み取ります。",
   "collection.admission.pending": "観測 {observation} により、{connection} として記録された保存済み接続の収集が停止しています。",
   "collection.file_error": "テレメトリのエクスポートを保存できませんでした。",
   "delivery.journal.unsupported_format": "この配信ジャーナルはサポートされていない形式を使用しています。",
@@ -60,5 +67,6 @@
   "resources.cli.scope": "{as_of} 以前に取得された公開済みデータベース観測データです。このページはフリート全体や現在のデータベースの健全性を示すものではありません。",
   "resources.cli.summary": "{n, plural, other {認証済み観測データ {count} 件}}。",
   "resources.cli.unavailable": "選択された一部の候補は公開済み原本として認証できなかったため、識別情報を利用できません。",
-  "resources.cli.until": "UTC 取得期間の終了時刻（--from が必要です）。"
+  "resources.cli.until": "UTC 取得期間の終了時刻（--from が必要です）。",
+  "resources.request.invalid_field": "フィールド {field} が無効なため、アーカイブはこのリクエストに応答できません。"
 }

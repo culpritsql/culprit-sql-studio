@@ -56,7 +56,10 @@ impl CurrentRequestWorkProfile {
     pub fn accepts_focus(self, focus: &ActivityRequestFocus) -> bool {
         focus.is_valid()
             && focus.target.engine() == self.engine()
-            && self.matches_identity(&focus.original.key, focus.original.scope, &focus.statement_identity)
+            && focus
+                .statement_identity
+                .as_ref()
+                .is_some_and(|statement| self.matches_identity(&focus.original.key, focus.original.scope, statement))
     }
 
     /// Empty and partial answers carry no native point from which to recover the owner.

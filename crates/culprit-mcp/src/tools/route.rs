@@ -4,6 +4,7 @@
 use super::{AgentRead, CulpritMcp, Report, Result, hidden_connection, not_scanned, saved_report_error};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::agent::AgentConnectionMetadata;
+use culprit_workspace::presentation::disclosed::Disclosed;
 
 pub(super) struct ToolRead<'a> {
     pub(super) server: &'a CulpritMcp,
@@ -32,12 +33,9 @@ impl ToolRead<'_> {
         result
     }
 
-    pub(super) fn require_current_query_grant(&self) -> Result<()> {
-        if self.current()?.agent_access == culprit_workspace::AgentAccess::Query {
-            Ok(())
-        } else {
-            Err(hidden_connection(self.name))
-        }
+    pub(super) fn require_current_query_grant(&self) -> Result<SqlDisclosure> {
+        let policy = self.policy()?;
+        if policy.allows_original() { Ok(policy) } else { Err(hidden_connection(self.name)) }
     }
 
     pub(super) fn policy(&self) -> Result<SqlDisclosure> {
@@ -46,13 +44,29 @@ impl ToolRead<'_> {
         Ok(crate::disclosure::for_current_grant(engine, &current))
     }
 
+    /// What the grant covers of a scan, for every answer worked out from one.
+    pub(super) fn policy_for(&self, report: &culprit_core::ResolvedReport<'_>) -> Result<SqlDisclosure> {
+        Ok(culprit_workspace::presentation::disclosure::policy_for(report, self.policy()?))
+    }
+
+    /// Check the grant, then answer with what it allows. A tool calls this once it has read everything.
+    pub(super) fn disclose<T>(&self, mask: impl FnOnce(SqlDisclosure) -> Result<T>) -> Result<Disclosed<T>> {
+        Disclosed::under(self.policy()?, mask)
+    }
+
+    /// As [`Self::disclose`], for an answer worked out from a scan.
+    pub(super) fn disclose_scan<T>(
+        &self,
+        report: &culprit_core::ResolvedReport<'_>,
+        mask: impl FnOnce(SqlDisclosure) -> Result<T>,
+    ) -> Result<Disclosed<T>> {
+        Disclosed::under(self.policy_for(report)?, mask)
+    }
+
     pub(super) fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
         let report = self.read.report(window_minutes, report_id);
-        let mut report = self
-            .authorized(report)
+        self.authorized(report)
             .map_err(|error| saved_report_error(self.name, error))?
-            .ok_or_else(|| not_scanned(self.name))?;
-        report.snapshot.environment = self.read.environment();
-        Ok(report)
+            .ok_or_else(|| not_scanned(self.name))
     }
 }

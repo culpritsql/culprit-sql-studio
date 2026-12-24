@@ -1,6 +1,7 @@
 //! Bounded, non-progressive Query V2 replies. HTTP 200 and primary rows alone never prove completion.
 //! https://learn.microsoft.com/kusto/api/rest/response-v2?view=azure-data-explorer
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_evidence::analytical::answer::check_answer;
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -46,9 +47,9 @@ pub fn parse(bytes: &[u8], expected: &[Column], row_limit: usize, byte_limit: us
     {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let frames: Vec<Frame> = serde_json::from_slice(bytes).map_err(|_| DeliveryProblem::Transport.error())?;
+    let frames: Vec<Frame> = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
     if frames.len() < 3 || frames.len() > MAX_FRAMES {
-        return Err(DeliveryProblem::Transport.error());
+        return Err(unreadable());
     }
     validate_boundaries(&frames)?;
     let mut ids = BTreeSet::new();
@@ -57,22 +58,17 @@ pub fn parse(bytes: &[u8], expected: &[Column], row_limit: usize, byte_limit: us
     let frame_count = frames.len();
     for frame in frames.into_iter().skip(1).take(frame_count - 2) {
         let Frame::Table { table_id, table_kind, columns, rows } = frame else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(unreadable());
         };
         if !ids.insert(table_id) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(unreadable());
         }
         validate_table(&columns, &rows)?;
         if table_kind == "PrimaryResult" {
             if primary.is_some() {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(unreadable());
             }
-            if columns != expected {
-                return Err(DeliveryProblem::UnsupportedSchema.error());
-            }
-            if rows.len() > row_limit {
-                return Err(DeliveryProblem::Capacity.error());
-            }
+            check_answer(named(expected), named(&columns), rows.len(), row_limit)?;
             primary = Some(QueryTable { columns, rows, response_bytes: bytes.len() });
         } else {
             auxiliary_rows += rows.len();
@@ -81,13 +77,15 @@ pub fn parse(bytes: &[u8], expected: &[Column], row_limit: usize, byte_limit: us
             }
         }
     }
-    primary.ok_or_else(|| DeliveryProblem::Integrity.error())
+    primary.ok_or_else(unreadable)
+}
+fn named(columns: &[Column]) -> impl Iterator<Item = (&str, &str)> {
+    columns.iter().map(|column| (column.column_name.as_str(), column.column_type.as_str()))
 }
 fn validate_boundaries(frames: &[Frame]) -> Result<()> {
     match &frames[0] {
         Frame::Header { version, is_progressive: false } if version == "v2.0" => (),
-        Frame::Header { .. } => return Err(DeliveryProblem::UnsupportedSchema.error()),
-        _ => return Err(DeliveryProblem::Integrity.error()),
+        _ => return Err(unreadable()),
     }
     match frames.last() {
         Some(Frame::Completion { has_errors: false, cancelled: false, one_api_errors })
@@ -95,7 +93,7 @@ fn validate_boundaries(frames: &[Frame]) -> Result<()> {
         {
             Ok(())
         }
-        _ => Err(DeliveryProblem::Transport.error()),
+        _ => Err(unreadable()),
     }
 }
 fn validate_table(columns: &[Column], rows: &[Vec<Value>]) -> Result<()> {
@@ -111,9 +109,14 @@ fn validate_table(columns: &[Column], rows: &[Vec<Value>]) -> Result<()> {
             || !names.insert(&column.column_name)
     }) || rows.iter().any(|row| row.len() != columns.len())
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(unreadable());
     }
     Ok(())
+}
+/// It says nothing about the range that was asked for. A gateway can answer like this during an outage, so the question
+/// is asked again as after any failed request.
+pub(crate) fn unreadable() -> culprit_model::Error {
+    locate_error!(DeliveryProblem::Transport.error(), "delivery.adx.answer_readable")
 }
 
 #[cfg(test)]

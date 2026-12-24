@@ -144,57 +144,6 @@ fn check_xml_limits(
     Ok(())
 }
 
-/// Whether some element in `text` is nested more than `limit` deep: start tags open a level, end tags close one,
-/// self-closing tags, comments, CDATA, processing instructions and declarations don't count.
-pub fn nests_deeper_than(text: &str, limit: usize) -> bool {
-    let b = text.as_bytes();
-    let mut depth = 0usize;
-    let mut i = 0;
-    let skip_to = |from: usize, end: &[u8]| -> usize {
-        b[from..].windows(end.len()).position(|w| w == end).map_or(b.len(), |p| from + p + end.len())
-    };
-    while i < b.len() {
-        if b[i] != b'<' {
-            i += 1;
-            continue;
-        }
-        let rest = &b[i..];
-        if rest.starts_with(b"<!--") {
-            i = skip_to(i + 4, b"-->");
-        } else if rest.starts_with(b"<![CDATA[") {
-            i = skip_to(i + 9, b"]]>");
-        } else if rest.starts_with(b"<?") {
-            i = skip_to(i + 2, b"?>");
-        } else if rest.starts_with(b"</") {
-            depth = depth.saturating_sub(1);
-            i = skip_to(i + 2, b">");
-        } else if rest.starts_with(b"<!") {
-            i = skip_to(i + 2, b">");
-        } else {
-            // A start tag: to its `>`, past quoted attribute values, which may hold `>` and `/`.
-            let mut j = i + 1;
-            let mut quote = None;
-            while j < b.len() {
-                match (quote, b[j]) {
-                    (Some(q), c) if c == q => quote = None,
-                    (None, b'"' | b'\'') => quote = Some(b[j]),
-                    (None, b'>') => break,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if b.get(j.wrapping_sub(1)) != Some(&b'/') {
-                depth += 1;
-                if depth > limit {
-                    return true;
-                }
-            }
-            i = j + 1;
-        }
-    }
-    false
-}
-
 #[cfg(feature = "plan-codecs")]
 pub(super) const ENCODINGS: [(&str, &str); 2] =
     [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
@@ -228,19 +177,10 @@ pub(super) fn decode_input(input: &[u8]) -> Option<String> {
     Some(ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "plan-codecs"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn nesting_counts_elements_not_comments_cdata_or_self_closing_tags() {
-        assert!(!nests_deeper_than("<a><b/><c x=\"1 > 0 / 2\"><d></d></c></a>", 3));
-        assert!(nests_deeper_than("<a><b><c><d/></c></b></a>", 2));
-        assert!(!nests_deeper_than("<a><!-- <b><c><d> --><![CDATA[<e><f>]]><?pi <g>?></a>", 1));
-        assert!(!nests_deeper_than("<a></a><a></a><a></a>", 1), "siblings are not nesting");
-    }
-
-    #[cfg(feature = "plan-codecs")]
     #[test]
     fn a_document_nested_deeper_than_the_limit_is_an_error_not_a_stack_overflow() {
         let deep = format!("{}{}", "<a>".repeat(100_000), "</a>".repeat(100_000));
@@ -263,7 +203,6 @@ mod tests {
         assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
     }
 
-    #[cfg(feature = "plan-codecs")]
     #[test]
     fn input_decoding_keeps_complete_utf16_units_and_checks_size_before_allocation() {
         let xml = "<ShowPlanXML>é🦀</ShowPlanXML>";
@@ -281,7 +220,6 @@ mod tests {
         assert!(decode_input(&oversized).is_none());
     }
 
-    #[cfg(feature = "plan-codecs")]
     #[test]
     fn xml_read_refuses_dtd_oversized_input_and_excessive_attribute_counts_before_parsing() {
         let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML/>"#;

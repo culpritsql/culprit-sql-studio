@@ -1,16 +1,48 @@
 //! MySQL and MariaDB plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
     insight_rules: crate::plan_labels::PLAN_RULES,
-    expands_possible_keys: true,
+    complete_plan: crate::plan_catalog::complete,
     ..PlanAnalysisPolicy::DEFAULT
 };
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_mysql_portable::ID,
+    opt_in_checks: &[
+        SharedCheck::AuditDisabled,
+        SharedCheck::BackupRetentionShort,
+        SharedCheck::BigResult,
+        SharedCheck::ChattyQuery,
+        SharedCheck::Config,
+        SharedCheck::ConnectionChurn,
+        SharedCheck::Deadlocks,
+        SharedCheck::DuplicateIndex,
+        SharedCheck::FailingQuery,
+        SharedCheck::FilteredScan,
+        SharedCheck::HeldCleanup,
+        SharedCheck::IntegrityCheckOverdue,
+        SharedCheck::OperationalErrors,
+        SharedCheck::OverIndexed,
+        SharedCheck::OverlappingIndex,
+        SharedCheck::PasswordAuthEnabled,
+        SharedCheck::PlanInsights,
+        SharedCheck::PlanWarnings,
+        SharedCheck::PublicEndpoint,
+        SharedCheck::Regression,
+        SharedCheck::RepeatedRequest,
+        SharedCheck::ReplicaLag,
+        SharedCheck::ScanHeavy,
+        SharedCheck::SequenceCapacity,
+        SharedCheck::UnencryptedConnections,
+        SharedCheck::UnindexedForeignKey,
+        SharedCheck::UnusedIndex,
+        SharedCheck::WorkerPressure,
+    ],
+    connection_churn: Some(&crate::connection_churn::RULE),
     statements: crate::failure_advice::STATEMENT_POLICY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
@@ -34,4 +66,6 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     settings_sources: &[crate::reads::sources::SERVER_VARIABLES.name, crate::reads::sources::GLOBAL_STATUS.name],
     operational_sources: &[crate::reads::sources::REDO_PRESSURE.name],
     per_node_index_usage_source: None,
+    counts_cancelled_runs: false,
+    plan_cache_source: None,
 };

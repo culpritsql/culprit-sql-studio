@@ -73,12 +73,12 @@ pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
 
 /// Database names are private. Setting names are public, quoted identifiers.
 pub fn database_setting(database: &str, name: &str) -> culprit_model::AdviceSqlBuilder {
-    use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql};
     let mut sql = AdviceSql::builder();
     sql.fragment(ALTER_DATABASE)
-        .sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine)
+        .identifier(database, AdviceIdentifierQuote::Engine)
         .fragment(SET_DATABASE_OPTION)
-        .schema_object(name, AdviceIdentifierQuote::Engine)
+        .identifier(name, AdviceIdentifierQuote::Engine)
         .fragment(SETTING_EQUALS);
     sql
 }
@@ -87,6 +87,6 @@ pub fn slot_inspection_sql(name: &str) -> culprit_model::AdviceSql {
     use culprit_model::{AdviceLiteralStyle, AdviceSql};
 
     let mut statement = AdviceSql::builder();
-    statement.fragment(INSPECT_SLOT).value(name, AdviceLiteralStyle::String).fragment(SEMICOLON);
+    statement.fragment(INSPECT_SLOT).shown_value(name, AdviceLiteralStyle::String).fragment(SEMICOLON);
     statement.build()
 }

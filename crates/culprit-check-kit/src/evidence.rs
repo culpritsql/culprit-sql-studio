@@ -3,17 +3,20 @@
 use culprit_model::{
     Severity, SourceState,
     coverage::source_outcome,
-    workload::{PER_DAY_MIN_HOURS, QueryStat, RATE_MIN_HOURS},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, QueryStat},
 };
 
 use crate::Scan;
 
-pub const HOURS_PER_DAY: f64 = 24.0;
+const HOURS_PER_DAY: f64 = 24.0;
 const SECONDS_PER_HOUR: f64 = 3600.0;
-pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
+const MIN_ABSENCE_DAYS: f64 = 7.0;
 
 mod history;
 pub mod requirements;
+#[cfg(test)]
+mod tests;
 
 pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 pub use history::{
@@ -68,40 +71,18 @@ pub fn rate_per_day_of(scan: &Scan<'_>, queries: &[&QueryStat], total: Option<f6
         .sum()
 }
 
-/// For counters whose reset, scope and observed clock have already been established.
-pub fn counter_rate_per_day(total: Option<f64>, counted_hours: Option<f64>) -> Option<f64> {
-    let hours = counted_hours.filter(|hours| hours.is_finite() && *hours >= RATE_MIN_HOURS)?;
-    let rate = measured_total(total)? / (hours / HOURS_PER_DAY);
-    rate.is_finite().then_some(rate)
-}
-
-/// A counter's own recorded reset clock. The caller establishes the source and population.
-pub fn counter_rate_per_day_since(
-    total: Option<f64>,
-    reset: &culprit_model::ResetMarker,
-    observed_at: &culprit_model::UtcInstant,
-) -> Option<f64> {
-    let hours = (culprit_model::format::epoch_seconds(observed_at.as_str())?
-        - culprit_model::format::epoch_seconds(reset.at()?)?)
-        / SECONDS_PER_HOUR;
-    counter_rate_per_day(total, Some(hours))
-}
-
 fn measured_total(total: Option<f64>) -> Option<f64> {
     total.filter(|total| total.is_finite() && *total >= 0.0)
 }
 
-/// Require a complete admitted population and a week of observed counters.
-pub fn absence_is_supported(complete: bool, counted_hours: Option<f64>) -> bool {
-    complete && counted_hours.is_some_and(|hours| hours.is_finite() && hours >= MIN_ABSENCE_HOURS)
+/// Nothing happened, as far as anybody can tell, once it was counted for a week: a weekly job has had its turn. Whether
+/// every server that may have done it was counted is the caller's question.
+pub fn absence_is_supported(counted_days: Option<f64>) -> bool {
+    counted_days.is_some_and(|days| days.is_finite() && days >= MIN_ABSENCE_DAYS)
 }
 
 pub fn silent_long_enough(seconds: f64) -> bool {
     seconds.is_finite() && seconds >= PER_DAY_MIN_HOURS * SECONDS_PER_HOUR
-}
-
-pub fn selective_enough_for_index(kept_share: Option<f64>) -> bool {
-    kept_share.is_some_and(|share| (0.0..=INDEX_KEEPS_AT_MOST).contains(&share))
 }
 
 pub use culprit_model::finding::FixActionKind;
@@ -130,16 +111,20 @@ pub fn severity_for_amount(a_day_ms: f64) -> Severity {
         Severity::Low
     }
 }
+
+/// `a_day` is `time_ms` a day where a period was measured. Under an hour of data it is unknown, and the time counts as
+/// it came. Over a period nobody knows, any amount could be small.
 pub fn severity_for_workload_time<P, C, V, W>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
     a_day: Option<f64>,
     time_ms: f64,
     share: f64,
 ) -> Severity {
-    let by_amount = match workload {
-        Some(w) if w.window_unknown() => Severity::Medium,
-        Some(_) => severity_for_amount(a_day.unwrap_or(time_ms)),
-        None => Severity::Low,
+    let by_amount = match (workload, a_day) {
+        (None, _) => Severity::Low,
+        (Some(_), Some(a_day)) => severity_for_amount(a_day),
+        (Some(w), None) if w.window_unknown() => Severity::Low,
+        (Some(_), None) => severity_for_amount(time_ms),
     };
     let share = match workload.and_then(|w| Some((w, w.untracked_time_ms?))) {
         Some((w, untracked)) if w.total_time_ms + untracked > 0.0 => share.min(time_ms / (w.total_time_ms + untracked)),

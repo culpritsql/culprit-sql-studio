@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 
 use crate::{
-    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, PlanPolicy,
-    SuggestedSql,
+    AdviceDisclosure, AdvicePresentation, AdviceSql, Dialect, Engine, EngineId, GrammarProfile, LocalizedText,
+    PlanPolicy, SuggestedSql,
+    i18n::ReportText,
     sql::{redact_expression_for_grammar, redact_sql_for_grammar},
 };
 
@@ -14,9 +15,6 @@ pub trait SqlOwner: Copy {
     fn sql_dialect(self) -> &'static dyn Dialect;
     fn sql_grammar(self) -> &'static GrammarProfile;
     fn sql_plan_profile(self) -> &'static crate::PlanProfile;
-    fn sql_ident_keep_parts(self) -> u8 {
-        self.sql_plan_profile().plan_ident_keep_parts
-    }
 }
 
 impl SqlOwner for Engine {
@@ -127,6 +125,10 @@ impl SqlDisclosure {
         self.dialect
     }
 
+    pub fn plan_profile(self) -> &'static crate::PlanProfile {
+        self.plan
+    }
+
     pub fn advice_presentation(self) -> AdvicePresentation {
         AdvicePresentation {
             engine: Some(self.owner),
@@ -134,7 +136,6 @@ impl SqlDisclosure {
             disclosure: self.disclosure_level(),
             dialect: self.dialect,
             grammar: self.grammar,
-            ident_keep_parts: self.plan.plan_ident_keep_parts,
         }
     }
 
@@ -189,18 +190,22 @@ impl SqlDisclosure {
         crate::sql::redact_identifier_chain_for_grammar(name, self.grammar)
     }
 
-    /// Index and trigger labels have at most two parts and obey the plan owner's namespace rules.
+    /// Index and trigger labels have at most two parts.
     pub fn plan_schema_object(self, name: &str) -> Option<String> {
         if self.allows_original() {
             return Some(name.to_owned());
         }
-        crate::plan::sanitize_scanner_identifier_keep(
-            name,
-            self.grammar,
-            2,
-            usize::from(self.plan.plan_ident_keep_parts.max(1)),
-            false,
-        )
+        crate::plan::sanitize_scanner_identifier(name, self.grammar, 2, false)
+    }
+
+    /// The operator's name that the engine declares. A table or a condition that follows it isn't part of the name.
+    pub fn operator_name(self, op: &str) -> Option<&str> {
+        if self.allows_original() { Some(op) } else { crate::plan::declared_operator(op, self.plan.plan_operators) }
+    }
+
+    /// What every output calls a step of a plan: its operator's name, or its kind when the engine declares no such name.
+    pub fn plan_step(self, node: &crate::plan::PlanNode) -> &str {
+        self.operator_name(&node.op).unwrap_or_else(|| node.kind.public_operator())
     }
 
     /// Summary views use the same validated labels as a full plan projection.
@@ -217,7 +222,7 @@ impl SqlDisclosure {
                 .names
                 .relation
                 .as_ref()
-                .and_then(|name| sanitize_plan_relation_name(name, self.plan))
+                .and_then(sanitize_plan_relation_name)
                 .map(|name| format_plan_relation_for_grammar(&name, self.grammar));
             let typed_index = node
                 .names
@@ -232,7 +237,7 @@ impl SqlDisclosure {
     pub fn plan_index_hint<'a>(self, hint: &'a crate::plan::PlanIndexHint) -> Cow<'a, crate::plan::PlanIndexHint> {
         let mut result = Cow::Borrowed(hint);
         if !self.allows_original() {
-            crate::plan::sanitize_plan_index_hint(result.to_mut(), self.plan);
+            crate::plan::sanitize_plan_index_hint(result.to_mut());
         }
         result
     }
@@ -241,6 +246,26 @@ impl SqlDisclosure {
     /// opaque field until its producer supplies structured wording.
     pub fn opaque(self, text: &str) -> &str {
         if self.allows_original() || text.is_empty() { text } else { "…" }
+    }
+
+    /// A saved sentence as this reader may see it: our words and the names in them, or nothing when the words are an
+    /// engine's.
+    pub fn sentence(self, text: &LocalizedText) -> Option<String> {
+        if self.allows_original() {
+            return Some(text.text().to_owned());
+        }
+        text.source()?.shared(self.grammar()).map(|shown| shown.render())
+    }
+
+    /// As [`Self::sentence`], for a report that keeps the recipe of its words only in memory.
+    pub fn report_text(self, text: &ReportText) -> ReportText {
+        if self.allows_original() || text.is_empty() {
+            return text.clone();
+        }
+        match text.source().and_then(|recipe| recipe.shared(self.grammar())) {
+            Some(shown) => shown.into(),
+            None => ReportText::display_only(self.opaque(text)),
+        }
     }
 }
 
@@ -261,6 +286,7 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
     plan.raw = None;
     plan.props.clear();
     plan.view = None;
+    let names = plan.facts.virtual_indexes.iter();
     plan.facts = crate::plan::PlanFacts {
         constants_redacted: true,
         estimated_cost_unavailable: plan.facts.estimated_cost_unavailable,
@@ -268,10 +294,11 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
         cpu_ms: plan.facts.cpu_ms,
         memory_granted_kb: plan.facts.memory_granted_kb,
         memory_max_used_kb: plan.facts.memory_max_used_kb,
+        virtual_indexes: names.filter_map(|name| policy.plan_schema_object(name)).collect(),
         ..Default::default()
     };
     for hint in &mut plan.index_hints {
-        crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+        crate::plan::sanitize_plan_index_hint(hint);
     }
     project_plan_node(&mut plan.root, policy);
     if let Some(insights) = &mut plan.insights {
@@ -284,15 +311,16 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
     if policy.allows_original() {
         return Ok(());
     }
-    insights.note = insights.note.as_deref().map(|text| policy.opaque(text).into());
+    if let Some(note) = &mut insights.note {
+        *note = policy.report_text(note);
+    }
     for item in &mut insights.items {
-        item.title = policy.opaque(&item.title).into();
-        item.detail = crate::i18n::ReportText::display_only(policy.opaque(&item.detail));
-        item.fix = crate::i18n::ReportText::display_only(policy.opaque(&item.fix));
-        item.verify = crate::i18n::ReportText::display_only(policy.opaque(&item.verify));
+        for text in [&mut item.title, &mut item.detail, &mut item.fix, &mut item.verify] {
+            *text = policy.report_text(text);
+        }
         item.fix_sql = item.fix_sql.as_ref().map(|sql| policy.redact_advice(sql)).transpose()?;
         if let Some(hint) = &mut item.index_hint {
-            crate::plan::sanitize_plan_index_hint(hint, policy.plan);
+            crate::plan::sanitize_plan_index_hint(hint);
         }
     }
     Ok(())
@@ -300,7 +328,7 @@ pub fn project_insights(insights: &mut crate::plan::PlanInsights, policy: SqlDis
 
 fn project_plan_node(node: &mut crate::plan::PlanNode, policy: SqlDisclosure) {
     node.redact_names(policy.grammar, policy.plan);
-    node.op = node.kind.public_operator().to_owned();
+    node.op = policy.plan_step(node).to_owned();
     node.detail = node.detail.as_deref().map(|text| policy.opaque(text).into());
     node.predicate = node.predicate.as_deref().map(|sql| policy.expression(sql).into_owned());
     node.seek_predicate = node.seek_predicate.as_deref().map(|sql| policy.expression(sql).into_owned());

@@ -1,0 +1,680 @@
+//! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
+
+use culprit_model::{CaptureIdentity, ErrorCode, Result, error_detail::CollectionStop, locate_error, plan::digest};
+use culprit_protocol::read_metrics::ReadCost;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{self, MAX_TARGET_SCHEDULES},
+};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+mod cadence;
+mod catalog;
+mod checkpoint;
+mod deadlines;
+mod focus;
+mod restore;
+use super::admission_state::{
+    Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
+    JobState, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
+    MIN_RESOURCE_GAP_SECONDS, NextBatch, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey,
+    focus_family_key, state_failed, valid_attempt, valid_wall,
+};
+pub(super) use cadence::ScheduleClass;
+pub(super) use checkpoint::native_reservation;
+use deadlines::{LastReads, PeriodicDeadlines, Rank};
+pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
+use focus::{FocusFamilyAdmission, FocusedAdmission};
+
+type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+pub(super) type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
+pub(super) type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
+
+pub const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
+/// Worst admitted native lifetime plus the existing resource cooldown. This is a scheduling bound, not cost proof.
+pub fn minimum_collection_slot(budget: &CollectionBudget) -> Duration {
+    native_reservation(budget) + RESOURCE_GAP
+}
+const MAX_FAILURE_DELAY: Duration = Duration::from_secs(900);
+/// A slow durability write must not let native work start after its saved crash reservation has aged out.
+pub use culprit_collector::capture::SOURCE_ADMISSION_START_WINDOW as ADMISSION_START_WINDOW;
+
+#[derive(Clone)]
+/// One configured read of a target. `N` names the datasets only that engine has.
+pub struct Job<N> {
+    pub target: String,
+    pub connection: String,
+    pub subject: CollectionSubject,
+    pub resource: String,
+    pub schedule: FleetSchedule<N>,
+    pub key: String,
+    pub lane: HistoryLane,
+    family: String,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryLane {
+    Current,
+    Backfill,
+}
+#[derive(Clone)]
+struct ScheduledJob<N> {
+    job: Job<N>,
+    due: Duration,
+    /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
+    awaiting_first_attempt: bool,
+    /// A failed batch is still the next one.
+    continuation: Option<NextBatch>,
+    protected_deadline: Duration,
+    attempts: u32,
+    failures: u32,
+    turn: u64,
+}
+pub enum Outcome {
+    Complete,
+    More,
+    /// No source progress. Keep the existing backoff without charging a new failure.
+    NotReady,
+    /// One verified portion of a single interval committed. The next batch is not a new observation.
+    ContinueBatch(NextBatch),
+    /// A settled access or capability failure backs off the affected read.
+    ReadUnavailable,
+    /// Admission expired or was canceled before any native work. Only this job owes a retry.
+    NotStarted,
+    /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
+    NoRoom,
+    Failed,
+    /// Part of the source's history was gone before it was read. The next window is past it, so this is progress.
+    /// `resume` asks for what survives soon.
+    Expired {
+        resume: bool,
+    },
+    Pressure,
+    Skipped {
+        more: bool,
+    },
+    FocusedComplete {
+        result: DiagnosticCaptureRef,
+    },
+    /// With [`FocusRetry::Withheld`] nothing was asked, so only the question waits.
+    FocusedRetry {
+        reason: FocusRetry,
+        attempt: Option<CaptureIdentity>,
+        source_work: SourceWorkState,
+    },
+}
+#[derive(Clone, Copy)]
+pub enum FocusRetry {
+    More,
+    NotStarted,
+    NoRoom,
+    Withheld,
+    ReadUnavailable,
+    Failed,
+    Pressure,
+}
+#[derive(Clone, Copy)]
+enum OutcomeKind {
+    Complete,
+    Withheld,
+    NotReady,
+    NotStarted,
+    NoRoom,
+    ReadUnavailable,
+    Failed,
+    Pressure,
+    Skipped { more: bool },
+}
+impl OutcomeKind {
+    fn failures_after(self, previous: u32) -> Result<u32> {
+        match self {
+            Self::Failed | Self::NotStarted | Self::ReadUnavailable | Self::Pressure => {
+                previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
+            }
+            Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
+            Self::Complete | Self::Skipped { .. } => Ok(0),
+        }
+    }
+}
+impl Outcome {
+    /// What an unfinished read costs its schedule. Only a settled refusal lets the rest of its pool go on early.
+    pub fn after_stop(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Self {
+        match stopped {
+            CollectionStop::SourceNotReady => Self::NotReady,
+            CollectionStop::Pressure | CollectionStop::PressureUnavailable => Self::Pressure,
+            CollectionStop::TimedOut | CollectionStop::Cancelled
+                if source_work == Some(SourceWorkState::NotStarted) =>
+            {
+                Self::NotStarted
+            }
+            CollectionStop::SourceUnavailable if settled_read_unavailable(code, source_work) => Self::ReadUnavailable,
+            _ => Self::Failed,
+        }
+    }
+
+    fn kind(&self) -> OutcomeKind {
+        match self {
+            Self::Complete
+            | Self::More
+            | Self::ContinueBatch(_)
+            | Self::Expired { .. }
+            | Self::FocusedComplete { .. } => OutcomeKind::Complete,
+            Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
+            Self::ReadUnavailable | Self::FocusedRetry { reason: FocusRetry::ReadUnavailable, .. } => {
+                OutcomeKind::ReadUnavailable
+            }
+            Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
+            Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
+            Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
+            Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
+            Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
+            Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
+        }
+    }
+}
+fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> bool {
+    matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
+        && matches!(
+            code,
+            Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound)
+        )
+}
+#[derive(Clone, Default)]
+struct ResourceAdmission {
+    due: Duration,
+    batch_due: Duration,
+    focus_due: Duration,
+    poll_due: Duration,
+    pressure_failures: u32,
+    attempts: u64,
+    max_reservation: Duration,
+    last_reads: LastReads,
+    /// Whether the last turn went to a poll. A restart begins with one.
+    polled_last: bool,
+}
+impl ResourceAdmission {
+    /// None while the pool owes nobody a turn. After it was full it rests longer than a read may wait, so every read but
+    /// a poll would be owed one. Those that are refused would then take each turn, and no poll could end the rest.
+    fn owed(&self) -> Option<&LastReads> {
+        (self.pressure_failures == 0 || self.polled_last).then_some(&self.last_reads)
+    }
+}
+/// A read that could start now, if there is room for it.
+pub enum Due<'a, N> {
+    Scheduled(&'a FleetSchedule<N>),
+    Focused(&'a FocusedJob),
+}
+struct Admission {
+    key: WorkKey,
+    started: Duration,
+    waiting_focus: Option<Duration>,
+}
+pub struct Scheduler<N> {
+    jobs: Vec<ScheduledJob<N>>,
+    routes: BTreeMap<String, Route>,
+    focused: BTreeMap<String, FocusedAdmission>,
+    focused_families: BTreeMap<String, FocusFamilyAdmission>,
+    resources: BTreeMap<String, ResourceAdmission>,
+    /// Resources where an earlier read may still run. They start nothing, and no other resource waits for them.
+    held: BTreeSet<String>,
+    /// Targets that aren't what their progress belongs to. Each waits alone.
+    held_targets: BTreeSet<String>,
+    families: BTreeMap<String, Duration>,
+    sequence: u64,
+    active: Option<Admission>,
+    completed: Option<WorkKey>,
+    clock: Option<ScheduleClock>,
+}
+struct Completion<N> {
+    job: ScheduledJob<N>,
+    resource: ResourceAdmission,
+    family_due: Option<Duration>,
+}
+#[derive(Clone)]
+struct Route {
+    connection: String,
+    subject: CollectionSubject,
+    resource: String,
+}
+impl<N: Clone + Eq> Scheduler<N> {
+    pub fn new(inventory: &FleetInventory<N>, shard: &str) -> Result<Self> {
+        inventory.validate(shard)?;
+        let targets: Vec<_> = inventory.targets.iter().filter(|target| target.shard == shard).collect();
+        let routes = targets
+            .iter()
+            .map(|target| {
+                (
+                    target.id.clone(),
+                    Route {
+                        connection: target.connection.clone(),
+                        subject: target.subject.clone(),
+                        resource: target.admission_group.clone(),
+                    },
+                )
+            })
+            .collect();
+        let mut jobs = Vec::new();
+        // Interleave targets before taking their second source, so catalog-heavy databases cannot monopolize a turn.
+        for index in 0..MAX_TARGET_SCHEDULES {
+            for target in &targets {
+                if let Some(schedule) = target.schedules.get(index) {
+                    let lanes = if matches!(schedule.collection, ScheduledCollection::QueryHistory {lookback_seconds,reconcile_seconds} if lookback_seconds>reconcile_seconds)
+                    {
+                        &[HistoryLane::Current, HistoryLane::Backfill][..]
+                    } else {
+                        &[HistoryLane::Current][..]
+                    };
+                    for lane in lanes {
+                        let key = digest(
+                            &serde_json::to_vec(&(&target.id, &schedule.id, *lane == HistoryLane::Backfill))
+                                .map_err(|_| locate_error!(state_failed()))?,
+                        );
+                        let job = Job {
+                            target: target.id.clone(),
+                            connection: target.connection.clone(),
+                            subject: target.subject.clone(),
+                            resource: target.admission_group.clone(),
+                            schedule: schedule.clone(),
+                            key,
+                            lane: *lane,
+                            family: digest(
+                                &serde_json::to_vec(&(&target.id, &schedule.id))
+                                    .map_err(|_| locate_error!(state_failed()))?,
+                            ),
+                        };
+                        let due = jitter(&job, 0);
+                        let turn = jobs.len() as u64;
+                        let protected_deadline = catalog::deadline(&job.schedule, due)?;
+                        jobs.push(ScheduledJob {
+                            job,
+                            due,
+                            awaiting_first_attempt: true,
+                            continuation: None,
+                            protected_deadline,
+                            attempts: 0,
+                            failures: 0,
+                            turn,
+                        });
+                    }
+                }
+            }
+        }
+        let sequence = jobs.len() as u64;
+        let resources =
+            jobs.iter().map(|pending| (pending.job.resource.clone(), ResourceAdmission::default())).collect();
+        let families = jobs.iter().map(|pending| (pending.job.family.clone(), Duration::ZERO)).collect();
+        Ok(Self {
+            jobs,
+            routes,
+            focused: BTreeMap::new(),
+            focused_families: BTreeMap::new(),
+            resources,
+            held: BTreeSet::new(),
+            held_targets: BTreeSet::new(),
+            families,
+            sequence,
+            active: None,
+            completed: None,
+            clock: None,
+        })
+    }
+    pub fn schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
+        self.jobs.iter().map(|pending| &pending.job.schedule)
+    }
+    /// The resource that this connection's reads share with others, if this shard reads it.
+    pub fn resource_of(&self, connection: &str) -> Option<&str> {
+        self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
+    }
+    pub fn is_all_held(&self) -> bool {
+        self.jobs.iter().all(|pending| self.is_held(&pending.job))
+    }
+    fn is_held(&self, job: &Job<N>) -> bool {
+        self.holds(&job.resource, &job.target)
+    }
+    fn holds(&self, resource: &str, target: &str) -> bool {
+        self.held.contains(resource) || self.held_targets.contains(target)
+    }
+    /// Start nothing on these resources until the next call leaves them out.
+    pub fn hold(&mut self, resources: BTreeSet<String>) {
+        self.held = resources;
+    }
+    /// Start nothing for these targets until the next call leaves them out. The others of their resource go on.
+    pub fn hold_targets(&mut self, targets: BTreeSet<String>) {
+        self.held_targets = targets;
+    }
+    /// The journal keys of everything that is scheduled for this target.
+    pub fn keys_of(&self, target: &str) -> Vec<String> {
+        let jobs = self.jobs.iter().map(|pending| &pending.job);
+        jobs.filter(|job| job.target == target).map(|job| job.key.clone()).collect()
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
+        self.take_allowed(now, |_| true)
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_allowed(&mut self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Result<Option<Work<N>>> {
+        self.take_fitting(now, allowed, |_| true)
+    }
+    /// `fits` is asked only about a read that is due. One that doesn't fit keeps its turn and lets others pass.
+    pub fn take_fitting(
+        &mut self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> Result<Option<Work<N>>> {
+        if self.active.is_some()
+            || self.clock.as_ref().is_some_and(|clock| clock.pending_job.is_some() || clock.sequence != self.sequence)
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        let deadlines = self.deadlines(now, &allowed);
+        let scheduled = self
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| {
+                self.periodic_admission_at(pending, now, &deadlines) == Some(now)
+                    && fits(Due::Scheduled(&pending.job.schedule))
+            })
+            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
+            .map(|(index, pending)| (deadlines.rank(pending, now), index));
+        let follow_up = self
+            .focused
+            .iter()
+            .filter(|(_, pending)| {
+                self.focus_admission_at(pending, now, &allowed, &deadlines) == Some(now)
+                    && fits(Due::Focused(&pending.job))
+            })
+            .max_by_key(|(key, pending)| (pending.precedence(), Reverse(*key)))
+            .map(|(key, _)| key.clone())
+            .filter(|_| scheduled.is_none_or(|(rank, _)| rank < Rank::FollowUp));
+        let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
+        let work = if let Some(key) = follow_up {
+            let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
+            pending.turn = self.sequence;
+            pending.status = FocusStatus::Admitted;
+            Work::Focused(pending.job.clone())
+        } else {
+            let Some((_, index)) = scheduled else { return Ok(None) };
+            self.jobs[index].turn = self.sequence;
+            Work::Scheduled(self.jobs[index].job.clone())
+        };
+        self.sequence = next_sequence;
+        let waiting_focus = self
+            .focused
+            .values()
+            .filter(|pending| {
+                pending.status == FocusStatus::Pending
+                    && ScheduleClass::bounded(&pending.job.budget)
+                    && self.focus_ready_at(pending) <= now
+                    && !self.holds(&pending.job.resource, &pending.job.target)
+                    && allowed(&pending.job)
+                    && fits(Due::Focused(&pending.job))
+            })
+            .map(|pending| native_reservation(&pending.job.budget))
+            .max();
+        self.active = Some(Admission { key: work.key(), started: now, waiting_focus });
+        Ok(Some(work))
+    }
+    pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
+        self.finish_with_cost(now, outcome, ReadCost::default())
+    }
+    pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
+        if matches!(outcome.kind(), OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld)
+            && (cost != ReadCost::default()
+                || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        let active = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?.key.clone();
+        match &active {
+            WorkKey::Scheduled { key } => {
+                if matches!(outcome, Outcome::FocusedComplete { .. } | Outcome::FocusedRetry { .. }) {
+                    return Err(locate_error!(state_failed()));
+                }
+                let index = self.static_index(key)?;
+                let completion = self.completion(index, now, &outcome, cost)?;
+                self.resources.insert(completion.job.job.resource.clone(), completion.resource);
+                if let Some(due) = completion.family_due {
+                    self.families.insert(completion.job.job.family.clone(), due);
+                }
+                self.jobs[index] = completion.job;
+            }
+            WorkKey::Focused { key } => self.finish_focus(key, now, &outcome, cost)?,
+        }
+        self.active = None;
+        self.completed = Some(active);
+        Ok(())
+    }
+    /// The seconds that the work which has just finished has to wait at least, for itself and for its resource.
+    pub fn rest(&self, now: Duration) -> Option<u32> {
+        let at = match self.completed.as_ref()? {
+            WorkKey::Scheduled { key } => self.periodic_ready_at(&self.jobs[self.static_index(key).ok()?]),
+            WorkKey::Focused { key } => self.focus_ready_at(self.focused.get(key)?),
+        };
+        u32::try_from(at.saturating_sub(now).as_millis().div_ceil(1000)).ok()
+    }
+    fn elapsed(&self, now: Duration) -> Result<Duration> {
+        let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+        now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))
+    }
+    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion<N>> {
+        let mut pending = self.jobs[index].clone();
+        let elapsed = self.elapsed(now)?;
+        pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
+        let kind = outcome.kind();
+        pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
+        pending.failures = kind.failures_after(pending.failures)?;
+        pending.continuation = pending.continuation_after(outcome)?;
+        let delay = pending.next_delay(outcome);
+        pending.due = now.saturating_add(delay);
+        if matches!(kind, OutcomeKind::Complete) {
+            pending.due = self.renewed_deadline(&pending, now);
+        }
+        pending.protected_deadline = catalog::deadline(&pending.job.schedule, pending.due)?;
+        let schedule = &pending.job.schedule;
+        let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
+        let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
+        if is_poll && self.is_taking_turn(&pending.job.resource, now) {
+            spacing.batch = ScheduleClass::poll_gap();
+        }
+        let reservation = native_reservation(&schedule.budget);
+        let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
+        if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
+            resource.last_reads.record(schedule, now.saturating_sub(elapsed));
+        }
+        let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
+        Ok(Completion { job: pending, resource, family_due })
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait(&self, now: Duration) -> Duration {
+        self.wait_allowed(now, |_| true)
+    }
+    pub fn wait_allowed(&self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Duration {
+        self.wait_fitting(now, allowed, |_| true)
+    }
+    /// The time until the next read is due. One that is due but doesn't fit waits for room instead.
+    pub fn wait_fitting(
+        &self,
+        now: Duration,
+        allowed: impl Fn(&FocusedJob) -> bool,
+        fits: impl Fn(Due<'_, N>) -> bool,
+    ) -> Duration {
+        let deadlines = self.deadlines(now, &allowed);
+        let periodic = self
+            .jobs
+            .iter()
+            .filter_map(|pending| {
+                let at = self.periodic_admission_at(pending, now, &deadlines)?;
+                (at > now || fits(Due::Scheduled(&pending.job.schedule))).then_some(at)
+            })
+            .min()
+            .unwrap_or(now.saturating_add(RESOURCE_GAP));
+        self.focused
+            .values()
+            .filter_map(|pending| {
+                let at = self.focus_admission_at(pending, now, &allowed, &deadlines)?;
+                (at > now || fits(Due::Focused(&pending.job))).then_some(at)
+            })
+            .fold(periodic, Duration::min)
+            .saturating_sub(now)
+    }
+    /// When a poll first saw the live request, as long as nothing was asked about it yet.
+    pub fn first_question_since(&self, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.focused.get(key).and_then(FocusedAdmission::first_seen_at)
+    }
+    /// How long until the next activity or deadlock poll is due. A held one comes later.
+    pub fn until_next_poll(&self, now: Duration) -> Duration {
+        let polls = self
+            .jobs
+            .iter()
+            .filter(|pending| !self.is_held(&pending.job))
+            .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident);
+        polls.map(|poll| self.periodic_ready_at(poll)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
+    }
+    fn focus_admission_at(
+        &self,
+        pending: &FocusedAdmission,
+        now: Duration,
+        allowed: &impl Fn(&FocusedJob) -> bool,
+        deadlines: &PeriodicDeadlines<'_>,
+    ) -> Option<Duration> {
+        let held = self.holds(&pending.job.resource, &pending.job.target);
+        if pending.status != FocusStatus::Pending || held || !allowed(&pending.job) {
+            return None;
+        }
+        let at = self.focus_ready_at(pending).max(now);
+        deadlines.permits(&pending.job, at).then_some(at)
+    }
+    fn static_index(&self, key: &str) -> Result<usize> {
+        self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
+    }
+    fn work(&self, key: &WorkKey) -> Result<Work<N>> {
+        match key {
+            WorkKey::Scheduled { key } => Ok(Work::Scheduled(self.jobs[self.static_index(key)?].job.clone())),
+            WorkKey::Focused { key } => self
+                .focused
+                .get(key)
+                .map(|pending| Work::Focused(pending.job.clone()))
+                .ok_or_else(|| locate_error!(state_failed())),
+        }
+    }
+    fn resource_completion(
+        &self,
+        key: &str,
+        now: Duration,
+        outcome: OutcomeKind,
+        spacing: cadence::Spacing,
+        reservation: Duration,
+        is_poll: bool,
+    ) -> Result<ResourceAdmission> {
+        let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
+        resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
+        resource.max_reservation = resource.max_reservation.max(reservation);
+        if !matches!(
+            outcome,
+            OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld
+        ) {
+            resource.polled_last = is_poll;
+            let poll_delay = match outcome {
+                OutcomeKind::Pressure => {
+                    resource.pressure_failures = resource.pressure_failures.saturating_add(1);
+                    failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures)
+                }
+                OutcomeKind::Complete => {
+                    resource.pressure_failures = 0;
+                    ScheduleClass::poll_gap()
+                }
+                OutcomeKind::ReadUnavailable if resource.pressure_failures == 0 => spacing.batch,
+                OutcomeKind::ReadUnavailable | OutcomeKind::NotReady => {
+                    failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
+                }
+                _ => RESOURCE_GAP,
+            };
+            resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
+            let batch_delay = poll_delay.max(spacing.batch);
+            let focus_delay = batch_delay.max(spacing.focus);
+            resource.focus_due =
+                resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);
+            let delay = focus_delay.max(spacing.heavy);
+            let due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
+            resource.due = resource.due.max(due);
+            resource.batch_due =
+                resource.batch_due.max(now.checked_add(batch_delay).ok_or_else(|| locate_error!(state_failed()))?);
+        }
+        Ok(resource)
+    }
+    fn periodic_ready_at(&self, pending: &ScheduledJob<N>) -> Duration {
+        pending
+            .due
+            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+                match ScheduleClass::for_schedule(&pending.job.schedule) {
+                    ScheduleClass::Incident => state.poll_due,
+                    ScheduleClass::Background if ScheduleClass::short_batch(&pending.job.schedule) => state.batch_due,
+                    ScheduleClass::Background => state.due,
+                }
+            }))
+            .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
+    }
+}
+
+impl<N> ScheduledJob<N> {
+    fn continuation_after(&self, outcome: &Outcome) -> Result<Option<NextBatch>> {
+        match outcome {
+            Outcome::ContinueBatch(_)
+                if !matches!(self.job.schedule.collection, ScheduledCollection::QueryHistory { .. }) =>
+            {
+                Err(locate_error!(state_failed()))
+            }
+            Outcome::ContinueBatch(next) => Ok(self.supports_continuation().then_some(*next)),
+            Outcome::Complete | Outcome::More | Outcome::Expired { .. } | Outcome::Skipped { .. } => Ok(None),
+            _ => Ok(self.continuation),
+        }
+    }
+
+    /// The last batch succeeded, and the next one belongs to the same interval.
+    fn is_continuing(&self) -> bool {
+        self.continuation.is_some() && self.failures == 0
+    }
+
+    fn supports_continuation(&self) -> bool {
+        // A separate backfill lane shares the family timer and cannot borrow a continuation.
+        matches!(self.job.schedule.collection,
+            ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds } if lookback_seconds == reconcile_seconds)
+            && ScheduleClass::short_batch(&self.job.schedule)
+    }
+
+    fn next_delay(&self, outcome: &Outcome) -> Duration {
+        if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
+            return Duration::ZERO;
+        }
+        if matches!(outcome, Outcome::Expired { resume: true })
+            || matches!(outcome, Outcome::ContinueBatch(_)) && self.continuation.is_some()
+        {
+            return cadence::CONTINUATION_DELAY;
+        }
+        let regular = self.job.schedule.every_seconds;
+        // The costliest queries don't wait a whole period for their next try. Their pool rests as long as before.
+        let period = match self.continuation {
+            Some(NextBatch::TopQueries) => regular.min(MIN_RESOURCE_GAP_SECONDS),
+            _ => regular,
+        };
+        failure_delay(period, self.failures) + jitter(&self.job, self.attempts)
+    }
+}
+fn jitter<N>(job: &Job<N>, attempt: u32) -> Duration {
+    let hash = digest(format!("{}:{attempt}", job.key).as_bytes());
+    let random = u64::from_str_radix(&hash[..16], 16).expect("SHA-256 is hexadecimal");
+    Duration::from_secs(random % (u64::from(job.schedule.jitter_seconds) + 1))
+}
+fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
+    let period = Duration::from_secs(u64::from(period_seconds));
+    let multiplier = 1u32 << failures.saturating_sub(1).min(10);
+    period.saturating_mul(multiplier).min(MAX_FAILURE_DELAY.max(period))
+}
+#[cfg(test)]
+mod focused_tests;
+#[cfg(test)]
+mod tests;

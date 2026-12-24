@@ -138,3 +138,6 @@ impl From<ParallelWorkerCounts> for QueryCosts {
         Self { parallel_workers: Some(workers), ..Default::default() }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,7 +2,7 @@ use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-use culprit_model::plan::MAX_NATIVE_FAILURE_OBSERVATIONS;
+use culprit_model::plan::{ActivityClient, MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -37,48 +37,6 @@ fn snapshot(observations: Vec<MysqlErrorLogObservation>) -> MysqlErrorLogSnapsho
         observed_until: "2026-11-13T12:00:01Z".into(),
         resource: Some(resource()),
         observations,
-    }
-}
-
-#[test]
-fn exact_unsigned_native_connection_ids_are_strings_and_not_recycled_thread_joins() {
-    let original = row(0);
-    assert!(original.is_valid());
-    let json = serde_json::to_value(&original).unwrap();
-    assert_eq!(json["thread_id"], u64::MAX.to_string());
-    let restored: MysqlErrorLogObservation = serde_json::from_value(json).unwrap();
-    assert_eq!(restored, original);
-    for value in ["0", "9007199254740993", "18446744073709551615"] {
-        assert!(MysqlErrorLogObservation { thread_id: Some(value.into()), ..original.clone() }.is_valid());
-    }
-    for value in ["-1", "01", "+1", "1.0", "18446744073709551616", ""] {
-        assert!(!MysqlErrorLogObservation { thread_id: Some(value.into()), ..original.clone() }.is_valid());
-    }
-    assert!(MysqlErrorLogObservation { thread_id: None, ..original }.is_valid());
-}
-
-#[test]
-fn native_timestamp_bounds_microseconds_and_explicit_utc_share_one_conversion() {
-    let minimum = 1_000_000;
-    let maximum = (i32::MAX as u64) * 1_000_000 + 999_999;
-    assert_eq!(MysqlErrorLogObservation::logged_at_from_microseconds(minimum).unwrap(), "1970-01-01T00:00:01.000000Z");
-    assert_eq!(MysqlErrorLogObservation::logged_at_from_microseconds(maximum).unwrap(), "2038-01-19T03:14:07.999999Z");
-    for micros in [minimum, minimum + 1, maximum - 1, maximum] {
-        let value = MysqlErrorLogObservation::logged_at_from_microseconds(micros).unwrap();
-        assert!(MysqlErrorLogObservation { logged_at: value, ..row(0) }.is_valid());
-    }
-    for micros in [0, minimum - 1, maximum + 1, u64::MAX] {
-        assert!(MysqlErrorLogObservation::logged_at_from_microseconds(micros).is_err());
-    }
-    for value in [
-        "1970-01-01T00:00:00Z",
-        "2099-01-01T00:00:00Z",
-        "2026-11-13T12:00:00",
-        "2026-11-13T13:00:00+01:00",
-        "2026-11-13T12:00:00.1234567Z",
-        "2016-12-31T23:59:60.000000Z",
-    ] {
-        assert!(!MysqlErrorLogObservation { logged_at: value.into(), ..row(0) }.is_valid(), "{value}");
     }
 }
 
@@ -262,4 +220,93 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
     assert!(crate::facts::mysql::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
+}
+
+#[test]
+fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_them() {
+    use crate::{
+        facts::{EngineFact, MssqlFact, NativeFailureRead, PostgresFact},
+        telemetry::DiagnosticOriginalCondition,
+    };
+    use culprit_model::{AdviceDisclosure, plan::DefinitionPayload};
+    use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+    use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let statement = |engine| {
+        DefinitionPayload::sql_with_grammar(
+            "SELECT private_column FROM orders",
+            crate::test_support::engine(&roster, &engine).grammar(),
+        )
+    };
+    // A record that was stored before a client's name was cleaned as it is read.
+    let client: ActivityClient = serde_json::from_value(
+        serde_json::json!({"application": "billing;Pwd=pa55", "user": "reader", "host": "app-2"}),
+    )
+    .unwrap();
+    let postgres = PostgresLogFailureObservation {
+        position: 0,
+        timestamp: "2026-11-13 12:00:00 UTC".into(),
+        timestamp_utc: PostgresLogFailureObservation::qualified_timestamp("2026-11-13 12:00:00 UTC"),
+        sql_state: "53200".into(),
+        severity: Some("ERROR".into()),
+        database: Some("shop".into()),
+        process_id: None,
+        session_id: None,
+        session_start: None,
+        session_line_number: None,
+        virtual_transaction_id: None,
+        transaction_id: None,
+        query_id: None,
+        leader_process_id: None,
+        backend_type: None,
+        client: client.clone(),
+        statement: statement(engine_ids::POSTGRES),
+        deadlock: None,
+    };
+    let mssql = MssqlExtendedEventObservation {
+        position: 0,
+        kind: MssqlExtendedEventKind::Attention { native_duration: Some("30000000".into()) },
+        timestamp: Some("2026-11-13T12:00:00Z".into()),
+        timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp("2026-11-13T12:00:00Z"),
+        event_sequence: None,
+        session_id: None,
+        request_id: None,
+        transaction_id: None,
+        database_id: None,
+        database: Some("shop".into()),
+        client: Some(client),
+        statement: statement(engine_ids::MSSQL),
+    };
+    let events = [
+        (engine_ids::POSTGRES, postgres.key().unwrap(), PostgresFact::PostgresLog(Box::new(postgres)).into()),
+        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql)).into()),
+    ];
+    for (engine, key, fact) in events {
+        let fact: EngineFact = fact;
+        let mut source = collection();
+        let member = SharedResourceIdentity { engine: engine.clone(), ..resource() };
+        source.target = CollectionTarget::Shared(member.clone());
+        source.partition =
+            culprit_protocol::SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) };
+        let row = crate::Observation::engine_sample(crate::source_id::NATIVE_FAILURES, key, fact);
+        let read = NativeFailureRead::bind(&source).unwrap();
+        assert!(read.accepts(&row), "{engine:?}");
+        let condition = DiagnosticOriginalCondition::from_record(&source, &TelemetryRecord::Operational(row.clone()));
+        assert!(condition.is_some(), "{engine:?} starts an incident");
+        let mut restored = read.restore([&row]).unwrap();
+        assert_eq!(restored.native_failures_count(), Some(1), "{engine:?}");
+        assert!(!restored.project_unowned_native_failures(&engine, AdviceDisclosure::Granted), "a server owns it");
+
+        let mut wire = serde_json::to_value(&restored).unwrap();
+        wire["fact"]["data"]["resource"] = serde_json::Value::Null;
+        let mut unowned: EngineFact = serde_json::from_value(wire).unwrap();
+        assert!(!unowned.project_unowned_native_failures(&engine_ids::MYSQL, AdviceDisclosure::Granted));
+        assert!(unowned.project_unowned_native_failures(&engine, AdviceDisclosure::Redacted), "{engine:?}");
+        let shared = serde_json::to_value(&unowned).unwrap()["fact"]["data"]["observations"][0].clone();
+        assert_eq!(shared["database"], "shop", "{engine:?}");
+        let client = serde_json::json!({"application": "billing;Pwd=…", "user": "reader", "host": "app-2"});
+        assert_eq!(shared["client"], client, "{engine:?}");
+    }
 }

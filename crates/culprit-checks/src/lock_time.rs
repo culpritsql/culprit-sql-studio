@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording,
+    Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::{
         LockAdvice, complete_workload, lock_advice, query_stopped, rate_per_day,
@@ -12,11 +13,10 @@ use culprit_check_kit::{
     },
     lock_advice::{CaptureWords, LockHolder},
     query_health::{LockQuestion, row_versioning_candidate, since_start_severity, totals_basis},
-    statement_handle::capitalize,
     workload_finding::number,
 };
 use culprit_model::{
-    CheckId, Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
+    Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
     finding::{Category, Confidence, FindingFacts, FindingLockWait, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
     waits::WaitClass,
@@ -27,11 +27,10 @@ const LOCK_HIGH_MS_PER_DAY: f64 = 30.0 * 60_000.0;
 const LOCK_MEDIUM_MS_PER_DAY: f64 = 5.0 * 60_000.0;
 const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
-const MAX_LOCK_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("lock-time").expect("declared check ID"),
+        SharedCheck::LockTime,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Lock))],
         || culprit_check_kit::CheckText {
@@ -71,6 +70,10 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -128,7 +131,6 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
             });
         }
         cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));
-        cases.truncate(MAX_LOCK_FINDINGS);
         Ok(cases.into_iter().map(|case| decision(case, complete)).collect())
     }
 
@@ -190,7 +192,7 @@ fn words(wording: &Wording<'_>, wait: &LockWait<'_>, log_waits: CaptureWords) ->
     let mut words = Words {
         title: t!(
             "check.lock_time.title.recorded",
-            handle = capitalize(&wording.query_handle_of(query).words()),
+            handle = wording.query_handle_of(query).leading_words(),
             tense = if wording.tense() == Tense::Historical { "past" } else { "present" },
             lock = &recorded
         ),
@@ -234,3 +236,6 @@ fn words(wording: &Wording<'_>, wait: &LockWait<'_>, log_waits: CaptureWords) ->
     }];
     words
 }
+
+#[cfg(test)]
+mod tests;

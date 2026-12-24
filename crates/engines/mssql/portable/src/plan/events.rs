@@ -4,7 +4,7 @@ use super::{
     MssqlExtendedEventObservation, native_clock::digest,
 };
 use culprit_model::{
-    Error, Result,
+    ClientName, Error, Result,
     deadlock::Deadlock,
     format as fmt,
     plan::{ActivityClient, DefinitionPayload, NativeLogIssue, NativeLogLimits, NativeLogProblem, PayloadUnavailable},
@@ -186,9 +186,9 @@ pub(super) fn normalize_raw_event(
         _ => return Err(NativeLogProblem::UnsupportedEvent),
     };
     let client = ActivityClient {
-        application: action("client_app_name", "sqlserver")?.map(str::to_owned),
-        user: action("username", "sqlserver")?.map(str::to_owned),
-        host: action("client_hostname", "sqlserver")?.map(str::to_owned),
+        application: action("client_app_name", "sqlserver")?.map(ClientName::from),
+        user: action("username", "sqlserver")?.map(ClientName::from),
+        host: action("client_hostname", "sqlserver")?.map(ClientName::from),
     };
     let row = MssqlExtendedEventObservation {
         position,
@@ -229,9 +229,9 @@ fn parse_event(
     let timestamp_utc = timestamp.as_deref().and_then(MssqlExtendedEventObservation::qualified_timestamp);
     let (kind, graphs) = native_kind(event, &fields, timestamp_utc.as_deref())?;
     let client = ActivityClient {
-        application: fields.action("client_app_name", "sqlserver")?.map(str::to_owned),
-        user: fields.action("username", "sqlserver")?.map(str::to_owned),
-        host: fields.action("client_hostname", "sqlserver")?.map(str::to_owned),
+        application: fields.action("client_app_name", "sqlserver")?.map(ClientName::from),
+        user: fields.action("username", "sqlserver")?.map(ClientName::from),
+        host: fields.action("client_hostname", "sqlserver")?.map(ClientName::from),
     };
     let row = MssqlExtendedEventObservation {
         position,

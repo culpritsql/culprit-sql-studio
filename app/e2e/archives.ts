@@ -6,11 +6,12 @@ import type { SaveWarehouseConnection } from "../src/gen/SaveWarehouseConnection
 import type { WarehouseConnectionInfo } from "../src/gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../src/gen/WarehouseConnectionRef";
 import type { PublishedResourceRequest } from "../src/gen/PublishedResourceRequest";
+import type { WarehouseWindowComparisonQuery } from "../src/gen/WarehouseWindowComparisonQuery";
 import type { WarehouseWindowQuery } from "../src/gen/WarehouseWindowQuery";
 import type { PublishedResourceSelector } from "../src/gen/PublishedResourceSelector";
 import english from "../../locales/en.json" with { type: "json" };
 
-export type HeldArchivePhase = "begin" | "resources" | "incident" | "window" | "artifacts" | "save";
+export type HeldArchivePhase = "begin" | "resources" | "incident" | "window" | "comparison" | "artifacts" | "save";
 export type ArchiveBrowserState = {
   commands: Array<{ command: string; requestId?: string }>;
   nativeCalls: string[];
@@ -18,6 +19,7 @@ export type ArchiveBrowserState = {
   resources: Array<{ connection: WarehouseConnectionRef; request: PublishedResourceRequest; requestId: string }>;
   incidents: Array<{ connection: WarehouseConnectionRef; resource: PublishedResourceSelector; around: string; requestId: string }>;
   windows: Array<{ connection: WarehouseConnectionRef; request: WarehouseWindowQuery; requestId: string }>;
+  comparisons: Array<{ connection: WarehouseConnectionRef; request: WarehouseWindowComparisonQuery; requestId: string }>;
   artifacts: Array<{ connection: WarehouseConnectionRef; request: WarehouseArtifactQuery; requestId: string }>;
   finished: Record<HeldArchivePhase, number>;
 };
@@ -42,13 +44,13 @@ export async function installArchiveApi(page: Page, {
     const { desktopWarehouses } = await import(adapterPath) as typeof import("../src/lib/api/warehouses");
     const { warehouseIncidentCase } = await import(fixturePath) as typeof import("../src/test/warehouse-incidents");
     const windowFixturePath = "/src/test/warehouse-windows.ts";
-    const { warehouseWindowCase } = await import(windowFixturePath) as typeof import("../src/test/warehouse-windows");
+    const { warehouseWindowCase, windowComparisonCase } = await import(windowFixturePath) as typeof import("../src/test/warehouse-windows");
     const artifactFixturePath = "/src/test/warehouse-artifacts.ts";
     const { warehouseArtifactCase } = await import(artifactFixturePath) as typeof import("../src/test/warehouse-artifacts");
-    type Phase = "begin" | "resources" | "incident" | "window" | "artifacts" | "save";
+    type Phase = "begin" | "resources" | "incident" | "window" | "comparison" | "artifacts" | "save";
     const state: ArchiveBrowserState = {
-      commands: [], nativeCalls: [], drafts: [], resources: [], incidents: [], windows: [], artifacts: [],
-      finished: { begin: 0, resources: 0, incident: 0, window: 0, artifacts: 0, save: 0 },
+      commands: [], nativeCalls: [], drafts: [], resources: [], incidents: [], windows: [], comparisons: [], artifacts: [],
+      finished: { begin: 0, resources: 0, incident: 0, window: 0, comparison: 0, artifacts: 0, save: 0 },
     };
     const held = new Set<Phase>();
     const pending = new Map<Phase, (marker?: string) => void>();
@@ -125,6 +127,13 @@ export async function installArchiveApi(page: Page, {
           state.windows.push({ connection: structuredClone(connection), request: structuredClone(request), requestId: requestId! });
           return await response("window", warehouseWindowCase(request, request.after == null ? "FIRST_WINDOW_PAGE" : "SECOND_WINDOW_PAGE"),
             (value, marker) => { value.published[0]!.findings[0]!.finding.finding.title = marker; }) as T;
+        }
+        case "warehouse_window_comparison": {
+          const connection = args!.connection as WarehouseConnectionRef;
+          const request = args!.request as WarehouseWindowComparisonQuery;
+          state.comparisons.push({ connection: structuredClone(connection), request: structuredClone(request), requestId: requestId! });
+          return await response("comparison", windowComparisonCase(request),
+            (value, marker) => { value.populations[0]!.queries![0]!.headline = marker; }) as T;
         }
         case "warehouse_artifacts": {
           const connection = args!.connection as WarehouseConnectionRef;

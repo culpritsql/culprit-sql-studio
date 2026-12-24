@@ -47,7 +47,7 @@ pub fn sql_text_for_grammar(
     options: &ExportOptions,
 ) -> String {
     let text = text.trim();
-    if options.redact { culprit_model::sql::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
+    if options.redacts() { culprit_model::sql::redact_sql_for_grammar(text, grammar) } else { text.to_string() }
 }
 
 pub fn plan_engine_label_in(view: PlanInput<'_>) -> &'static str {
@@ -70,10 +70,6 @@ pub fn kind_inline(kind: PlanKind) -> String {
         PlanKind::Generic => t!("engine.export.plan_kind_inline.generic"),
         PlanKind::Actual => t!("engine.export.plan_kind_inline.actual"),
     }
-}
-
-pub fn share_in(view: PlanInput<'_>, node: &PlanNode) -> Option<f64> {
-    view.step_share(node)
 }
 
 const PREDICATE_CHARS: usize = 160;
@@ -144,8 +140,8 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
             .map(|s| format!("{:>4}", culprit_model::format::percent(s)))
             .unwrap_or_else(|| "   -".into());
         let mut line = format!("{cost}  {}{}", "  ".repeat(depth), tree_node_label_for_grammar(node, grammar));
-        if plan.weighed() {
-            line.push_str(&format!("  rows est {}", culprit_model::format::count(node.est_rows_total())));
+        if let Some(estimate) = node.stated_rows_total().filter(|_| plan.weighed()) {
+            line.push_str(&format!("  rows est {}", culprit_model::format::count(estimate)));
         }
         if let Some(actual) = node.act_rows {
             line.push_str(&format!(" actual {}", culprit_model::format::count(actual)));
@@ -178,7 +174,7 @@ pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
 }
 
 pub fn rows_out(node: &PlanNode) -> Option<f64> {
-    node.act_rows.or_else(|| (!node.facts().estimated_rows_unavailable).then(|| node.est_rows_total()))
+    node.act_rows.or_else(|| node.stated_rows_total())
 }
 
 pub fn estimated_cost(plan: &Plan) -> String {
@@ -218,16 +214,10 @@ pub fn where_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfil
 }
 
 pub fn rows_text(node: &PlanNode) -> String {
-    if node.facts().estimated_rows_unavailable {
-        return node.act_rows.map_or_else(
-            || t!("engine.export.unavailable"),
-            |act| format!("{} → {}", t!("engine.export.unavailable"), culprit_model::format::count(act)),
-        );
-    }
-    let est = node.est_rows_total();
+    let est = node.stated_rows_total().map_or_else(|| t!("engine.export.unavailable"), culprit_model::format::count);
     match node.act_rows {
-        Some(act) => format!("{} → {}", culprit_model::format::count(est), culprit_model::format::count(act)),
-        None => culprit_model::format::count(est),
+        Some(act) => format!("{est} → {}", culprit_model::format::count(act)),
+        None => est,
     }
 }
 
@@ -252,7 +242,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     scope: PlanScope<'_, F, E>,
 ) -> Result<ExportFile> {
     let plan = scope.open(wire)?;
-    let stem = if options.redact { "plan".into() } else { file_stem(title) };
+    let stem = if options.redacts() { "plan".into() } else { file_stem(title) };
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
@@ -268,7 +258,7 @@ pub fn export_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             let missing_native =
                 || Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint"));
             let raw = plan.wire().raw.as_deref().ok_or_else(missing_native)?;
-            let contents = if options.redact {
+            let contents = if options.redacts() {
                 let cleaned = crate::clean(raw);
                 let probe = crate::prepare(raw, &cleaned, false)?;
                 let selected = crate::selected(&probe, PlanSource::Retained(wire.engine_id()), scope)
@@ -299,22 +289,23 @@ fn share_title(title: &str, policy: PlanPolicy, redact: bool) -> Cow<'_, str> {
 // ExportOptions can arrive directly from a client. Even when a note refers to a known operator,
 // its free text has the same authority as a caller-supplied share title.
 fn share_notes<'a>(options: &'a ExportOptions, grammar: &culprit_model::GrammarProfile) -> Cow<'a, [ExportNote]> {
-    if !options.redact {
+    if !options.redacts() {
         return Cow::Borrowed(&options.notes);
     }
+    Cow::Owned(author_notes(&options.notes, grammar))
+}
+
+fn author_notes(notes: &[ExportNote], grammar: &culprit_model::GrammarProfile) -> Vec<ExportNote> {
     let project = |text: &str| author_text(text, grammar);
-    Cow::Owned(
-        options
-            .notes
-            .iter()
-            .map(|note| ExportNote {
-                title: project(&note.title),
-                detail: note.detail.as_deref().map(project),
-                fix: note.fix.as_deref().map(project),
-                node: note.node,
-            })
-            .collect(),
-    )
+    notes
+        .iter()
+        .map(|note| ExportNote {
+            title: project(&note.title),
+            detail: note.detail.as_deref().map(project),
+            fix: note.fix.as_deref().map(project),
+            node: note.node,
+        })
+        .collect()
 }
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.
@@ -339,9 +330,9 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let native = crate::compare::native_inputs(before, after, scope)?;
     let [before, after] = [before_view, after_view];
     let catalogs = catalogs.for_pair(before, after)?;
-    let before_name = share_title(before_name, before.policy(), options.redact);
-    let after_name = share_title(after_name, after.policy(), options.redact);
-    let difference = if options.redact {
+    let before_name = share_title(before_name, before.policy(), options.redacts());
+    let after_name = share_title(after_name, after.policy(), options.redacts());
+    let difference = if options.redacts() {
         crate::compare::compare_redacted_in(
             before,
             &before_name,
@@ -368,7 +359,7 @@ fn render_diff_file(
     options: &ExportOptions,
     exported_at: &str,
 ) -> Result<ExportFile> {
-    let stem = if options.redact {
+    let stem = if options.redacts() {
         "compare".into()
     } else {
         file_stem(&format!("compare {} {}", comparison.before_name, comparison.after_name))
@@ -387,36 +378,6 @@ fn render_diff_file(
     })
 }
 
-/// Mask free-form prose in a [`PlanDiff`] under `policy` before unauthenticated or redacted publication.
-pub fn diff_for_publication(mut diff: PlanDiff, policy: culprit_model::disclosure::SqlDisclosure) -> PlanDiff {
-    for line in &mut diff.headlines {
-        *line = policy.opaque(line).into();
-    }
-    for change in &mut diff.changes {
-        change.title = policy.opaque(&change.title).into();
-        change.detail = change.detail.as_deref().map(|text| policy.opaque(text).into());
-    }
-    for scenario in &mut diff.scenarios {
-        scenario.title = policy.opaque(&scenario.title).into();
-        scenario.detail = scenario.detail.as_deref().map(|text| policy.opaque(text).into());
-    }
-    diff
-}
-
-/// Mask caller-supplied export notes for an already-published plan projection (`options.redact = false`).
-pub fn projected_options(
-    mut options: ExportOptions,
-    policy: culprit_model::disclosure::SqlDisclosure,
-) -> ExportOptions {
-    for note in &mut options.notes {
-        note.title = policy.opaque(&note.title).into();
-        note.detail = note.detail.as_deref().map(|text| policy.opaque(text).into());
-        note.fix = note.fix.as_deref().map(|text| policy.opaque(text).into());
-    }
-    options.redact = false;
-    options
-}
-
 /// Export a single plan under unauthenticated/redacted publication rules (refusing `ExportFormat::Native`).
 pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     plan: &PlanWire<F>,
@@ -432,14 +393,10 @@ pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 
     }
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(admitted.policy());
     let published = culprit_model::disclosure::publish_plan(plan, policy)?;
-    crate::export_plan_in(
-        &published,
-        policy.opaque(title),
-        format,
-        &projected_options(options, policy),
-        exported_at,
-        scope,
-    )
+    // The caller's options can ask for the values, and this export never shows them.
+    let notes = author_notes(&options.notes, policy.grammar());
+    let title = author_text(title, policy.grammar());
+    crate::export_plan_in(&published, &title, format, &ExportOptions::of_masked(notes), exported_at, scope)
 }
 
 /// Published comparison summary rendered to HTML or Markdown without retaining the two source plans.
@@ -508,21 +465,20 @@ pub fn export_published_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 
             return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
         }
     };
-    let a_policy = culprit_model::disclosure::SqlDisclosure::redacted(a.policy());
-    let b_policy = culprit_model::disclosure::SqlDisclosure::redacted(b.policy());
-    let before = a_policy.opaque(name_a);
-    let after = b_policy.opaque(name_b);
-    let diff = crate::compare_in((before_plan, before), (after_plan, after), crate::CompareCatalogs::default(), scope)?;
-    let diff = diff_for_publication(diff, a_policy);
+    let before = share_title(name_a, a.policy(), true);
+    let after = share_title(name_b, b.policy(), true);
+    // The comparison reads the plans without their values, so its sentences hold none.
+    let diff =
+        crate::compare_in((before_plan, &before), (after_plan, &after), crate::CompareCatalogs::default(), scope)?;
     let summary = ComparisonSummary {
-        title: t!("engine.export.plan_comparison", a = before, b = after),
+        title: t!("engine.export.plan_comparison", a = before.as_ref(), b = after.as_ref()),
         headlines: diff.headlines,
         changes: diff
             .changes
             .into_iter()
             .map(|change| format!("{} · {}", markdown::change_word(change.kind), change.title))
             .collect(),
-        notes: options.notes.iter().map(|note| a_policy.opaque(&note.title).to_owned()).collect(),
+        notes: author_notes(&options.notes, a.policy().grammar()).into_iter().map(|note| note.title).collect(),
     };
     Ok(ExportFile { name: name.into(), contents: render(&summary, exported_at), format })
 }

@@ -5,7 +5,7 @@ use culprit_model::{
     catalog::Setting,
     i18n::Message,
     plan::PortablePlan,
-    sql::{lexer::lex_with_spans, statement_body},
+    sql::{lexer::lex_with_spans, statement_body_for_grammar},
     waits::{RecordedWait, WaitClass},
     workload::{QueryStat, Workload},
 };
@@ -20,14 +20,14 @@ use crate::{
 /// Only the admitted owner can interpret locking clauses and the observed plan.
 pub fn row_versioning_candidate(text: &str, plan: Option<&PortablePlan>, profile: &Profile) -> bool {
     let work = profile.plan.query_work;
-    matches!(statement_handle_of(text), Handle::Read(_))
+    matches!(statement_handle_of(text, profile.grammar()), Handle::Read(_))
         && !plan.is_some_and(|plan| &plan.engine != profile.id || work.locks_rows(plan))
         && locking_syntax(text, profile.grammar(), work) == Some(false)
 }
 
 /// Versioning advice needs a positive reading of a statement without a locking hint.
 pub fn locking_syntax(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork) -> Option<bool> {
-    let text = statement_body(text);
+    let text = statement_body_for_grammar(text, grammar);
     if let Some(hint) = work.locking_table_hint {
         return hint(text);
     }

@@ -11,7 +11,6 @@ use culprit_model::Profile;
 use culprit_model::Severity;
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
 
 pub fn digest_in(
@@ -39,7 +38,7 @@ pub struct DigestView<'a> {
     snapshot: Cow<'a, crate::SnapshotDraft>,
     findings: Cow<'a, [Finding]>,
     headline: Cow<'a, str>,
-    project_advice_messages: fn(&mut IndexAdvice),
+    shared: bool,
 }
 
 impl<'a> DigestView<'a> {
@@ -50,16 +49,13 @@ impl<'a> DigestView<'a> {
             snapshot: Cow::Borrowed(&report.snapshot),
             findings: Cow::Borrowed(&report.findings),
             headline: Cow::Borrowed(&report.summary.headline),
-            project_advice_messages: |_| {},
+            shared: false,
         }
     }
 
     /// Keep private join keys until the publisher can issue scoped public IDs.
     /// The intermediate view is deliberately not serializable.
-    pub fn for_publication(
-        source: &ResolvedReport<'a>,
-        project_advice_messages: fn(&mut IndexAdvice),
-    ) -> culprit_model::error::Result<Self> {
+    pub fn for_publication(source: &ResolvedReport<'a>) -> culprit_model::error::Result<Self> {
         let report = source.wire();
         let snapshot = crate::redact::redact_snapshot_in(source.snapshot())?;
         let findings = report
@@ -67,23 +63,21 @@ impl<'a> DigestView<'a> {
             .iter()
             .map(|finding| crate::redact::redact_finding_in(finding, source.snapshot()))
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
+        let owner = source.snapshot().engine();
+        let known_error = |error: &str| crate::redact::public_error_label(owner.spec(), error);
         let headline = report
             .summary
             .headline_message
-            .clone()
-            .map(|mut message| {
-                culprit_model::redact::redact_recorded_message(&mut message, &|_| {
-                    culprit_model::REDACTED_PLACEHOLDER.into()
-                });
-                message.render()
-            })
+            .as_ref()
+            .and_then(|message| message.shared_naming(owner.grammar(), &known_error))
+            .map(|message| message.render())
             .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
         Ok(Self {
             source: *source,
             snapshot: Cow::Owned(snapshot),
             findings: Cow::Owned(findings),
             headline: Cow::Owned(headline),
-            project_advice_messages,
+            shared: true,
         })
     }
 
@@ -123,6 +117,7 @@ impl<'a> DigestView<'a> {
                 DigestBaseline::from_scan(
                     culprit_model::identity::ScanReference::of(&p.source.wire().snapshot),
                     p.inputs(native),
+                    &p.source.wire().assessments,
                 )
             });
         build(self, native, baseline, top, top_queries)
@@ -148,7 +143,9 @@ fn build(
     let report = view.source.wire();
     let profile = view.source.snapshot().engine().spec();
     let mut advice = crate::analysis::index_advice_in(&view.source);
-    (view.project_advice_messages)(&mut advice);
+    if view.shared {
+        advice.share_sentences(culprit_model::disclosure::SqlDisclosure::redacted(view.source.snapshot().engine()));
+    }
     let finding_inputs: Vec<_> = view.inputs(native).collect();
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
@@ -162,6 +159,7 @@ fn build(
         DigestComposeInput {
             base: paired.base(),
             findings: &finding_inputs,
+            assessments: &report.assessments,
             headline: &view.headline,
             measurement: view.snapshot.identified_measurement(),
             baseline,
@@ -228,8 +226,7 @@ fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profi
 #[cfg(test)]
 mod tests {
     use super::{Report, Severity, SubjectKind};
-    use culprit_checks::views::digest::{STATEMENT_CHARS, day_over_day, day_sentence};
-    use culprit_model::reports::digest::DigestDay;
+    use culprit_checks::views::digest::STATEMENT_CHARS;
 
     fn report() -> Report {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -241,24 +238,6 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-    }
-
-    #[test]
-    fn an_unknown_bucket_is_not_a_measured_zero_in_the_daily_digest() {
-        let report = report();
-        let mut workload =
-            report.snapshot.checked_pair().unwrap().base().fields().workload.clone().expect("workload fixture");
-        workload.window_start = Some("2026-01-01T00:00:00Z".into());
-        workload.timeline = Some(culprit_model::workload::Timeline {
-            starts: vec!["2026-01-01T00:00:00Z".into()],
-            end: "2026-01-02T00:00:00Z".into(),
-            time_ms: vec![Some(0.0)],
-            executions: vec![Some(0.0)],
-            ..Default::default()
-        });
-        assert_eq!(day_over_day(&workload).unwrap().last_ms, 0.0);
-        workload.timeline.as_mut().unwrap().time_ms[0] = None;
-        assert!(day_over_day(&workload).is_none());
     }
 
     #[test]
@@ -279,82 +258,6 @@ mod tests {
         assert_eq!(d.headline, r.summary.headline);
         // The demo's history covers under a day: no day-over-day comparison.
         assert!(d.database_time.is_none() && d.day.is_none());
-    }
-
-    /// `hours` hourly buckets ending at 2026-10-12T12:00Z, the bucket `i` hours before the end holding `ms(i)`.
-    fn hourly(hours: usize, ms: impl Fn(usize) -> f64) -> crate::Workload {
-        let at = |h: usize| format!("2026-10-{:02}T{:02}:00:00Z", 10 + h / 24, h % 24);
-        let first = 60 - hours;
-        let mut w = report().snapshot.workload.expect("workload");
-        w.window_start = Some(at(first));
-        w.timeline = Some(culprit_model::workload::Timeline {
-            source: Default::default(),
-            starts: (first..60).map(at).collect(),
-            end: at(60),
-            time_ms: (first..60).map(|h| Some(ms(60 - h))).collect(),
-            executions: vec![Some(0.0); hours],
-            unknown: None,
-        });
-        w
-    }
-
-    #[test]
-    fn database_time_compares_the_last_24_hours_with_the_24_before() {
-        // 49 hours of history: 200 ms an hour in the last day, 100 in the day before, an hour older than that.
-        let w = hourly(49, |ago| if ago <= 24 { 200.0 } else { 100.0 });
-        let day = day_over_day(&w).expect("a day");
-        assert_eq!(day, DigestDay { last_ms: 4_800.0, before_ms: Some(2_400.0) });
-        assert_eq!(
-            day_sentence(&day),
-            "Database time: 4.8 s in the last 24 hours, up 2.0× from the 24 hours before (2.4 s)."
-        );
-        // A bucket that straddles a cut counts in proportion: the window starts half way into the first bucket.
-        let mut w = hourly(48, |_| 100.0);
-        if let Some(t) = w.timeline.as_mut() {
-            t.starts[0] = "2026-10-10T11:30:00Z".into();
-        }
-        let day = day_over_day(&w).expect("a day");
-        assert_eq!(day.last_ms, 2_400.0);
-        assert!((day.before_ms.expect("day before") - 2_400.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_day_holding_a_lower_bound_is_not_compared() {
-        // The bucket 30 hours ago holds only a lower bound (a running total fell without a reset): the day before has
-        // no total to compare; one 3 hours ago leaves the last day without one either.
-        let mut w = hourly(49, |_| 100.0);
-        let mark = |w: &mut crate::Workload, ago: usize| {
-            let t = w.timeline.as_mut().unwrap();
-            let mut unknown = t.unknown.clone().unwrap_or_else(|| vec![false; t.starts.len()]);
-            let at = t.starts.len() - ago;
-            unknown[at] = true;
-            t.unknown = Some(unknown);
-        };
-        mark(&mut w, 30);
-        let day = day_over_day(&w).expect("the last day is whole");
-        assert_eq!(day.before_ms, None);
-        mark(&mut w, 3);
-        assert_eq!(day_over_day(&w), None);
-    }
-
-    #[test]
-    fn database_time_without_two_days_of_history() {
-        let day = day_over_day(&hourly(30, |_| 100.0)).expect("a day");
-        assert_eq!(day.before_ms, None);
-        assert_eq!(day_sentence(&day), "Database time: 2.4 s in the last 24 hours.");
-        assert_eq!(day_over_day(&hourly(10, |_| 100.0)), None);
-    }
-
-    #[test]
-    fn database_time_says_how_much_it_moved() {
-        let say = |last_ms, before_ms| day_sentence(&DigestDay { last_ms, before_ms: Some(before_ms) });
-        assert!(
-            say(13_500.0, 10_000.0).contains("up 35% from the 24 hours before (10.0 s)"),
-            "{}",
-            say(13_500.0, 10_000.0)
-        );
-        assert!(say(6_000.0, 10_000.0).contains("down 40% from"), "{}", say(6_000.0, 10_000.0));
-        assert!(say(10_400.0, 10_000.0).contains("about the same as the 24 hours before"));
     }
 
     #[test]
@@ -578,17 +481,20 @@ mod tests {
         let mut index = report.snapshot.indexes[0].clone();
         index.schema = "dbo".into();
         index.table = "orders".into();
-        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(SharedResourceIdentity {
-                engine: culprit_portable_roster::engine_ids::MSSQL,
-                kind: SharedResourceKind::Node,
-                namespace: NativeIdentity::new("controlled-native-cluster"),
-                native: NativeIdentity::new("controlled-native-member"),
-            }),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            lock_escalations: count,
-            ..Default::default()
-        });
+        index.native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Node,
+                    namespace: NativeIdentity::new("controlled-native-cluster"),
+                    native: NativeIdentity::new("controlled-native-member"),
+                }),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                lock_escalations: count,
+                ..Default::default()
+            }
+            .into(),
+        );
         let owner = culprit_model::finding::CatalogObjectRef::from(&index.base);
         report.snapshot.indexes = vec![index];
         let mut report = with_escalations(report, count);
@@ -604,7 +510,7 @@ mod tests {
             let mut second = observed.snapshot.indexes[0].clone();
             second.schema = "shop".into();
             second.table = "sales.orders".into();
-            second.contention.as_mut().unwrap().lock_escalations = other;
+            second.contention_mut().unwrap().lock_escalations = other;
             let first = &mut observed.snapshot.indexes[0];
             first.schema = "shop.sales".into();
             first.table = "orders".into();
@@ -618,7 +524,8 @@ mod tests {
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = observed(7.0, 6.0);
         current.snapshot.indexes.reverse();
-        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
+        current.snapshot.mssql_mut().unwrap().escalations_before =
+            current.snapshot.index_baselines_from(&previous.snapshot).escalations;
 
         let roster = culprit_portable_roster::builtin_roster();
         let growth = |before: &Report, after: &Report| {
@@ -657,7 +564,8 @@ mod tests {
         assert_ne!(previous.findings.last().unwrap().metrics[0].label, english_label);
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = with_native_escalations(report(), 7.0);
-        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
+        current.snapshot.mssql_mut().unwrap().escalations_before =
+            current.snapshot.index_baselines_from(&previous.snapshot).escalations;
         {
             let roster = culprit_portable_roster::builtin_roster();
             let owner = crate::native_spec(roster.require(&current.snapshot.server.engine).unwrap());
@@ -728,7 +636,7 @@ mod tests {
             .again
             .is_empty()
         );
-        current.snapshot.indexes[0].contention.as_mut().unwrap().source_owner = None;
+        current.snapshot.indexes[0].contention_mut().unwrap().source_owner = None;
         assert!(
             {
                 let report: &crate::Report = &current;
@@ -778,7 +686,7 @@ mod tests {
         let first = &d.top_queries[0];
         assert_eq!(first.id, heaviest.id);
         let rules = source.policies().plan_for_engine(source.snapshot().engine());
-        assert_eq!(first.label, rules.query_handle_of(heaviest).words());
+        assert_eq!(first.label, rules.query_handle_of(heaviest, source.snapshot().engine().grammar()).words());
         assert!(first.db_time_share.is_some_and(|s| s > 0.0 && s <= 1.0));
         assert!(!first.statement.contains('\n') && first.statement.chars().count() <= STATEMENT_CHARS);
         // Every finding about it, by subject or by the queries it names.
@@ -837,7 +745,7 @@ mod tests {
     #[test]
     fn azure_index_recommendations_join_the_advice() {
         let mut s = report().snapshot;
-        s.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        s.mssql_mut().unwrap().tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
             recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
                 name: "IR_1".into(),
                 kind: "CreateIndex".into(),
@@ -907,7 +815,7 @@ mod tests {
         let finding =
             report.findings.iter_mut().find(|finding| Some(finding.id.as_str()) == azure.finding.as_deref()).unwrap();
         finding.fix.as_mut().unwrap().sql = None;
-        assert!(report.snapshot.tuning.as_ref().unwrap().recommendations[0].script.is_some());
+        assert!(report.snapshot.mssql().unwrap().tuning.as_ref().unwrap().recommendations[0].script.is_some());
         let reduced = {
             let report: &crate::Report = &report;
             let roster =
@@ -919,7 +827,7 @@ mod tests {
         let native = reduced.create.iter().find(|entry| entry.source == "azure").unwrap();
         assert!(native.sql.is_none(), "raw native scripts cannot restore withheld executable advice");
 
-        let recommendation = report.snapshot.tuning.as_ref().unwrap();
+        let recommendation = report.snapshot.mssql().unwrap().tuning.as_ref().unwrap();
         let paired = report.snapshot.checked_pair().unwrap();
         let linked = report.findings.iter_mut().find(|f| Some(f.id.as_str()) == native.finding.as_deref()).unwrap();
         linked.inactive = true;
@@ -985,7 +893,7 @@ mod tests {
         }
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
-        let mut view = super::DigestView::for_publication(&source, |_| {}).unwrap();
+        let mut view = super::DigestView::for_publication(&source).unwrap();
         let top = |view: &super::DigestView<'_>| super::heaviest_queries(view, &[], 1);
         let ranked = top(&view).unwrap();
         assert_eq!(ranked.len(), 1);
@@ -1019,31 +927,12 @@ mod tests {
         let contributions = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&contributions).unwrap();
         assert_eq!(scan.application_queries().map(|(position, _)| position).collect::<Vec<_>>(), [1, 3]);
-        let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
+        let view = super::DigestView::for_publication(&source).unwrap();
         let top = super::heaviest_queries(&view, &[], 4).unwrap();
         assert_eq!(top.len(), 2);
         for position in [1, 3] {
             assert!(top.iter().any(|q| q.id == report.snapshot.queries()[position].id));
         }
-    }
-
-    #[test]
-    fn masked_deadlock_tables_do_not_merge_independent_patterns() {
-        let source = with_deadlocks(vec![
-            deadlock("2026-10-11T11:00:00Z", "opposite-order", &["first.orders"]),
-            deadlock("2026-10-11T10:00:00Z", "opposite-order", &["second.orders"]),
-            deadlock("2026-10-11T09:00:00Z", "opposite-order", &["first.orders"]),
-        ]);
-        let original = source.snapshot.deadlocks.as_ref().unwrap();
-        let mut displayed = original.clone();
-        for deadlock in &mut displayed.deadlocks {
-            deadlock.objects = vec!["….orders".into()];
-        }
-        let result =
-            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
-        assert_eq!(result.count, Some(3));
-        assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
-        assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
     }
 
     #[test]
@@ -1126,7 +1015,7 @@ mod tests {
         r.snapshot.deadlocks = None;
         r.snapshot.notes.push(culprit_model::CollectorNote {
             collector: "deadlocks".into(),
-            message: culprit_model::LocalizedText::raw("Reading deadlocks needs VIEW SERVER STATE."),
+            message: culprit_model::LocalizedText::engine("Reading deadlocks needs VIEW SERVER STATE."),
             table: None,
         });
         let d = {
@@ -1142,7 +1031,7 @@ mod tests {
         let mut r = with_deadlocks(Vec::new());
         if let Some(d) = r.snapshot.deadlocks.as_mut() {
             d.counted = Some(3.0);
-            d.note = Some("Postgres counts deadlocks; their details are in the server log.".into());
+            d.note = Some(culprit_model::LocalizedText::engine("Postgres counts deadlocks."));
         }
         let d = {
             let report: &crate::Report = &r;
@@ -1233,14 +1122,18 @@ mod tests {
                 title: String::new(),
                 status: culprit_model::check_evidence::CheckStatus::Assessed,
                 reason: None,
+                reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
+                unlisted: Vec::new(),
             },
             culprit_model::check_evidence::CheckAssessment {
                 check: culprit_model::CheckId::from_static("team:policy"),
                 title: String::new(),
                 status: culprit_model::check_evidence::CheckStatus::Unavailable,
-                reason: Some("The policy source was unavailable.".into()),
+                reason: Some(culprit_model::LocalizedText::engine("The policy source was unavailable.")),
+                reason_about: Vec::new(),
                 assessed_queries: Vec::new(),
+                unlisted: Vec::new(),
             },
         ];
         assert!(

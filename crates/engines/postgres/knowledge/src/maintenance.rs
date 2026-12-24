@@ -44,16 +44,6 @@ impl FreezeAge {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct WalCounters {
-    pub stats_reset: Option<UtcInstant>,
-    pub wal_bytes: Option<Counter>,
-    pub wal_buffers_full: Option<Counter>,
-    pub write_ms: Option<f64>,
-    pub sync_ms: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct Checkpoints {
     pub timed: Option<Counter>,
     pub requested: Option<Counter>,
@@ -69,24 +59,9 @@ pub struct ArchiveCounters {
     pub stats_reset: Option<UtcInstant>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct AutovacuumWorker {
-    pub pid: u32,
-    pub database_oid: u32,
-    pub backend_start: UtcInstant,
-    pub query_start: Option<UtcInstant>,
-    pub wait_event_type: Option<String>,
-    pub wait_event: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct CronJob {
-    pub jobid: i64,
-    pub schedule: String,
-    pub active: bool,
-}
+/// What `ALTER TABLE … SET` stored for the table `c`. PostgreSQL keeps the settings of its TOAST table with that table and
+/// without their prefix, so they get it back here.
+pub(crate) const OPTIONS_SQL: &str = "array_to_string(c.reloptions || ARRAY(SELECT 'toast.' || o FROM pg_class t, unnest(t.reloptions) AS o WHERE t.oid = c.reltoastrelid), ',')";
 
 /// The scan keeps heap options, partition bounds, triggers and the database reset clock.
 pub fn heap_storage_sql(version_num: u32) -> String {
@@ -105,7 +80,7 @@ pub fn heap_storage_sql(version_num: u32) -> String {
                 CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
                 (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
                   WHERE d.datname = current_database()) AS counter_hours,
-                array_to_string(c.reloptions, ',') AS options,
+                {OPTIONS_SQL} AS options,
                 {partition_bound} AS partition_bound,
                 (SELECT string_agg(
                             tg.tgname || ':' ||
@@ -264,6 +239,11 @@ pub fn legacy_file_io_sql() -> String {
     )
 }
 
+/// Storage parameters hold no commas; their values are numbers and booleans.
+pub(crate) fn storage_options(joined: &str) -> Vec<String> {
+    joined.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
+}
+
 pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_model::Result<HeapStorage> {
     use crate::row_helpers::{integer, invalid, list, number, opt_text, text};
     let optional = |alias| row.value(alias).ok_or_else(invalid);
@@ -284,12 +264,7 @@ pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_mo
         planner_rows: real("planner_rows")?,
         fillfactor: real("fillfactor")?,
         counter_hours: number(row, "counter_hours").filter(|hours| *hours > 0.0),
-        // Storage parameters hold no commas; their values are numbers and booleans.
-        options: opt_text(row, "options")
-            .map(|options| {
-                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
-            })
-            .unwrap_or_default(),
+        options: opt_text(row, "options").as_deref().map(storage_options).unwrap_or_default(),
         partition_bound: opt_text(row, "partition_bound").filter(|value| !value.is_empty()),
         triggers: list(row, "triggers").into_iter().filter(|value| !value.is_empty()).collect(),
         last_autovacuum: None,
@@ -383,7 +358,6 @@ pub fn decode_file_io_row(
     }
     let timed = |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
     Some(FileIo {
-        name_token: None,
         context: FileIoContext::STORAGE,
         name: name.into(),
         kind,
@@ -417,7 +391,6 @@ pub fn decode_legacy_file_io_row(
     Some(FileIo {
         context: FileIoContext::STORAGE,
         name: "Tables and indexes".into(),
-        name_token: None,
         kind: FileKind::Data,
         database: None,
         reads,
@@ -446,7 +419,6 @@ pub fn decode_wal_flush_row(r: &impl culprit_protocol::NativeRow) -> Option<culp
     Some(FileIo {
         context: FileIoContext::STORAGE,
         name: "WAL".into(),
-        name_token: None,
         kind: FileKind::Log,
         database: None,
         reads: 0.0,

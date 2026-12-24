@@ -96,6 +96,8 @@ fn resources_human_output_escapes_and_bounds_labels_and_never_displays_private_p
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("native\nsource"));
     assert!(text.len() < 2000);
+    report.resources[0].database_name = r#"it's "HOST\SQL01""#.into();
+    assert!(human(&report).contains(r#"it's "HOST\SQL01""#), "a name is shown as it's written");
     for secret in [
         &report.resources[0].position.resource_id,
         &report.resources[0].position.source_id,

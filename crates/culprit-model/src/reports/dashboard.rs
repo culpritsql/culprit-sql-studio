@@ -6,10 +6,64 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    EngineId, Environment, format,
-    i18n::{CatalogKey, LanguageContext},
+    EngineId, Environment, GrammarProfile, format,
+    i18n::{self, CatalogKey, LanguageContext, MessageValue, Recording, ReportText},
+    redact::shown_argument,
     t,
 };
+
+/// How a text of a tile was written, so that a shared copy can write it again without a customer's value. Only a live
+/// producer supplies one, as with a [`MetricDefinition`].
+#[derive(Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+enum Recipe {
+    #[default]
+    Unknown,
+    Written(MessageValue),
+    /// A name on its own, with what it names. No recipe stands behind it.
+    Named(&'static str, String),
+}
+
+impl Recipe {
+    fn of(text: &str, recorded: &str, recording: &Recording) -> Self {
+        let recorded = recorded.trim_end_matches('.');
+        let recipe = Self::readings(text).into_iter().find_map(|text| recording.value(recorded, &text));
+        recipe.filter(|recipe| !matches!(recipe, MessageValue::Text(_))).map_or(Self::Unknown, Self::Written)
+    }
+
+    /// A tile makes a sentence of some titles and takes the second of two periods away, which no recipe knows.
+    fn readings(text: &str) -> [String; 3] {
+        [text.to_owned(), text.strip_suffix('.').unwrap_or(text).to_owned(), format!("{text}.")]
+    }
+
+    fn keep(&mut self, text: Option<&str>, recorded: Option<&str>, recording: &Recording) {
+        if let (Some(text), Some(recorded)) = (text, recorded)
+            && let written @ Self::Written(_) = Self::of(text, recorded, recording)
+        {
+            *self = written;
+        }
+    }
+
+    /// The text without a customer's value, or nothing when it isn't what the recipe wrote.
+    fn shared(
+        &self,
+        text: &str,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        if text.is_empty() {
+            return Some(String::new());
+        }
+        let recipe = match self {
+            Self::Unknown => return None,
+            Self::Written(recipe) => recipe,
+            Self::Named(role, name) => return shown_argument(role, name, grammar).filter(|_| text == name),
+        };
+        let written = Self::readings(text).into_iter().position(|text| recipe.matches_rendering(&text))?;
+        let shown = recipe.shared_naming(grammar, known_error)?.render_text();
+        Some(if written == 0 { shown } else { format!("{}.", shown.trim_end_matches('.')) })
+    }
+}
 
 /// One database at a glance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -25,7 +79,8 @@ pub struct Dashboard {
     pub report_id: String,
     pub taken_at: String,
     /// What the workload numbers cover, e.g. "Query Store, the last 7 days".
-    pub coverage: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub coverage: Option<ReportText>,
     /// One sentence for the whole database: what to look at first, or that nothing needs a look.
     pub headline: String,
     /// Tiles that need a look, most urgent first.
@@ -36,6 +91,19 @@ pub struct Dashboard {
 impl Dashboard {
     pub fn tile(&self, key: TileKey) -> Option<&Tile> {
         self.tiles.iter().find(|t| t.key == key)
+    }
+
+    /// Word a dashboard twice, the second time to learn how its texts were written.
+    pub fn worded(word: impl Fn() -> Self) -> Self {
+        let mut dashboard = word();
+        let (recorded, recording) = i18n::record(word);
+        for (text, recorded) in dashboard.coverage.iter_mut().zip(&recorded.coverage) {
+            text.keep(recorded, &recording);
+        }
+        for (tile, recorded) in dashboard.tiles.iter_mut().zip(&recorded.tiles) {
+            tile.keep_recipes(recorded, &recording);
+        }
+        dashboard
     }
 }
 
@@ -131,6 +199,10 @@ pub struct Tile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scope: Option<crate::MeasurementScope>,
+    /// How the title, the takeaway and the detail were written.
+    #[serde(skip)]
+    #[ts(skip)]
+    recipes: [Recipe; 3],
 }
 
 /// The next operation supported by the admitted profile and the tile's evidence.
@@ -192,7 +264,43 @@ impl Tile {
             fix_sql: None,
             next: None,
             scope: None,
+            recipes: Default::default(),
         }
+    }
+
+    /// As [`Dashboard::worded`], for a tile that a live read replaces.
+    pub fn worded(word: impl Fn() -> Self) -> Self {
+        let mut tile = word();
+        let (recorded, recording) = i18n::record(word);
+        tile.keep_recipes(&recorded, &recording);
+        tile
+    }
+
+    fn keep_recipes(&mut self, recorded: &Self, recording: &Recording) {
+        let [title, takeaway, detail] = &mut self.recipes;
+        title.keep(Some(&self.title), Some(&recorded.title), recording);
+        takeaway.keep(Some(&self.takeaway), Some(&recorded.takeaway), recording);
+        detail.keep(self.detail.as_deref(), recorded.detail.as_deref(), recording);
+        for (item, recorded) in self.items.iter_mut().zip(&recorded.items) {
+            let [label, value] = &mut item.recipes;
+            label.keep(Some(&item.label), Some(&recorded.label), recording);
+            value.keep(item.value.as_deref(), recorded.value.as_deref(), recording);
+        }
+    }
+
+    /// The title, the takeaway and the detail without a customer's value. One that nothing vouches for is missing.
+    /// `known_error` names an error that the engine documents, as [`crate::i18n::Message::shared_naming`].
+    pub fn shared_words(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> [Option<String>; 3] {
+        let [title, takeaway, detail] = &self.recipes;
+        [
+            title.shared(&self.title, grammar, known_error),
+            takeaway.shared(&self.takeaway, grammar, known_error),
+            self.detail.as_deref().and_then(|text| detail.shared(text, grammar, known_error)),
+        ]
     }
 
     pub fn metric(&self, key: &str) -> Option<&TileMetric> {
@@ -227,7 +335,7 @@ impl TileMetric {
     }
 
     /// Rebuild all text from the producer's definition. The label and text on the wire are
-    /// intended for local display only, including those from an older version of Culprit.
+    /// for local display only.
     pub fn public_measurement(&self) -> Option<Self> {
         Some(self.definition?.render(self.value))
     }
@@ -277,7 +385,7 @@ pub enum MetricFormat {
 impl MetricFormat {
     fn render(self, value: Option<f64>, language: &LanguageContext) -> String {
         match (self, value) {
-            (Self::AtLeast(count), _) => t!("view.dashboard.now.at_least", count = count.to_string()),
+            (Self::AtLeast(count), _) => t!("view.dashboard.now.at_least", count = format::digits(count.to_string())),
             (Self::Integer | Self::IntegerOr(_), Some(v)) => v.to_string(),
             (Self::Count, Some(v)) => format::count(v),
             (Self::Duration, Some(v)) => format::duration(v),
@@ -315,18 +423,18 @@ pub fn last(hours: f64) -> String {
         return t!("view.dashboard.last.day");
     }
     match span_of(hours) {
-        Span::Days(n) => t!("view.dashboard.last.days", n = n, count = n.to_string()),
-        Span::Hours(n) => t!("view.dashboard.last.hours", n = n, count = n.to_string()),
-        Span::Minutes(n) => t!("view.dashboard.last.minutes", n = n, count = n.to_string()),
+        Span::Days(n) => t!("view.dashboard.last.days", n = n, count = format::digits(n.to_string())),
+        Span::Hours(n) => t!("view.dashboard.last.hours", n = n, count = format::digits(n.to_string())),
+        Span::Minutes(n) => t!("view.dashboard.last.minutes", n = n, count = format::digits(n.to_string())),
     }
 }
 
 /// "2 days", "7 hours", "1 minute".
 pub fn span(hours: f64) -> String {
     match span_of(hours) {
-        Span::Days(n) => t!("view.dashboard.span.days", n = n, count = n.to_string()),
-        Span::Hours(n) => t!("view.dashboard.span.hours", n = n, count = n.to_string()),
-        Span::Minutes(n) => t!("view.dashboard.span.minutes", n = n, count = n.to_string()),
+        Span::Days(n) => t!("view.dashboard.span.days", n = n, count = format::digits(n.to_string())),
+        Span::Hours(n) => t!("view.dashboard.span.hours", n = n, count = format::digits(n.to_string())),
+        Span::Minutes(n) => t!("view.dashboard.span.minutes", n = n, count = format::digits(n.to_string())),
     }
 }
 
@@ -369,6 +477,10 @@ pub struct TileItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scope: Option<crate::MeasurementScope>,
+    /// How the label and the value were written.
+    #[serde(skip)]
+    #[ts(skip)]
+    recipes: [Recipe; 2],
 }
 
 impl TileItem {
@@ -384,7 +496,28 @@ impl TileItem {
             finding_id: None,
             at: None,
             scope: None,
+            recipes: Default::default(),
         }
+    }
+
+    /// Say what the label names, when it is a name and no sentence. A shared copy then shows it by the rules for an
+    /// argument with this role.
+    pub fn named(mut self, role: &'static str) -> Self {
+        self.recipes[0] = Recipe::Named(role, self.label.clone());
+        self
+    }
+
+    /// The label and the value without a customer's value, as [`Tile::shared_words`].
+    pub fn shared_words(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> [Option<String>; 2] {
+        let [label, value] = &self.recipes;
+        [
+            label.shared(&self.label, grammar, known_error),
+            self.value.as_deref().and_then(|text| value.shared(text, grammar, known_error)),
+        ]
     }
 }
 

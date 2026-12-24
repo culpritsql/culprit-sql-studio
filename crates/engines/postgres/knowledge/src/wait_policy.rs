@@ -23,10 +23,6 @@ pub static WAITS: WaitPolicy = WaitPolicy {
     dashboard: DashboardWaitPolicy::SampledSessions { timing_disabled: io_timing_disabled, missing: missing_tile },
     history: IntervalHistoryPolicy::NONE,
     local_words: None,
-    display_labels: &[
-        culprit_model::catalog_key!("provider.postgres.wait.data_files"),
-        culprit_model::catalog_key!("provider.postgres.wait.running"),
-    ],
     report_notes,
 };
 

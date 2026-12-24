@@ -4,6 +4,7 @@ use super::{
 use crate::Finding;
 use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset};
 use crate::{DerivedChange, DerivedFinding};
+use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::{
@@ -130,7 +131,7 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
     let prefix = owner.dialect().advice_fragments().intern("UPDATE STATISTICS ").unwrap();
     let advice = AdviceSql::from_parts(vec![
         AdvicePart::fragment(prefix),
-        AdvicePart::schema_object("orders82", AdviceIdentifierQuote::Strict),
+        AdvicePart::identifier("orders82", AdviceIdentifierQuote::Strict),
     ]);
     let untyped = serde_json::to_value(&original).unwrap();
     assert!(untyped.get("advice_engine").is_none());
@@ -299,9 +300,9 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
             database: Some("shop".into()),
             scope: FileScope::Database,
             native_name: None,
-            total_bytes: Some("2048".into()),
-            used_bytes: Some("1024".into()),
-            limit_bytes: Some("4096".into()),
+            total_bytes: Some(Counter::new(2048)),
+            used_bytes: Some(Counter::new(1024)),
+            limit_bytes: Some(Counter::new(4096)),
             growth_enabled: Some(true),
             reuse_wait: Some("NOTHING".into()),
             parts: vec![],
@@ -381,7 +382,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
                 native: NativeIdentity::new("q1"),
                 references: StatementReferences { query: None, plan: None },
             },
-            executions: "1".into(),
+            executions: Counter::new(1),
             metrics: vec![],
             first_execution_at: None,
             last_execution_at: None,

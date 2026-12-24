@@ -5,7 +5,10 @@ pub mod change_capture;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{DatabaseIdentity, EngineId, EngineOwners, LocalizedText, Metric, SourceId, SourceState, Unit, UtcInstant};
+use crate::{
+    Counter, DatabaseIdentity, EngineId, EngineOwners, LocalizedText, Metric, SourceId, SourceState, Unit, UtcInstant,
+    i18n::Message,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
 #[engine_owners(api = crate)]
@@ -67,12 +70,72 @@ impl SectionHeader {
     }
 }
 
+/// What a value is. Its type decides how it is shown and what a shared report keeps of it. The key only names it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SectionCell {
-    Text { text: LocalizedText },
-    Number { value: Option<f64>, unit: Unit },
+    /// The source reported nothing here, which isn't zero.
+    Missing,
+    /// Words from the message catalog. A shared report withholds any other text.
+    Text {
+        text: LocalizedText,
+    },
+    /// A measurement, rounded for reading.
+    Number {
+        value: f64,
+        unit: Unit,
+    },
+    /// A counter, with every digit.
+    Counter {
+        value: Counter,
+    },
+    /// A number that names something of the engine's own, such as a page or an error. It is never rounded or grouped.
+    Code {
+        code: Counter,
+    },
+    Time {
+        at: UtcInstant,
+    },
+    /// A time that the source reported without its offset.
+    LocalTime {
+        at: String,
+    },
+    /// The name or the ID of something in the user's system, which a shared report shows. A value from a table or a
+    /// statement is text.
+    Name {
+        value: String,
+    },
+}
+
+impl SectionCell {
+    pub fn name(value: impl Into<String>) -> Self {
+        Self::Name { value: value.into() }
+    }
+}
+
+impl From<Counter> for SectionCell {
+    fn from(value: Counter) -> Self {
+        Self::Counter { value }
+    }
+}
+
+impl From<Message> for SectionCell {
+    fn from(message: Message) -> Self {
+        Self::Text { text: message.into() }
+    }
+}
+
+impl<Value: Into<SectionCell>> From<Option<Value>> for SectionCell {
+    fn from(value: Option<Value>) -> Self {
+        value.map_or(Self::Missing, Into::into)
+    }
+}
+
+impl From<UtcInstant> for SectionCell {
+    fn from(at: UtcInstant) -> Self {
+        Self::Time { at }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, EngineOwners)]
@@ -81,6 +144,12 @@ pub struct SectionValue {
     pub key: String,
     pub label: LocalizedText,
     pub cell: SectionCell,
+}
+
+impl SectionValue {
+    pub fn new(key: impl Into<String>, label: impl Into<LocalizedText>, cell: impl Into<SectionCell>) -> Self {
+        Self { key: key.into(), label: label.into(), cell: cell.into() }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, EngineOwners)]
@@ -126,12 +195,19 @@ pub struct GenericSection {
 }
 
 impl GenericSection {
-    pub fn text(&self, key: &str) -> Option<&LocalizedText> {
-        self.body.values.iter().find_map(|value| match &value.cell {
-            SectionCell::Text { text } if value.key == key => Some(text),
-            _ => None,
-        })
+    pub fn value(&self, key: &str) -> Option<&SectionCell> {
+        cell(&self.body.values, key)
     }
+}
+
+impl SectionEntry {
+    pub fn value(&self, key: &str) -> Option<&SectionCell> {
+        cell(&self.values, key)
+    }
+}
+
+fn cell<'a>(values: &'a [SectionValue], key: &str) -> Option<&'a SectionCell> {
+    values.iter().find(|value| value.key == key).map(|value| &value.cell)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]

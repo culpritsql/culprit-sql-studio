@@ -15,7 +15,10 @@ pub(super) const FIRST: &str = "2020-01-01T08:01:00Z";
 pub(super) const LAST: &str = "2020-01-01T08:01:01Z";
 
 pub(super) fn authority(at: &str) -> Rec {
-    replace(&crate::activity::database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))])
+    replace(
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(5),
+        &[("observed_at", Val::Text(at.into()))],
+    )
 }
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
     with_authority(before, after, shutdown, true)
@@ -34,7 +37,7 @@ pub(super) fn with_authority(before: Rec, after: Rec, shutdown: SourceShutdown, 
     native.shutdown = shutdown;
     StreamingRead {
         native,
-        batches: vec![batch(crate::test_support::archive_rows::compilation_row(), true)].into(),
+        batches: vec![batch(culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(), true)].into(),
         starts: 0,
         pause_batches: false,
     }
@@ -144,7 +147,7 @@ pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &Collectio
                     Ok(vec![clock(LAST)]),
                     Ok(vec![after]),
                 ],
-                vec![batch(crate::test_support::archive_rows::compilation_row(), true).unwrap()],
+                vec![batch(culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(), true).unwrap()],
                 budget.clone(),
             );
             logical_capture(io, budget)

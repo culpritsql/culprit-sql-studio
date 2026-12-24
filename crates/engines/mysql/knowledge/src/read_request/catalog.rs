@@ -23,10 +23,10 @@ impl ReadDeclaration {
             purpose: self.purpose,
             selector: bind(self.kind),
             subjects: vec![self.kind.subject()],
-            budget: self.budget.clone(),
+            budget: self.budget(),
             admission: RecipeAdmission::Unqualified,
         };
-        if self.kind.profile(self.id)
+        if self.guarded
             && let Ok(digest) = fingerprint(self)
             && culprit_model::valid_digest(&digest)
         {

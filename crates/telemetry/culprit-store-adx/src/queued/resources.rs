@@ -118,11 +118,7 @@ impl StorageResource {
                     if expiry.is_some() {
                         return Err(invalid());
                     }
-                    expiry = Some(
-                        chrono::DateTime::parse_from_rfc3339(&decode_expiry(value)?)
-                            .map_err(|_| invalid())?
-                            .with_timezone(&chrono::Utc),
-                    );
+                    expiry = Some(culprit_model::parse_utc_instant(&decode_expiry(value)?).map_err(|_| invalid())?);
                 }
                 _ => (),
             }

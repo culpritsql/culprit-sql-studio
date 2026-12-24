@@ -47,8 +47,12 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     )
     .unwrap();
     let policy = crate::fixture_admission::admit_plan(&plan).policy();
-    culprit_core::analysis::present_retained_plan_in(&mut plan, "Independent native plan-cache period", policy)
-        .unwrap();
+    culprit_core::analysis::present_retained_plan_in(
+        &mut plan,
+        culprit_model::i18n::ReportText::display_only("Independent native plan-cache period"),
+        policy,
+    )
+    .unwrap();
     let options = ExportOptions::default();
     let markdown = crate::fixture_admission::fixture_plan_file(
         &plan,
@@ -119,73 +123,45 @@ fn report_quoting_values() -> (Report, culprit_model::FindingId) {
 }
 
 #[test]
-fn shared_server_banners_retain_only_owner_labels_and_numeric_versions() {
-    let (mut report, id) = report_quoting_values();
+fn a_shared_server_keeps_its_banner_and_loses_a_password() {
+    let (mut report, _) = report_quoting_values();
     let server = &mut report.snapshot.server;
-    server.product = "SQL Server privatebanner".into();
-    server.version = "16.0.4295.3-privatebanner".into();
-    server.edition = Some("Developer Edition privatebanner".into());
-    server.cloud = Some("privatebanner".into());
-    server.platform = None;
+    server.product = "SQL Server on db-01".into();
+    server.version = "16.0.4295.3 (custom build)".into();
+    server.edition = Some("Developer Edition password=hunter2".into());
     let admitted = crate::fixture_admission::admit_report(&report);
     let public = crate::presentation::disclosure::report(&admitted).unwrap();
     let server = &public.snapshot.server;
-    assert_eq!(server.product, "SQL Server");
-    assert_eq!(server.version, "16.0.4295.3");
-    assert_eq!(server.edition, None);
-    assert_eq!(server.cloud, None);
-    let finding = report.findings.iter().find(|f| f.id == id).unwrap();
-    for redact in [true, false] {
-        let options = ExportOptions { redact, ..Default::default() };
-        for page in [
-            finding_html_in(&admitted, finding, &options).unwrap(),
-            finding_markdown_in(&admitted, finding, &options).unwrap(),
-            report_html_in(&admitted, &options).unwrap(),
-            report_markdown_in(&admitted, &options).unwrap(),
-        ] {
-            assert_eq!(page.contains("privatebanner"), !redact);
-            assert!(page.contains("SQL Server"));
-        }
+    assert_eq!(server.product, "SQL Server on db-01");
+    assert_eq!(server.version, "16.0.4295.3 (custom build)");
+    assert_eq!(server.edition.as_deref(), Some("Developer Edition password=…"));
+    for page in [
+        report_html_in(&admitted, &ExportOptions::default()).unwrap(),
+        report_markdown_in(&admitted, &ExportOptions::default()).unwrap(),
+    ] {
+        assert!(page.contains("SQL Server on db-01") && !page.contains("hunter2"));
     }
 }
 
 #[test]
-fn shared_server_labels_preserve_native_edition_and_derive_cloud_from_platform() {
-    let (mut report, _) = report_quoting_values();
-    let server = &mut report.snapshot.server;
-    server.product = "Azure SQL Managed Instance".into();
-    server.edition = Some("Developer Edition (64-bit)".into());
-    server.cloud = Some("privatebanner".into());
-    server.platform = Some(culprit_model::Platform::AzureSqlManagedInstance);
-    let admitted = crate::fixture_admission::admit_report(&report);
-    let public = crate::presentation::disclosure::report(&admitted).unwrap();
-    let server = &public.snapshot.server;
-    assert_eq!(server.product, "Azure SQL Managed Instance");
-    assert_eq!(server.cloud.as_deref(), Some("Azure SQL Managed Instance"));
-    assert_eq!(server.edition.as_deref(), Some("Developer Edition (64-bit)"));
-}
-
-#[test]
-fn masked_exports_identify_each_finding_without_disclosing_the_original_subject() {
+fn an_export_names_its_finding_by_the_id_that_opens_it() {
     let (mut report, _) = report_quoting_values();
     let mut first = report.findings.iter().find(|f| f.check == "missing-index").unwrap().clone();
     let mut second = first.clone();
-    first.id = culprit_model::FindingId::new(&first.check, "tenant_secret_501.orders").unwrap();
-    second.id = culprit_model::FindingId::new(&second.check, "tenant_secret_501.items").unwrap();
+    first.id = culprit_model::FindingId::new(&first.check, "shop.orders").unwrap();
+    second.id = culprit_model::FindingId::new(&second.check, "shop.items").unwrap();
     report.findings = vec![first, second];
     let admitted = crate::fixture_admission::admit_report(&report);
     let selection = crate::ReportSelection::new(&report);
-    assert_eq!(selection.finding_index_as_published("missing-index:[redacted]"), None);
     for (index, finding) in report.findings.iter().enumerate() {
-        let public = format!("missing-index:[redacted]-{}", index + 1);
-        assert_eq!(selection.finding_index_as_published(&public), Some(index));
-        assert_eq!(selection.finding_index_as_published(finding.id.as_str()), None);
-        for render in [finding_html_in, finding_markdown_in] {
-            let masked = render(&admitted, finding, &ExportOptions { redact: true, ..Default::default() }).unwrap();
-            assert!(masked.contains(&public));
-            assert!(!masked.contains("tenant_secret_501"));
-            let raw = render(&admitted, finding, &ExportOptions { redact: false, ..Default::default() }).unwrap();
-            assert!(raw.contains(finding.id.as_str()));
+        assert_eq!(selection.finding_index_as_published(finding.id.as_str()), Some(index));
+        for options in [ExportOptions::default(), ExportOptions::for_local_reader()] {
+            for page in [
+                finding_html_in(&admitted, finding, &options).unwrap(),
+                finding_markdown_in(&admitted, finding, &options).unwrap(),
+            ] {
+                assert!(page.contains(finding.id.as_str()));
+            }
         }
     }
 }
@@ -197,13 +173,13 @@ fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     let markdown = crate::export::finding_markdown_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
-        &ExportOptions { redact: true, ..Default::default() },
+        &ExportOptions::default(),
     )
     .unwrap();
     let html = crate::export::finding_html_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
-        &ExportOptions { redact: true, ..Default::default() },
+        &ExportOptions::default(),
     )
     .unwrap();
     let detail = serde_json::to_string(&finding_detail(&report, finding)).expect("json");
@@ -216,7 +192,7 @@ fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     let raw = crate::export::finding_markdown_in(
         &crate::fixture_admission::admit_report(&report),
         finding,
-        &ExportOptions { redact: false, ..Default::default() },
+        &ExportOptions::for_local_reader(),
     )
     .unwrap();
     assert!(raw.contains("9b9143e3"));
@@ -275,30 +251,27 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_plugin_values() {
 }
 
 #[test]
-fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_notes() {
+fn a_shared_finding_says_why_deadlocks_are_missing_and_leaves_out_an_engines_words() {
     for (fixture, expected, database_scoped) in [
         (include_str!("../../../../fixtures/mariadb-demo.report.json"), "most recent deadlock", false),
         (include_str!("../../../../fixtures/pg-demo.report.json"), "server log", true),
     ] {
         let mut report: Report = serde_json::from_str(fixture).unwrap();
-        report.snapshot.deadlocks.as_mut().unwrap().note = Some("private-collector-endpoint".into());
+        let note = |report: &Report| shared_report(report).snapshot().deadlocks.as_ref().unwrap().note.clone().unwrap();
+        assert!(note(&report).contains(expected), "{}", note(&report));
         let shared = shared_report(&report);
-        let note = shared.snapshot().deadlocks.as_ref().unwrap().note.as_deref().unwrap();
-        assert!(note.contains(expected), "{note}");
-        assert!(!note.contains("private-collector-endpoint"));
         let finding = shared.findings().iter().find(|f| f.check == "deadlocks");
         if database_scoped {
-            let markdown = crate::export::finding_markdown_in(
-                &crate::fixture_admission::admit_report(&report),
-                finding.unwrap(),
-                &ExportOptions::default(),
-            )
-            .unwrap();
+            let report = crate::fixture_admission::admit_report(&report);
+            let markdown =
+                crate::export::finding_markdown_in(&report, finding.unwrap(), &ExportOptions::default()).unwrap();
             assert!(markdown.contains(expected), "{markdown}");
-            assert!(!markdown.contains("private-collector-endpoint"));
         } else {
             assert!(finding.is_none(), "a shared server deadlock must not grade the selected database");
         }
+        let private = culprit_model::LocalizedText::engine("private-collector-endpoint");
+        report.snapshot.deadlocks.as_mut().unwrap().note = Some(private);
+        assert_eq!(note(&report).text(), "…");
     }
 }
 
@@ -330,7 +303,7 @@ fn report_with_planted_values() -> Report {
 #[test]
 fn shared_text_projects_the_original_finding_without_sensitive_values() {
     let report = report_with_planted_values();
-    let options = ExportOptions { redact: true, ..Default::default() };
+    let options = ExportOptions::default();
     let shared = shared_report(&report);
     let mut outputs = vec![
         crate::export::report_markdown_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
@@ -366,7 +339,7 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
         culprit_core::analysis::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner)
             .unwrap();
     let finding = report.findings.iter().find(|f| f.id == "heavy-query:19bd4ff468839ea3").expect("the scan's finding");
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     let markdown =
         crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), finding, &options)
             .unwrap();
@@ -411,7 +384,7 @@ fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
         ),
         culprit_model::Metric::new("Average wait", 2_500.0, culprit_model::Unit::Ms),
     ];
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     let markdown =
         crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), &finding, &options)
             .unwrap();
@@ -431,8 +404,10 @@ fn text_metrics_keep_their_label_and_full_escaped_evidence() {
         culprit_model::Metric::new("Rows", 486_000.0, culprit_model::Unit::Rows),
         culprit_model::Metric::text("Evidence <label>", &evidence),
     ];
+    // The recipes name the old metrics by their place.
+    finding.facts.messages.metric_texts.clear();
     let finding = finding.clone();
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     for html in [
         crate::export::finding_html_in(&crate::fixture_admission::admit_report(&report), &finding, &options).unwrap(),
         crate::export::report_html_in(&crate::fixture_admission::admit_report(&report), &options).unwrap(),
@@ -488,7 +463,7 @@ fn sharing_uses_retained_input_and_never_copies_private_archived_evidence() {
 fn report_label(report: &Report) -> &'static str {
     let roster = culprit_portable_roster::builtin_roster();
     let snapshot = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
-    let options = ExportOptions { redact: false, ..Default::default() };
+    let options = ExportOptions::for_local_reader();
     let scoped = ReportExport::new(report, snapshot, &options).unwrap().label();
     assert_eq!(scoped, snapshot.server().name());
     scoped
@@ -529,13 +504,28 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
 
             let roster = culprit_portable_roster::builtin_roster();
             let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-            let options = ExportOptions { redact: false, ..Default::default() };
+            let options = ExportOptions::for_local_reader();
             for export in [finding_html_in, finding_markdown_in] {
                 let text = export(&admitted, &finding, &options).unwrap();
                 assert!(text.contains(expected), "{text}");
             }
         }
     });
+}
+
+/// A reader who sees the five worst tables has to know that there are more.
+#[test]
+fn a_report_says_how_many_findings_it_does_not_list() {
+    let mut report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let exports = |report: &Report| {
+        let (admitted, options) = (crate::fixture_admission::admit_report(report), ExportOptions::default());
+        [report_markdown_in(&admitted, &options).unwrap(), report_html_in(&admitted, &options).unwrap()]
+    };
+    let more = "up to 2 more findings";
+    assert!(exports(&report).iter().all(|text| !text.contains(more)));
+    let id = |key: &str| culprit_model::FindingId::parse(key).unwrap();
+    report.assessments[0].unlisted = vec![id("fixture:dbo.A"), id("fixture:dbo.B")];
+    assert!(exports(&report).iter().all(|text| text.contains(more)));
 }
 
 #[test]
@@ -566,7 +556,7 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
 
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let options = ExportOptions { redact: true, ..Default::default() };
+        let options = ExportOptions::default();
         for text in [
             finding_html_in(&admitted, &finding, &options).unwrap(),
             finding_markdown_in(&admitted, &finding, &options).unwrap(),
@@ -592,9 +582,9 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
         let table = report.snapshot.tables.first().unwrap().clone();
         let roster = culprit_portable_roster::builtin_roster();
         let safe = ExportOptions::default();
-        let raw = ExportOptions { redact: false, ..Default::default() };
+        let raw = ExportOptions::for_local_reader();
         for (name, corroborate, expected) in
-            [(literal, false, "…"), (literal, true, literal), ("orders", false, "orders")]
+            [(literal, false, "orders '?'"), (literal, true, literal), ("orders", false, "orders")]
         {
             report.snapshot.tables[0] = table.clone();
             if corroborate {
@@ -661,21 +651,21 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
 
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let redacted = ExportOptions { redact: true, ..Default::default() };
+        let redacted = ExportOptions::default();
         let summary = report_markdown_in(&admitted, &redacted).unwrap();
-        let summary_row = summary.lines().find(|line| line.starts_with('|') && line.contains(&finding.title)).unwrap();
-        assert!(summary_row.ends_with("| … |"), "{summary_row}");
-        assert!(!summary_row.contains("impact-sample"), "{summary_row}");
+        let summary_row = summary.lines().rfind(|line| line.starts_with('|')).unwrap();
+        assert!(summary_row.ends_with("| … | … |"), "{summary_row}");
+        assert!(!summary.contains("impact-sample"), "{summary}");
 
         let detail = finding_markdown_in(&admitted, &finding, &redacted).unwrap();
-        assert!(detail.contains(&finding.title) && detail.contains("- …: **"));
+        assert!(!detail.contains(&finding.title) && detail.contains("- …: **"));
         assert!(!detail.contains("impact-sample") && !detail.contains("metric-sample"));
         let html = report_html_in(&admitted, &redacted).unwrap();
-        let html_summary = html.split_once(&format!(">{}</div>", finding.title)).unwrap().0;
-        assert!(html_summary.rsplit("<li>").next().unwrap().contains(r#"<span class="tag">…</span>"#));
-        assert_eq!(html.matches(&finding.title).count(), 1, "the finding is outside the HTML detail limit");
+        let html_summary = html.rsplit_once(r#"<li><span class="tag">"#).unwrap().1;
+        assert!(html_summary.starts_with("…</span>") && html_summary.contains(">…</div>"), "{html_summary}");
+        assert!(!html.contains(&finding.title));
         assert!(!html.contains("impact-sample") && !html.contains("metric-sample"));
-        let raw = ExportOptions { redact: false, ..Default::default() };
+        let raw = ExportOptions::for_local_reader();
         assert!(report_markdown_in(&admitted, &raw).unwrap().contains("impact-sample"));
         assert!(report_html_in(&admitted, &raw).unwrap().contains("impact-sample"));
         assert!(finding_markdown_in(&admitted, &finding, &raw).unwrap().contains("metric-sample"));
@@ -686,7 +676,7 @@ fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
 fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
     culprit_model::i18n::scope("en", || {
         let roster = culprit_portable_roster::builtin_roster();
-        let redacted = ExportOptions { redact: true, ..Default::default() };
+        let redacted = ExportOptions::default();
 
         // A1 & A2 (MSSQL): missing-index keeps `IS NOT NULL`; last-actual-plans keeps `pick "Last run"`.
         let mssql: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -772,6 +762,7 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
 
 #[test]
 fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
+    use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
     culprit_model::i18n::scope("en", || {
@@ -781,32 +772,32 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
             after_report_id: Some("canary-after-report-id".into()),
             before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
             after_taken_at: "2026-10-11T14:00:00Z".into(),
-            summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
+            summary: ReportText::display_only("POISONED_VERIFY_SUMMARY_CANARY"),
             findings: vec![
                 VerifiedFinding {
                     id: "missing-index:canary_db.shop.orders(secret_col)".into(),
-                    title: "CANARY_FIXED_TITLE secret_customer_table".into(),
+                    title: ReportText::display_only("CANARY_FIXED_TITLE secret_customer_table"),
                     status: VerifyStatus::Fixed,
-                    before: Some("CANARY_BEFORE_IMPACT".into()),
+                    before: Some(ReportText::display_only("CANARY_BEFORE_IMPACT")),
                     after: None,
-                    note: Some("CANARY_FIXED_NOTE".into()),
+                    note: Some(ReportText::display_only("CANARY_FIXED_NOTE")),
                 },
                 VerifiedFinding {
                     id: "slow-query:query-7".into(),
-                    title: "CANARY_STILL_TITLE".into(),
+                    title: ReportText::display_only("CANARY_STILL_TITLE"),
                     status: VerifyStatus::StillPresent,
-                    before: Some("CANARY_STILL_BEFORE".into()),
-                    after: Some("CANARY_STILL_AFTER".into()),
-                    note: Some("CANARY_STILL_NOTE".into()),
+                    before: Some(ReportText::display_only("CANARY_STILL_BEFORE")),
+                    after: Some(ReportText::display_only("CANARY_STILL_AFTER")),
+                    note: Some(ReportText::display_only("CANARY_STILL_NOTE")),
                 },
             ],
             new_findings: vec![VerifiedFinding {
                 id: "unused-index:canary_db.shop.ix_new".into(),
-                title: "CANARY_NEW_TITLE".into(),
+                title: ReportText::display_only("CANARY_NEW_TITLE"),
                 status: VerifyStatus::New,
                 before: None,
-                after: Some("CANARY_NEW_AFTER".into()),
-                note: Some("CANARY_NEW_NOTE".into()),
+                after: Some(ReportText::display_only("CANARY_NEW_AFTER")),
+                note: Some(ReportText::display_only("CANARY_NEW_NOTE")),
             }],
         };
 
@@ -837,7 +828,7 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
         assert!(redacted_md.contains("⏳ Still present: …"), "{redacted_md}");
         assert!(redacted_md.contains("🆕 New: …"), "{redacted_md}");
 
-        let raw_md = verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+        let raw_md = verification_markdown(&v, &ExportOptions::for_local_reader());
         // Unredacted export still escapes Markdown. The title is present; emphasis characters are not left live.
         assert!(raw_md.contains(r"CANARY\_FIXED\_TITLE"), "{raw_md}");
         assert!(raw_md.contains(r"CANARY\_STILL\_NOTE"), "{raw_md}");

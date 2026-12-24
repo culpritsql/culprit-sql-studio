@@ -6,14 +6,14 @@ import type { Report } from "../gen/Report";
 import type { WaitCategory } from "../gen/WaitCategory";
 import type { WaitSample } from "../lib/api/activity";
 import type { WaitsReport } from "../gen/WaitsReport";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import type { ApiError } from "../lib/api";
 import { count, dateFormat, duration, percent } from "../lib/format";
 import { useStore } from "../lib/store";
 import { compareRange } from "../lib/navigation";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { Dialog } from "./ui/Dialog";
 import { LatestRequest } from "../lib/requests";
-import { WAIT_LABEL, foldWaits, startSample, useSample, waitColor } from "../lib/waits";
+import { startSample, useSample, useWaits, waitColor } from "../lib/waits";
 import { CloudLimits } from "./CloudLimits";
 import { ActivityHistoryView } from "./ActivityHistory";
 import type { HealthTabProps } from "./Health";
@@ -22,12 +22,10 @@ import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
 import { EngineBoundary } from "./EngineBoundary";
 import { can, engineFacts, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
-import { t, useLanguage } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { queryHistoryEmptyState } from "../lib/query-history";
 import { QueryHistoryEmpty } from "./QueryHistoryEmpty";
-
-type Loaded = { status: "loading" } | { status: "ready"; report: WaitsReport | null } | { status: "error"; error: ApiError };
 
 const TABS: { key: WaitsTab; label: () => string }[] = [
   { key: "waits", label: () => t("ui.waits_panel.tab.waits") },
@@ -54,14 +52,11 @@ export default function WaitsPanel(props: WaitsPanelProps) {
 function WaitsContents({ report, initialTab, initialCategory, onClose, Health, waitHistoryReason }: WaitsPanelProps) {
   const connection = report.snapshot.connection;
   const queryLink = useMemo(() => queryLinks(report, onClose), [report, onClose]);
-  const reportId = report.snapshot.id;
-  const language = useLanguage();
   const windowMinutes = useStore((s) => s.windowMinutes);
   // Sampling right now needs a server to ask (not SQLite).
   const sampling = can(report.snapshot.server.engine, "wait_sample");
   const tabs = TABS.filter((item) => item.key !== "now" || sampling);
   const [tab, setTab] = useState<WaitsTab>(initialTab === "now" && !sampling ? "waits" : initialTab);
-  const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [selected, setSelected] = useState<string | undefined>(initialCategory);
   const activeTab = useRef<HTMLButtonElement>(null);
   const sampleOwner = useRef(new LatestRequest()).current;
@@ -77,21 +72,12 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   };
   const engine = serverName(report.snapshot.server.engine, report.snapshot.server.product);
 
-  useEffect(() => {
-    let live = true;
-    api()
-      .then((client) => client.waits(connection, reportId))
-      .then((r) => live && setLoaded({ status: "ready", report: r }))
-      .catch((e) => live && setLoaded({ status: "error", error: errorMessage(e) }));
-    return () => {
-      live = false;
-    };
-  }, [connection, language, reportId]);
+  const loaded = useWaits(report);
+  const waits = loaded.status === "ready" ? loaded.value : null;
+  if (waits) engineFacts(waits.engine);
 
-  if (loaded.status === "ready" && loaded.report) engineFacts(loaded.report.engine);
-
-  const categories = loaded.status === "ready" ? (loaded.report?.categories ?? []) : [];
-  const activity = loaded.status === "ready" ? loaded.report?.activity : undefined;
+  const categories = waits?.categories ?? [];
+  const activity = waits?.activity;
   const title = tab === "health" ? t("ui.waits_panel.title.health") : tab === "now" ? t("ui.waits_panel.title.now") : activity ? t("ui.waits_panel.title.activity") : t("ui.waits_panel.title.waits");
   const navigation = activity?.categories ?? categories;
   const current = categories.find((c) => c.key === selected) ?? categories[0];
@@ -118,7 +104,7 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
     <Dialog size="xl" layout="fill" className="waits-sheet" title={title} onClose={onClose} onKeyDown={onKey} initialFocus={activeTab}
       subtitle={<>
         {connection} · {engine}
-        {tab === "waits" && loaded.status === "ready" && loaded.report ? ` · ${activity?.period.source.text ?? loaded.report.source}` : ""}
+        {tab === "waits" && waits ? ` · ${activity?.period.source.text ?? waits.source}` : ""}
       </>}>
         <div className="waits-tabs" role="tablist">
           {tabs.map((item, i) => (
@@ -129,21 +115,21 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
         </div>
         <div className="waits-body">
           {tab === "waits" &&
-            (loaded.status === "loading" ? (
-              <WaitsSkeleton />
-            ) : loaded.status === "error" ? (
+            (loaded.status === "error" ? (
               <div className="waits-empty">
                 <h3><Prose text={loaded.error.message} /></h3>
                 {loaded.error.hint && <p><Prose text={loaded.error.hint} /></p>}
               </div>
+            ) : loaded.status !== "ready" ? (
+              <WaitsSkeleton />
             ) : activity ? (
               <ActivityHistoryView activity={activity} selected={selected} onSelect={setSelected} queryLink={queryLink} />
-            ) : !loaded.report || !current ? (
+            ) : !waits || !current ? (
               <NoHistory report={report} engine={report.snapshot.server.engine} product={report.snapshot.server.product} reason={waitHistoryReason} onSample={sampling ? () => setTab("now") : undefined} />
             ) : (
-              <WaitsView report={loaded.report} current={current} onSelect={setSelected} queryLink={queryLink} onSample={() => setTab("now")} />
+              <WaitsView report={waits} current={current} onSelect={setSelected} queryLink={queryLink} onSample={() => setTab("now")} />
             ))}
-          {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
+          {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={waits} engine={report.snapshot.server.engine} />}
           {tab === "health" && (
             <Health
               report={report}
@@ -419,12 +405,7 @@ function Usual({ history }: { history: WaitsReport }) {
 }
 
 function SampleView({ sample, history }: { sample: WaitSample; history: WaitsReport | null }) {
-  // Folding labels the waits in the app's language, so a new language folds them again.
-  const language = useLanguage();
-  const folded = useMemo(() => {
-    void language;
-    return foldWaits(sample.categories);
-  }, [sample, language]);
+  const waited = sample.categories.filter((c) => c.wait_ms).map((c) => ({ ...c, share: c.share ?? 0 }));
   const past = new Map((history?.categories ?? []).map((c) => [c.key, c.share]));
   const taken = new Date(sample.taken_at);
   return (
@@ -433,33 +414,33 @@ function SampleView({ sample, history }: { sample: WaitSample; history: WaitsRep
         {t("ui.waits_panel.sample_meta", { seconds: String(Math.round(sample.seconds)), time: Number.isNaN(taken.getTime()) ? "" : dateFormat({ hour: "numeric", minute: "2-digit", second: "2-digit" }).format(taken) })}
         {sample.active_sessions != null ? ` · ${t("ui.waits_panel.busy_sessions", { sessions: count(sample.active_sessions) })}` : ""}
       </div>
-      {history && history.categories.length > 0 && folded.length > 0 && (
+      {history && history.categories.length > 0 && waited.length > 0 && (
         <div className="compare-bars">
           <span className="compare-label">{t("ui.waits_panel.now")}</span>
-          <Bar items={folded} />
+          <Bar items={waited} />
           <span className="compare-label muted">{t("ui.waits_panel.usual")}</span>
           <Bar items={history.categories} />
         </div>
       )}
-      {folded.length === 0 ? (
+      {waited.length === 0 ? (
         <div className="calm-note">
           <Info size={14} />
           <span>{t("ui.waits_panel.nothing_waited")}</span>
         </div>
       ) : (
         <>
-          {!(history && history.categories.length > 0) && <Bar items={folded} />}
+          {!(history && history.categories.length > 0) && <Bar items={waited} />}
           <div className="sample-rows">
-            {folded.map((c) => {
+            {waited.map((c) => {
               const before = past.get(c.key);
               const delta = before != null ? (c.share - before) * 100 : null;
               return (
                 <div key={c.key} className="sample-row" style={{ "--cat": waitColor(c.key) } as React.CSSProperties}>
                   <i className="swatch" />
-                  <span className="name">{WAIT_LABEL[c.key] ?? c.label}</span>
-                  <span className="top">{c.top}</span>
+                  <span className="name">{c.label}</span>
+                  <span className="top">{c.top_wait}</span>
                   <span className="num">
-                    <b>{percent(c.share)}</b> {duration(c.ms)}
+                    <b>{percent(c.share)}</b> {duration(c.wait_ms)}
                   </span>
                   <span className={`delta ${delta == null ? "new" : Math.abs(delta) < 5 ? "flat" : delta > 0 ? "up" : "down"}`}>
                     {delta == null ? t("ui.waits_panel.not_in_history") : Math.abs(delta) < 5 ? t("ui.waits_panel.as_usual") : t("ui.waits_panel.vs_history", { delta: `${delta > 0 ? "+" : "−"}${Math.round(Math.abs(delta))}` })}

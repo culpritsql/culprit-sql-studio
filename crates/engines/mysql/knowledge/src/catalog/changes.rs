@@ -9,8 +9,6 @@ use culprit_model::{
     period::epoch,
 };
 
-pub const RECORDED_MAX_ROWS: usize = 300;
-
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_TABLES_SQL: &str = "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS n, TABLE_TYPE AS kind,
             DATE_FORMAT(CREATE_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
@@ -30,7 +28,7 @@ pub const RECORDED_TRIGGERS_SQL: &str = "SELECT TRIGGER_NAME AS n, EVENT_OBJECT_
        FROM information_schema.TRIGGERS
       WHERE TRIGGER_SCHEMA = ? AND CREATED > ? LIMIT 300";
 
-/// Bind `(since_sql_timestamp,)`.
+/// Bind `(since_sql_timestamp,)`. MySQL 5.7 and MariaDB have no such table.
 pub const RECORDED_SETTINGS_SQL: &str = "SELECT VARIABLE_NAME AS n, DATE_FORMAT(SET_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM performance_schema.variables_info
       WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ? LIMIT 300";
@@ -73,9 +71,22 @@ pub fn decode_setting_change(row: &impl ScanRow) -> Option<CatalogChange> {
 pub enum CatalogChangeKind {
     Table(EventTable),
     View(String),
-    Routine { name: String, procedure: bool, created: bool },
-    Trigger { name: String, table: EventTable },
+    Routine {
+        name: String,
+        procedure: bool,
+        created: bool,
+    },
+    Trigger {
+        name: String,
+        table: EventTable,
+    },
     Setting(String),
+    /// A list that couldn't be read: its changes are unknown, not absent.
+    Unread {
+        list: &'static str,
+        title: Message,
+        reason: Message,
+    },
 }
 
 pub struct CatalogChange {
@@ -97,6 +108,7 @@ impl CatalogChange {
             CatalogChangeKind::Routine { name, procedure, created } => routine_title(name, *procedure, *created),
             CatalogChangeKind::Trigger { name, table } => trigger_title(name, &table.qualified()),
             CatalogChangeKind::Setting(name) => setting_title(name),
+            CatalogChangeKind::Unread { title, .. } => title.clone(),
         }
     }
 
@@ -115,9 +127,12 @@ impl CatalogChange {
                 (CatalogEventKind::Code, CatalogEventAction::Created, name, Some(table))
             }
             CatalogChangeKind::Setting(name) => (CatalogEventKind::Setting, CatalogEventAction::Changed, name, None),
+            CatalogChangeKind::Unread { list, title, reason } => {
+                return CatalogChangeEvent::unread(list, self.at, title, reason);
+            }
         };
         let object = (kind != CatalogEventKind::Table).then(|| subject.clone());
-        CatalogChangeEvent { kind, action, subject, at: self.at, title, detail: None, table, object }
+        CatalogChangeEvent { kind, action: Some(action), subject, at: self.at, title, detail: None, table, object }
     }
 }
 
@@ -239,7 +254,7 @@ mod tests {
 
         let table = event(CatalogChangeKind::Table(EventTable::new("shop", "orders")));
         assert_eq!(table.kind, CatalogEventKind::Table);
-        assert_eq!(table.action, CatalogEventAction::Changed);
+        assert_eq!(table.action, Some(CatalogEventAction::Changed));
         assert_eq!(table.subject, "shop.orders");
         assert_eq!(table.at, at);
         assert_eq!(table.table, Some(EventTable::new("shop", "orders")));
@@ -248,34 +263,34 @@ mod tests {
 
         let view = event(CatalogChangeKind::View("shop.open_orders".into()));
         assert_eq!(view.kind, CatalogEventKind::Code);
-        assert_eq!(view.action, CatalogEventAction::Changed);
+        assert_eq!(view.action, Some(CatalogEventAction::Changed));
         assert_eq!(view.table, None);
         assert_eq!(view.object.as_deref(), Some("shop.open_orders"));
 
         let created_proc =
             event(CatalogChangeKind::Routine { name: "shop.archive".into(), procedure: true, created: true });
         assert_eq!(created_proc.kind, CatalogEventKind::Code);
-        assert_eq!(created_proc.action, CatalogEventAction::Created);
+        assert_eq!(created_proc.action, Some(CatalogEventAction::Created));
         assert_eq!(created_proc.table, None);
         assert_eq!(created_proc.object.as_deref(), Some("shop.archive"));
 
         let altered_fn =
             event(CatalogChangeKind::Routine { name: "shop.total".into(), procedure: false, created: false });
         assert_eq!(altered_fn.kind, CatalogEventKind::Code);
-        assert_eq!(altered_fn.action, CatalogEventAction::Changed);
+        assert_eq!(altered_fn.action, Some(CatalogEventAction::Changed));
         assert_eq!(altered_fn.table, None);
         assert_eq!(altered_fn.object.as_deref(), Some("shop.total"));
 
         let trigger =
             event(CatalogChangeKind::Trigger { table: EventTable::new("shop", "orders"), name: "orders_audit".into() });
         assert_eq!(trigger.kind, CatalogEventKind::Code);
-        assert_eq!(trigger.action, CatalogEventAction::Created);
+        assert_eq!(trigger.action, Some(CatalogEventAction::Created));
         assert_eq!(trigger.table, Some(EventTable::new("shop", "orders")));
         assert_eq!(trigger.object.as_deref(), Some("orders_audit"));
 
         let setting = event(CatalogChangeKind::Setting("max_connections".into()));
         assert_eq!(setting.kind, CatalogEventKind::Setting);
-        assert_eq!(setting.action, CatalogEventAction::Changed);
+        assert_eq!(setting.action, Some(CatalogEventAction::Changed));
         assert_eq!(setting.table, None);
         assert_eq!(setting.object.as_deref(), Some("max_connections"));
     }

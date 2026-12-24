@@ -1,10 +1,11 @@
 //! The same executable recovery contract runs against every native object provider.
 use culprit_core::evidence::RangeManifest;
+use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::*;
-use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
+use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_workspace::collector::delivery::object_store::ObjectRecoveryStore;
-use culprit_workspace::collector::delivery::recovery::RecoveryStore;
+use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 const DOWNLOAD_CHUNK_BYTES: usize = culprit_evidence::delivery::object_store::bridge::DOWNLOAD_CHUNK_BYTES;
@@ -43,7 +44,7 @@ pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
     ));
     assert!(!root.etag.is_empty());
 
-    let manifest = empty_range(fixture_contract(), owner.epoch());
+    let manifest = Arc::new(empty_range(fixture_contract(), owner.epoch()));
     let empty = tempfile::NamedTempFile::new().unwrap();
     let mut staged = Vec::new();
     for batch in &manifest.batches {
@@ -51,17 +52,16 @@ pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
             store.stage(&culprit_evidence::delivery::recovery::PayloadObject::from(batch), empty.path()).await.unwrap(),
         );
     }
-    assert_eq!(typed(store.commit(&old, None, &manifest, &staged).await.err().unwrap()), DeliveryProblem::Fenced);
-    store.commit(&owner, None, &manifest, &staged).await.unwrap();
+    let commit = |owner| commit_staged(&store, owner, None, manifest.clone(), &staged);
+    assert_eq!(typed(commit(&old).await.err().unwrap()), DeliveryProblem::Fenced);
+    commit(&owner).await.unwrap();
     drop(empty);
     drop(temp);
     drop(store);
     assert_eq!(reopened.checkpoint("db/resource-history").await.unwrap().as_deref(), Some("1"));
-    assert_eq!(reopened.load(&manifest.range_id).await.unwrap(), manifest);
-    let page = reopened.recover(None, 1).await.unwrap();
-    assert_eq!(page.ranges, vec![manifest]);
-    assert_eq!(page.high_sequence, 1);
-    assert!(page.next_cursor.is_none());
+    assert_eq!(reopened.load(&manifest.range_id).await.unwrap(), *manifest);
+    assert_eq!(reopened.committed_ranges().await.unwrap(), [(*manifest).clone()]);
+    assert_eq!(reopened.diagnostic_heads(None, 1).await.unwrap().high_sequence, 1);
 }
 
 fn fixture_contract() -> culprit_evidence::delivery::contract::Contract {
@@ -145,5 +145,6 @@ fn empty_range(
         read_metrics: None,
         batches,
         advances: vec![StreamAdvance { stream_key: "db/resource-history".into(), previous: None, next: "1".into() }],
+        partial: None,
     }
 }

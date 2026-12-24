@@ -1,11 +1,20 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
+use crate::redact::SourceLabels;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
+use std::mem::discriminant;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -30,6 +39,19 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeCounterSet,
     NativeReplicationSample,
 >;
+
+impl From<PostgresFact> for EngineFact {
+    fn from(fact: PostgresFact) -> Self {
+        Self::Postgres(fact)
+    }
+}
+
+impl EngineFact {
+    pub fn as_multixact(&self) -> Option<&FreezeAge> {
+        let Self::Postgres(fact) = self else { return None };
+        fact.as_multixact()
+    }
+}
 
 impl Observation {
     pub(crate) fn retention_row(&self) -> Option<CleanupRow<'_>> {
@@ -62,13 +84,47 @@ impl From<RetentionObservation> for EngineFact {
     }
 }
 
+impl RequiredAnswers for PostgresFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Postgres(discriminant(self)), self.singleton_envelope()?))
+    }
+
+    fn redact_sample(&mut self, grammar: &GrammarProfile) {
+        self.redact_sample(
+            |actor| actor.redact_for_grammar(grammar),
+            |request| request.original.redact_for_grammar(grammar),
+        );
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, row: &mut PreparedNative) -> Result<()> {
+        crate::telemetry::publication::prepare_postgres_publication(self, row)
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
+        self.snapshot_disposition()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        source: &mut ObservedSourceId,
+        _: &mut SourceLabels,
+    ) -> FactShareDisposition {
+        self.redact_for_sharing(source)
+    }
+
+    fn redact_maintenance_statement(&mut self, redact: &dyn Fn(&mut NativeIdentity)) {
+        self.redact_maintenance_statement(redact);
+    }
+}
+
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn prepare_publication(
-        &self,
-        row: &mut crate::telemetry::publication::PreparedNative,
-    ) -> culprit_model::error::Result<()>;
-
     fn accepts_scoped_operational_row(
         &self,
         _source: &CollectionDescription,
@@ -98,13 +154,6 @@ pub(super) trait PostgresRecords {
 }
 
 impl PostgresRecords for PostgresFact {
-    fn prepare_publication(
-        &self,
-        row: &mut crate::telemetry::publication::PreparedNative,
-    ) -> culprit_model::error::Result<()> {
-        crate::telemetry::publication::prepare_postgres_publication(self, row)
-    }
-
     fn accepts_scoped_operational_row(
         &self,
         _source: &CollectionDescription,
@@ -163,17 +212,21 @@ impl PostgresRecords for PostgresFact {
         result: &ActivityBlockingFocusResult,
     ) -> bool {
         match self {
-            PostgresFact::BlockingMaintenanceProgress(point) => point.matches_focused_blocking_waiter(
-                &snapshot.at,
-                &snapshot.observed_until,
-                result.binding,
-                result.membership,
-                result.request_end,
-                &result.focus.target.engine(),
-                &result.focus.original.key,
-                &result.focus.statement_identity,
-                SessionNativeContext::client_database_oid(&result.focus.original),
-            ),
+            PostgresFact::BlockingMaintenanceProgress(point) => {
+                result.focus.statement_identity.as_ref().is_some_and(|statement| {
+                    point.matches_focused_blocking_waiter(
+                        &snapshot.at,
+                        &snapshot.observed_until,
+                        result.binding,
+                        result.membership,
+                        result.request_end,
+                        &result.focus.target.engine(),
+                        &result.focus.original.key,
+                        statement,
+                        SessionNativeContext::client_database_oid(&result.focus.original),
+                    )
+                })
+            }
             _ => false,
         }
     }
@@ -456,9 +509,9 @@ pub fn bind_sessions(
 ) -> crate::LiveState {
     let waits = read.wait_stats();
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
-    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unqualified_owners);
+    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unresolved_owners);
     crate::LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         taken_at: read.taken_at,
         sessions: read.sessions,
         waits,

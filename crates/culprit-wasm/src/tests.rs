@@ -810,7 +810,21 @@ fn assert_predicate_redaction(
 ) {
     let engine = before.engine_id().as_str();
     let scope = plan_scope(PLAN_REGISTRATIONS);
-    let unredacted = culprit_plans::verify_hypothetical_index_in(before.clone(), after.clone(), scope).unwrap();
+    let exported = |options: ExportOptions| {
+        let file = culprit_plans::export_diff_in(
+            (before, "before"),
+            (after, "after"),
+            Default::default(),
+            ExportFormat::Markdown,
+            &options,
+            "2026-07-15",
+            scope,
+        );
+        // Markdown escapes the characters of quoted names.
+        file.unwrap().contents.replace('\\', "")
+    };
+    let local = exported(ExportOptions::for_local_reader());
+    let shared = exported(ExportOptions::default());
     let diff = compare_fixture(before, "before", after, "after");
     let reply = response(diff_plans(
         &serde_json::to_string(before).unwrap(),
@@ -826,6 +840,7 @@ fn assert_predicate_redaction(
         assert!(original.contains(literal), "{engine} source predicate missing {literal}");
         assert!(!redacted.contains(literal), "{engine} redacted predicate retained {literal}");
         assert!(!wire.contains(literal), "{engine} comparison retained {literal}");
+        assert!(!shared.contains(literal), "{engine} shared comparison retained {literal}");
     }
     for identifier in identifiers {
         assert!(original.contains(identifier), "{engine} source predicate missing {identifier}");
@@ -833,43 +848,41 @@ fn assert_predicate_redaction(
     }
 
     // Only the SQL Server owner can turn this warning and expression into a conversion scenario.
-    for (comparison, masked) in [(unredacted.diff(), false), (&diff, true)] {
-        let conversion = comparison.scenarios.iter().find(|s| s.kind == culprit_plans::ScenarioKind::Conversion);
-        if engine != "mssql" {
-            assert!(conversion.is_none(), "{engine} interpreted a foreign conversion");
-            continue;
-        }
+    let conversion = diff.scenarios.iter().find(|s| s.kind == culprit_plans::ScenarioKind::Conversion);
+    let local_conversion = local.lines().find(|line| line.contains("converts a column's type before comparing it"));
+    if engine == "mssql" {
         let detail = conversion.and_then(|scenario| scenario.detail.as_deref()).expect("missing conversion detail");
+        let local_conversion = local_conversion.expect("missing conversion for a local reader");
         for identifier in identifiers {
             assert!(detail.contains(identifier), "SQL Server conversion lost {identifier}");
+            assert!(local_conversion.contains(identifier), "SQL Server unredacted conversion lost {identifier}");
         }
-        if !masked {
-            for literal in literals {
-                assert!(detail.contains(literal), "SQL Server unredacted conversion missing {literal}");
-            }
+        for literal in literals {
+            assert!(local_conversion.contains(literal), "SQL Server unredacted conversion missing {literal}");
         }
+    } else {
+        assert!(conversion.is_none() && local_conversion.is_none(), "{engine} interpreted a foreign conversion");
     }
 
     if before.facts().compiled_parameters.is_some() {
-        assert_parameter_redaction(unredacted.diff(), &diff, &wire);
-    }
-}
-
-fn assert_parameter_redaction(original: &culprit_plans::PlanDiff, redacted: &culprit_plans::PlanDiff, wire: &str) {
-    fn title(diff: &culprit_plans::PlanDiff) -> &str {
-        diff.scenarios
+        let title = diff
+            .scenarios
             .iter()
             .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
             .map(|scenario| scenario.title.as_str())
-            .expect("missing SQL Server parameters scenario")
-    }
-
-    for literal in ["ary-param-before", "246813579", "ary-param-after", "135792468"] {
-        assert!(title(original).contains(literal), "unredacted parameters missing {literal}");
-        assert!(!wire.contains(literal), "redacted comparison retained parameter literal {literal}");
-    }
-    for comparison in [original, redacted] {
-        assert!(title(comparison).contains("secret_param_ident_mssql"), "parameters lost quoted identifier");
+            .expect("missing SQL Server parameters scenario");
+        let local_title = local
+            .lines()
+            .find(|line| line.contains("Compiled for different parameter values"))
+            .expect("missing parameters for a local reader");
+        for literal in ["ary-param-before", "246813579", "ary-param-after", "135792468"] {
+            assert!(local_title.contains(literal), "unredacted parameters missing {literal}");
+            assert!(!wire.contains(literal), "redacted comparison retained parameter literal {literal}");
+            assert!(!shared.contains(literal), "shared comparison retained parameter literal {literal}");
+        }
+        for title in [title, local_title] {
+            assert!(title.contains("secret_param_ident_mssql"), "parameters lost quoted identifier");
+        }
     }
 }
 
@@ -1185,7 +1198,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             assert_eq!(view.cost_note, culprit_plans::export::shares_note_in(input, runs), "{label}");
             for node in input.wire().nodes() {
                 let op = view.nodes.iter().find(|entry| entry.id == node.id).unwrap();
-                assert_eq!(op.cost_share, culprit_plans::export::share_in(input, node), "{label} node {}", node.id);
+                assert_eq!(op.cost_share, input.step_share(node), "{label} node {}", node.id);
                 assert_eq!(
                     op.no_share_reason,
                     culprit_plans::export::no_share_reason_in(input, node, runs),
@@ -1204,7 +1217,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             &wire,
             "Plan",
             ExportFormat::Html,
-            &ExportOptions { redact: true, notes: Vec::new() },
+            &ExportOptions::default(),
             "2026-12-01 00:00 UTC",
             scope,
         )
@@ -1213,7 +1226,7 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
             &wire,
             "Plan",
             ExportFormat::Markdown,
-            &ExportOptions { redact: true, notes: Vec::new() },
+            &ExportOptions::default(),
             "2026-12-01 00:00 UTC",
             scope,
         )

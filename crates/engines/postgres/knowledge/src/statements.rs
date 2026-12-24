@@ -316,12 +316,12 @@ pub fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Metadata)
 
 /// Native collection and retained interpretation admit the same reset and extrema evidence.
 pub(crate) fn guarded_sample_owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
-    let owner = guarded_entry(&sample.identity, &sample.observed_at)?;
+    let owner = guarded_entry(&sample.identity, sample.observed_at.as_str())?;
     if sample.member.is_some()
         || sample.scope != MeasurementScope::Database
         || !matches!(&sample.reset, ResetMarker::At(at) if sample.identity.qualifiers.get("stats_since") == Some(at))
         || sample.distributions.iter().any(|distribution| match &distribution.extrema_reset {
-            ResetMarker::At(at) => ObservationBounds::new(at, &sample.observed_at).is_none(),
+            ResetMarker::At(at) => ObservationBounds::new(at, sample.observed_at.as_str()).is_none(),
             ResetMarker::Unknown | ResetMarker::Generation(_) => true,
         })
     {
@@ -430,22 +430,15 @@ impl PointRead<'_> {
     }
 }
 
-/// Native identifiers vary by installation. Use one canonical schema and database to
-/// fingerprint the projection selected by the guarded extension layout.
-pub(crate) fn guarded_counter_template(version: u32, database_oid: u32, limit: usize) -> Result<String> {
-    let catalog = StatementCatalog {
+/// The layout that the guard above admits, installed under an example schema.
+pub(crate) fn guarded_catalog() -> StatementCatalog {
+    StatementCatalog {
         schema: "public".into(),
         columns: GUARDED_COLUMNS.iter().copied().map(String::from).collect(),
         info: true,
         extension_version: Some(GUARDED_EXTENSION.into()),
         max_entries: None,
-    };
-    PointRead { catalog: &catalog, version, database_oid, block_bytes: 8192 }.sql(
-        false,
-        limit,
-        0,
-        &culprit_postgres_portable::PROFILE,
-    )
+    }
 }
 
 pub fn entry_identity(

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::LocalizedText;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[ts(rename = "PortableFindingFacts")]
 #[engine_owners(api = crate)]
@@ -106,6 +108,11 @@ pub struct FindingFacts {
     /// plan's working step when no explicit `plan_node` is pinned).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub focuses_plan_view: bool,
+    /// An inactive finding's last run is only Culprit's first scan of a source that keeps no last run: its statements
+    /// may have stopped long before it, so no reader says that they last ran then. Set by the pipeline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub last_seen_by_first_scan: bool,
     /// Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
     #[serde(default, skip_serializing_if = "FindingMessages::is_empty")]
     pub messages: FindingMessages,
@@ -119,7 +126,8 @@ pub struct FindingFacts {
     pub rule_id: Option<String>,
 }
 
-/// Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
+/// The recipe behind each text of a finding: the catalog message and its typed arguments. Sharing hides private
+/// arguments and keeps the fixed words, and it withholds a text that has no recipe.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct FindingMessages {
@@ -142,6 +150,11 @@ pub struct FindingMessages {
     )]
     #[ts(as = "Option<std::collections::BTreeMap<String, crate::i18n::MessageValue>>", optional)]
     pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
+    /// Recipes of the caveats, labels, costs and notes, which refinement moves between findings. Each is found by the
+    /// text it renders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::i18n::Message>>", optional)]
+    pub other: Vec<crate::i18n::Message>,
 }
 
 fn format_canonical_u32(mut value: u32, buf: &mut [u8; 10]) -> &str {
@@ -255,6 +268,23 @@ impl FindingMessages {
             && self.fix_summary.is_none()
             && self.verify.is_empty()
             && self.metric_texts.is_empty()
+            && self.other.is_empty()
+    }
+
+    /// Keep the recipe of a caveat, label, cost or note.
+    pub fn keep(&mut self, recipe: impl IntoIterator<Item = crate::i18n::Message>) {
+        for recipe in recipe {
+            if !self.other.contains(&recipe) {
+                self.other.push(recipe);
+            }
+        }
+    }
+
+    /// Word a caveat, label, cost or note, and keep its recipe.
+    pub fn say(&mut self, message: crate::i18n::Message) -> String {
+        let text = message.render();
+        self.keep([message]);
+        text
     }
 
     /// Every recorded message must correspond to a real finding field so an orphaned payload cannot survive redaction.
@@ -322,6 +352,31 @@ pub trait RecordedFindingMessages {
     fn finding_rule_id(&self) -> Option<&str> {
         None
     }
+}
+
+impl<Facts: RecordedFindingMessages> super::Finding<Facts> {
+    /// The title with its recipe, for a view that repeats it.
+    pub fn recorded_title(&self) -> LocalizedText {
+        let title = self.facts.finding_messages().and_then(|messages| messages.title.as_ref());
+        recorded_text(&self.title, title)
+    }
+
+    /// The label of the impact with its recipe, for a view that repeats it.
+    pub fn recorded_impact(&self) -> LocalizedText {
+        recorded_text(
+            &self.impact.label,
+            self.facts.finding_messages().into_iter().flat_map(|messages| &messages.other),
+        )
+    }
+}
+
+/// The text with the one of `recipes` that says exactly the same.
+fn recorded_text<'a>(text: &str, recipes: impl IntoIterator<Item = &'a crate::i18n::Message>) -> LocalizedText {
+    let recipe = recipes.into_iter().find(|recipe| recipe.matches_rendering(text));
+    recipe.map_or_else(
+        || LocalizedText::engine(text),
+        |recipe| LocalizedText::from_render(text.to_owned(), recipe.clone()),
+    )
 }
 
 impl RecordedFindingMessages for FindingFacts {
@@ -443,6 +498,21 @@ pub enum CatalogObjectRef {
     Constraint { schema: String, table: String, name: String },
     Statistics { schema: String, table: String, name: String },
     Sequence { name: String },
+}
+
+impl CatalogObjectRef {
+    /// The schema and name of the table the object belongs to.
+    pub fn table(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Table { schema, table }
+            | Self::Index { schema, table, .. }
+            | Self::Column { schema, table, .. }
+            | Self::ForeignKey { schema, table, .. }
+            | Self::Constraint { schema, table, .. }
+            | Self::Statistics { schema, table, .. } => Some((schema, table)),
+            Self::Sequence { .. } => None,
+        }
+    }
 }
 
 impl From<&crate::catalog::TableStat> for CatalogObjectRef {

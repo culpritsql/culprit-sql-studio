@@ -8,6 +8,7 @@ use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    reads::capture::recipes::DECLARED,
     source_question::{MetadataLockSelection, MysqlQuestion},
 };
 use culprit_portable_roster::engine_ids;
@@ -18,14 +19,9 @@ use culprit_protocol::{
     SourceShutdown, connection::ConnectionSpec,
 };
 
-const GUARDED_RECIPES: &[&str] = &[
-    "mysql.activity",
-    "mysql.blocking",
-    "mysql.current-request-work",
-    "mysql.deadlock-history",
-    "mysql.metadata-lock-context",
-    "mysql.settings",
-];
+fn guarded(recipe: &RecipeDescriptor) -> bool {
+    DECLARED.iter().any(|read| read.id == recipe.id && read.guarded)
+}
 
 fn declarations() -> Vec<RecipeDescriptor> {
     super::recipe_catalog()
@@ -100,17 +96,14 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
 #[tokio::test]
 async fn every_static_declaration_selects_one_real_native_constructor_without_opening_a_session() {
     let declarations = declarations();
-    assert_eq!(declarations.len(), declared_reads().len());
+    assert_eq!(declarations.len(), DECLARED.len());
     assert!(recipe_catalog_is_valid(&declarations));
     let provider = provider();
     for descriptor in &declarations {
         let request = request(descriptor);
         request.validate().unwrap_or_else(|error| panic!("{}: {error}", descriptor.id));
         assert!(descriptor.accepts(&request));
-        assert_eq!(
-            matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)),
-            GUARDED_RECIPES.contains(&descriptor.id.as_str())
-        );
+        assert_eq!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)), guarded(descriptor));
         assert_eq!(declarations.iter().filter(|candidate| candidate.accepts(&request)).count(), 1);
         let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
@@ -123,10 +116,9 @@ async fn every_static_declaration_selects_one_real_native_constructor_without_op
 #[test]
 fn the_native_reader_only_accepts_the_request_selected_by_its_registered_recipe() {
     let recipes = declarations();
-    let declarations = declared_reads();
     for recipe in &recipes {
         let request = request(recipe);
-        for read in &declarations {
+        for read in DECLARED {
             assert_eq!(
                 read.kind.capture_selection(&request).is_ok(),
                 read.id == recipe.id,
@@ -139,31 +131,23 @@ fn the_native_reader_only_accepts_the_request_selected_by_its_registered_recipe(
 }
 
 #[test]
-fn native_projection_revisions_invalidate_only_changed_recipe_identities_without_qualifying_cost() {
+fn each_recipe_has_the_version_of_its_row_without_qualifying_cost() {
     let declarations = declarations();
     let operational = declarations.iter().find(|recipe| recipe.id == "mysql.operational").unwrap();
     assert_eq!(
         operational.selector,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational))
     );
-    for recipe in &declarations {
-        let expected = match recipe.id.as_str() {
-            "mysql.activity" => 3,
-            "mysql.current-request-work"
-            | "mysql.deadlock-history"
-            | "mysql.replication"
-            | "mysql.settings"
-            | "mysql.statement-counters"
-            | "mysql.statement-definitions" => 2,
-            "mysql.operational" => 5,
-            _ => 1,
-        };
-        assert_eq!(recipe.version, expected, "{}", recipe.id);
-    }
     assert!(
         declarations
             .iter()
-            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
+            .zip(DECLARED)
+            .all(|(recipe, read)| (&*recipe.id, recipe.version) == (read.id, read.version))
+    );
+    assert!(
+        declarations
+            .iter()
+            .filter(|recipe| !guarded(recipe))
             .all(|recipe| recipe.admission == RecipeAdmission::Unqualified)
     );
 }
@@ -190,7 +174,7 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     assert!(
         declarations
             .iter()
-            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
+            .filter(|recipe| !guarded(recipe))
             .all(|recipe| recipe.admission == RecipeAdmission::Unqualified)
     );
     assert!(declarations.iter().all(|recipe| !matches!(
@@ -360,7 +344,7 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
             else {
                 panic!()
             };
-            focus.statement_identity = NativeIdentity::new("same-query-hash");
+            focus.statement_identity = Some(NativeIdentity::new("same-query-hash"));
             request
         },
         {
@@ -425,9 +409,9 @@ fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_autho
         .iter()
         .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
         .collect::<Vec<_>>();
-    assert_eq!(selected.len(), GUARDED_RECIPES.len());
+    assert_eq!(selected.len(), DECLARED.iter().filter(|read| read.guarded).count());
     for recipe in selected {
-        assert!(GUARDED_RECIPES.contains(&recipe.id.as_str()), "{}", recipe.id);
+        assert!(guarded(recipe), "{}", recipe.id);
         let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { panic!() };
         assert!(verify_builtin_safety(policy).unwrap());
         let mut changed = policy.as_ref().clone();
@@ -440,7 +424,7 @@ fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_autho
     assert!(
         recipes
             .iter()
-            .filter(|recipe| !GUARDED_RECIPES.contains(&recipe.id.as_str()))
+            .filter(|recipe| !guarded(recipe))
             .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
     );
 }
@@ -466,16 +450,15 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
 fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
     use culprit_core::read_adapter::mysql_read_catalog;
     let catalog = declarations();
-    let changed = mysql_read_catalog(&declared_reads(), component_version(), |declaration| {
+    let changed = mysql_read_catalog(component_version(), |declaration| {
         if declaration.id == "mysql.activity" {
             return Ok(culprit_protocol::declared_read_fingerprint(&[("driver", "changed")], &[], ["changed query"]));
         }
         compiled_read_signature(declaration)
     });
-    let missing = mysql_read_catalog(&declared_reads(), component_version(), |_| {
-        Err(culprit_protocol::CollectionStop::InvalidPage.error())
-    });
-    let malformed = mysql_read_catalog(&declared_reads(), component_version(), |declaration| {
+    let missing =
+        mysql_read_catalog(component_version(), |_| Err(culprit_protocol::CollectionStop::InvalidPage.error()));
+    let malformed = mysql_read_catalog(component_version(), |declaration| {
         if declaration.id == "mysql.activity" {
             return Ok("invalid".into());
         }
@@ -490,10 +473,10 @@ fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
             assert!(!policy.is_registered_in(&missing));
             assert_eq!(policy.is_registered_in(&malformed), recipe.id != "mysql.activity");
         } else {
-            assert!(!GUARDED_RECIPES.contains(&recipe.id.as_str()));
+            assert!(!guarded(recipe));
         }
     }
-    assert_eq!(signatures.len(), GUARDED_RECIPES.len());
+    assert_eq!(signatures.len(), DECLARED.iter().filter(|read| read.guarded).count());
     assert!(missing.iter().all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified)));
     assert!(
         malformed

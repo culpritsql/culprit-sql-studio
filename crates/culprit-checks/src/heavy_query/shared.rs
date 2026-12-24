@@ -1,29 +1,5 @@
 use super::*;
 
-pub fn average_metrics<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W>,
-) -> Vec<Metric> {
-    let Some(w) = workload else {
-        return vec![Metric::said(key!("common.metric.average_duration"), q.mean_time_ms, Unit::Ms)];
-    };
-    match w.scans_of(q) {
-        Some(s) => {
-            let label = t!("common.metric.average_duration_over_scans");
-            let mut out = vec![Metric::new(label, w.statement_mean_ms(q), Unit::Ms)];
-            if !s.is_recent(q) && s.mean_differs(q) {
-                let label =
-                    t!("common.metric.over", label = t!("common.metric.average_duration"), span = w.window_phrase());
-                out.push(Metric::new(label, q.mean_time_ms, Unit::Ms));
-            }
-            out
-        }
-        None => {
-            vec![Metric::said(key!("common.metric.average_duration"), w.statement_mean_ms(q), Unit::Ms)]
-        }
-    }
-}
-
 pub fn describe_node(plan: &Plan, node: &PlanNode, examined_per_run: Option<f64>) -> String {
     // The engine's name for the step, as a noun: "index scan", "seq scan".
     let op = node.op.to_ascii_lowercase();

@@ -3,6 +3,7 @@ use crate::telemetry::{
     CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_memory_acquisition_context,
 };
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
@@ -16,9 +17,9 @@ fn group() -> MssqlWorkloadGroupTempdbObservation {
         group_id: "7".into(),
         pool_id: "2".into(),
         statistics_started_without_offset: Some("2020-01-01T10:00:00.003".into()),
-        current_kibibytes: Some("0".into()),
-        peak_kibibytes: Some("9007199254740993".into()),
-        limit_violations: Some("3".into()),
+        current_kibibytes: Some(Counter::new(0)),
+        peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        limit_violations: Some(Counter::new(3)),
         stored_limits: Some(MssqlStoredTempdbDataLimits {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
@@ -66,14 +67,14 @@ fn shared_group_data_current_peak_stored_limits_and_abort_history_keep_distinct_
     let restored: ExecutionGrantObservation = serde_json::from_slice(&serde_json::to_vec(&grant).unwrap()).unwrap();
     assert_eq!(restored, grant);
     let group = restored.workload_group_tempdb.as_ref().unwrap();
-    assert_eq!(group.current_kibibytes.as_deref(), Some("0"));
-    assert_eq!(group.peak_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(group.limit_violations.as_deref(), Some("3"));
+    assert_eq!(group.current_kibibytes, Some(Counter::new(0)));
+    assert_eq!(group.peak_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(group.limit_violations, Some(Counter::new(3)));
     assert_eq!(group.stored_limits.as_ref().unwrap().fixed_mebibytes.as_deref(), Some("0.5"));
     let observed = grant.workload_group_tempdb.as_mut().unwrap();
-    observed.current_kibibytes = Some("128".into());
+    observed.current_kibibytes = Some(Counter::new(128));
     observed.peak_kibibytes = None;
-    observed.limit_violations = Some("0".into());
+    observed.limit_violations = Some(Counter::new(0));
     observed.statistics_started_without_offset = Some("2020-02-01T12:00:00.003".into());
     assert_eq!(
         grant.key().unwrap(),
@@ -91,8 +92,6 @@ fn known_group_and_pool_binding_rejects_masked_foreign_and_unqualified_identifie
         "masked-pool",
         "group-kind",
         "pool-kind",
-        "negative",
-        "fractional-count",
         "utc-reset",
         "invalid-percent",
         "infinite-limit",
@@ -106,8 +105,6 @@ fn known_group_and_pool_binding_rejects_masked_foreign_and_unqualified_identifie
             "masked-pool" => group.pool_id = "0".into(),
             "group-kind" => grant.workload_group.as_mut().unwrap().qualifiers.clear(),
             "pool-kind" => grant.resource.as_mut().unwrap().qualifiers.clear(),
-            "negative" => group.current_kibibytes = Some("-1".into()),
-            "fractional-count" => group.limit_violations = Some("0.5".into()),
             "utc-reset" => group.statistics_started_without_offset = Some("2020-01-01T10:00:00Z".into()),
             "invalid-percent" => group.stored_limits.as_mut().unwrap().percent = Some("100.01".into()),
             _ => group.stored_limits.as_mut().unwrap().fixed_mebibytes = Some("inf".into()),

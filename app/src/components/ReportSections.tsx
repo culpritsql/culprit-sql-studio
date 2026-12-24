@@ -44,7 +44,7 @@ export function GenericSectionView({ section }: { section: GenericSection }) {
   const { body, header } = section;
   return <SectionFrame header={header} summary={body.summary?.text} entries={body.entries}
     renderEntry={(entry, index) => <Entry key={index} entry={entry} />}>
-    <Values values={body.values} />
+    <Values values={body.values} className="section-values" />
     {body.tables.map((table, index) => <table key={index}>
       <thead><tr>{table.columns.map(column => <th key={column.key} scope="col">{column.label.text}</th>)}</tr></thead>
       <tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex}>
@@ -128,17 +128,25 @@ function Metrics({ metrics }: { metrics: Metric[] }) {
     <NativeValue key={`${value.key}:${index}`} label={displayText(value.label)} value={displayText(findingMetric(value))} />)}</>;
 }
 
-function Values({ values }: { values: SectionValue[] }) {
+function Values({ values, className }: { values: SectionValue[]; className?: string }) {
   if (values.length === 0) return null;
-  return <dl>{values.map(value =>
+  return <dl className={className}>{values.map(value =>
     <NativeValue key={value.key} label={displayText(value.label.text)} value={cellText(value.cell)} />)}</dl>;
 }
 
-function cellText(cell: SectionCell | undefined) {
-  if (cell?.kind === "text") return displayText(cell.text.text);
-  return cell?.value != null ? metric(cell.value, cell.unit) : t("ui.common.unknown");
+/** The same words as `SectionCell::shown` in Rust. */
+function cellText(cell: SectionCell = { kind: "missing" }): string {
+  switch (cell.kind) {
+    case "missing": return t("ui.common.unknown");
+    case "text": return displayText(cell.text.text);
+    case "number": return metric(cell.value, cell.unit);
+    case "counter": return digits(cell.value);
+    case "code": return cell.code;
+    case "time":
+    case "local-time": return displayText(cell.at);
+    case "name": return displayText(cell.value);
+  }
 }
-
 
 function displayText(text: string) {
   return nativeTextPreview(text, SECTION_TEXT_LIMIT);

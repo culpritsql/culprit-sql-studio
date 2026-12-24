@@ -349,10 +349,20 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         let note = retained.view.as_ref().unwrap().cost_note.as_deref().unwrap_or_default();
         assert!(!note.contains("322 pages a run") && !note.contains("20 ms"));
     }
-    let explained = ws.execution().explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
+    let explained = ws
+        .execution()
+        .explain(&ws.connections().select("replayed").unwrap(), "SELECT 1", ExplainMode::Estimated)
+        .await
+        .unwrap();
     assert!(explained.view.is_some());
     assert!(explained.view.as_ref().unwrap().query.is_none());
-    let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
+    let progress = ws
+        .execution()
+        .query_progress(&ws.connections().select("replayed").unwrap(), "52", true)
+        .await
+        .unwrap()
+        .plan
+        .unwrap();
     let view = progress.view.as_ref().unwrap();
     assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());
@@ -809,6 +819,14 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
         }
     }
     for frames in actual["progress"].as_object().unwrap().values() {
+        for frame in frames.as_array().unwrap() {
+            assert_eq!(frame["wait_class"], inputs::wait_class(frame), "refresh recorded progress waits");
+            crate::invariants::assert_browser_json(
+                &frame["nodes"],
+                &inputs::assessed_nodes(frame),
+                "refresh recorded operator progress",
+            );
+        }
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
             let plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
             let view = culprit_plans::view::present_progress_plan_in(crate::plan_boundary::portable_input(&plan));

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::telemetry::CapturedActivity;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, NativeActivityIdentity};
 use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
@@ -18,7 +18,7 @@ pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str,
     let login_established = MssqlSessionContext::login_is_established(login, lifecycle);
     row.session_context = Some(Box::new(ActivitySessionContext {
         lifecycle,
-        login_age_ms: login_established.then(|| "0".into()),
+        login_age_ms: login_established.then_some(Counter::new(0)),
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
@@ -45,23 +45,24 @@ pub(crate) fn native_session_context(row: &mut ActivityObservation, state: &str,
 #[test]
 fn request_page_server_counts_keep_exact_native_bigint_and_do_not_compare_missing_or_decreased_counters() {
     let mut row = request("1");
-    for count in ["0", "9007199254740993", "9223372036854775807"] {
-        row.request_counters.as_mut().unwrap().page_server_reads = Some(count.into());
+    for count in [0, 9007199254740993, i64::MAX as u64] {
+        row.request_counters.as_mut().unwrap().page_server_reads = Some(Counter::new(count));
         assert!(row.is_valid());
-        let encoded = serde_json::to_string(&row).unwrap();
-        let decoded: ActivityObservation = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.request_counters.as_ref().unwrap().page_server_reads.as_deref(), Some(count));
+        let encoded = serde_json::to_value(&row).unwrap();
+        assert_eq!(encoded["request_counters"]["page_server_reads"], count.to_string());
+        let decoded: ActivityObservation = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.request_counters.as_ref().unwrap().page_server_reads, Some(Counter::new(count)));
         assert!(decoded.session_counters.page_server_reads.is_none());
     }
-    for invalid in ["-1", "00", "1.0", "9223372036854775808", "18446744073709551615"] {
-        row.request_counters.as_mut().unwrap().page_server_reads = Some(invalid.into());
-        assert!(!row.is_valid(), "{invalid}");
+    for beyond_bigint in [i64::MAX as u64 + 1, u64::MAX] {
+        row.request_counters.as_mut().unwrap().page_server_reads = Some(Counter::new(beyond_bigint));
+        assert!(!row.is_valid(), "{beyond_bigint}");
     }
-    let count = |value: &str| ActivityCounters { page_server_reads: Some(value.into()), ..Default::default() };
-    assert_eq!(count("9007199254740994").progress(&count("9007199254740993")), ActivityProgress::ChangedCounters);
-    assert_eq!(count("9007199254740993").progress(&count("9007199254740994")), ActivityProgress::Unknown);
-    assert_eq!(count("0").progress(&ActivityCounters::default()), ActivityProgress::Unknown);
-    assert_eq!(count("0").progress(&count("0")), ActivityProgress::NoObservedCounterChange);
+    let count = |value| ActivityCounters { page_server_reads: Some(Counter::new(value)), ..Default::default() };
+    assert_eq!(count(9007199254740994).progress(&count(9007199254740993)), ActivityProgress::ChangedCounters);
+    assert_eq!(count(9007199254740993).progress(&count(9007199254740994)), ActivityProgress::Unknown);
+    assert_eq!(count(0).progress(&ActivityCounters::default()), ActivityProgress::Unknown);
+    assert_eq!(count(0).progress(&count(0)), ActivityProgress::NoObservedCounterChange);
 }
 
 const MSSQL_LOGIN: &str = "2020-01-01T07:00:00.1533333";
@@ -83,12 +84,12 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         command: Some("SELECT".into()),
         last_request_age_ms: None,
         open_transactions: Some(0),
-        elapsed_ms: Some("100000".into()),
+        elapsed_ms: Some(Counter::new(100_000)),
         transaction_age_ms: None,
         session_counters: ActivityCounters::default(),
         request_counters: Some(ActivityCounters {
-            cpu_ms: Some("0".into()),
-            logical_reads: Some("0".into()),
+            cpu_ms: Some(Counter::new(0)),
+            logical_reads: Some(Counter::new(0)),
             ..ActivityCounters::default()
         }),
         wait: None,
@@ -132,17 +133,17 @@ fn idle(id: &str) -> ActivityObservation {
     row.open_transactions = Some(1);
     row.request_counters = None;
     row.elapsed_ms = None;
-    row.transaction_age_ms = Some("300000".into());
+    row.transaction_age_ms = Some(Counter::new(300_000));
     row
 }
 fn blocked(row: &mut ActivityObservation, owners: Vec<ActivityWaitOwner>) {
-    row.elapsed_ms = Some("1000".into());
+    row.elapsed_ms = Some(Counter::new(1000));
     row.wait = Some(ActivityWait {
         class: None,
         identified_resources: vec![],
         resources: None,
         native_type: Some("LCK_M_X".into()),
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(Counter::new(40_000)),
         owners,
     });
 }
@@ -153,7 +154,7 @@ fn owner(id: &str) -> ActivityWaitOwner {
 #[test]
 fn healthy_sessions_are_not_retained_and_idle_transactions_need_real_blocking_evidence() {
     let mut healthy = request("1");
-    healthy.elapsed_ms = Some("100".into());
+    healthy.elapsed_ms = Some(Counter::new(100));
     let evidence = ActivityEvidence::select_for_engine(
         &[healthy, idle("2")],
         &ActivityPolicy::default(),
@@ -245,21 +246,9 @@ fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the
     );
 }
 #[test]
-fn unknown_counters_remain_unknown_and_resets_are_not_progress() {
-    let zero = ActivityCounters { cpu_ms: Some("0".into()), ..ActivityCounters::default() };
-    assert_eq!(ActivityCounters::default().progress(&ActivityCounters::default()), ActivityProgress::Unknown);
-    assert_eq!(zero.progress(&zero), ActivityProgress::NoObservedCounterChange);
-    let padded_zero = ActivityCounters { cpu_ms: Some("00".into()), ..ActivityCounters::default() };
-    assert_eq!(zero.progress(&padded_zero), ActivityProgress::NoObservedCounterChange);
-    let high = ActivityCounters { cpu_ms: Some("9007199254740993".into()), ..ActivityCounters::default() };
-    assert_eq!(high.progress(&zero), ActivityProgress::ChangedCounters);
-    assert_eq!(zero.progress(&high), ActivityProgress::Unknown);
-}
-
-#[test]
 fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_threshold_blocking() {
     let mut row = request("1");
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(Counter::new(40_000));
     row.blocking_status = ActivityBlockingStatus::Unknown;
     row.waiting_on_lock = Some(true);
     row.wait = Some(ActivityWait {
@@ -274,11 +263,11 @@ fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_thres
     assert!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
     );
-    row.wait.as_mut().unwrap().elapsed_ms = Some("29999".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(29_999));
     assert!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL).is_empty()
     );
-    row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(30_000));
     assert_eq!(
         row.conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL),
         [ActivityCondition::Blocked]
@@ -298,7 +287,7 @@ fn native_lock_wait_without_visible_owner_needs_measured_wait_duration_for_thres
 #[test]
 fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_uncertain() {
     let mut row = request("1");
-    row.elapsed_ms = Some("40000".into());
+    row.elapsed_ms = Some(Counter::new(40_000));
     row.blocking_status = ActivityBlockingStatus::Unknown;
     row.wait = Some(ActivityWait {
         class: None,
@@ -311,9 +300,9 @@ fn request_age_never_supplies_wait_duration_and_unknown_lock_measurements_stay_u
     let policy = ActivityPolicy::default();
     assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
     assert!(row.blocking_uncertain(&policy));
-    row.wait.as_mut().unwrap().elapsed_ms = Some("1".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(1));
     assert!(row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL).is_empty());
-    row.wait.as_mut().unwrap().elapsed_ms = Some("30000".into());
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(30_000));
     assert_eq!(
         row.conditions_for_engine(&policy, &culprit_portable_roster::engine_ids::MSSQL),
         [ActivityCondition::Blocked]

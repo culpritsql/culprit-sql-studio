@@ -211,20 +211,6 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
 }
 
 #[tokio::test]
-async fn source_changes_after_frozen_page_delivery_cannot_verify_the_capture() {
-    let mut replies = successful_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    replies.push(Ok(vec![replace(&page_context(5), &[("physical_incarnation", Val::Text("replacement".into()))])]));
-    let (mut source, _) = source(replies, &request(), None);
-    source.describe().await.unwrap();
-    assert!(matches!(
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
-        CollectionRead::Page { next_cursor: None, .. }
-    ));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
 async fn frozen_collection_exports_the_exact_index_point_and_qualification() {
     let mut supplied = index_operations_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
     supplied.push(Ok(vec![page_context(5)]));
@@ -246,19 +232,6 @@ async fn frozen_collection_exports_the_exact_index_point_and_qualification() {
     ));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn outer_caller_timeout_cannot_turn_unconfirmed_native_shutdown_into_a_verified_capture() {
-    let supplied = index_operations_replies(vec![page_wait_row(42, "PAGELATCH_EX", "7:1:4144")]);
-    let (mut source, trace) = source(supplied, &request(), None);
-    trace.pause_on_query(10);
-    trace.unconfirmed_shutdown();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
-    let queries = source.query_count();
-    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), queries, "no authority recheck after a closed uncertain native owner");
 }
 
 #[tokio::test]
@@ -351,7 +324,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
             }),
             vec![ActivityRequestSelector {
                 key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone(),
+                statement_identity: focus.participant.statement_identity.clone().unwrap(),
             }],
         ),
         budget: CollectionBudget::default(),

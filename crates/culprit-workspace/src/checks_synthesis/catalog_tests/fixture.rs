@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope,
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
@@ -51,7 +52,7 @@ pub(super) async fn capture(
     at: &str,
     family: EvidenceFamily,
 ) -> EvidenceCapture {
-    let until = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
+    let until = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
     let fixture = Fixture::with_collector_bounds_and_sequence(source, records, sequence, at, &until).await.unwrap();
     fixture.read_families_with_recovery(&[family], RecoveryPayloadBudget::default()).await
 }
@@ -60,8 +61,7 @@ pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
         panic!()
     };
     header.observed_from = at.into();
-    header.observed_until =
-        (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
+    header.observed_until = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
 }
 fn source(
     primary: &NativeProjection<'_>,
@@ -220,11 +220,11 @@ pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequenc
         memory_optimized: false,
         properties_available: true,
         last_updated_without_offset: Some("2020-01-01T09:00:00.003".into()),
-        rows: Some("10".into()),
-        rows_sampled: Some("10".into()),
+        rows: Some(Counter::new(10)),
+        rows_sampled: Some(Counter::new(10)),
         histogram_steps: Some(2),
-        unfiltered_rows: Some("10".into()),
-        modifications: Some("0".into()),
+        unfiltered_rows: Some(Counter::new(10)),
+        modifications: Some(Counter::new(0)),
         modifications_reset: ResetMarker::Unknown,
     };
     let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -242,7 +242,7 @@ pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequenc
         rows.len(),
         false,
     );
-    let collected_at = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();
+    let collected_at = (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(5)).to_rfc3339();
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) fn settings_rows(

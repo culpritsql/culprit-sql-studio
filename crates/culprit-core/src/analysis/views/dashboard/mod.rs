@@ -1,7 +1,7 @@
 //! The per-database dashboard, composed from one report: a takeaway, the numbers behind it and the rows to open for
 //! each of fourteen tiles. `now` (sessions right now) comes from a live read and is added with [`with_now`].
 
-use crate::{LiveState, Report};
+use crate::LiveState;
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_checks::views::dashboard::{
     assembly::{DashboardAnalysis, DashboardReport},
@@ -28,11 +28,10 @@ use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
 use culprit_model::finding::DashboardSignalSlot;
 
-fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
-    let s = source.wire();
+fn readings(s: &crate::SnapshotDraft, access: culprit_model::EngineAccess) -> DashboardReadings<'_> {
     DashboardReadings {
-        access: source.access(),
-        wait_policy: crate::native_spec(source.engine()).waits().dashboard,
+        access,
+        wait_policy: crate::native_spec(access.resolved()).waits().dashboard,
         server: &s.server,
         taken_at: &s.taken_at,
         pressure: s.pressure.as_ref().map(|pressure| &pressure.base),
@@ -43,8 +42,27 @@ fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
     }
 }
 
-fn finding_evidence(report: &Report) -> DashboardFindings<'_> {
-    DashboardFindings::from_findings(report.findings.iter().map(|finding| &finding.base))
+fn finding_evidence(findings: &[crate::Finding]) -> DashboardFindings<'_> {
+    DashboardFindings::from_findings(findings.iter().map(|finding| &finding.base))
+}
+
+/// What the storage tile will say, for the report's summary. `None` when the scan listed no files.
+pub(crate) fn storage_reading(
+    s: &crate::SnapshotDraft,
+    findings: &[crate::Finding],
+    access: culprit_model::EngineAccess,
+) -> Option<culprit_model::finding::StorageReading> {
+    s.pressure.as_ref().filter(|pressure| !pressure.files.is_empty())?;
+    Some(readings(s, access).storage_reading(&finding_evidence(findings)))
+}
+
+/// The plan changes the database-time tile will list, for the report's summary.
+pub(crate) fn new_plans(
+    s: &crate::SnapshotDraft,
+    access: culprit_model::EngineAccess,
+) -> Vec<culprit_model::finding::NewPlan> {
+    let queries = readings(s, access).queries(s.workload.as_ref(), workload_absence_problem(s).is_none());
+    culprit_checks::views::dashboard::database_time::new_plans(&queries)
 }
 
 pub fn dashboard_in(source: &crate::ResolvedReport<'_>) -> Dashboard {
@@ -61,47 +79,40 @@ fn dashboard_with_plans(
     let advice = super::advisor::index_advice_with(source, plans);
     let owner = engine.resolved();
     let s = &report.snapshot;
-    let findings = finding_evidence(report);
-    let observed = crate::engines::OperationalDashboard {
-        source: source.snapshot(),
-        readings: readings(source.snapshot()),
-        findings,
-    };
+    let findings = finding_evidence(&report.findings);
+    let observed =
+        crate::engines::OperationalDashboard { source: source.snapshot(), readings: readings(s, engine), findings };
     let queries = observed.readings.queries(s.workload.as_ref(), workload_absence_problem(s).is_none());
-    let plan_summary = portable_plans::plans(
-        &queries,
-        plans,
-        &s.server,
-        policies.short_plan_rule_labels_for(owner),
-        |query, input| {
-            crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
-        },
-    );
-    let operations = crate::native_spec(owner).sections().operational_dashboard(&observed);
-    let assessment =
-        DashboardAnalysis { findings: observed.findings, plans: plan_summary, indexes: advice, operations };
-    DashboardReport {
-        readings: observed.readings,
-        report_id: &s.id,
-        connection: &s.connection,
-        environment: s.environment,
-        taken_at: &s.taken_at,
-        storage: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
-        deadlocks: s.deadlocks.as_ref(),
-        waits: source.snapshot().waits(),
-        locked: report
-            .locked
-            .iter()
-            .map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing })
-            .collect(),
-        connection_details: policies.connection_detail_signals_for(owner),
-    }
-    .render(
-        assessment,
-        &queries,
-        report.findings.iter().map(|finding| &finding.base),
-        s.log_failures().map(|failure| failure.count),
-    )
+    let plans = portable_plans::plans(&queries, plans, policies.short_plan_rule_labels_for(owner), |query, input| {
+        crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
+    });
+    let assessment = DashboardAnalysis { findings: &observed.findings, plans, indexes: advice };
+    let sections = crate::native_spec(owner).sections();
+    Dashboard::worded(|| {
+        DashboardReport {
+            readings: readings(s, engine),
+            report_id: &s.id,
+            connection: &s.connection,
+            environment: s.environment,
+            taken_at: &s.taken_at,
+            storage: culprit_model::resources::StorageIdentities::new(&s.server.database),
+            deadlocks: s.deadlocks.as_ref(),
+            waits: source.snapshot().waits(),
+            locked: report
+                .locked
+                .iter()
+                .map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing })
+                .collect(),
+            connection_details: policies.connection_detail_signals_for(owner),
+        }
+        .render(
+            &assessment,
+            sections.operational_dashboard(&observed),
+            &queries,
+            report.findings.iter().map(|finding| &finding.base),
+            s.log_failures().map(|failure| failure.count),
+        )
+    })
 }
 
 fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::blocking::NativeLockEvidence> {
@@ -110,6 +121,7 @@ fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::block
         notes: &live.notes,
         sessions: &live.sessions,
         chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
+        waiting: live.waiting(),
         blocking_incomplete: live.blocking_incomplete(),
     }
 }

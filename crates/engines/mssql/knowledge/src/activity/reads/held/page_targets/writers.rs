@@ -1,4 +1,6 @@
 //! Separately admitted, original-roster investigation. Ordinary page collection never calls this reader.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod plan;
 pub mod sql;
 
@@ -282,7 +284,7 @@ fn initial_target_state(focus: &WriterLookup, page: Option<&NativePageWait>) -> 
     if page.resolution != PageWaitResolution::ObservedAtBothBounds {
         return PageWriterTargetState::Unavailable;
     }
-    if page.statement_identity.as_ref() != Some(focus.waiter.origin.as_origin().statement_identity) {
+    if !page.matches_statement(focus.waiter.origin.as_origin().statement_identity) {
         return PageWriterTargetState::Unavailable;
     }
     if [&page.before_check, &page.after_check].into_iter().any(|check| {
@@ -428,3 +430,6 @@ fn finish(
     }
     Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
 }
+
+#[cfg(test)]
+mod tests;

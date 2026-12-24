@@ -6,8 +6,9 @@ use culprit_mysql_portable::advice_fragments as frag;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    evidence::counter_rate_per_day,
-    settings::{CounterClock, setting_decision, setting_words, settings_change as settings_change_in},
+    settings::{
+        CounterClock, counter_rate_per_day, setting_decision, setting_words, settings_change as settings_change_in,
+    },
     workload_finding::number as numeric,
 };
 use culprit_model::{
@@ -16,7 +17,7 @@ use culprit_model::{
     format,
     resources::signal_id,
     t,
-    workload::RATE_MIN_HOURS,
+    time::RATE_MIN_HOURS,
 };
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
@@ -162,7 +163,7 @@ fn health(base: &SnapshotBase) -> Vec<Case> {
     if let Some(pressure) = &base.fields().pressure
         && let Some(waits) =
             pressure.signal(&culprit_model::MetricKey::from_static("buffer-pool-wait-free")).map(|signal| signal.value)
-        && let Some(rate) = counter_rate_per_day(Some(waits), pressure.uptime_hours).filter(|r| *r >= 240.0)
+        && let Some(rate) = counter_rate_per_day(pressure.uptime_hours, waits).filter(|r| *r >= 240.0)
     {
         let severity = if rate >= 2_400.0 || waits >= 1_000.0 { Severity::Medium } else { Severity::Low };
         out.push(Case::BufferPoolWaitFree { waits, severity });
@@ -354,7 +355,7 @@ fn words(case: &Case, server: &ServerInfo, profile: &Profile, clock: CounterCloc
                 ],
             );
             let mut words = setting_words(
-                t!("check.config.digest_length.title", count = truncated.to_string()),
+                t!("check.config.digest_length.title", count = format::digits(truncated.to_string())),
                 t!("check.config.digest_length.summary"),
                 Fix {
                     summary: [t!("check.config.digest_length.fix"), change.how].join(" "),
@@ -474,7 +475,7 @@ fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, Sett
         if index != 0 {
             sql.fragment(frag::NEWLINE);
         }
-        sql.schema_object(*name, culprit_model::AdviceIdentifierQuote::Regular)
+        sql.identifier(*name, culprit_model::AdviceIdentifierQuote::Regular)
             .fragment(frag::SETTING_EQUALS)
             .setting_value_pragma(value);
     }

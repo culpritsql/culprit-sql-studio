@@ -2,8 +2,7 @@ use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ObservationBody, SnapshotDraft as Snapshot,
-    facts::{EngineFact, MssqlFact},
+    SnapshotDraft as Snapshot,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, SnapshotDataset, SourceCompletion, StorageRead,
         TelemetryRecord,
@@ -13,7 +12,9 @@ use culprit_model::{
     CheckEngines, SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
     time::SourceContinuity,
 };
+use culprit_mssql::resources::space::read::StoragePoint;
 use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
     scripted::{self, ScriptError, file_row, replace, space_row, temp_space_row},
@@ -201,13 +202,17 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 .unwrap()
                 .is_empty()
         );
-        let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
-        assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some(active.to_string().as_str()));
+        let report =
+            culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
         assert_eq!(
-            report.text("retained_rows").map(ToString::to_string).as_deref(),
+            report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(),
+            Some(active.to_string().as_str())
+        );
+        assert_eq!(
+            report.value("retained_rows").map(culprit_model::SectionCell::shown).as_deref(),
             Some(retained.to_string().as_str())
         );
-        assert_eq!(report.text("native_database_id").map(ToString::to_string).as_deref(), Some("7"));
+        assert_eq!(report.value("native_database_id").map(culprit_model::SectionCell::shown).as_deref(), Some("7"));
         assert_eq!(report.header.status, SectionStatus::Collected);
         assert_eq!(report.header.observed_rows, Some(1));
         for limitation in [
@@ -246,9 +251,10 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     assert!(!previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
     assert!(current.counters().next().is_none());
-    let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
-    assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some("20"));
-    assert_eq!(report.text("retained_rows").map(ToString::to_string).as_deref(), Some("22"));
+    let report =
+        culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
+    assert_eq!(report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("20"));
+    assert_eq!(report.value("retained_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("22"));
     assert!(
         report
             .header
@@ -279,7 +285,7 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
             row.source == culprit_core::source_id::FILE_CAPACITY
                 && matches!(
                     &row.body,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                    StoragePoint::DatabaseFile(file)
                         if file.database == fixture.database() && file.fits_target(&scan_read.target)
                 )
         }),
@@ -317,14 +323,14 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let stream_read = StorageRead::from_source(&description, observations, true).unwrap();
+    let stream_read = StorageRead::from_source(&description, &observations, true).unwrap();
     assert!(stream_read.is_valid(), "operational stream StorageRead must be valid: {stream_read:?}");
     assert!(stream_read.context.native().is_some());
     assert!(stream_read.observations.iter().any(|row| {
         row.source == culprit_core::source_id::FILE_CAPACITY
             && matches!(
                 &row.body,
-                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                StoragePoint::DatabaseFile(file)
                     if file.database == fixture.database() && file.fits_target(&stream_read.target)
             )
     }));

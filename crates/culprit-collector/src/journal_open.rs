@@ -5,19 +5,15 @@ use crate::{
 };
 use culprit_model::{Error, Result, locate_error};
 use rusqlite::Connection;
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
 pub const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
 #[cfg(any(test, feature = "test-support"))]
 pub const FILE_SINK_JOURNAL_FILENAME: &str = "warehouse.sqlite3";
-pub const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
 pub const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
-const EXPECTED_PAGE_SIZE: i64 = 4096;
+pub const PAGE_SIZE: i64 = 4096;
 const FULL_SYNCHRONOUS: i64 = 2;
 
 /// Bounded durability and resource settings shared by every collector-owned SQLite WAL journal.
@@ -102,7 +98,7 @@ pub fn configure_wal(
     if !mode.eq_ignore_ascii_case("wal")
         || sync != FULL_SYNCHRONOUS
         || limit != config.max_pages
-        || page_size != EXPECTED_PAGE_SIZE
+        || page_size != PAGE_SIZE
     {
         return Err(locate_error!(storage()));
     }
@@ -110,13 +106,12 @@ pub fn configure_wal(
 }
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
-pub fn inspection_lock(path: &Path) -> Option<File> {
+pub fn inspection_lock(path: &Path) -> Option<durable_fs::FileLock> {
     if std::fs::symlink_metadata(sidecar(path, "-wal")).is_ok() {
         return None;
     }
     let owner = durable_fs::regular_file(&path.with_file_name("owner.lock")).ok()?;
-    owner.try_lock_shared().ok()?;
-    Some(owner)
+    durable_fs::FileLock::try_shared(owner).ok()?
 }
 
 pub fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Error) -> Result<Connection> {

@@ -1,9 +1,7 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::original::{NativeCurrentWorkRead, current_work_origin};
@@ -15,12 +13,6 @@ fn invalid() -> culprit_model::error::Error {
 
 fn current_work_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
     request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork).ok_or_else(invalid)
-}
-
-pub fn current_work_request(request: &CollectionRequest) -> Result<NativeRequestOrigin> {
-    request.validate()?;
-    request.subject.require_database()?;
-    current_work_origin(current_work_focus(request)?)
 }
 
 pub fn bind_current_work(
@@ -40,7 +32,16 @@ fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionReque
     Ok(crate::read_adapter::current_work_frame(captured))
 }
 
-pub fn prepare_current_work_capture(request: &CollectionRequest) -> Result<FrozenBinding<NativeCurrentWorkRead>> {
-    request.validate()?;
-    Ok(FrozenBinding::new(request.clone(), bind_current_work_read))
+impl CaptureBinding for NativeRequestOrigin {
+    type Frame = NativeCurrentWorkRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        current_work_origin(current_work_focus(request)?)
+    }
+
+    fn bind(read: NativeCurrentWorkRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_current_work_read(read, request)
+    }
 }

@@ -114,8 +114,6 @@ pub struct ScanOptions<'grammar> {
     placeholders: bool,
     /// Archive text may have been recorded under a different quoting mode.
     archive_quotes: bool,
-    /// Stop scanning at an exact contiguous run of N ASCII backticks (0 = disabled, used for Markdown code spans in prose).
-    stop_at_backtick_run: usize,
     /// Enable strict redaction v2 tokenization (S1–S4, S8); disabled for fingerprinting and editor scanning.
     strict_redaction: bool,
 }
@@ -129,7 +127,6 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: true,
             placeholders: true,
             archive_quotes: true,
-            stop_at_backtick_run: 0,
             strict_redaction: false,
         }
     }
@@ -151,7 +148,6 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: true,
-            stop_at_backtick_run: 0,
             strict_redaction: false,
         }
     }
@@ -164,13 +160,8 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: false,
-            stop_at_backtick_run: 0,
             strict_redaction: true,
         }
-    }
-
-    pub fn stop_at_backtick_run(self, count: usize) -> Self {
-        Self { stop_at_backtick_run: count, ..self }
     }
 }
 
@@ -252,8 +243,6 @@ pub(crate) struct Scanner<'a, 'grammar> {
     default_backslash: bool,
     offset: usize,
     prev_word_is_e: bool,
-    stopped: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
     steps: usize,
 }
 
@@ -266,20 +255,13 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
             None => {
                 let default = options.grammar.default_string_backslash_escapes;
                 if options.archive_quotes && text.as_bytes().contains(&b'\\') {
-                    resolve_archive_backslash(
-                        text,
-                        options.grammar,
-                        options.double_quote,
-                        default,
-                        options.stop_at_backtick_run,
-                        &mut steps,
-                    )
+                    resolve_archive_backslash(text, options.grammar, options.double_quote, default, &mut steps)
                 } else {
                     default
                 }
             }
         };
-        Self { text, options, default_backslash, offset: 0, prev_word_is_e: false, stopped: false, steps }
+        Self { text, options, default_backslash, offset: 0, prev_word_is_e: false, steps }
     }
 
     #[cfg(test)]
@@ -288,9 +270,6 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
     }
 
     pub(crate) fn next_span(&mut self) -> Option<(usize, usize, RawSpan<'a>)> {
-        if self.stopped {
-            return None;
-        }
         let start = self.offset;
         let first = self.tail().chars().next()?;
         let span = self.scan_one(first);
@@ -298,7 +277,6 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         debug_assert!(width > 0 && self.text.is_char_boundary(start + width));
         self.offset += width;
         self.steps = self.steps.saturating_add(width);
-        self.stopped = first == '`' && width == self.options.stop_at_backtick_run && matches!(span, RawSpan::Punct(_));
         self.prev_word_is_e = match span {
             RawSpan::Whitespace(_) | RawSpan::Punct("::") => self.prev_word_is_e,
             RawSpan::Word(word) => word.eq_ignore_ascii_case("e"),
@@ -318,11 +296,6 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         let tail = self.tail();
         if first.is_whitespace() {
             return RawSpan::Whitespace(&tail[..tail.len() - tail.trim_start().len()]);
-        }
-        if first == '`'
-            && let Some(run) = self.backtick_delimiter()
-        {
-            return run;
         }
         if let Some(span) =
             self.grammar_span(first).or_else(|| self.comment()).or_else(|| self.quoted()).or_else(|| self.parameter())
@@ -344,28 +317,16 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         self.punctuation(first)
     }
 
-    fn backtick_delimiter(&self) -> Option<RawSpan<'a>> {
-        let stop = self.options.stop_at_backtick_run;
-        if stop == 0 {
-            return None;
-        }
-        let tail = self.tail();
-        let width = backtick_run_end(tail.as_bytes(), 0);
-        (width == stop || width > 1 || !self.options.grammar.accept_backtick_identifiers)
-            .then(|| RawSpan::Punct(&tail[..width]))
-    }
-
     fn comment(&self) -> Option<RawSpan<'a>> {
         let grammar = self.options.grammar;
         let tail = self.tail();
-        let clip = |length| clip_at_backtick_run(&tail[..length], self.options.stop_at_backtick_run);
         if let Some((kind, length)) = grammar.line_comment(tail, grammar.span_dash_comment) {
-            return Some(RawSpan::LineComment { raw: clip(length), kind });
+            return Some(RawSpan::LineComment { raw: &tail[..length], kind });
         }
         if tail.starts_with('#') {
             // Preserve masking when the server rejects an unrecognized hash at this position.
             if !self.options.placeholders && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
-                return Some(RawSpan::OpaqueText(clip(grammar.line_comment_body_end(tail))));
+                return Some(RawSpan::OpaqueText(&tail[..grammar.line_comment_body_end(tail)]));
             }
             // Only a leading hash can introduce an undeclared line comment. Keep the #> operator.
             if self.options.strict_redaction
@@ -374,7 +335,7 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
                 && !tail.starts_with("#>")
             {
                 return Some(RawSpan::LineComment {
-                    raw: clip(grammar.line_comment_body_end(tail)),
+                    raw: &tail[..grammar.line_comment_body_end(tail)],
                     kind: LineCommentKind::Hash,
                 });
             }
@@ -444,6 +405,17 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
 }
 
 impl RawSpan<'_> {
+    /// Whether the comment, the literal or the quoted name ends before the text does. Every other span does.
+    pub fn is_closed(self) -> bool {
+        match self {
+            Self::BlockComment { closed, .. }
+            | Self::StringLiteral { closed, .. }
+            | Self::QuotedIdentifier { closed, .. }
+            | Self::DollarString { closed, .. } => closed,
+            _ => true,
+        }
+    }
+
     fn byte_len(self) -> usize {
         match self {
             Self::Semicolon => 1,
@@ -627,15 +599,13 @@ fn resolve_archive_backslash(
     grammar: &GrammarProfile,
     double_quote: DoubleQuote,
     default_backslash: bool,
-    stop_at_backtick_run: usize,
     steps: &mut usize,
 ) -> bool {
-    let primary_clean =
-        scan_archive_balance(text, grammar, double_quote, default_backslash, stop_at_backtick_run, steps);
+    let primary_clean = scan_archive_balance(text, grammar, double_quote, default_backslash, steps);
     if primary_clean {
         return default_backslash;
     }
-    let alt_clean = scan_archive_balance(text, grammar, double_quote, !default_backslash, stop_at_backtick_run, steps);
+    let alt_clean = scan_archive_balance(text, grammar, double_quote, !default_backslash, steps);
     if alt_clean { !default_backslash } else { default_backslash }
 }
 
@@ -644,7 +614,6 @@ fn scan_archive_balance(
     grammar: &GrammarProfile,
     double_quote: DoubleQuote,
     backslash: bool,
-    stop_at_backtick_run: usize,
     steps: &mut usize,
 ) -> bool {
     let bytes = text.as_bytes();
@@ -657,21 +626,8 @@ fn scan_archive_balance(
     };
     while i < bytes.len() {
         let before = i;
-        if stop_at_backtick_run > 0 && bytes[i] == b'`' {
-            let run_end = backtick_run_end(bytes, i);
-            if run_end - i == stop_at_backtick_run {
-                *steps = steps.saturating_add(run_end - before);
-                return true;
-            }
-            if run_end - i > 1 || !grammar.accept_backtick_identifiers {
-                i = run_end;
-                *steps = steps.saturating_add(i - before);
-                continue;
-            }
-        }
         if let Some((_, len)) = grammar.line_comment(&text[i..], DashCommentRule::Always) {
-            let clipped = clip_at_backtick_run(&text[i..i + len], stop_at_backtick_run);
-            i += clipped.len();
+            i += len;
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             let (end, closed) = scan_block_comment_end(grammar, text, i, backslash, double_quote);
             *steps = steps.saturating_add(end.saturating_sub(before).max(1));
@@ -697,7 +653,7 @@ fn scan_archive_balance(
             }
             i = end;
             continue;
-        } else if stop_at_backtick_run != 1 && bytes[i] == b'`' && grammar.accept_backtick_identifiers {
+        } else if bytes[i] == b'`' && grammar.accept_backtick_identifiers {
             let (end, closed) = skip_quoted_closed_bytes(text, i, b'`', grammar.backtick_identifier_backslash_escapes);
             *steps = steps.saturating_add(end.saturating_sub(before).max(1));
             if !closed {
@@ -751,34 +707,6 @@ fn scan_archive_balance(
         *steps = steps.saturating_add(i.saturating_sub(before).max(1));
     }
     true
-}
-
-fn backtick_run_end(bytes: &[u8], start: usize) -> usize {
-    let mut end = start;
-    while end < bytes.len() && bytes[end] == b'`' {
-        end += 1;
-    }
-    end
-}
-
-fn clip_at_backtick_run(raw: &str, count: usize) -> &str {
-    if count == 0 {
-        return raw;
-    }
-    let bytes = raw.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let end = backtick_run_end(bytes, i);
-            if end - i == count {
-                return &raw[..i];
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    raw
 }
 
 /// `text` starts with an 8-4-4-4-12 hex UUID that isn't part of a longer word.
@@ -931,7 +859,7 @@ mod tests {
             maintenance: None,
             redact_template_leads: &[],
             redact_ddl_modifiers: &[],
-            redact_parameter_header: false,
+            declares_parameters: None,
             redact_explain_forms: &[],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[],
@@ -942,8 +870,6 @@ mod tests {
             redact_external_relation_functions: &[],
             redact_parameter_markers: &[],
             redact_pattern_operators: &["LIKE", "ILIKE"],
-            two_part_relation_leads_with_database: false,
-            redact_two_part_builtin_qualifiers: &[],
             compilation_recheck_directive: None,
         }
     }

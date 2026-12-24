@@ -55,9 +55,9 @@ pub async fn live(
         })
         .filter(|row| row.application.as_deref() != Some("culprit"))
         .collect();
-    let unqualified_owners = native::activity::unqualified_owner_ids(&frame);
+    let unresolved_owners = native::activity::unresolved_owners(&frame);
     let session_actions = actions::offered(&sessions, environment, owner.spec());
-    Ok(LiveSessions { taken_at: frame.at, sessions, unqualified_owners, locks: frame.locks, session_actions })
+    Ok(LiveSessions { taken_at: frame.at, sessions, unresolved_owners, locks: frame.locks, session_actions })
 }
 
 pub async fn interrupt_from<R: QueryRead>(

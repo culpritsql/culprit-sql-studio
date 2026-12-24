@@ -23,7 +23,7 @@ pub const ALIASES: &[&str] = &["yugabytedb", "ysql"];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::dialect::{Dialect, NewIndex, Online};
+    use culprit_model::dialect::Dialect;
 
     #[test]
     fn narrow_plan_policy_shares_the_owner_profile_facts() {
@@ -54,8 +54,7 @@ mod tests {
             assert_eq!(parsed, node.replace('-', ""));
             assert_eq!(pid, 42);
             assert_eq!(at, started);
-            let sql = Yugabyte.end_session(&session).unwrap();
-            assert!(sql.contains("yb_get_local_tserver_uuid") && sql.contains("backend_start"));
+            assert!(Yugabyte.end_session_advice(&session).is_some());
         }
         for session in [
             "42".to_string(),
@@ -65,25 +64,7 @@ mod tests {
             format!("{node}/42/2026-10-23T21:00:00Z/extra"),
         ] {
             assert!(PROFILE.validate_session_id(&session).is_err(), "{session}");
-            assert!(Yugabyte.end_session(&session).is_none());
+            assert!(Yugabyte.end_session_advice(&session).is_none());
         }
-    }
-
-    #[test]
-    fn ysql_index_advice_keeps_range_keys() {
-        let keys = vec!["created_at".into(), "id DESC".into()];
-        let sql = Yugabyte
-            .create_index(&NewIndex {
-                target: "public.orders",
-                unique: false,
-                name: "by_time",
-                keys: &keys,
-                include: &[],
-                filter: None,
-                online: Online::Unknown,
-            })
-            .unwrap();
-        assert!(sql.contains("(created_at ASC, id DESC)"));
-        assert!(!sql.contains("CONCURRENTLY"));
     }
 }

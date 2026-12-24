@@ -3,6 +3,7 @@ use super::{
     ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition,
     TelemetryStream,
 };
+use crate::telemetry::ActivityObservation;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -25,6 +26,7 @@ use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 use culprit_protocol::{CollectionSubject, NativeRecordIdentity};
 
@@ -37,7 +39,7 @@ fn focus() -> ActivityWaitFocus {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
         identified_resources: vec![resource.clone()],
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
     });
@@ -77,7 +79,7 @@ fn focus() -> ActivityWaitFocus {
             epoch: "native-epoch".into(),
             original_observed_at: "2020-01-01T00:00:00Z".into(),
             original,
-            statement_identity,
+            statement_identity: Some(statement_identity),
         },
         resource,
     }
@@ -92,7 +94,9 @@ fn one_original_row_and_native_token_are_required_without_interpreting_provider_
         let mut changed = focus.clone();
         match field {
             "parent-key" => changed.participant.original.key.session.generation = "reused".into(),
-            "statement" => changed.participant.statement_identity.id = "different-token".into(),
+            "statement" => {
+                changed.participant.statement_identity = Some(NativeIdentity::new("different-token"));
+            }
             "wait" => changed.participant.original.wait.as_mut().unwrap().native_type = None,
             "resource" => changed.resource.native.id = "7:1:4145".into(),
             "scope" => changed.participant.original.scope = ActivityScopeBasis::OtherDatabase,
@@ -129,8 +133,16 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     assert!(reconstructed.matches_parent(&original, &row, &receipt));
     let mut without_statement = row.clone();
     without_statement.statement_identity = None;
-    let missing = references(&original, std::slice::from_ref(&without_statement)).remove(0);
-    assert!(ActivityRequestFocus::from_original(&original, &without_statement, &missing).unwrap().is_none());
+    let recorded = references(&original, std::slice::from_ref(&without_statement)).remove(0);
+    let between = ActivityRequestFocus::from_original(&original, &without_statement, &recorded).unwrap().unwrap();
+    assert!(between.matches_parent(&original, &without_statement, &recorded));
+    assert!(!between.matches_parent(&original, &row, &recorded), "a statement can't be added to the recorded row");
+    let mut added = between.clone();
+    added.statement_identity = row.statement_identity.clone();
+    assert!(!added.is_valid(), "nor to the question about it");
+    let mut dropped = reconstructed;
+    dropped.statement_identity = None;
+    assert!(!dropped.is_valid(), "a recorded statement can't be left out either");
 
     for field in ["clock", "role", "epoch", "receipt"] {
         let mut changed = wait.clone();
@@ -149,6 +161,103 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
         assert!(!changed.participant.matches_parent(&original, &row, &reference), "{field}");
         assert!(!changed.matches_parent(&original, &row, &reference), "{field}");
     }
+}
+
+/// The row is complete except for one part, so the reason can only come from that part.
+fn refused(change: impl FnOnce(&mut CollectionDescription, &mut ActivityObservation)) -> Option<MissingIdentity> {
+    use crate::telemetry::activity_frame::tests::{references, source};
+    use culprit_protocol::activity::ActivityFocusSource;
+
+    let mut original = source(1);
+    original.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("sample-namespace"),
+            native: NativeIdentity::new("sample-instance"),
+        }),
+        epoch: original.observation.activity().unwrap().epoch.clone(),
+    };
+    let mut row = focus().participant.original;
+    let mut receipt = references(&original, std::slice::from_ref(&row)).remove(0);
+    change(&mut original, &mut row);
+    assert!(original.observation.activity().unwrap().is_valid(), "no server sends this snapshot");
+    // Some of these rows can't be exported on their own. The plan has to name the part all the same.
+    receipt.source_scope_id = original.original_activity().unwrap().scope_id;
+    ActivityRequestFocus::from_original(&original, &row, &receipt).unwrap().err()
+}
+
+/// SQL Server tells a login without server rights which member answered, but not when that member started or
+/// whether the login saw every request.
+fn hide_start_time(source: &mut CollectionDescription) {
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
+    *epoch = None;
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.epoch = None;
+    snapshot.coverage = StateSourceCoverage::observed(source.source.clone(), snapshot.observations, false);
+}
+
+#[test]
+fn a_complete_original_is_not_refused() {
+    assert_eq!(refused(|_, _| ()), None);
+}
+
+#[test]
+fn an_unseen_server_start_time_is_named() {
+    assert_eq!(refused(|source, _| hide_start_time(source)), Some(MissingIdentity::Epoch));
+}
+
+#[test]
+fn a_session_without_an_established_login_time_is_named_as_the_session() {
+    let unborn = |row: &mut ActivityObservation| row.key.session.generation = "1900-01-01T00:00:00.0000000".into();
+    assert_eq!(refused(|_, row| unborn(row)), Some(MissingIdentity::Session));
+}
+
+#[test]
+fn a_request_of_an_unproven_database_is_named_as_the_database() {
+    for scope in [
+        ActivityScopeBasis::TransactionDatabase,
+        ActivityScopeBasis::BlockingReference,
+        ActivityScopeBasis::OtherDatabase,
+        ActivityScopeBasis::InstanceMember,
+    ] {
+        assert_eq!(refused(|_, row| row.scope = scope), Some(MissingIdentity::Database), "{scope:?}");
+    }
+    assert_eq!(refused(|_, row| row.scope = ActivityScopeBasis::SessionDatabase), None);
+}
+
+#[test]
+fn only_sql_server_keeps_the_identity_of_a_request_between_two_statements() {
+    let forget = |row: &mut ActivityObservation| row.statement_identity = None;
+    assert_eq!(refused(|_, row| forget(row)), None);
+    let without_request = |row: &mut ActivityObservation| {
+        forget(row);
+        row.key.request = None;
+        row.request_counters = None;
+    };
+    assert_eq!(refused(|_, row| without_request(row)), Some(MissingIdentity::Statement));
+    let on_postgres = |source: &mut CollectionDescription, row: &mut ActivityObservation| {
+        let engine = culprit_portable_roster::engine_ids::POSTGRES;
+        source.partition = SourcePartition::Target;
+        source.target = culprit_model::DatabaseIdentity::server(engine, "sample", "fixture.invalid", 5432, None).into();
+        row.key.session.generation = "2020-01-01T00:00:00.000000Z".into();
+        forget(row);
+    };
+    assert_eq!(refused(on_postgres), Some(MissingIdentity::Statement));
+}
+
+#[test]
+fn the_first_missing_part_is_named_from_the_server_down_to_the_statement() {
+    let forget_request = |row: &mut ActivityObservation| {
+        row.scope = ActivityScopeBasis::OtherDatabase;
+        row.statement_identity = None;
+    };
+    let everything = |source: &mut CollectionDescription, row: &mut ActivityObservation| {
+        hide_start_time(source);
+        forget_request(row);
+    };
+    assert_eq!(refused(everything), Some(MissingIdentity::Epoch));
+    assert_eq!(refused(|_, row| forget_request(row)), Some(MissingIdentity::Database));
 }
 
 #[test]
@@ -214,7 +323,7 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
             Box::new(super::super::native_read_context::tests::read_context()),
             vec![ActivityRequestSelector {
                 key: focus().participant.original.key,
-                statement_identity: focus().participant.statement_identity,
+                statement_identity: focus().participant.statement_identity.unwrap(),
             }],
         ),
         CollectionSelection::Diagnostics {
@@ -313,7 +422,7 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
         let tasks = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             original_requests: vec![ActivityRequestSelector {
                 key: request.original.key.clone(),
-                statement_identity: request.statement_identity.clone(),
+                statement_identity: request.statement_identity.clone().unwrap(),
             }],
             original_context: Box::new(context),
             focus: Box::new(request.clone()),
@@ -372,7 +481,7 @@ fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock(
             }),
             vec![ActivityRequestSelector {
                 key: participant.original.key.clone(),
-                statement_identity: participant.statement_identity.clone(),
+                statement_identity: participant.statement_identity.clone().unwrap(),
             }],
         ),
         budget: CollectionBudget::default(),
@@ -690,7 +799,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         execution_context_id: 1,
         task_address: "0000000000000001".into(),
         wait_type: "PAGELATCH_EX".into(),
-        wait_duration_ms: Some("1".into()),
+        wait_duration_ms: Some(culprit_model::Counter::new(1)),
         resource: page.resource.clone(),
         resource_address: None,
         blocking_task_address: None,
@@ -699,4 +808,62 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
     });
     assert!(page.is_valid(), "a structurally valid task still belongs to a different evidence population");
     assert!(!result.accepts_observation(&page));
+}
+
+#[test]
+fn sql_server_follow_ups_keep_the_request_they_started_from() {
+    use super::ActivityRequestMemoryFocusResult;
+    use crate::facts::{EngineFact, MssqlFact};
+    use crate::telemetry::{PageWaitWriterFocus, TelemetryCollection};
+    use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
+    use culprit_protocol::{
+        PagePrerequisite, collection_selection::SelectionTarget, source_observation::SnapshotProof,
+    };
+
+    let mut wait = focus();
+    wait.participant.database_writable = Some(false);
+    let request = wait.participant.clone();
+    let memory = EngineFact::Mssql(MssqlFact::FocusedRequestMemoryScope {
+        result: Box::new(ActivityRequestMemoryFocusResult {
+            focus: request.clone(),
+            observed_from: request.original_observed_at.clone(),
+            observed_until: request.original_observed_at.clone(),
+            source: FocusSourceState::Matched,
+            membership: RequestMemoryMembership::NotObserved,
+            subject: None,
+            resource: None,
+            peers: vec![],
+        }),
+    });
+    assert_eq!(memory.scope_activity_focus(), Some(&request));
+    assert_eq!(memory.investigation_database_writable(false), Some(Some(false)));
+    let mislabelled = StateSnapshotDescription {
+        dataset: SnapshotDataset::Settings,
+        observed_from: request.original_observed_at.clone(),
+        observed_until: request.original_observed_at.clone(),
+        records: 0,
+        sources: vec![],
+    };
+    assert_eq!(
+        memory.snapshot_collection(&mislabelled),
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory
+        ))),
+        "the scope names the read, not the label"
+    );
+
+    let page: PageWaitObservation =
+        culprit_mssql::test_support::page_waits::waiting("42", WaitResourceKind::MemoryPage);
+    let writers = EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(Box::new(PageWaitWriterFocus {
+        waiter: wait.clone(),
+        page: request.parent.clone(),
+        address: page.observed_address.unwrap(),
+        target: page.target.unwrap(),
+        candidates: vec![],
+    })));
+    assert_eq!(writers.selection_activity_focus(), Some(&request));
+    let Some(PagePrerequisite::Writers(waiting)) = writers.page_prerequisite() else {
+        panic!("the page the request waited for")
+    };
+    assert_eq!(waiting.waiter, wait);
 }

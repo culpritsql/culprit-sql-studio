@@ -2,10 +2,12 @@
 
 #[cfg(feature = "evidence")]
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
 #[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
 
+#[path = "../../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 use crate::capture_fixtures::{Recovery, fixture};
 use culprit_core::telemetry::*;
@@ -139,13 +141,13 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
             database: None,
             scope: culprit_model::resources::FileScope::Server,
             native_name: Some("tempdb".into()),
-            total_bytes: Some("1024".into()),
+            total_bytes: Some(Counter::new(1024)),
             used_bytes: None,
             limit_bytes: None,
             growth_enabled: Some(true),
             reuse_wait: None,
             parts: vec![
-                SpaceAllocation { kind: SpaceAllocationKind::InternalObjects, bytes: Some("0".into()) },
+                SpaceAllocation { kind: SpaceAllocationKind::InternalObjects, bytes: Some(Counter::new(0)) },
                 SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
             ],
         }),
@@ -181,10 +183,10 @@ pub(crate) fn waits(destination: &str, schema: &str, sequence: u64, empty: bool,
         wait_type: "LCK_M_X".into(),
         scope: culprit_model::MeasurementScope::Database,
         reset: culprit_model::ResetMarker::Unknown,
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "9223372036854775807".into(),
-        signal_wait_time_ms: "0".into(),
-        max_wait_time_ms: "7".into(),
+        waiting_tasks_count: Counter::new(9_007_199_254_740_993),
+        wait_time_ms: Counter::new(9_223_372_036_854_775_807),
+        signal_wait_time_ms: Counter::new(0),
+        max_wait_time_ms: Counter::new(7),
     });
     Recovery::capture(destination, schema, manifest.source, if empty { vec![] } else { vec![row] }, sequence)
 }

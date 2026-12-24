@@ -203,8 +203,8 @@ culprit collect outbox init ./outbox
 culprit collect once shop --collection activity --outbox ./outbox
 
 # 或直接通过容器镜像生成数据仓库表与辅助视图的 DDL
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 \
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. 在 Kubernetes 上部署安全加固的采集器分片
@@ -214,7 +214,7 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
 ```sh
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace db-monitoring \
   --create-namespace \
   -f values.yaml

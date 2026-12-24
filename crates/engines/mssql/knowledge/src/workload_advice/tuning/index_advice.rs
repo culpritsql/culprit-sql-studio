@@ -7,16 +7,16 @@ use crate::index_widening::{
     RecommendedCreate, WideningDecision, assess_query_store_command, assess_widening,
 };
 use crate::workload_advice::QueryStorePolicy;
+use culprit_check_kit::workload_finding::{is_heavy_share, reads_for_nothing};
 use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
 use culprit_model::plan::MISESTIMATE_FACTOR;
-use culprit_model::{ResolvedServer, SqlIdent};
+use culprit_model::{ResolvedServer, SqlIdent, format};
 
 /// Azure's score below which it expects an index to save little next to what it costs every write.
 const LOW_SCORE: f64 = 10.0;
 
-/// An average run under this is fast: no slow read for an index to speed up (the bar from which a plan does real work,
-/// `culprit_plans::insights`' ten milliseconds).
-const SLOW_RUN_MS: f64 = 10.0;
+/// An average run under this is fast: no slow read for an index to speed up (the bar from which a plan does real work).
+const SLOW_RUN_MS: f64 = culprit_model::plan::MATERIAL_MS;
 
 /// Statements listed under a recommendation, the heaviest first; the rest are counted.
 const LISTED: usize = 5;
@@ -258,13 +258,17 @@ impl CreateIndex<'_> {
                 keys = keys
             ),
             n if n <= LISTED => {
-                t!("check.tuning_advice.create.summary.behind_listed", count = n.to_string(), keys = keys)
+                t!(
+                    "check.tuning_advice.create.summary.behind_listed",
+                    count = format::digits(n.to_string()),
+                    keys = keys
+                )
             }
             n => t!(
                 "check.tuning_advice.create.summary.behind_heaviest",
-                count = n.to_string(),
+                count = format::digits(n.to_string()),
                 keys = keys,
-                listed = LISTED.to_string()
+                listed = format::digits(LISTED.to_string())
             ),
         };
         [
@@ -277,7 +281,7 @@ impl CreateIndex<'_> {
                 dated = if r.valid_since.is_some() { "yes" } else { "no" },
                 since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
                 scored = if r.score.is_some() { "yes" } else { "no" },
-                score = r.score.map(|s| format!("{s:.0}")).unwrap_or_default()
+                score = r.score.map(|s| format::digits(format!("{s:.0}"))).unwrap_or_default()
             ),
             t!("check.tuning_advice.create.summary.weighs", table = &ix.table),
             behind,
@@ -294,14 +298,16 @@ impl CreateIndex<'_> {
         let rated = match (self.low, &self.heavy) {
             (Some(s), Some(h)) => Some(t!(
                 "check.tuning_advice.create.rated_but_heavy",
-                score = format!("{s:.0}"),
+                score = format::digits(format!("{s:.0}")),
                 statement = handle(h.query).words(),
                 query = &h.query.id,
                 share = format::percent(h.share),
                 pages = format::count(h.pages),
                 returns = returns(h.rows)
             )),
-            (Some(s), None) => Some(t!("check.tuning_advice.create.rated_low", score = format!("{s:.0}"))),
+            (Some(s), None) => {
+                Some(t!("check.tuning_advice.create.rated_low", score = format::digits(format!("{s:.0}"))))
+            }
             (None, _) => None,
         };
         match rated {
@@ -343,7 +349,7 @@ impl CreateIndex<'_> {
                 information(t!(
                     "check.tuning_advice.create.fix.fast",
                     n = filtering.len(),
-                    count = filtering.len().to_string(),
+                    count = format::digits(filtering.len().to_string()),
                     keys = keys,
                     average = average,
                     bits = match (*bits, ix.columns.len()) {
@@ -353,7 +359,7 @@ impl CreateIndex<'_> {
                     },
                     columns = columns,
                     copies = if ix.include.is_empty() { "no" } else { "yes" },
-                    included = ix.include.len().to_string()
+                    included = format::digits(ix.include.len().to_string())
                 ))
             }
             // The fix says what the existing index has and what the recommendation would add: no caveat repeats it.
@@ -444,8 +450,8 @@ impl Leading<'_> {
             Some(filter) => ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
             None => ("no", String::new()),
         };
-        let (keys, count, total) =
-            (format::list(leading_keys), leading_keys.len().to_string(), ix.columns.len().to_string());
+        let number = |n: usize| format::digits(n.to_string());
+        let (keys, count, total) = (format::list(leading_keys), number(leading_keys.len()), number(ix.columns.len()));
         match (instead, picked) {
             (Some((id, used)), _) => t!(
                 "check.tuning_advice.create.caveat.leading_not_serving",
@@ -492,12 +498,6 @@ fn leads(existing: &IndexStat, ix: &RecommendedIndex) -> String {
     format::list(&existing.key_names()[..ix.columns.len()].iter().map(|k| k.to_string()).collect::<Vec<_>>())
 }
 
-/// The heavy-query check's bar: a statement that takes this share of database time is one of the heaviest.
-const HEAVY_SHARE: f64 = 0.05;
-
-/// Pages a run from which a read that returns nothing is reading for nothing (the heavy-query check's own bar).
-const NOTHING_READS: f64 = 100.0;
-
 /// A statement behind a recommendation measured heavy and reading for nothing.
 struct HeavyReader<'a> {
     query: &'a QueryStat,
@@ -508,9 +508,8 @@ struct HeavyReader<'a> {
 }
 
 /// Of the statements behind a recommendation, the heaviest that takes a heavy query's share of database time and
-/// reads at least [`NOTHING_READS`] pages a run to return less than a row: its filter keeps nothing of what it reads, so
-/// an index on its keys finds its rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs
-/// measured outweighs Azure's estimate.
+/// [reads for nothing](reads_for_nothing): its filter keeps nothing of what it reads, so an index on its keys finds its
+/// rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs measured outweighs Azure's estimate.
 fn heavy_reader<'a>(
     fields: &SnapshotBaseFields,
     ix: &RecommendedIndex,
@@ -522,7 +521,7 @@ fn heavy_reader<'a>(
         // A heavy query's share as every surface states it (`Workload::statement_share`).
         let share = workload.statement_share(q);
         let (pages, rows) = (q.reads_per_execution()?, q.rows_per_execution()?);
-        (!q.writes_rows() && share >= HEAVY_SHARE && pages >= NOTHING_READS && rows < 1.0).then(|| HeavyReader {
+        (!q.writes_rows() && is_heavy_share(share) && reads_for_nothing(pages, rows)).then(|| HeavyReader {
             query: q,
             accesses: index_accesses(read.plan, &fields.server.database, ix),
             share,
@@ -679,7 +678,9 @@ fn drop_index_advice<'s>(
     let disable_sql = (input.optimizer.catalog.all_read_members() && input.can_change_index(&ix.schema, &ix.table))
         .then(|| disable_sql(input.server, r, existing))
         .flatten();
-    Some(DropIndex { r, ix, existing, disable_sql, period: input.optimizer.catalog.reading().period })
+    let period = input.optimizer.catalog.reading().period;
+    let period = CounterPeriod::of_index(existing, input.fields.taken_at.as_str(), period.days).unwrap_or(period);
+    Some(DropIndex { r, ix, existing, disable_sql, period })
 }
 
 pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
@@ -707,9 +708,6 @@ pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
         counted_since = existing.reads.map(|_| period.say()).unwrap_or_default()
     );
     f.summary = summary_message.render();
-    if reason.is_some() {
-        f.messages.summary = Some(summary_message);
-    }
     f.impact_label = t!("check.tuning_advice.azure_recommended");
     if let Some(sql) = disable_sql {
         f.fix = Some(Fix { summary: t!("check.tuning_advice.drop.fix"), sql: Some(sql.clone()), cost: None });

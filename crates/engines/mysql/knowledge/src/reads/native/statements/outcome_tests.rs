@@ -53,7 +53,7 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
     assert_eq!(point.identity, native.identity);
     assert_eq!(point.observed_at, native.observed_at);
     let context = context.unwrap();
-    assert_eq!(context.observed_from, point.observed_at);
+    assert_eq!(context.observed_from, point.observed_at.as_str());
     assert_eq!(context.partition, SourcePartition::Target);
     assert!(!source.complete_scope);
     let query = layout.query(false, 100, 1024).unwrap();

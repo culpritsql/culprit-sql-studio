@@ -25,7 +25,8 @@ pub(super) async fn run() {
             fixture.prepare().await?;
             let provider = fixture.provider.as_ref().expect("prepared native snapshot source");
             let server = case::admitted(&cancellation, provider.probe()).await?;
-            let options = SnapshotOptions { plans: 1, top_queries: 32, ..Default::default() };
+            // The costliest statements are planned first, and under load that may be one of the setup's, without a plan.
+            let options = SnapshotOptions { plans: 8, top_queries: 32, ..Default::default() };
             let read = case::admitted(&cancellation, provider.0.acquire("owned-normal-readers", &options)).await?;
             let snapshot = culprit_core::SnapshotAcquisition::from_postgres(read, &options)?
                 .compose(provider.engine(), &culprit_postgres_provider::native_test_support::inspection::roster())?;
@@ -61,9 +62,12 @@ pub(super) async fn run() {
     assert_eq!(snapshot.server.database, server.database);
     assert!(snapshot.identity.is_some());
     assert!(!snapshot.tables.is_empty(), "the real catalog must retain the owned fixture tables");
+    let queries = &snapshot.workload.as_ref().expect("the statement statistics of the owned child").queries;
     assert!(
-        snapshot.workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some())),
-        "the seeded native workload must traverse the original planning and parameterized table-metadata route"
+        queries.iter().any(|query| query.plan.is_some()),
+        "the seeded native workload must traverse the original planning and parameterized table-metadata route: {:#?}, {:?}",
+        queries.iter().map(|query| (query.total_time_ms, query.text.as_str())).collect::<Vec<_>>(),
+        snapshot.sources,
     );
 }
 

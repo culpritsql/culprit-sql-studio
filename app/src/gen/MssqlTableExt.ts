@@ -8,20 +8,20 @@ export type MssqlTableExt = {
 /**
  * SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
  */
-full_text: MssqlTableFullText | null, 
+full_text?: MssqlTableFullText, 
 /**
  * Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
  */
-storage_configuration: MssqlTableStorageConfiguration | null, 
+storage_configuration?: MssqlTableStorageConfiguration, 
 /**
  * SQL Server's table enrollment at this catalog observation; NULL remains unknown.
  */
-tracked_by_cdc: boolean | null, 
+tracked_by_cdc?: boolean, 
 /**
  * Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
  */
-temporal_configuration: MssqlTableTemporalConfiguration | null, 
+temporal_configuration?: MssqlTableTemporalConfiguration, 
 /**
  * Original heap index-zero partition configuration; no whole-table compression is inferred.
  */
-heap_configuration: MssqlIndexConfiguration | null, };
+heap_configuration?: MssqlIndexConfiguration, };

@@ -5,14 +5,13 @@ use crate::{
     catalog_scan::OriginalRelation,
     family::catalog::{DefinitionRead, DefinitionText},
     paged_capture::PageRow,
+    probe::Probe,
 };
 
-pub fn query(kind: Kind, meta: &Metadata, limit: usize) -> String {
+pub fn query(kind: Kind, probe: &Probe, limit: usize) -> String {
     match kind {
         Kind::Settings => crate::settings::READ.sql(limit),
-        Kind::Catalog(kind) => {
-            DefinitionRead::new(kind, meta.probe.compatibility, DefinitionText::Withheld, limit).sql()
-        }
+        Kind::Catalog(kind) => DefinitionRead::new(kind, probe.compatibility, DefinitionText::Withheld, limit).sql(),
         Kind::Tables => OriginalRelation::Table.sql(limit),
         Kind::Indexes => OriginalRelation::Index.sql(limit),
     }

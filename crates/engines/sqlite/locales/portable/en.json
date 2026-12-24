@@ -1,8 +1,6 @@
 {
   "_meta": {},
   "check.chatty_query.sequence.sqlite": "an INTEGER PRIMARY KEY",
-  "check.connection_churn.detail.sqlite": "SQLite has no connections to pool: each one opens the file.",
-  "check.connection_churn.fix.sqlite": "Keep one connection open per worker instead of opening the file for each request.",
   "core.blocking.advice.prevent.sqlite": "Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.",
   "core.engines.estimated_plans.explain_query_plan": "Estimated plans (EXPLAIN QUERY PLAN)",
   "core.engines.sqlite.accepts": "The database file. Culprit opens it read-only and needs nothing from your app.",

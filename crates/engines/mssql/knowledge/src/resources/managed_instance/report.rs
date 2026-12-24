@@ -1,7 +1,7 @@
 //! Interpretation of one validated native history; current observer and custody details stay private.
 use super::{MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample, ResourceIntervals};
 use crate::catalog::MssqlCatalogAvailability;
-use culprit_model::{ErrorCode, SourceState, format, i18n::Message, t};
+use culprit_model::{ErrorCode, SourceState, format, i18n::Message, message, t};
 
 pub use culprit_mssql_portable::reports::managed_instance::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
@@ -182,11 +182,14 @@ fn field(
         label,
         availability,
         native_value: native.clone(),
-        missing_reason: native.is_none().then(|| match availability {
-            MssqlCatalogAvailability::Available => t!("ui.memory_failures.not_reported"),
-            MssqlCatalogAvailability::Unsupported => t!("view.mi_resources.field_unsupported"),
-            MssqlCatalogAvailability::PermissionDenied => t!("view.mi_resources.field_permission"),
-            MssqlCatalogAvailability::Unknown => t!("view.mi_resources.field_unknown"),
+        missing_reason: native.is_none().then(|| {
+            match availability {
+                MssqlCatalogAvailability::Available => message!("ui.memory_failures.not_reported"),
+                MssqlCatalogAvailability::Unsupported => message!("view.mi_resources.field_unsupported"),
+                MssqlCatalogAvailability::PermissionDenied => message!("view.mi_resources.field_permission"),
+                MssqlCatalogAvailability::Unknown => message!("view.mi_resources.field_unknown"),
+            }
+            .into()
         }),
         value: native.as_ref().map(|value| {
             if matches!(kind, DisplayKind::Number) { format::digits(value.clone()) } else { value.clone() }

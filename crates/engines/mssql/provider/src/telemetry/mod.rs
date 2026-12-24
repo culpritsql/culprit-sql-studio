@@ -1,120 +1,34 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-mod backup_history;
-mod blocking;
 pub mod budgets;
-mod cache_entry_memory;
+pub(crate) mod frozen;
 mod held;
-pub use cache_entry_memory::CacheEntryCapture;
-pub(crate) use cache_entry_memory::open as open_cache_entry;
-#[cfg(test)]
-mod cached_definitions;
-mod change_capture;
-pub use change_capture::ChangeCapture;
-pub(crate) use change_capture::open as open_change_capture;
+pub use frozen::FrozenCapture;
+pub use held::DeclaredCapture;
+#[cfg(feature = "native-test-support")]
+pub(crate) use held::Reader as HeldReader;
+pub(crate) use held::open_declared;
+#[cfg(feature = "native-test-support")]
 mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
-mod counter_capture;
+mod hyperscale_log_components;
+mod replication;
 #[cfg(test)]
 mod scripted_profile;
-pub use counter_capture::CounterCapture;
-pub(crate) use counter_capture::open as open_counter_capture;
-mod processor_capture;
-pub use processor_capture::ProcessorCapture;
-pub(crate) use processor_capture::open as open_processor_capture;
-mod local_point;
-pub use local_point::LocalPointCapture;
-pub(crate) use local_point::open as open_local_point;
-mod settings;
-pub use settings::SettingsCapture;
-pub(crate) use settings::open as open_settings;
-mod pool_settings;
-pub use pool_settings::PoolSettingsCapture;
-pub(crate) use pool_settings::open as open_pool_settings;
-mod missing_indexes;
-pub use missing_indexes::MissingIndexCapture;
-pub(crate) use missing_indexes::open as open_missing_indexes;
-mod query_plan;
-pub use cleanup::CleanupCapture;
-pub(crate) use cleanup::open as open_cleanup;
-pub use query_plan::QueryPlanCapture;
-pub(crate) use query_plan::open as open_query_plan;
-mod columnstore_rowgroups;
-pub use columnstore_rowgroups::ColumnstoreCapture;
-pub(crate) use columnstore_rowgroups::open as open_columnstore;
-mod compiler_admission;
-pub use compiler_admission::CompilerCapture;
-pub(crate) use compiler_admission::open as open_compiler;
-mod current_execution_profile;
-pub use current_execution_profile::ExecutionProfileCapture;
-pub(crate) use current_execution_profile::open as open_execution_profile;
-mod current_request_work;
-pub use current_request_work::CurrentWorkCapture;
-pub(crate) use current_request_work::open as open_current_work;
-mod full_text_populations;
-pub use full_text_populations::FullTextPopulationCapture;
-pub(crate) use full_text_populations::open as open_full_text;
-mod hyperscale_log_components;
-mod page_holders;
-pub use page_holders::PageHolderCapture;
-pub(crate) use page_holders::open as open_page_holders;
-mod page_population;
-pub use page_population::PagePopulationCapture;
-#[cfg(feature = "native-test-support")]
-pub(crate) use page_population::from_reader as page_population_from_reader;
-pub(crate) use page_population::open as open_page_population;
-mod page_waits;
-mod page_writers;
-pub use page_writers::PageWriterCapture;
-pub(crate) use page_writers::open as open_page_writers;
-mod readable_secondary_recovery;
-pub use activity::ActivityCensusCapture;
-pub use backup_history::BackupHistoryCapture;
-pub(crate) use backup_history::open as open_backup_history;
-pub use blocking::BlockingCapture;
-pub(crate) use blocking::open as open_blocking;
-pub use readable_secondary_recovery::RecoveryCapture;
-pub(crate) use readable_secondary_recovery::open as open_recovery;
-mod replication;
-pub use replication::ReplicationCapture;
-pub(crate) use replication::open as open_replication;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
-mod request_memory;
-pub use request_memory::GrantCapture;
-pub(crate) use request_memory::open as open_request_memory;
 mod streamed;
-pub use culprit_mssql_knowledge::plan_cache::reads::capture::retained_definitions::require_retained_cache_budget;
-pub use streamed::LogicalCapture;
-pub use streamed::cache::CacheCapture;
-pub(crate) use streamed::cache::open as open_cache;
-pub use streamed::catalog::CatalogCapture;
-pub(crate) use streamed::catalog::open as open_catalog;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::compilation_script;
 #[cfg(feature = "native-test-support")]
 pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
+pub use streamed::{LogicalCapture, StreamedCapture};
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
-pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
-mod table_memory;
-pub use table_memory::TableMemoryCapture;
-pub(crate) use table_memory::open as open_table_memory;
-mod task_space;
-pub use task_space::TaskSpaceCapture;
-pub(crate) use task_space::open as open_task_space;
-mod worker_starvation;
-pub use worker_starvation::WorkerCapture;
-pub(crate) use worker_starvation::open as open_worker;
-pub(crate) mod activity;
-#[cfg(test)]
-#[path = "database_acquisition/tests.rs"]
-mod database_acquisition_tests;
+pub(crate) use streamed::{measure as measure_compilation, open as open_streamed};
 #[cfg(test)]
 #[path = "definitions/family_tests.rs"]
 mod definition_family_tests;
-#[cfg(test)]
-mod description;
 mod discovery;
 pub(crate) use discovery::{discover, read_bodies};
 mod events;
@@ -129,10 +43,10 @@ pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod state;
+#[cfg(test)]
 use culprit_mssql_knowledge::subject;
-pub use state::OperationalCapture;
-pub(crate) use state::open as open_operational;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use state::pool_operational_fixture;
 

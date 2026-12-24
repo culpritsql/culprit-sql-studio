@@ -5,7 +5,7 @@ use culprit_check_kit::{
     Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::{
-    Capability, CheckId, Result, SectionProvenance, Severity, Unit,
+    Capability, Result, SectionProvenance, Severity, Unit,
     finding::{
         Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind, WorkloadDependency,
     },
@@ -14,7 +14,7 @@ use culprit_model::{
 };
 
 use super::{LargeWal, LoggedError, assess_log_failure, decide_wal, logged_error_words, subject, wal_words};
-use crate::{file::SqliteFileHealth, reads};
+use crate::{SqliteCheck, file::SqliteFileHealth, reads};
 
 const DEFAULT_LOG_WINDOW_MINUTES: u32 = 24 * 60;
 
@@ -23,7 +23,7 @@ pub static WAL: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     dashboard_slot: Some(DashboardSignalSlot::OperationalHealth),
 
     ..CheckDecl::new(
-        CheckId::parse("sqlite-wal").expect("registered check id"),
+        SqliteCheck::SqliteWal,
         Category::Maintenance,
         &[Requirement::Additional(&[reads::WAL_FILE])],
         || culprit_check_kit::CheckText {
@@ -38,15 +38,12 @@ pub static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     dashboard_slot: Some(DashboardSignalSlot::LoggedErrors),
     capabilities: &[Capability::QueryLog],
 
-    ..CheckDecl::new(
-        CheckId::parse("logged-errors").expect("registered check id"),
-        Category::Queries,
-        &[Requirement::Additional(&[])],
-        || culprit_check_kit::CheckText {
+    ..CheckDecl::new(SqliteCheck::LoggedErrors, Category::Queries, &[Requirement::Additional(&[])], || {
+        culprit_check_kit::CheckText {
             title: culprit_model::t!("check.logged_errors.info.title"),
             description: culprit_model::t!("check.logged_errors.info.description"),
-        },
-    )
+        }
+    })
 });
 
 pub fn bind_wal<'a>(origin: SectionProvenance, sample: Option<&'a SqliteFileHealth>) -> impl Check + 'a {
@@ -177,7 +174,7 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_check_kit::Contributions;
+    use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
     use culprit_model::{
         Coverage, Environment, Roster, ServerInfo, SnapshotBase, SnapshotBaseFields, UtcInstant,
         resources::{PopulationIntent, ScanRequestSummary},
@@ -257,7 +254,7 @@ mod tests {
             )
             .unwrap();
             let contributions = Contributions::default();
-            let scan = Scan::open(&base, owner, &contributions).unwrap();
+            let scan = Scan::open(&base, owner, &contributions, &AnalysisPolicies::default()).unwrap();
             let diagnosis = LogDiagnosis(Contributed::new(origin.clone(), Vec::new()));
             let err = diagnosis
                 .decide(&scan)

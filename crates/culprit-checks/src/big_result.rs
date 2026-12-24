@@ -5,13 +5,14 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
+    WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     severity_score as base_score, share_score as score_for_share,
-    statement_handle::{Handle, capitalize},
+    statement_handle::Handle,
     workload_finding::{number, statement_evidence, workload_at_least, workload_export, workload_ran_phrase},
 };
 use culprit_model::finding::{
@@ -20,23 +21,21 @@ use culprit_model::finding::{
 use culprit_model::span::span_words;
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, Workload};
-use culprit_model::{CheckId, Engine, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const ROWS: &str = key!("check.big_result.metric.rows_per_run");
 const RUNS: &str = key!("common.metric.runs");
 const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("big-result").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Rows)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.big_result.info.title"),
-            description: culprit_model::t!("check.big_result.info.description"),
-        },
-    );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().big_result);
+    let mut declaration =
+        CheckDecl::new(SharedCheck::BigResult, Category::Queries, &[Requirement::Query(QueryMeasure::Rows)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.big_result.info.title"),
+                description: culprit_model::t!("check.big_result.info.description"),
+            }
+        });
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });
@@ -56,6 +55,10 @@ impl Diagnosis for BigResultDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -127,7 +130,7 @@ fn cases<'s>(
             .then_some((q, rows, width))
         })
         .map(|(q, rows, width)| {
-            let export = workload_export(Some(workload), q);
+            let export = workload_export(Some(workload), q, engine.spec().grammar());
             let severity = if export {
                 Severity::Low
             } else if rows >= 100_000.0
@@ -142,7 +145,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.1.total_cmp(&a.1));
-    cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
 }
 
@@ -178,7 +180,7 @@ fn decision(case: BigResult<'_>) -> Decision<BigResult<'_>> {
 fn words(handle: Handle, case: &BigResult<'_>) -> Words {
     let BigResult { q, rows, width, export, workload, stopped, .. } = *case;
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     let bytes = width.map(|w| w * rows);
     words.title = t!(
         "check.big_result.title",

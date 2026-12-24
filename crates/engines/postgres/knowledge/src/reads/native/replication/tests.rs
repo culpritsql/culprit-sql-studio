@@ -3,6 +3,46 @@ use super::*;
 use culprit_model::identity::MAX_NATIVE_QUALIFIERS;
 
 use crate::fixtures::replication_rows::{native_row, sender, slot};
+/// A shared copy says everything that a sender, a slot or a standby reported, whatever the server's words are.
+#[test]
+fn a_shared_row_keeps_every_property_that_can_be_read() {
+    use crate::replication::{COUNTERS, PROPERTIES, known_property};
+    let shared = |name: &str, value: &str| {
+        let mut values = serde_json::json!({"kind": "standby"});
+        values[name] = value.into();
+        let sample = decode(&native_row("pg_recovery", "local", values)).unwrap().sample;
+        let mut shared = sample.clone();
+        culprit_model::redact::redact_native_replication_sample(&mut shared, known_property).unwrap();
+        assert_eq!(shared, sample, "{name}");
+        shared.measurements.properties
+    };
+    for &name in PROPERTIES {
+        let value = match name {
+            "kind" => "standby",
+            "receiver" => "starting",
+            "active_pid" => "42",
+            _ if name.ends_with("_lsn") || name == "two_phase_at" => "0/16B3748",
+            _ if name.ends_with("_time") || name.ends_with("_at") => "2026-11-13T06:00:00.123456Z",
+            "backend_start" | "inactive_since" => "2026-11-13T06:00:00.123456Z",
+            _ => "a word of a later version",
+        };
+        assert_eq!(shared(name, value)[name], value);
+    }
+    for (name, ..) in COUNTERS {
+        assert_eq!(shared(name, "-5")[&format!("{name}_native")], "-5");
+    }
+}
+
+/// Nobody knows what a property that no reader writes may hold.
+#[test]
+fn a_shared_row_hides_a_property_that_no_reader_writes() {
+    let mut row = decode(&native_row("pg_recovery", "local", serde_json::json!({"kind": "standby"}))).unwrap().sample;
+    row.measurements.properties.insert("conninfo".into(), "a value".into());
+    culprit_model::redact::redact_native_replication_sample(&mut row, crate::replication::known_property).unwrap();
+    assert_eq!(row.measurements.properties["conninfo"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(row.measurements.properties["kind"], "standby");
+}
+
 #[test]
 fn standby_commit_age_remains_context_even_with_large_backlog_or_intentional_delay() {
     for (behind, age, delay) in
@@ -282,6 +322,22 @@ fn negative_distances_remain_context_and_unknown_active_or_logical_flags_are_not
         project(&decode(&native_row("pg_stat_replication", "42", values)).unwrap().sample).unwrap().logical,
         None
     );
+}
+
+#[test]
+fn a_sender_without_a_slot_feeds_a_whole_copy() {
+    let logical = |change: fn(&mut Value)| {
+        let mut values = sender();
+        change(&mut values);
+        project(&decode(&native_row("pg_stat_replication", "42", values)).unwrap().sample).unwrap().logical
+    };
+    assert_eq!(logical(|_| ()), Some(true));
+    let unslotted = |values: &mut Value| {
+        for name in ["slot_name", "logical", "database", "database_oid"] {
+            values[name] = Value::Null;
+        }
+    };
+    assert_eq!(logical(unslotted), Some(false));
 }
 
 #[test]

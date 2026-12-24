@@ -1,0 +1,251 @@
+use super::super::StoreLifecycle;
+use super::super::fixture::{FixtureCaptures, REQUEST, journal, reserve};
+use super::super::records::{connection_control, diagnostics, file_feeds};
+use super::*;
+use culprit_model::ErrorDetail;
+use culprit_protocol::{FileFeedPosition, FileFeedRange, TelemetryRange};
+
+const PENDING: &str = r#"{"attempt":"owed"}"#;
+#[test]
+fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
+    let charge = u64::from(REQUEST) + CAPTURE_ALLOWANCE + REQUEST.to_string().len() as u64;
+    let total = charge + PENDING.len() as u64;
+    for admitted in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = journal(root.path(), total - u64::from(!admitted));
+        let result = journal.commit_reservation(
+            "fixture",
+            &REQUEST,
+            None,
+            None,
+            |_, space, _| {
+                assert_eq!(space.charge, charge);
+                Ok(())
+            },
+            |tx, identity| connection_control::enroll(tx, &identity.observation_id, PENDING),
+        );
+        let pins: u32 = journal.conn.query_row("SELECT count(*) FROM diagnostic_pins", [], |row| row.get(0)).unwrap();
+        match result {
+            Ok((capture, epoch)) => {
+                assert!(admitted);
+                assert_eq!((epoch, pins), (1, 1));
+                assert_eq!(journal.status(10, None).unwrap().charged_bytes, total);
+                let id = &capture.identity.observation_id;
+                assert_eq!(journal.capture(id).unwrap().request, REQUEST);
+                let pending = journal.with_conn(|conn| connection_control::pending(conn, id)).unwrap();
+                assert_eq!(pending.as_deref(), Some(PENDING));
+            }
+            Err(error) => {
+                assert!(!admitted);
+                assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::BytesFull)));
+                let allocated: (u32, i64, i64) = journal
+                    .conn
+                    .query_row("SELECT (SELECT count(*) FROM captures),owner_epoch,sequence FROM metadata", [], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .unwrap();
+                assert_eq!((allocated, pins), ((0, 0, 0), 0));
+            }
+        }
+    }
+}
+
+fn read_to(offset: u64, previous: Option<FileFeedPosition>) -> FileFeedRange {
+    let anchor = digest(&offset.to_le_bytes());
+    let end = FileFeedPosition { segment: 0, file_id: digest(b"file"), offset, anchor, sealed: false };
+    FileFeedRange { feed_id: digest(b"feed"), previous, end }
+}
+
+#[test]
+fn a_file_feed_moves_only_with_the_capture_that_holds_its_page() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let first = read_to(3, None);
+    let position =
+        |journal: &CaptureJournal<_>| journal.with_conn(|conn| file_feeds::position(conn, &first.feed_id)).unwrap();
+    let lost = reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let id = &lost.identity.observation_id;
+    journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, id)).unwrap();
+    // The page's handles are closed, so a crash from here on leaves no source work to confirm.
+    assert_eq!(journal.capture(id).unwrap().source_work, SourceWorkState::Quiescent);
+    let other = "b".repeat(32);
+    assert!(journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, &other)).is_err());
+    let lost = journal.capture(id).unwrap();
+    journal.commit_terminal(&lost, OutboxCaptureState::Interrupted, None, 0, None, None, |_| Ok(())).unwrap();
+    assert_eq!(position(&journal), None);
+
+    let kept = reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let id = &kept.identity.observation_id;
+    journal.with_tx(|tx| file_feeds::reserve(tx, &first.feed_id, None, id)).unwrap();
+    let elsewhere = FileFeedRange { feed_id: digest(b"other feed"), ..first.clone() };
+    for wrong in [None, Some(&elsewhere), Some(&read_to(9, Some(first.end.clone())))] {
+        assert!(journal.with_tx(|tx| file_feeds::accept(tx, id, wrong)).is_err());
+    }
+    assert_eq!(position(&journal), None);
+    journal.with_tx(|tx| file_feeds::accept(tx, id, Some(&first))).unwrap();
+    assert_eq!(position(&journal), Some(first.end.clone()));
+}
+
+#[test]
+fn an_archived_position_restores_an_empty_feed_also_in_a_full_queue_and_never_moves_a_local_one_back() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let max_bytes = journal.status(1, None).unwrap().charged_bytes;
+    journal.set_limits(&OutboxLimits { max_bytes, max_captures: 1 }).unwrap();
+    let [early, late] = [3, 9].map(|offset| read_to(offset, None));
+    let feed = &early.feed_id;
+    for archived in [&late.end, &early.end, &late.end] {
+        journal.with_tx(|tx| file_feeds::restore(tx, feed, archived)).unwrap();
+        assert_eq!(journal.with_conn(|conn| file_feeds::position(conn, feed)).unwrap().as_ref(), Some(&late.end));
+    }
+    let ahead = read_to(12, None).end;
+    let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead)).unwrap_err();
+    assert_eq!(diverged.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+}
+
+/// The body of a sample that came back from the archive counts once, and a sample of the new run is never taken for one.
+#[test]
+fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() {
+    const ROWS: &str = r#"[[1,"row"]]"#;
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let input = |id: &'static str| diagnostics::NewInput {
+        observation_id: id,
+        version: 1,
+        parent_json: "parent",
+        source_json: "source",
+        connection: "fixture",
+        investigation: None,
+    };
+    let mut lifecycle = StoreLifecycle::initial();
+    let mut restore = |lifecycle: StoreLifecycle, id, evidence_only| {
+        journal.with_tx(|tx| {
+            if id == "local" && diagnostics::acknowledgement(tx, id)?.is_none() {
+                diagnostics::enroll_input(tx, input(id), None)?;
+            }
+            let before = used_bytes(tx)?;
+            let body = diagnostics::RestoredBody { metadata: input(id), encoded: ROWS, checksum: "sum", evidence_only };
+            let added = diagnostics::restore_input(tx, lifecycle, body, |_, _| Ok(()))?;
+            assert_eq!(used_bytes(tx)?, before + added);
+            Ok(added)
+        })
+    };
+    let whole = restore(lifecycle, "lost", false).unwrap();
+    assert!(whole > ROWS.len() as u64, "it brings its description as well");
+    assert_eq!(restore(lifecycle, "local", false).unwrap(), ROWS.len() as u64);
+    assert_eq!(restore(lifecycle, "local", false).unwrap(), 0);
+
+    lifecycle.enter_diagnostic_epoch(7);
+    assert_eq!(restore(lifecycle, "later", false).unwrap(), whole);
+    lifecycle.enter_remote_epoch(7);
+    lifecycle.record_reservation(7, false);
+    let refused = restore(lifecycle, "too late", false).unwrap_err();
+    assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(restore(lifecycle, "evidence", true).unwrap(), whole);
+}
+
+#[test]
+fn a_journal_error_names_the_statement_that_failed() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = journal(root.path(), 1 << 30);
+    journal.conn.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE captures").unwrap();
+    let step = |error: culprit_model::Error| error.diagnostic().unwrap().locator().unwrap().to_owned();
+    let [count, next] = [
+        step(journal.with_conn(connection_control::pending_count).unwrap_err()),
+        step(journal.with_conn(connection_control::next).unwrap_err()),
+    ];
+    assert!(count.starts_with("culprit_collector_host::outbox::records::connection_control:"), "{count}");
+    assert_ne!(count, next);
+    let seal = step(journal.manifest_seal(&"b".repeat(32)).unwrap_err());
+    assert_eq!(seal, "outbox.receipt.manifest_digest_read");
+}
+
+/// The fields a commit stores. Only the end of the capture matters to these tests.
+struct Finished(i64);
+impl VerifiedArtifact for Finished {
+    fn range(&self) -> Result<CapturedRange> {
+        let range = TelemetryRange::Current;
+        Ok(CapturedRange { scope_id: digest(b"scope"), range })
+    }
+    fn files(&self) -> &[culprit_protocol::CollectedFile] {
+        &[]
+    }
+    fn manifest_sha(&self) -> &str {
+        "fixture"
+    }
+    fn bytes(&self) -> u64 {
+        0
+    }
+    fn collected_until_ms(&self) -> Result<i64> {
+        Ok(self.0)
+    }
+    fn is_partition_qualified(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_the_index_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let waiting = |journal: &CaptureJournal<_>| {
+        let status = journal.status(1, None).unwrap();
+        (status.unarchived, status.oldest_unarchived_ms)
+    };
+    assert_eq!(waiting(&journal), (0, None));
+    // The one that ended first was reserved last, so the order of the queue can't stand in for the clock.
+    let mut ids = vec![];
+    for end in [2_000, 1_000] {
+        let capture = reserve(&mut journal, |_, _| Ok(())).unwrap();
+        let id = capture.identity.observation_id.clone();
+        assert_eq!(waiting(&journal).0 as usize, ids.len(), "a capture that still runs isn't waiting for the archive");
+        for work in [SourceWorkState::Active, SourceWorkState::Quiescent] {
+            journal.source_work(&capture, work).unwrap();
+        }
+        let capture = journal.capture(&id).unwrap();
+        journal.prepare_capture_commit(&capture, &Finished(end), |_, _| Ok(())).unwrap().commit().unwrap();
+        ids.push(id);
+    }
+    assert_eq!(waiting(&journal), (2, Some(1_000)));
+    for (id, left) in [(&ids[1], (1, Some(2_000))), (&ids[0], (0, None))] {
+        journal.commit_archive(id, "range", "digest", |_| Ok(())).unwrap();
+        assert_eq!(waiting(&journal), left);
+    }
+    assert_eq!(journal.status(1, None).unwrap().ready, 2, "an archived capture stays in the queue for a while");
+    let mut plan = journal.test_conn().prepare(&format!("EXPLAIN QUERY PLAN {UNARCHIVED_QUERY}")).unwrap();
+    let plan: String = plan.query_row([""], |row| row.get(3)).unwrap();
+    assert!(plan.contains("COVERING INDEX capture_state (state=? AND archive_range=?)"), "{plan}");
+}
+
+#[test]
+fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.sqlite3");
+    let mut journal = journal(root.path(), 1 << 30);
+    reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let held = journal.status(1, None).unwrap().charged_bytes;
+    // The file grew beyond everything that the lowest limits allow, and most of it is free again.
+    journal
+        .conn
+        .execute_batch("CREATE TABLE grown(bytes BLOB); INSERT INTO grown VALUES(zeroblob(32<<20)); DROP TABLE grown;")
+        .unwrap();
+    let reopened = |max_bytes, max_captures| {
+        let limits = OutboxLimits { max_bytes, max_captures };
+        let journal = CaptureJournal::<FixtureCaptures>::open(&path, &"a".repeat(32), true).unwrap();
+        assert_eq!(*journal.limits(), limits);
+        assert_eq!(journal.status(1, None).unwrap().captures, 1);
+        journal
+    };
+    for (max_bytes, max_captures) in [(1 << 31, 8192), (held, 1)] {
+        journal.set_limits(&OutboxLimits { max_bytes, max_captures }).unwrap();
+        drop(journal);
+        journal = reopened(max_bytes, max_captures);
+    }
+
+    let error = journal.set_limits(&OutboxLimits { max_bytes: held - 1, max_captures: 1 }).unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::InvalidLimits)));
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
+    drop(journal);
+    reopened(held, 1);
+}

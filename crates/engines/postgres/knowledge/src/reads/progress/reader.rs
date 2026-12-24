@@ -221,7 +221,7 @@ async fn actor<R: QueryRead>(
 
 fn actor_matches(actor: Option<&Actor>, focus: RequestOrigin<'_>) -> bool {
     actor.is_some_and(|actor| {
-        &actor.facts.key == focus.actor && actor.facts.statement_identity.as_ref() == Some(focus.statement_identity)
+        &actor.facts.key == focus.actor && actor.facts.statement_identity.as_ref() == focus.statement_identity
     })
 }
 

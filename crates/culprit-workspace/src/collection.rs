@@ -9,20 +9,49 @@ mod qualification;
 pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
-use crate::collector::capture;
-use crate::collector::capture::SourceFactory;
-use crate::collector::fleet::FleetSourceAdmission;
-use crate::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
-use crate::collector::outbox::Outbox;
-use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
+use crate::{Connections, SelectedConnection, Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
 use culprit_core::telemetry::{
     CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
 };
-use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, OutboxProblem},
+};
+use culprit_native_collector::collector::capture;
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::fleet::FleetSourceAdmission;
+use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use culprit_protocol::connection_control::AttemptPurpose;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
+
+/// What to collect from: a connection that is already looked up, or a name to look up when the collection starts.
+pub enum CollectFrom<'a> {
+    Named(&'a str),
+    Selected(&'a SelectedConnection<'a>),
+}
+impl<'a> From<&'a str> for CollectFrom<'a> {
+    fn from(name: &'a str) -> Self {
+        Self::Named(name)
+    }
+}
+impl<'a> From<&'a SelectedConnection<'a>> for CollectFrom<'a> {
+    fn from(connection: &'a SelectedConnection<'a>) -> Self {
+        Self::Selected(connection)
+    }
+}
+impl CollectFrom<'_> {
+    fn route(&self, connections: &Connections<'_>) -> Result<SavedRoute> {
+        let route = match self {
+            Self::Named(name) => connections.saved_route(name),
+            Self::Selected(connection) => connection.route(),
+        };
+        Ok(route?.for_collection())
+    }
+}
 
 struct AuthenticatedSource<'a> {
     workspace: &'a Workspace,
@@ -69,8 +98,13 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         let route = self.route;
         let connections = self.workspace.connections();
         connections.require_current_route(route)?;
-        self.admission
-            .started(self.observation_id.to_owned(), crate::source_operation::OperationRoute::saved(route).start())
+        let sessions = self
+            .admission
+            .started_on(
+                self.observation_id.to_owned(),
+                crate::source_operation::OperationRoute::saved(route).start(),
+                connections.idle_sessions(route),
+            )
             .await?;
         connections.require_current_route(route)?;
         let profile_registration = admitted
@@ -111,6 +145,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
                 std::sync::Arc::from(connections.provider_at_route_in(route, self.workspace.roster()).await?)
             }
         };
+        if let Ok(telemetry) = provider.telemetry() {
+            telemetry.journal_sessions(sessions);
+        }
         if let Some(admitted) = admitted {
             admitted.window.check_start()?;
         }
@@ -139,7 +176,9 @@ impl Workspace {
         request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
-        let observed = self.connections().observed_provider_in(name, self.roster()).await?;
+        let connections = self.connections();
+        let route = connections.saved_route(name)?;
+        let observed = connections.observed_provider_at_route_in(&route, self.roster()).await?;
         let result = match observed.provider().telemetry() {
             Ok(telemetry) => telemetry.telemetry_resources(request).await,
             Err(error) => Err(error),
@@ -185,9 +224,9 @@ impl Workspace {
         }
         Ok(())
     }
-    pub async fn collect_once(
+    pub async fn collect_once<'a>(
         &self,
-        name: &str,
+        connection: impl Into<CollectFrom<'a>>,
         request: CollectionRequest,
         output: &Path,
         cancellation: &CancellationToken,
@@ -201,7 +240,8 @@ impl Workspace {
             return Err(CollectionStop::InvalidPage.error());
         }
         let connections = self.connections();
-        let route = connections.saved_route(name)?.for_collection();
+        let connection: CollectFrom<'_> = connection.into();
+        let route = connection.route(&connections)?;
         let admission = connections.acquire_saved_source(&route, false).await?;
         let identity = culprit_admission::observation_identity()?;
         let source = AuthenticatedSource {
@@ -216,14 +256,14 @@ impl Workspace {
         self.settle_collection(&admission).await?;
         result
     }
-    pub async fn collect_into_outbox(
+    pub async fn collect_into_outbox<'a>(
         &self,
-        name: &str,
+        connection: impl Into<CollectFrom<'a>>,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
     ) -> Result<CollectionManifest> {
-        self.collect_into_outbox_with_admission(name, request, outbox, cancellation, None).await.result
+        self.collect_into_outbox_with_admission(connection.into(), request, outbox, cancellation, None).await.result
     }
     pub(crate) async fn collect_into_outbox_admitted(
         &self,
@@ -241,11 +281,11 @@ impl Workspace {
                 attempt: None,
             };
         }
-        self.collect_into_outbox_with_admission(name, request, outbox, cancellation, Some(admitted)).await
+        self.collect_into_outbox_with_admission(name.into(), request, outbox, cancellation, Some(admitted)).await
     }
     async fn collect_into_outbox_with_admission(
         &self,
-        name: &str,
+        connection: CollectFrom<'_>,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
@@ -260,11 +300,12 @@ impl Workspace {
             if request.collection() == culprit_core::telemetry::TelemetryCollection::CollectorConnections {
                 return Err(CollectionStop::InvalidPage.error());
             }
+            let route = connection.route(&self.connections())?;
             if let Some(profile) = admitted.and_then(|value| value.profile.as_ref()) {
                 if admitted.is_some_and(|value| value.investigation.is_some()) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
-                self.connections().profile_registration_in(name, &request, profile, self.roster())?;
+                self.connections().profile_registration_in(&route.name, &request, profile, self.roster())?;
             }
             let investigation = admitted
                 .and_then(|admitted| admitted.investigation.as_ref())
@@ -273,7 +314,6 @@ impl Workspace {
             if investigation.as_ref().is_some_and(|owner| !owner.matches_request(&request)) {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            let route = self.connections().saved_route(name)?.for_collection();
             if admitted
                 .and_then(|source| source.route_revision.as_deref())
                 .is_some_and(|expected| expected != route.revision)
@@ -297,20 +337,30 @@ impl Workspace {
                     return Err(CollectionStop::InvalidPage.error());
                 }
             }
+            if admitted.is_none() {
+                // A fleet does this for all its connections. A single capture may find what an earlier one left.
+                culprit_native_collector::collector::fleet::settle_outbox(self, outbox).await?;
+            }
             let connections = self.connections();
             let admission = connections.acquire_saved_source(&route, admitted.is_some()).await?;
             connections.require_current_route(&route)?;
-            let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
-                && !request.collection().is_local_output()
-                && !request.selection.requires_authenticated_parent();
-            let binding =
-                crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
-            let mut lease = if observe_connection {
+            let purpose = admitted.filter(|_| !request.collection().is_local_output()).and_then(|admission| {
+                match admission.investigation {
+                    Some(_) => Some(AttemptPurpose::Investigation),
+                    None => (!request.selection.requires_authenticated_parent()).then_some(AttemptPurpose::Baseline),
+                }
+            });
+            let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+                id: &route.stored.id,
+                generation: &route.stored.generation,
+            };
+            let mut lease = if let Some(purpose) = purpose {
+                let engine = route.stored.engine.clone();
                 outbox
-                    .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())
+                    .reserve_saved_connection(&route.name, &request, binding, &route.revision, engine, purpose)
                     .await?
             } else {
-                outbox.reserve_saved(name, &request, binding).await?
+                outbox.reserve_saved(&route.name, &request, binding).await?
             };
             let directory = lease.directory().to_owned();
             let identity = lease.identity().clone();
@@ -346,7 +396,12 @@ impl Workspace {
                 lease.finish_observed_in(outcome, capture_started.elapsed().as_secs_f64() * 1000.0, authority).await;
             // Even failed collection/storage leaves an allocated identity. Only the exact existing manifest can
             // add its digest; an invalid artifact must not erase that identity or native shutdown uncertainty.
-            attempt = Some(outbox.attempt_receipt(&identity, investigation.as_ref()).await?);
+            match outbox.attempt_receipt(&identity, investigation.as_ref()).await {
+                // The archive has already taken this failed read, with its record.
+                Err(error)
+                    if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {}
+                receipt => attempt = Some(receipt?),
+            }
             settlement?;
             finished?;
             result.map(|capture| {

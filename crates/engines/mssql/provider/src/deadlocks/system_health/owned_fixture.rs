@@ -5,9 +5,11 @@ use crate::{
     test_support::{OwnedSourceFixture, connect, receipt_directory, save_cost_receipt, verify_owned_source},
 };
 use culprit_model::Result;
+use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::TargetOptions;
 use culprit_protocol::CollectionStop;
 use futures_util::{FutureExt, future::BoxFuture};
-use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
+use std::panic::AssertUnwindSafe;
+use std::time::Duration;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_FIELDS: &str = "SELECT TOP(5) f.name,CONVERT(nvarchar(4000),f.value) AS value FROM sys.server_event_sessions c JOIN sys.server_event_session_targets t ON t.event_session_id=c.event_session_id JOIN sys.server_event_session_fields f ON f.event_session_id=c.event_session_id AND f.object_id=t.target_id WHERE c.name=N'system_health' AND t.name=N'event_file' AND t.package=N'package0'";
@@ -16,46 +18,6 @@ const STOP: &str = "IF EXISTS(SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'syst
 const DROP_TARGET: &str = "IF EXISTS(SELECT 1 FROM sys.server_event_sessions c JOIN sys.server_event_session_targets t ON t.event_session_id=c.event_session_id WHERE c.name=N'system_health' AND t.name=N'event_file') ALTER EVENT SESSION [system_health] ON SERVER DROP TARGET package0.event_file;";
 const START: &str = "ALTER EVENT SESSION [system_health] ON SERVER STATE=START;";
 const TABLE: &str = "dbo.culprit_configured_deadlock_fixture";
-
-#[derive(PartialEq, Eq)]
-struct TargetOptions {
-    filename: String,
-    max_file_size: Option<u32>,
-    max_rollover_files: Option<u32>,
-}
-impl TargetOptions {
-    fn from_rows(rows: Vec<crate::value::Rec>) -> Result<Self> {
-        let mut fields = BTreeMap::new();
-        for row in rows {
-            if fields.insert(text(&row, "name")?, text(&row, "value")?).is_some() {
-                return Err(invalid_data());
-            }
-        }
-        let filename = fields.remove("filename").ok_or_else(invalid_data)?;
-        let max_file_size =
-            fields.remove("max_file_size").map(|value| value.parse::<u32>()).transpose().map_err(|_| invalid_data())?;
-        let max_rollover_files = fields
-            .remove("max_rollover_files")
-            .map(|value| value.parse::<u32>())
-            .transpose()
-            .map_err(|_| invalid_data())?;
-        if !fields.is_empty() {
-            return Err(invalid_data());
-        }
-        Ok(Self { filename, max_file_size, max_rollover_files })
-    }
-
-    fn with_filename(&self, filename: &str) -> String {
-        let mut fields = vec![format!("filename=N'{}'", quote(filename))];
-        if let Some(size) = self.max_file_size {
-            fields.push(format!("max_file_size=({size})"));
-        }
-        if let Some(files) = self.max_rollover_files {
-            fields.push(format!("max_rollover_files=({files})"));
-        }
-        fields.join(",")
-    }
-}
 
 #[derive(PartialEq, Eq)]
 struct OriginalTarget {
@@ -72,7 +34,10 @@ impl OriginalTarget {
 
     async fn read_native(fixture: &OwnedSourceFixture) -> Result<Self> {
         let mut admin = administrative_client(fixture).await?;
-        let options = TargetOptions::from_rows(query(&mut admin, TARGET_FIELDS).await.map_err(map_error)?)?;
+        let options =
+            culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::TargetOptions::from_rows(
+                query(&mut admin, TARGET_FIELDS).await.map_err(map_error)?,
+            )?;
         let metadata = query(&mut admin, NATIVE_SETUP).await.map_err(map_error)?;
         let [metadata] = metadata.as_slice() else { return Err(invalid_data()) };
         let log = text(metadata, "error_log")?;
@@ -100,10 +65,6 @@ impl OriginalTarget {
             self.options.with_filename(&self.options.filename)
         )
     }
-}
-
-pub(crate) fn quote(value: &str) -> String {
-    value.replace('\'', "''")
 }
 
 async fn administrative_client(fixture: &OwnedSourceFixture) -> Result<MsClient> {
@@ -295,51 +256,4 @@ pub async fn run<T>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::value::{Rec, Val};
-
-    fn field(name: &str, value: &str) -> Rec {
-        Rec::of(&[("name", Val::Text(name.into())), ("value", Val::Text(value.into()))])
-    }
-
-    #[test]
-    fn changing_the_owned_filename_preserves_native_parameters_and_exact_original_state() {
-        let original = OriginalTarget {
-            options: TargetOptions::from_rows(vec![
-                field("filename", r"C:\SQL logs\original's.xel"),
-                field("max_file_size", "16"),
-                field("max_rollover_files", "0"),
-            ])
-            .unwrap(),
-            directory: r"C:\SQL logs\".into(),
-            running: false,
-        };
-        let installed = original.install_sql("/native/nonce.xel");
-        assert!(installed.contains("SET filename=N'/native/nonce.xel',max_file_size=(16),max_rollover_files=(0)"));
-        let restored = original.restore_sql();
-        assert!(
-            restored.contains(r"SET filename=N'C:\SQL logs\original''s.xel',max_file_size=(16),max_rollover_files=(0)")
-        );
-        assert!(!restored.contains("STATE=START"));
-        let running = OriginalTarget { running: true, ..original };
-        assert!(running.restore_sql().contains("STATE=START"));
-    }
-
-    #[test]
-    fn omitted_and_zero_native_parameters_remain_distinct_and_unrestorable_fields_are_refused() {
-        let absent = TargetOptions::from_rows(vec![field("filename", "original.xel")]).unwrap();
-        assert_eq!(absent.with_filename("owned.xel"), "filename=N'owned.xel'");
-        let zero =
-            TargetOptions::from_rows(vec![field("filename", "original.xel"), field("max_file_size", "0")]).unwrap();
-        assert_eq!(zero.with_filename("owned.xel"), "filename=N'owned.xel',max_file_size=(0)");
-        for rows in [
-            vec![],
-            vec![field("filename", "a.xel"), field("filename", "b.xel")],
-            vec![field("filename", "a.xel"), field("unknown_target_parameter", "4")],
-            vec![field("filename", "a.xel"), field("max_rollover_files", "not-an-integer")],
-        ] {
-            assert!(TargetOptions::from_rows(rows).is_err());
-        }
-    }
-}
+mod tests;

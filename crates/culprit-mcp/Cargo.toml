@@ -15,6 +15,7 @@ culprit-checks.workspace = true
 culprit-protocol.workspace = true
 culprit-admission = { path = "../culprit-admission" }
 culprit-core.workspace = true
+culprit-evidence.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-plans.workspace = true
@@ -31,11 +32,11 @@ tokio-util.workspace = true
 culprit-read.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-clickhouse-knowledge.workspace = true
-culprit-check-kit.workspace = true
 culprit-admission = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-cloud.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
+culprit-native-collector = { workspace = true, features = ["test-support"] }
 culprit-workspace = { workspace = true, features = ["collector", "test-support"] }

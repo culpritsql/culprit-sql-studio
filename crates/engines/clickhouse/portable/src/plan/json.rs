@@ -99,7 +99,7 @@ pub(super) fn operator(op: &str, id: u32, children: Vec<PlanNode>) -> PlanNode {
         s if s.starts_with("ReadFrom") => NodeKind::Scan,
         _ => NodeKind::Other,
     };
-    PlanNode {
+    let mut node = PlanNode {
         names: Default::default(),
         id,
         op: op.into(),
@@ -123,7 +123,9 @@ pub(super) fn operator(op: &str, id: u32, children: Vec<PlanNode>) -> PlanNode {
         props: Default::default(),
         facts: Default::default(),
         children,
-    }
+    };
+    node.set_stated_rows(None);
+    node
 }
 
 /// Each native index step has its own input and output population in the current estimated plan.

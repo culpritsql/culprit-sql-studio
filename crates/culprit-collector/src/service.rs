@@ -1,12 +1,13 @@
 //! Reporting durable and live collection outcomes without opening a native source.
 use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
-use culprit_model::error_detail::{CollectionStop, OutboxProblem};
-use culprit_model::{Error, Result};
+use culprit_model::{DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
+use culprit_model::{format, t};
+use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, MonitoringEnrollmentSummary,
-    QuarantineCounts, RangeDomain, RecoveredQuarantine,
+    ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
-use std::future::Future;
+use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 /// The two independent delivery journals whose quarantines remain visible at startup.
@@ -17,9 +18,23 @@ pub enum DeliveryJournalRole {
     Delivery,
 }
 
+/// No capture leaves the queue meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveOutage {
+    pub lasted: Duration,
+    /// Databases are read as before. Without an archive at the start, none is.
+    pub collecting: bool,
+    /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
+    pub sign_in: Option<String>,
+}
+
 pub trait ServiceReporter: Sync {
     /// A persisted retry can postpone the first attempt after restart.
     fn restored_retry(&self, _retry: FleetScheduleRetry<'_>) -> Result<()> {
+        Ok(())
+    }
+    /// Nothing can be read any sooner, so the fleet waits this long at most. Room in the outbox can end it early.
+    fn resting(&self, _rest: Duration) -> Result<()> {
         Ok(())
     }
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
@@ -28,6 +43,31 @@ pub trait ServiceReporter: Sync {
     }
     /// Retained-evidence analysis has its own outcome; successful capture or delivery does not imply a diagnosis.
     fn synthesis(&self, _turn: &crate::synthesis_health::SynthesisTurn) -> Result<()> {
+        Ok(())
+    }
+    /// New work waits until delivery frees room. The error names the limit that was reached. The `_held` captures
+    /// don't leave with it.
+    fn outbox_full(&self, _error: &Error, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
+    /// Samples of this connection stay in the archive but have no findings.
+    fn diagnosis_refused(&self, _connection: &str, _refusal: &DiagnosisRefusal, _samples: u64) -> Result<()> {
+        Ok(())
+    }
+    /// The archive has no usable copy of this capture, so it stays in the queue until an operator discards it.
+    fn capture_quarantined(&self, _observation: &str, _rule: Option<&NamedRule>) -> Result<()> {
+        Ok(())
+    }
+    /// The archive doesn't answer, or answers again.
+    fn archive(&self, _outage: Option<ArchiveOutage>) -> Result<()> {
+        Ok(())
+    }
+    /// So many captures stay until it is confirmed that their database work has stopped.
+    fn outbox_unconfirmed(&self, _captures: u32) -> Result<()> {
+        Ok(())
+    }
+    /// An operator gave these up while no collector was running. Each is reported once.
+    fn discarded_quarantines(&self, _discarded: &[DiscardedQuarantine]) -> Result<()> {
         Ok(())
     }
     fn saved_outbox_quarantines(
@@ -48,7 +88,138 @@ pub trait ServiceReporter: Sync {
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()>;
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()>;
-    fn source_paused(&self, error: &culprit_model::Error) -> Result<()>;
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()>;
+}
+
+/// Why something isn't read, for somebody who can change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceNotice {
+    Wait(GroupWait),
+    Unreadable(UnreadableRecord),
+    /// Only this database waits, and only a person can end the wait.
+    Changed(DatabaseChange),
+    /// Somebody accepted the new database, so it is read from the beginning.
+    Accepted(DatabaseChange),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatabaseChange {
+    pub database: ChangedDatabase,
+    /// Where the collector keeps its progress, for the command that accepts the new database.
+    pub state: PathBuf,
+}
+impl DatabaseChange {
+    /// Which database was expected, which one was found and what to do about it.
+    pub fn text(&self) -> String {
+        let ChangedDatabase { connection, expected, found, .. } = &self.database;
+        t!(
+            "collector.source.database_changed",
+            connection = name_text(connection),
+            expected = database_text(expected),
+            found = database_text(found),
+            state = self.state.display().to_string()
+        )
+    }
+}
+
+const NAME_CHARS: usize = 1_024;
+
+/// A name that a person or a server chose, inside a line of text, without a password that somebody put into it. Line
+/// breaks, escape sequences and invisible marks are written out, so that one event can't look like two or change a
+/// terminal. JSON keeps the exact name.
+pub fn name_text(name: &str) -> String {
+    format::escaped_preview(&culprit_model::without_secrets(name), NAME_CHARS).text
+}
+
+/// The name, where the database is and the ID that it keeps when it is renamed. Two databases can have the same name.
+pub fn database_text(DatabaseIdentity { database, location, incarnation, .. }: &DatabaseIdentity) -> String {
+    let place = match location {
+        DatabaseLocation::Server { host, port, instance: Some(instance) } => {
+            Some(format!("{}\\{}:{port}", name_text(host), name_text(instance)))
+        }
+        DatabaseLocation::Server { host, port, instance: None } => Some(format!("{}:{port}", name_text(host))),
+        DatabaseLocation::Socket { directory, port } => Some(format!("{}:{port}", name_text(directory))),
+        DatabaseLocation::File { path } => Some(name_text(path)),
+        DatabaseLocation::Unknown => None,
+    };
+    let database = name_text(database);
+    let details = place.into_iter().chain(incarnation.as_deref().map(name_text)).collect::<Vec<_>>();
+    if details.is_empty() { database } else { format!("{database} ({})", details.join(", ")) }
+}
+
+/// The rule in the event of a schedule that waits because this machine's clock was set back.
+pub const CLOCK_MOVED_BACK: &str = "fleet.window.clock_moved_back";
+
+/// The workspace's record of a connection can't be read, so only this connection is refused. Nothing says that a read
+/// was lost, and the other databases of its group go on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableRecord {
+    /// Unknown if no saved connection belongs to the file.
+    pub connection: Option<String>,
+    pub file: PathBuf,
+}
+
+/// A group of databases that starts no read for now. They share one server or one pool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupWait {
+    /// The admission group of the fleet's configuration.
+    pub group: String,
+    /// The connection whose read is the reason.
+    pub connection: String,
+    pub reason: WaitReason,
+    pub waited: Duration,
+    /// When the reason is looked at again. Without it the wait is over.
+    pub next: Option<Duration>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// An earlier read may still run on the server. `answer` is what the server said about it, once somebody asked.
+    /// Without a readable record nobody can ask, and no command can end the wait.
+    MayStillRun { observation_id: String, answer: Option<ReadEnd>, unreadable: Option<PathBuf> },
+}
+
+/// By then the server has been asked seven times, and a failover or a restart is long over.
+const OPERATOR_AFTER: Duration = Duration::from_secs(60 * 60);
+
+impl GroupWait {
+    /// Whether this wait is unlikely to end before somebody looks at the server. Asking goes on in any case.
+    pub fn needs_operator(&self) -> bool {
+        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason;
+        match answer {
+            _ if self.next.is_none() => false,
+            _ if unreadable.is_some() => true,
+            // The server is about to be asked, also about a read from before the last start.
+            None => false,
+            Some(ReadEnd::Unknown(EndUnknown::Unsupported | EndUnknown::Unnamed | EndUnknown::Hidden)) => true,
+            Some(_) => self.waited >= OPERATOR_AFTER,
+        }
+    }
+
+    /// What somebody has to do about it. It names no login, host, session or file.
+    pub fn operator_step(&self) -> Option<String> {
+        let WaitReason::MayStillRun { unreadable, .. } = &self.reason;
+        self.needs_operator().then(|| match unreadable {
+            Some(_) => t!("collector.source.operator_record"),
+            None => t!("collector.source.operator"),
+        })
+    }
+
+    /// Why the group waits. It names no login, host or session.
+    pub fn reason(&self) -> String {
+        let WaitReason::MayStillRun { answer, .. } = &self.reason;
+        match answer {
+            _ if self.next.is_none() => t!("collector.source.reason.ended"),
+            None => t!("collector.source.reason.waiting"),
+            Some(ReadEnd::Ended) => t!("collector.source.reason.ended"),
+            Some(ReadEnd::Running) => t!("collector.source.reason.running"),
+            Some(ReadEnd::Unknown(EndUnknown::Unsupported)) => t!("collector.source.reason.unsupported"),
+            Some(ReadEnd::Unknown(EndUnknown::Unnamed)) => t!("collector.source.reason.unnamed"),
+            Some(ReadEnd::Unknown(EndUnknown::Hidden)) => t!("collector.source.reason.hidden"),
+            Some(ReadEnd::Unknown(EndUnknown::OtherProcess)) => t!("collector.source.reason.other_process"),
+            Some(ReadEnd::Unknown(EndUnknown::NoAnswer)) => t!("collector.source.reason.no_answer"),
+            Some(ReadEnd::Unknown(EndUnknown::Unrecorded)) => t!("collector.source.reason.unrecorded"),
+        }
+    }
 }
 
 /// Report durable state without calling the reporter that counts live operations.
@@ -84,83 +255,12 @@ pub async fn run_delivery<D: RangeDomain + PartialEq>(
     worker.run(cancellation, &|id, result| reporter.delivery(id, result)).await
 }
 
-pub async fn source_lifetime<T>(
-    cancellation: &CancellationToken,
-    reporter: &dyn ServiceReporter,
-    work_limit: Option<u32>,
-    work: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    let result = work.await.map_err(Error::without_native_detail);
-    if let Err(error) = &result
-        && matches!(
-            error.detail,
-            Some(
-                culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)
-                    | culprit_model::ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)
-            )
-        )
-    {
-        // Source ownership is fenced permanently for this process. Keep archive delivery and probes alive;
-        // acknowledging native quiescence requires an operator and a new source owner, never an automatic retry.
-        reporter.source_paused(error).map_err(Error::without_native_detail)?;
-        if work_limit.is_none() {
-            cancellation.cancelled().await;
-        }
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ServiceReporter, source_lifetime};
     use crate::lifecycle::with_background;
-    use culprit_model::Result;
     use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-    use culprit_protocol::{DeliveryEntry, FleetCollectionEvent};
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_util::sync::CancellationToken;
-
-    struct Paused(tokio::sync::Notify);
-    impl ServiceReporter for Paused {
-        fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
-            unreachable!()
-        }
-        fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
-            unreachable!()
-        }
-        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
-            self.0.notify_one();
-            Ok(())
-        }
-    }
-    #[tokio::test]
-    async fn a_fenced_source_stops_native_admission_but_does_not_stop_existing_delivery_or_lose_its_error_on_shutdown()
-    {
-        let cancellation = CancellationToken::new();
-        let paused = Paused(tokio::sync::Notify::new());
-        let delivered = AtomicBool::new(false);
-        let source = source_lifetime(&cancellation, &paused, None, async {
-            Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
-        });
-        let delivery = async {
-            paused.0.notified().await;
-            assert!(!cancellation.is_cancelled());
-            delivered.store(true, Ordering::Release);
-            cancellation.cancel();
-            Ok(())
-        };
-        let result = with_background(&cancellation, source, delivery).await;
-        assert!(delivered.load(Ordering::Acquire));
-        assert_eq!(
-            result.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
-        );
-        let result = source_lifetime(&CancellationToken::new(), &paused, Some(1), async {
-            Err::<(), _>(CollectionStop::CancellationUnconfirmed.error())
-        })
-        .await;
-        assert!(result.is_err(), "explicit finite work must return its fence rather than becoming a daemon");
-    }
 
     #[tokio::test]
     async fn fatal_delivery_waits_for_native_shutdown_and_preserves_unconfirmed_source_ownership() {

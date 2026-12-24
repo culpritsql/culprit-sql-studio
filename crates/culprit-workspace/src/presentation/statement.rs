@@ -1,5 +1,6 @@
-//! One bounded escaped SQL excerpt and native-unavailability wording for observation output.
+//! One bounded SQL excerpt and native-unavailability wording for observation output.
 use culprit_model::{
+    format,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
 };
@@ -30,13 +31,13 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
 }
 
 pub fn preview(text: &str) -> String {
-    culprit_model::format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
+    format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
 }
 
 /// Native reports can retain a complete redacted statement without its grammar. Without span boundaries, any
-/// shortened version risks exposing part of a name or an escape. Keep the complete escaped template when it fits.
+/// shortened version risks exposing part of a name. Keep the complete template, with its line breaks, when it fits.
 pub(super) fn sql_excerpt(text: &str) -> String {
-    let excerpt = culprit_model::format::escaped_preview(text, HUMAN_PREVIEW_CHARS);
+    let excerpt = format::excerpt(&format::terminal_text(text), HUMAN_PREVIEW_CHARS);
     if excerpt.truncated { culprit_model::REDACTED_PLACEHOLDER.to_owned() } else { excerpt.text }
 }
 
@@ -120,6 +121,13 @@ mod tests {
         let payload = DefinitionPayload::from_redacted_text(text);
         let output = public_json_with(&payload, policy);
         assert_eq!(output, json!({"availability":"available","preview":prefix,"preview_truncated":true}));
+    }
+
+    #[test]
+    fn an_sql_excerpt_can_be_copied_as_it_is() {
+        let payload =
+            DefinitionPayload::from_redacted_text("SELECT \"id\"\nFROM orders WHERE note = 'it''s'".to_owned());
+        assert_eq!(sql(Some(&payload)), "SQL excerpt: SELECT \"id\"\nFROM orders WHERE note = 'it''s'");
     }
 
     #[test]

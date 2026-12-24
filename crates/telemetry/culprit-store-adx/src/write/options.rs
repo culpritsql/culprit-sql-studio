@@ -1,4 +1,4 @@
-use super::{Staging, WRITE};
+use super::{BatchingWindow, Staging, WRITE};
 use crate::client::AdxConfig;
 use culprit_auth::CredentialResolver;
 use culprit_evidence::{
@@ -23,6 +23,9 @@ pub struct AdxDeliveryConfig<Ready> {
     pub credential: String,
     #[serde(default)]
     pub transport: AdxDeliveryTransport<Ready>,
+    /// The `MaximumBatchingTimeSpan` that the operator gave every Culprit table. Omit it for ADX's own five minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batching_window_seconds: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +63,7 @@ impl<Ready: StagingLocation> StoreWriteOptions for WriteOptions<Ready> {
                 Staging::EventGrid { ready: target.transport, access_scope: target.access_scope }
             }
         };
-        Ok(Box::new(WRITE.configure(&self.query, query, staging, validation)?))
+        let batching = delivery.batching_window_seconds.map(BatchingWindow::from_seconds).transpose()?;
+        Ok(Box::new(WRITE.configure(&self.query, query, staging, batching.unwrap_or_default(), validation)?))
     }
 }

@@ -5,14 +5,6 @@ use culprit_model::{ServerInfo, error::Error};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum RecordedProviderAcquisition<Summary> {
-    Available { summary: Box<ProviderAcquisitionSummary<Summary>> },
-    Unavailable { reason: culprit_model::i18n::Message },
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

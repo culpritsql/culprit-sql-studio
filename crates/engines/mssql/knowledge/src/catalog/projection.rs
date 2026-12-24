@@ -1,5 +1,9 @@
 //! One SQL Server interpretation for scan and retained catalog rows.
-use super::{columns::MssqlColumnDefinition, indexes, statistics::MssqlStatisticsSnapshot, tables};
+use super::{
+    columns::MssqlColumnDefinition, index_operations::contention::IndexContention, indexes,
+    statistics::MssqlStatisticsSnapshot, tables,
+};
+use culprit_model::Counter;
 use culprit_model::catalog::{ColumnInfo, IndexFilterFacts, IndexStat, StatisticsInfo, TableStat};
 use indexes::{MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlIndexUsageCounters};
 use serde::{Deserialize, Serialize};
@@ -10,39 +14,41 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlTableExt {
     /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub full_text: Option<tables::MssqlTableFullText>,
     /// Original SQL Server table configuration; it establishes neither memory pressure nor observed data loss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub storage_configuration: Option<tables::MssqlTableStorageConfiguration>,
     /// SQL Server's table enrollment at this catalog observation; NULL remains unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub tracked_by_cdc: Option<bool>,
     /// Same-row SQL Server temporal/history configuration, not observed cleanup or history completeness.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub temporal_configuration: Option<tables::MssqlTableTemporalConfiguration>,
     /// Original heap index-zero partition configuration; no whole-table compression is inferred.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub heap_configuration: Option<Box<indexes::MssqlIndexConfiguration>>,
 }
 
-impl MssqlTableExt {
-    pub fn is_empty(&self) -> bool {
-        self.full_text.is_none()
-            && self.storage_configuration.is_none()
-            && self.tracked_by_cdc.is_none()
-            && self.temporal_configuration.is_none()
-            && self.heap_configuration.is_none()
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexExt {
     /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
     pub columnstore: Option<Box<indexes::MssqlColumnstoreConfiguration>>,
     /// Persisted native options and a bounded per-partition configuration, never physical state or advice.
     pub configuration: Option<Box<indexes::MssqlIndexConfiguration>>,
+    /// Lock and latch waits on this index.
+    pub contention: Option<IndexContention>,
 }
 
 impl MssqlIndexExt {
     pub fn is_empty(&self) -> bool {
-        self.columnstore.is_none() && self.configuration.is_none()
+        self.columnstore.is_none() && self.configuration.is_none() && self.contention.is_none()
     }
 }
 
@@ -53,8 +59,8 @@ pub struct MssqlIndexPresentation {
     pub filter_facts: Option<IndexFilterFacts>,
     pub last_read: Option<String>,
 }
-fn display(value: Option<String>) -> Option<f64> {
-    value.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
+fn display(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 
 /// A SQL Server catalog scan before its portable rows and native companions are bound to a snapshot.
@@ -79,7 +85,6 @@ pub struct ProjectedTable {
 pub struct ProjectedIndex {
     pub row: IndexStat,
     pub native: Option<MssqlIndexExt>,
-    pub contention: Option<super::index_operations::contention::IndexContention>,
 }
 
 impl MssqlTableSnapshot {
@@ -135,18 +140,16 @@ impl MssqlIndexSnapshot {
         if index.parent_kind != MssqlIndexParentKind::Table {
             return None;
         }
-        let counter = |field: fn(&MssqlIndexUsageCounters) -> &Option<String>| match &index.usage {
+        let counter = |field: fn(&MssqlIndexUsageCounters) -> Option<Counter>| match &index.usage {
             MssqlIndexUsage::Observed(usage) if !usage.row_present => Some(0.0),
-            MssqlIndexUsage::Observed(usage) => {
-                field(usage).as_ref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
-            }
+            MssqlIndexUsage::Observed(usage) => display(field(usage)),
             _ => None,
         };
         let (seeks, scans, lookups, writes) = (
-            counter(|v| &v.user_seeks),
-            counter(|v| &v.user_scans),
-            counter(|v| &v.user_lookups),
-            counter(|v| &v.user_updates),
+            counter(|v| v.user_seeks),
+            counter(|v| v.user_scans),
+            counter(|v| v.user_lookups),
+            counter(|v| v.user_updates),
         );
         let mut keys = index.columns.iter().filter(|column| column.key_ordinal > 0).collect::<Vec<_>>();
         keys.sort_by_key(|column| column.key_ordinal);
@@ -154,7 +157,8 @@ impl MssqlIndexSnapshot {
             .into_iter()
             .map(|column| if column.descending { format!("{} DESC", column.name) } else { column.name.clone() })
             .collect();
-        let mssql = MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration };
+        let mssql =
+            MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration, contention: None };
         Some(ProjectedIndex {
             row: IndexStat {
                 filter_facts: presentation.filter_facts,
@@ -167,12 +171,13 @@ impl MssqlIndexSnapshot {
                 filter: presentation.filter,
                 is_unique: index.unique,
                 is_primary_key: index.primary_key,
+                is_exclusion: false,
                 is_clustered: matches!(index.type_code, 1 | 5),
                 is_disabled: index.disabled,
                 state: None,
                 maintained: None,
                 has_statistics: None,
-                size_bytes: index.reserved_bytes.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64),
+                size_bytes: display(index.reserved_bytes),
                 reads: seeks.zip(scans).zip(lookups).map(|((a, b), c)| a + b + c),
                 writes,
                 seeks,
@@ -186,7 +191,6 @@ impl MssqlIndexSnapshot {
                 counters_since: None,
             },
             native: (!mssql.is_empty()).then_some(mssql),
-            contention: None,
         })
     }
 }

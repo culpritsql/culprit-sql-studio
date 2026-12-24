@@ -5,6 +5,7 @@ use super::{
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
@@ -260,7 +261,7 @@ fn compile_pressure_needs_load_and_ratio() {
 #[test]
 fn shared_compile_counters_raise_nothing() {
     let shared = Signal {
-        healthy: Some("covers every database on the server behind this one, so it isn't graded here".into()),
+        healthy: Some(culprit_model::LocalizedText::engine("covers every database on this server, so it isn't graded")),
         ..sig("compiles-per-batch", 45.0)
     };
     let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);
@@ -676,7 +677,9 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         let pair = snapshot.checked_pair().unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let engine = crate::analysis::checks::signals::test_access(snapshot).resolved();
-        let scan = culprit_check_kit::Scan::open(pair.base(), engine, &supplied).unwrap();
+        let scan =
+            culprit_check_kit::Scan::open(pair.base(), engine, &supplied, crate::engines::builtin_analysis_policies())
+                .unwrap();
         DatabaseWaitWindow::for_scan(&scan)
     };
     assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
@@ -709,7 +712,7 @@ fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
         protects: vec![CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
         native_name: "catalog_xmin".into(),
         native_value: "90".into(),
-        transactions_behind: Some("150000000".into()),
+        transactions_behind: Some(Counter::new(150_000_000)),
     });
     let findings = held_cleanup(&snapshot);
     assert_eq!(findings.len(), 2);

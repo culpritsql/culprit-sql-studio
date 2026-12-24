@@ -69,10 +69,12 @@ impl<D: ArchiveDomain> OriginalRows<D> {
 }
 pub(super) struct RecordLookup<D: ArchiveDomain> {
     rows: BTreeMap<RecordKey, OriginalRows<D>>,
+    /// Why no row of a capture was looked up, by the key of the capture.
+    unavailable: BTreeMap<String, Vec<EvidenceGap>>,
 }
 impl<D: ArchiveDomain> RecordLookup<D> {
     pub(super) fn new() -> Self {
-        Self { rows: BTreeMap::new() }
+        Self { rows: BTreeMap::new(), unavailable: BTreeMap::new() }
     }
     pub(super) fn selected(
         &self,
@@ -84,7 +86,11 @@ impl<D: ArchiveDomain> RecordLookup<D> {
         Ok(self.rows.get(&key(reference)?).map(OriginalRows::source))
     }
     pub(super) fn gaps(&self, reference: &DiagnosticEvidenceRef) -> Result<Vec<EvidenceGap>> {
-        Ok(self.rows.get(&key(reference)?).map(|rows| ancestry::row_gaps(rows.gaps(), reference)).unwrap_or_default())
+        let key = key(reference)?;
+        Ok(match self.rows.get(&key) {
+            Some(rows) => ancestry::row_gaps(rows.gaps(), reference),
+            None => self.unavailable.get(&key.0).cloned().unwrap_or_default(),
+        })
     }
 }
 
@@ -142,6 +148,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             let availability = self.authenticate_header(&range, &expected).await?;
             if availability != IncidentEvidenceAvailability::Authenticated {
                 if let IncidentEvidenceAvailability::Unavailable { gaps } = availability {
+                    lookup.unavailable.insert(expected.key()?, gaps.clone());
                     self.gaps.push(IncidentReadGap::CaptureUnavailable { capture: expected, gaps });
                 }
                 continue;

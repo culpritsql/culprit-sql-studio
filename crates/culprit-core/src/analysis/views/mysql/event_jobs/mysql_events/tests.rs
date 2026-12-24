@@ -93,7 +93,7 @@ fn disabled_event_and_off_configuration_explain_only_recorded_definition_and_las
         Some(&culprit_model::message!(
             "view.mysql_events.summary",
             setting = "OFF",
-            at = "2026-11-20T12:00:00Z",
+            at = culprit_model::i18n::MessageValue::Timestamp("2026-11-20T12:00:00Z".into()),
             zone = "+00:00"
         ))
     );

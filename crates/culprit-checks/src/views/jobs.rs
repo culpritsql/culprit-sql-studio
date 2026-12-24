@@ -292,3 +292,6 @@ fn placement<Identity, Time: ExecutionTime, Diagnostics>(
     };
     Ok((state, occurred))
 }
+
+#[cfg(test)]
+mod tests;

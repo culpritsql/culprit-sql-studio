@@ -1,8 +1,10 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
-use culprit_protocol::{OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
-use culprit_workspace::collector::outbox::Outbox;
+use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
+use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
+use culprit_protocol::{DiscardedQuarantine, OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
+use culprit_workspace::Workspace;
 use std::path::PathBuf;
 #[cfg(test)]
 mod tests;
@@ -39,13 +41,11 @@ pub(crate) enum OutboxCommand {
         output: PathBuf,
     },
     #[command(about=culprit_model::t!("outbox.cli.discard"))]
-    Discard { directory: PathBuf, observation: String },
-    #[command(about=culprit_model::t!("outbox.cli.acknowledge"))]
-    Acknowledge {
+    Discard {
         directory: PathBuf,
         observation: String,
-        #[arg(long,required=true,help=culprit_model::t!("outbox.cli.source_quiescent"))]
-        source_quiescent: bool,
+        #[arg(long,help=culprit_model::t!("outbox.cli.discard_quarantined"))]
+        quarantined: bool,
     },
 }
 
@@ -79,6 +79,7 @@ pub(crate) async fn run(
                 "outbox.cli.status_result",
                 captures = format::count(status.captures as f64),
                 ready = format::count(status.ready as f64),
+                quarantined = format::count(f64::from(status.held().quarantined)),
                 debts = format::count(status.source_debts as f64)
             );
             let lines = status
@@ -90,7 +91,13 @@ pub(crate) async fn run(
             (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {
-            let report = Outbox::open(roster, &directory)?.recover().await?;
+            let mut outbox = Outbox::open(roster.clone(), &directory)?;
+            let mut report = outbox.recover().await?;
+            if report.source_debts > 0 {
+                // The workspace's records say which of these reads have ended since.
+                settle_outbox(&Workspace::open(roster)?, &mut outbox).await?;
+                report.source_debts = outbox.status(1, None).await?.source_debts;
+            }
             (encode(&report)?, recovery_text(&report))
         }
         OutboxCommand::Verify { directory, observation } => {
@@ -101,19 +108,27 @@ pub(crate) async fn run(
             let replay = Outbox::replay(roster, &directory, &observation, &output).await?;
             (encode(&replay)?, t!("outbox.cli.replayed", directory = output.display().to_string()))
         }
-        OutboxCommand::Discard { directory, observation } => {
+        OutboxCommand::Discard { directory, observation, quarantined } => {
             let mut outbox = Outbox::open(roster, &directory)?;
-            outbox.discard_incomplete(&observation).await?;
-            let message = t!("outbox.cli.discarded", observation = &observation);
-            (serde_json::json!({ "observation_id": observation, "discarded": true }), message)
-        }
-        OutboxCommand::Acknowledge { directory, observation, source_quiescent } => {
-            if !source_quiescent {
-                return Err(culprit_model::error::Error::invalid(t!("outbox.cli.source_quiescent")));
+            let entry = outbox.entry(&observation).await?;
+            if entry.state == OutboxCaptureState::Quarantined {
+                let given_up = DiscardedQuarantine {
+                    observation_id: observation,
+                    quarantine_rule: entry.quarantine_rule,
+                    quarantined_at: entry.quarantined_at,
+                };
+                if !quarantined {
+                    return Err(culprit_model::error::Error::invalid(discard_refusal(&given_up)));
+                }
+                outbox.discard_quarantined(&given_up.observation_id).await?;
+                let mut value = encode(&given_up)?;
+                value["discarded"] = true.into();
+                (value, discarded_line(&given_up))
+            } else {
+                outbox.discard_incomplete(&observation).await?;
+                let message = t!("outbox.cli.discarded", observation = &observation);
+                (serde_json::json!({ "observation_id": observation, "discarded": true }), message)
             }
-            let mut outbox = Outbox::open(roster, &directory)?;
-            outbox.acknowledge_source_quiescence(&observation).await?;
-            (encode(&outbox.status(50, None).await?)?, t!("outbox.cli.acknowledged", observation = observation))
         }
     };
     if out.format() == Format::Json {
@@ -135,6 +150,31 @@ pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> Strin
 
 pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
     culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+}
+
+/// Nothing is deleted before somebody has read this.
+pub(crate) fn discard_refusal(quarantined: &DiscardedQuarantine) -> String {
+    let observation = &quarantined.observation_id;
+    let mut text = culprit_model::t!(
+        "outbox.cli.discard_refused",
+        observation = observation,
+        since = quarantined.quarantined_at.as_deref().unwrap_or_default(),
+        rule = rule_text(quarantined.quarantine_rule.as_ref())
+    );
+    if quarantined.quarantine_rule.as_ref().is_some_and(|rule| rule.as_str() == ONLY_COPY) {
+        text.push(' ');
+        text.push_str(&culprit_model::t!("outbox.cli.discard_only_copy", observation = observation));
+    }
+    text
+}
+
+pub(crate) fn discarded_line(discarded: &DiscardedQuarantine) -> String {
+    culprit_model::t!(
+        "outbox.cli.quarantine_discarded",
+        observation = &discarded.observation_id,
+        since = discarded.quarantined_at.as_deref().unwrap_or_default(),
+        rule = rule_text(discarded.quarantine_rule.as_ref())
+    )
 }
 
 pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterator<Item = String> + '_ {

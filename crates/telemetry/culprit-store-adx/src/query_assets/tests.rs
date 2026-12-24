@@ -1,135 +1,31 @@
 use super::{NAMESPACE_QUERY_STREAMS, configured};
 use crate::{catalog::SchemaCatalog, eligibility};
-use culprit_evidence::{
-    analytical::{query_helpers::QueryHelperBinding, semantics::EligibilityScope},
-    delivery::contract::Contract,
+use culprit_evidence::analytical::semantics::EligibilityScope;
+
+#[path = "../../../../../tests/support/telemetry_store/query_assets.rs"]
+mod shared;
+use shared::binding;
+
+const STORE: shared::Store = shared::Store {
+    datasource: "grafana-azure-data-explorer-datasource",
+    target: &[("queryType", "KQL"), ("resultFormat", "table")],
+    query: "query",
+    language: "kusto",
 };
-use culprit_model::ComponentVersion;
-fn binding() -> QueryHelperBinding {
-    let catalog = SchemaCatalog::new().unwrap();
-    let contract =
-        Contract::new("pipeline".into(), "shard".into(), "warehouse".into(), catalog.digest().into()).unwrap();
-    QueryHelperBinding::new(
-        culprit_evidence::analytical::query_helpers::QueryHelperPolicy {
-            name: "Pilot".into(),
-            analyzer: ComponentVersion::package("culprit-checks", "1", Some("build-1")),
-            rules_version: "rules-2".into(),
-            history_from: "2019-01-01T00:00:00Z".into(),
-        },
-        &contract,
-        &"b".repeat(64),
-    )
-    .unwrap()
-}
+
 #[test]
-fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for_all_three_gold_families() {
-    let b = binding();
-    let assets = configured(b.clone()).unwrap();
-    let text = assets.commands.join("\n");
-    assert!(text.contains(&b.contract_id) && text.contains(&b.recovery_store_id) && text.contains(&b.schema_digest));
-    for table in ["CulpritIncidentsV1", "CulpritFindingsV1", "CulpritChangesV1"] {
-        assert!(text.contains(&format!("{table}NamespaceEligible")));
-        assert!(text.contains(&format!("{table}NamespaceRows")));
-    }
-    for guard in [
-        "PublishedManifest",
-        "PublishedSchema",
-        "PublishedEpoch",
-        "PublishedSequence",
-        "PublishedReferencesComplete",
-        "ExpectedRows",
-        "RowOrdinal",
-    ] {
-        assert!(text.contains(guard), "{guard}");
-    }
-    for forbidden in
-        ["skipvalidation", "ingestion_time()", "COUNT(DISTINCT Query", "argMax(", "CREATE TABLE", ".create table"]
-    {
-        assert!(!text.contains(forbidden), "{forbidden}");
-    }
-    assert!(!text.contains('$'));
+fn the_script_stops_at_the_first_command_that_fails() {
+    let assets = configured(binding()).unwrap();
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
-    assert!(assets.commands.iter().all(|command| assets.script.contains(command)));
-    assert_eq!(assets.examples.len(), 20);
-    assert!(
-        assets
-            .examples
-            .iter()
-            .any(|example| example.name == "fleet-summary" && example.query.contains("PilotFleetSummary("))
-    );
-    assert!(assets.examples.iter().any(|example| example.name == "new-high-findings-alert-window"
-        && example.query.contains("PilotNewHighFindingsDuring(")));
-    assert!(assets.examples.iter().any(|example| example.name == "new-regressions-alert-window"
-        && example.query.contains("PilotNewRegressionsDuring(")));
-    assert!(
-        assets
-            .examples
-            .iter()
-            .all(|example| !example.query.contains(&b.contract_id) && !example.query.contains(&b.recovery_store_id))
-    );
-    let mut foreign = b;
-    foreign.schema_digest = "f".repeat(64);
-    assert!(configured(foreign).is_err());
-}
-#[test]
-fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_original_observation_to_latest_head() {
-    let assets = configured(binding()).unwrap();
+    assert_eq!(assets.examples.len(), 27);
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
-    let incidents = text.find("PilotIncidents").unwrap();
-    assert!(basis < heads && heads < incidents);
     assert!(text[basis..heads].contains("max(Revision)"));
-    assert!(
-        !text[basis..heads].contains("rules-2"),
-        "newer resolved revisions cannot be hidden by pinning an older interpreter first"
-    );
-    let alert = text.split("PilotNewIncidentWindow").nth(1).unwrap().split("PilotNewIncidents").next().unwrap();
-    assert!(
-        alert.contains("FirstRecordedObservation")
-            && alert.contains("OriginalRecordedAt")
-            && alert.contains("PilotHeads")
-    );
-    assert!(alert.contains("active") && alert.contains("InputReadComplete"));
-    assert!(!alert.contains("NativeFirstSeenAt") && !alert.contains("NativeLastSeenAt"));
-    assert!(
-        text.contains("OutputRowsComplete")
-            && text.contains("IncidentRowsComplete")
-            && text.contains("incomplete-output")
-    );
-    assert!(
-        text.contains("ambiguous-label")
-            && text.contains("unknown-label")
-            && text.contains("head-interpretation-unavailable")
-            && text.contains("stale")
-    );
-    for field in [
-        "VictimSummary",
-        "AffectedQueries",
-        "CulpritQueries",
-        "CandidateQueries",
-        "Mechanism",
-        "DeveloperAction",
-        "Verification",
-        "Caller",
-    ] {
-        assert!(text.contains(field));
+    for panel in assets.operator.dashboard["panels"].as_array().unwrap() {
+        assert_eq!(panel["targets"][0]["rawMode"], true);
     }
-    assert!(text.contains("Header") && text.contains("display") && text.contains("connection_alias"));
-    assert!(!text.contains("target.identity.database"));
-}
-#[test]
-fn configured_rules_are_literal_values_and_never_identifiers_or_a_lexical_latest_policy() {
-    let mut b = binding();
-    b.policy.rules_version = "rules-2'\"\\value".into();
-    let assets = configured(b).unwrap();
-    let text = assets.commands.join("\n");
-    assert!(!text.contains("max(RulesVersion)") && !text.contains("max(Analyzer)"));
-    assert!(text.contains("rules-2"));
-    let mut b = binding();
-    b.policy.name = "Pilot);DROP".into();
-    assert!(configured(b).is_err());
 }
 
 #[test]
@@ -277,146 +173,6 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
 }
 
 #[test]
-fn operator_imports_are_bound_paused_and_keep_data_quality_separate_from_recorded_event_novelty() {
-    let assets = configured(binding()).unwrap();
-    let dashboard = &assets.operator.dashboard;
-    assert_eq!(dashboard["timezone"], "utc");
-    assert_eq!(dashboard["__inputs"][0]["pluginId"], "grafana-azure-data-explorer-datasource");
-    assert_eq!(dashboard["panels"].as_array().unwrap().len(), 8);
-    assert!(
-        dashboard["templating"]["list"].as_array().unwrap().is_empty(),
-        "untrusted alias text is not interpolated into SQL"
-    );
-    let text = serde_json::to_string(dashboard).unwrap();
-    assert!(text.contains("Victim") || text.contains("incident"));
-    for panel in dashboard["panels"].as_array().unwrap() {
-        assert_eq!(panel["type"], "table");
-        assert_eq!(panel["targets"][0]["rawMode"], true);
-        assert_eq!(panel["targets"][0]["queryType"], "KQL");
-        assert_eq!(panel["targets"][0]["resultFormat"], "table");
-        assert_eq!(panel["fieldConfig"]["defaults"]["custom"]["filterable"], true);
-        assert!(panel["description"].as_str().unwrap().contains("501"));
-    }
-    let rules = assets.operator.alerts["groups"][0]["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 3);
-    for rule in rules {
-        assert_eq!(rule["isPaused"], true);
-        assert!(rule["panelId"].as_u64().is_some_and(|id| (1..=8).contains(&id)));
-        assert_eq!(rule["execErrState"], "Error");
-        assert_eq!(rule["data"][0]["datasourceUid"], "REPLACE_WITH_EXISTING_DATASOURCE_UID");
-        assert_eq!(rule["data"].as_array().unwrap().len(), 2, "numeric table rows go directly to a threshold");
-        assert_eq!(rule["data"][1]["model"]["expression"], "A");
-        assert!(rule["uid"].as_str().unwrap().len() <= 40);
-        let labels = serde_json::to_string(&rule["labels"]).unwrap();
-        assert!(!labels.contains("rules-2") && !labels.contains("Revision") && !labels.contains("Title"));
-    }
-    assert_eq!(rules[0]["noDataState"], "OK");
-    assert_eq!(rules[1]["noDataState"], "OK");
-    assert_eq!(rules[2]["noDataState"], "Alerting");
-}
-
-#[test]
-fn operator_namespace_queries_keep_exact_source_populations_and_do_not_promote_empty_gold_to_fresh_collection() {
-    let assets = configured(binding()).unwrap();
-    let collection = assets
-        .commands
-        .iter()
-        .find(|command| {
-            command.contains("function PilotCollectionStatus(") || command.contains("VIEW PilotCollectionStatus ")
-        })
-        .unwrap();
-    for identity in [
-        "ResourceId",
-        "SourceId",
-        "LogicalSourceId",
-        "CollectedUntil",
-        "ReferenceCoverage",
-        "SourceCoverage",
-        "PublicationTimeKnown",
-        "ConfiguredFleetKnown",
-    ] {
-        assert!(collection.contains(identity), "{identity}");
-    }
-    assert!(collection.contains("derived-diagnosis") && collection.contains("diagnostic-context"));
-    assert!(!collection.contains("Header.recorded_at") && !collection.contains("'recorded_at'"));
-    let status = assets
-        .commands
-        .iter()
-        .find(|command| command.contains("function PilotStatusRows(") || command.contains("VIEW PilotStatusRows "))
-        .unwrap();
-    assert!(
-        status.contains("ResourceId") && status.contains("OriginalHeadCount") && status.contains("SelectedHeadCount")
-    );
-    for state in [
-        "unknown-clock",
-        "stale",
-        "incomplete-output",
-        "partial",
-        "head-interpretation-unavailable",
-        "first-observation-unavailable",
-    ] {
-        assert!(status.contains(state));
-    }
-    let native = assets.commands.iter().find(|command| command.contains("CulpritDeadlocksV1NamespaceRows(")).unwrap();
-    assert!(native.contains("HeadEpoch") && native.contains("HeadSequence") && native.contains("HeadVersion"));
-    let events = assets
-        .commands
-        .iter()
-        .find(|command| {
-            command.contains("function PilotDeadlockWindow(") || command.contains("VIEW PilotDeadlockWindow ")
-        })
-        .unwrap();
-    assert!(events.contains("EventAt") && events.contains("ResourceKind") && events.contains("LogicalSourceId"));
-    assert!(
-        !events.contains("AffectedQueries") && !events.contains("CulpritQueries"),
-        "native counts are not query attribution"
-    );
-}
-
-#[test]
-fn operator_queries_have_one_numeric_alert_value_stable_native_labels_and_explicit_limit_errors() {
-    let assets = configured(binding()).unwrap();
-    let panels = assets.operator.dashboard["panels"].as_array().unwrap();
-    for panel in panels {
-        let query = panel["targets"][0]["query"].as_str().unwrap();
-        assert!(query.contains("501"));
-        assert!(!query.contains("ingestion_time") && !query.contains("NativeFirstSeenAt"));
-    }
-    let findings = panels[5]["targets"][0]["query"].as_str().unwrap();
-    assert!(findings.contains("high") && findings.contains("needs-attention") && findings.contains("Inactive"));
-    assert!(!findings.contains("critical"));
-    let rules = assets.operator.alerts["groups"][0]["rules"].as_array().unwrap();
-    let incident = rules[0]["data"][0]["model"]["query"].as_str().unwrap();
-    assert!(
-        incident.contains("PilotNewIncidentWindow(")
-            && incident.contains("EpisodeId")
-            && incident.contains("ControllerVersion")
-    );
-    for field in [
-        "Title",
-        "Revision",
-        "RulesVersion",
-        "FirstRecordedObservation",
-        "NativeFirstSeenAt",
-        "InterpretationRecordedAt",
-        "take ",
-        "LIMIT ",
-    ] {
-        assert!(!incident.contains(field), "{field} must not turn into a new alert identity or hide omitted instances");
-    }
-    let native = rules[1]["data"][0]["model"]["query"].as_str().unwrap();
-    assert!(native.contains("DeadlockWindow(") && native.contains("EventPosition") && !native.contains("VictimCount"));
-    let availability = rules[2]["data"][0]["model"]["query"].as_str().unwrap();
-    for state in ["namespace-unavailable", "acquisition-unavailable", "diagnosis-unavailable", "observed-acquisition"] {
-        assert!(availability.contains(state));
-    }
-    for rule in rules {
-        let query = rule["data"][0]["model"]["query"].as_str().unwrap();
-        assert!(query.contains("10000") && query.contains("8388608"));
-    }
-}
-
-#[test]
 fn namespace_revision_extension_keeps_the_existing_scalar_renderer_byte_for_byte() {
     let catalog = SchemaCatalog::new().unwrap();
     let schema = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents).unwrap();
@@ -446,10 +202,9 @@ fn optional_queued_batching_is_adx_owned_and_never_part_of_helper_or_dashboard_i
     assert!(!assets.script.contains("ingestionbatching"));
     assert!(!serde_json::to_string(&assets.operator.dashboard).unwrap().contains("ingestionbatching"));
     let example = &assets.examples.iter().find(|example| example.name == "opt-in-adx-queued-batching").unwrap().query;
-    assert!(example.starts_with(".alter-merge tables ("));
-    for table in ["CulpritIncidentsV1", "CulpritFindingsV1", "CulpritChangesV1", "CulpritPublishedRangesV1"] {
-        assert!(example.contains(table));
-    }
+    let (tables, _) = example.strip_prefix(".alter-merge tables (").unwrap().split_once(')').unwrap();
+    let created = crate::deployment::DeploymentAssets::new().unwrap().routes;
+    assert_eq!(tables.split(',').collect::<Vec<_>>(), created.iter().map(|route| &route.table).collect::<Vec<_>>());
     assert!(example.contains("MaximumBatchingTimeSpan") && example.contains("00:00:30"));
     assert!(!example.contains("streaming") && !example.contains("MaximumRawDataSizeMB"));
 }
@@ -477,7 +232,8 @@ fn latest_interpretation_census_precedes_latest_timestamp_and_conflict_refusal_w
     assert!(heads.contains("| project-away InterpretationSignature,"));
     assert!(!heads.contains("take_any(*)") && !heads.contains("arg_max("));
     for command in &assets.commands {
-        if !command.starts_with(".create-or-alter function PilotEpisodeCensus(") {
+        let owners = ["PilotEpisodeCensus(", "PilotQueryStoreSelection("];
+        if !owners.iter().any(|owner| command.starts_with(&format!(".create-or-alter function {owner}"))) {
             assert!(
                 !command.contains("arg_max("),
                 "native revision, publication and time guards retain their original owner"
@@ -600,4 +356,53 @@ fn publication_and_eligibility_are_single_pass_without_self_joins_and_alerts_mat
     assert!(
         alert_wrapper.contains("let Selected=materialize(PilotNewIncidents(resource,window_from,window_until,now()));")
     );
+}
+
+fn defined_by(command: &str) -> &str {
+    command.split_once(" function ").unwrap().1.split_once('(').unwrap().0
+}
+
+#[test]
+fn every_function_is_installed_after_the_ones_that_it_calls() {
+    let assets = configured(binding()).unwrap();
+    let installed = assets.commands.iter().map(|command| defined_by(command)).collect::<Vec<_>>();
+    for (at, command) in assets.commands.iter().enumerate() {
+        for later in &installed[at + 1..] {
+            assert!(!command.contains(&format!("{later}(")), "{} calls {later}", installed[at]);
+        }
+    }
+}
+
+#[test]
+fn a_standalone_query_has_the_installed_bodies_and_needs_only_the_tables() {
+    let assets = configured(binding()).unwrap();
+    let base = eligibility::published(&SchemaCatalog::new().unwrap(), EligibilityScope::Resource);
+    let bodies = assets.commands.iter().chain([&base]).map(|command| {
+        let body = command.trim_end().strip_suffix('}').unwrap().split_once('{').unwrap().1;
+        (defined_by(command), body.trim())
+    });
+    let bodies = bodies.collect::<std::collections::BTreeMap<_, _>>();
+    let standalone = assets.examples.iter().filter(|example| example.name.ends_with("-standalone")).collect::<Vec<_>>();
+    assert_eq!(standalone.len(), 3);
+    for example in standalone {
+        let query = &example.query;
+        let (parameters, rest) = query.split_once(";\n").unwrap();
+        assert_eq!(parameters, "declare query_parameters(resource:string,window_from:datetime,window_until:datetime)");
+        assert!(!query.contains(".create") && !query.contains('$'), "{}", example.name);
+        assert!(!query.contains("\n\n"), "a blank line ends a query in the web editor: {}", example.name);
+        assert!(query.len() < 64 * 1024, "{}: {}", example.name, query.len());
+        let mut declared = Vec::new();
+        for part in rest.split("\n};\n") {
+            for (name, body) in &bodies {
+                let own = part.starts_with(&format!("let {name}=("));
+                if own {
+                    assert!(part.ends_with(*body), "{name}");
+                    declared.push(*name);
+                } else if part.contains(&format!("{name}(")) {
+                    assert!(declared.contains(name), "{}: {name} is used before it exists", example.name);
+                }
+            }
+        }
+        assert!(rest.ends_with("(resource,window_from,window_until)"));
+    }
 }

@@ -2,6 +2,7 @@ use super::predicates::filter_columns;
 use super::*;
 use crate::plan::is_column_operand;
 use culprit_model::SqlIdent;
+use culprit_model::i18n::recipe;
 use culprit_model::plan::PlanIndexHint;
 use culprit_model::plan_facts::PlanIndexSpool;
 use culprit_model::{
@@ -62,11 +63,11 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new(MssqlPlanRule::KeyLookups.id(), InsightArea::Index, impact, nodes);
         // An estimated plan says how many lookups the optimizer expects, not how many a run made.
         let measured = n.act_executions.is_some() || n.act_rows.is_some();
-        let (many, count) = (plural_n(runs), rows_text(runs));
+        let many = plural_n(runs);
         d.title = if measured {
-            t!("insight.key_lookups.title.measured", n = many, count = count, table = &table)
+            recipe(|| t!("insight.key_lookups.title.measured", n = many, count = rows_text(runs), table = &table))
         } else {
-            t!("insight.key_lookups.title.estimated", n = many, count = count, table = &table)
+            recipe(|| t!("insight.key_lookups.title.estimated", n = many, count = rows_text(runs), table = &table))
         };
         let heap = n.op.starts_with("RID");
         let mut detail = vec![match (&index, cols.is_empty()) {
@@ -201,12 +202,14 @@ pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
                 node.map(|n| vec![n.id]).unwrap_or_default(),
             );
             d.index_hint = Some(h.clone());
-            d.title = t!(
-                "insight.missing_index_hint.title",
-                table = &table,
-                keys = format::list(&keys),
-                share = format::percent(h.impact_pct / 100.0)
-            );
+            d.title = recipe(|| {
+                t!(
+                    "insight.missing_index_hint.title",
+                    table = &table,
+                    keys = format::list(&keys),
+                    share = format::percent(h.impact_pct / 100.0)
+                )
+            });
             let leaf = target.map_or_else(String::new, |name| {
                 culprit_model::plan::format_plan_ident_for_grammar(name.relation.as_str(), grammar)
             });
@@ -246,7 +249,7 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
         .map(|n| {
             let mut d = Draft::new(MssqlPlanRule::ManyToMany.id(), InsightArea::Index, cx.share(n), vec![n.id]);
             d.cap = Severity::Medium;
-            d.title = t!("insight.many_to_many.title");
+            d.title = recipe(|| t!("insight.many_to_many.title"));
             d.detail = message!("insight.many_to_many.detail");
             d.fix = message!("insight.many_to_many.fix");
             d.verify = message!("insight.many_to_many.verify");
@@ -280,7 +283,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         d.floor = Severity::Medium;
         let (named, leaf) =
             (known(table.is_some()), first_object_leaf_label(n, cx.policy.grammar()).unwrap_or_default());
-        d.title = t!("insight.eager_spool.title", named = named, table = &leaf);
+        d.title = recipe(|| t!("insight.eager_spool.title", named = named, table = &leaf));
         d.detail = if keys.is_empty() {
             message!(
                 "insight.eager_spool.detail",

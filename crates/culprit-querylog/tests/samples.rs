@@ -109,7 +109,7 @@ fn structured_errors_without_durations_keep_evidence_without_inventing_fast_runs
     assert_eq!(failures.iter().map(|e| e.count).sum::<f64>(), 3.0);
     let busy = failures.iter().find(|e| e.code == "SQLITE_BUSY").unwrap();
     assert_eq!(busy.count, 2.0);
-    assert_eq!(busy.last_at.as_deref(), Some("2026-10-20T10:00:00Z"));
+    assert_eq!(busy.last_at.as_ref().map(|at| at.as_str()), Some("2026-10-20T10:00:00Z"));
     assert!(failures.iter().any(|e| e.code == "SQLITE_CONSTRAINT"));
     let exported = serde_json::to_string(&failures).unwrap();
     assert!(!exported.contains("private-value") && !exported.contains("secret"));

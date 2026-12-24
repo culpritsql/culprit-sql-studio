@@ -26,7 +26,7 @@ fn observed_queue() -> Snapshot {
     let mut database = snapshot.database_identity();
     database.incarnation = Some("native-compilation-database".into());
     snapshot.identity = Some(database.clone());
-    let mut row = observation("5");
+    let mut row = observation(5);
     row.source = crate::source_id::QUERY_COMPILATION.into();
     let native = retained_native(&mut row);
     native.last_compile_at = "2026-11-13T09:59:00Z".into();
@@ -60,7 +60,7 @@ fn observed_queue() -> Snapshot {
     query.id = identity.query_id.clone();
     query.native_identity = Some(identity);
     query.costs = Some(QueryCosts {
-        compile_history: Some(CompileHistory {
+        native: Some(crate::NativeQueryCosts::Mssql(CompileHistory {
             count: 5.0,
             last_at: Some("2026-11-13T09:59:00Z".into()),
             memory: Some(CompilationMemory {
@@ -69,7 +69,7 @@ fn observed_queue() -> Snapshot {
                 ..Default::default()
             }),
             ..Default::default()
-        }),
+        })),
         ..Default::default()
     });
     snapshot
@@ -197,12 +197,12 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         let query = application_query(&mut snapshot);
         query.costs = Some(QueryCosts {
-            compile_history: Some(CompileHistory {
+            native: Some(crate::NativeQueryCosts::Mssql(CompileHistory {
                 count: 1000.0,
                 last_at: Some("2041-01-01T00:00:00Z".into()),
                 memory: Some(CompilationMemory { last_kb: Some(1048576.0), ..Default::default() }),
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         });
         let finding = crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot).remove(0);

@@ -22,6 +22,9 @@ use crate::scan_workload::QueryStat;
 use crate::session::SqlServerSession;
 use crate::sources;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 /// Each original workload keeps its native query incarnation and runtime population. Borrowing participants
 /// avoids a pooled workload and permits one independent native acquisition for every selected population.
 pub struct QueryParticipant<'a> {
@@ -273,24 +276,25 @@ pub async fn attach_table_metadata(
     if let Err(error) = &result {
         coverage.partial(&sources::TABLES, error.message_source());
     }
-    let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) else { return };
-    let mut incomplete = false;
-    for trigger in triggers {
-        incomplete |= !trigger.event_metadata_complete();
-        let Some(option) = trigger.table_storage_option() else {
-            incomplete = true;
-            continue;
-        };
-        if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
-            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
-        } else {
-            incomplete = true;
+    if let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) {
+        let mut incomplete = false;
+        for trigger in triggers {
+            incomplete |= !trigger.event_metadata_complete();
+            let Some(option) = trigger.table_storage_option() else {
+                incomplete = true;
+                continue;
+            };
+            if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
+                tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
+            } else {
+                incomplete = true;
+            }
         }
-    }
-    if incomplete {
-        let error = crate::catalog::visibility::unavailable();
-        coverage.partial(&sources::TRIGGERS, error.message_source());
-        coverage.partial(&sources::TABLES, error.message_source());
+        if incomplete {
+            let error = crate::catalog::visibility::unavailable();
+            coverage.partial(&sources::TRIGGERS, error.message_source());
+            coverage.partial(&sources::TABLES, error.message_source());
+        }
     }
     let result = crate::catalog::reads::partitions::application(client).await;
     if let Err(error) = &result {
@@ -329,3 +333,15 @@ async fn files(
     let rows = crate::resources::reads::storage_io::read(&mut reader, selection, 10_000).await;
     crate::session::finish(&mut reader, rows).await.map(|rows| crate::resources::reads::storage_io::display(&rows))
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
+mod compilation_tests;
+
+#[cfg(test)]
+mod signals_tests;

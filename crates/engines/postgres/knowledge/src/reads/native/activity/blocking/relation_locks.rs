@@ -4,6 +4,7 @@ use crate::{
     relation_locks::{PostgresLockBlocker, PostgresLockPoint, focused_locks_query},
     secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag},
 };
+use culprit_model::Counter;
 use culprit_protocol::{
     MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext,
 };
@@ -46,7 +47,7 @@ pub(super) async fn read<R: QueryRead>(
         }
         let expected = frame.records[index].facts.as_ref().ok_or_else(invalid)?.key.clone();
         let at = canonical_time(&text(&row, "observed_at")?)?;
-        if at < canonical_time(&frame.at)? {
+        if UtcInstant::parse(&at)? < UtcInstant::parse(&frame.at)? {
             return Err(CollectionStop::SourceChanged.error());
         }
         let actor_rows = text(&row, "actor_rows")?.parse::<u32>().map_err(|_| invalid())?;
@@ -105,7 +106,7 @@ pub(super) async fn read<R: QueryRead>(
                         statement: original.statement_identity.clone(),
                         native_wait,
                         wait_ms: None,
-                        current_requests: Some(if owner.active { "1" } else { "0" }.into()),
+                        current_requests: Some(Counter::new(owner.active.into())),
                         complete_request_population: owner.single_backend,
                     })
                 })

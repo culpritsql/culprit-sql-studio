@@ -1,5 +1,5 @@
 //! A standalone native sample can be carried directly by a snapshot without an aggregate wrapper.
-use super::{SnapshotDraft, redact_snapshot_in, stamp_snapshot_for_test};
+use super::{SnapshotDraft, redact_snapshot_in};
 use crate::{
     Observation, ObservationBody, ResolvedSnapshot,
     facts::{EngineFact, MysqlFact, mysql},
@@ -25,7 +25,6 @@ fn share(snapshot: &SnapshotDraft) -> SnapshotDraft {
 fn assert_private_sample_is_withdrawn(row: Observation) {
     let mut snapshot = mysql_snapshot();
     snapshot.observations.push(row);
-    stamp_snapshot_for_test(&mut snapshot);
     let shared = share(&snapshot);
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(serde_json::to_string(&snapshot).unwrap().contains(PRIVATE));
@@ -67,7 +66,6 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
     .unwrap();
     mysql::set_error_log(&mut snapshot, Some(read)).unwrap();
     snapshot.observations.push(error_sample());
-    stamp_snapshot_for_test(&mut snapshot);
 
     let shared = share(&snapshot);
     let read = mysql::error_log(&shared).expect("the owning read remains available");
@@ -137,7 +135,7 @@ fn sharing_projects_posture_coverage_without_provider_error_text() {
     let mut snapshot = mysql_snapshot();
     let posture = culprit_model::posture::PostureSnapshot {
         coverage_notes: vec![
-            format!("provider diagnostic includes {PRIVATE}").into(),
+            culprit_model::LocalizedText::engine(format!("provider diagnostic includes {PRIVATE}")),
             culprit_model::message!("engine.events.cloud_unavailable", error = PRIVATE).into(),
         ],
         tls_enforced: Some(false),
@@ -150,8 +148,9 @@ fn sharing_projects_posture_coverage_without_provider_error_text() {
     assert_eq!(public.tls_enforced, Some(false));
     assert_eq!(public.backup_retention_days, Some(0));
     let omitted = culprit_model::message!("core.redact.collection_omitted");
-    assert_eq!(public.coverage_notes.len(), 2);
-    assert!(public.coverage_notes.iter().all(|note| note.source() == Some(&omitted)));
+    let ours = culprit_model::message!("engine.events.cloud_unavailable", error = culprit_model::REDACTED_PLACEHOLDER);
+    let notes: Vec<_> = public.coverage_notes.iter().map(|note| note.text()).collect();
+    assert_eq!(notes, [omitted.render(), ours.render()]);
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
     assert_eq!(snapshot.posture(), Some(&posture));
     assert_eq!(share(&shared).posture(), Some(public));

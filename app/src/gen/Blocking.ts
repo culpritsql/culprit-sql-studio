@@ -3,7 +3,7 @@ import type { BlockingChain } from "./BlockingChain";
 
 export type Blocking<Native> = { 
 /**
- * Biggest chain first.
+ * The most urgent chain first: by status, then by the longest wait, then by how many wait.
  */
 chains: Array<BlockingChain<Native>>, 
 /**

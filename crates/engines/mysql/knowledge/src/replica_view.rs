@@ -3,20 +3,23 @@
 use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
 use culprit_model::replication::{ReplicationCondition, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 use crate::replication::CHANNEL_ROW;
 
 pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(Message, Message)>) -> Option<Details> {
     let conditions = conditions(sample)?;
     let channel = match property(sample, "channel") {
-        Some("") => t!("view.replication.mysql.default_channel"),
-        Some(channel) => channel.into(),
-        None => t!("view.replication.mysql.unknown_channel"),
+        Some("") => message!("view.replication.mysql.default_channel").into(),
+        Some(channel) => MessageValue::from(channel),
+        None => message!("view.replication.mysql.unknown_channel").into(),
     };
     let mut report = Details::new(
         MeasurementScope::Server,
-        t!("view.replication.mysql.title", channel = channel),
+        message!("view.replication.mysql.title", channel = channel),
         message!("view.replication.mysql.explanation"),
     );
     report.conditions = conditions;

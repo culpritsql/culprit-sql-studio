@@ -19,6 +19,12 @@ pub mod resources;
 pub mod rows;
 pub mod worker_starvation;
 pub use session_context::{ESTABLISHED_SESSION_SQL, established_login};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod current_request_work_fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
@@ -171,9 +177,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             census_scope: census_scope::CensusScope::Database,
         }
     }
-    pub fn with_census_scope(mut self, scope: census_scope::CensusScope) -> Self {
+    pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
         self.census_scope = scope;
-        self
     }
     pub fn session(&self) -> &R {
         &self.io
@@ -257,7 +262,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let (context, database_wide) = ActivityContext::observed(first, &self.host, self.port, self.options.identity)?;
         let restriction = (!database_wide).then(|| ActivityContext::visibility_error(first, &context)).transpose()?;
-        let mut records = Vec::new();
+        let mut represented_rows = Vec::new();
         let mut native_rows = 0u32;
         let mut represented = true;
         for row in &rows {
@@ -280,10 +285,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 represented = false;
                 continue;
             }
-            if let Some(record) = rows::record_in(row, self.io.engine())? {
-                records.push(record);
-            }
+            represented_rows.push(row);
         }
+        let engine = self.io.engine();
+        let mut unread_counts = Vec::new();
+        let records: Vec<_> =
+            crate::row::decode_rows(represented_rows, &mut unread_counts, |row| rows::record_in(row, engine))?
+                .into_iter()
+                .flatten()
+                .collect();
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let frame = ActivityFrame { context, records };
         frame.validate()?;
@@ -293,7 +303,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
             complete,
-        );
+        )
+        .with_unread_counts(unread_counts);
         if !database_wide {
             coverage.error_code = Some(ErrorCode::PermissionDenied);
         }
@@ -457,7 +468,7 @@ impl RequestLocator {
     }
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R> ActivityReader<R> {
     pub fn fixture_session_mut(&mut self) -> &mut R {
         &mut self.io
@@ -475,3 +486,14 @@ impl<R> ActivityReader<R> {
         self.request_page_server_read_capability
     }
 }
+
+#[cfg(test)]
+mod current_request_work_tests;
+
+#[cfg(test)]
+mod readable_secondary_recovery_tests;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod current_execution_profile_fixture;
+#[cfg(test)]
+mod tests;

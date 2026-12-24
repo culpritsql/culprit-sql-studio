@@ -12,7 +12,7 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Activity, ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
+use super::{ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
 use crate::evidence::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -378,14 +378,14 @@ impl NativeRow for ClickHouseObservation {
                     && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
             }
             (ReadScope::Database, Self::ExecutionPressure(row)) => {
-                DateTime::parse_from_rfc3339(from).is_ok_and(|clock| {
+                culprit_model::parse_utc_instant(from).is_ok_and(|clock| {
                     let upper = clock.timestamp_micros();
                     let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
                     (lower..upper).contains(&row.request.ended_us)
                 })
             }
             (ReadScope::Database, Self::DistributedRegression(row)) => {
-                DateTime::parse_from_rfc3339(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
+                culprit_model::parse_utc_instant(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
             }
             (ReadScope::Database, Self::QueryFamily(row)) => row.until == from,
             (ReadScope::Database, Self::NodeMinute(row)) => minute_precedes(row.minute, from),
@@ -512,12 +512,5 @@ impl NativeRow for TimelineRow {
 impl NativeRow for LiveProcessRow {
     fn fits(&self, description: &Description) -> bool {
         matches_database(description, &self.node, Some(&self.current_database))
-    }
-}
-
-impl CheckedCapture<'_, Activity> {
-    /// Activity visibility is incomplete even when the process list fit the row limit.
-    pub fn is_focused(&self) -> bool {
-        matches!(&self.read.description.scope, ReadScope::ProcessList { request: Some(_) })
     }
 }

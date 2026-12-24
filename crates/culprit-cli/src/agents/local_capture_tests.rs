@@ -19,8 +19,8 @@ use super::*;
 use clap::Parser;
 use culprit_core::telemetry::*;
 use culprit_model::{AuthKind, coverage::SourceState};
-use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -115,7 +115,8 @@ fn server_and_workspace(
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
     let workspace = Workspace::create_in(
-        fixture.directory.parent().unwrap().join("workspace"),
+        // The process remembers the grants of each folder, so a second grant for this capture needs another one.
+        fixture.directory.parent().unwrap().join(format!("workspace-{access:?}")),
         roster.clone(),
         Arc::new(culprit_workspace::secrets::Memory::default()),
     )
@@ -163,7 +164,7 @@ fn restore_fixture_generation(workspace: &Workspace) {
     // while keeping the real declaration fingerprint and counter high-water mark.
     let path = workspace.paths().connections_file().with_extension("generations.json");
     let mut authority: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let generation = culprit_workspace::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
+    let generation = culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
     let (nonce, counter) = generation.split_once('-').unwrap();
     authority["rows"]["local-evidence"]["nonce"] = json!(nonce);
     authority["rows"]["local-evidence"]["generation"] = json!(u64::from_str_radix(counter, 16).unwrap());
@@ -347,6 +348,10 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     (source, rows)
 }
 
+fn section_cell(values: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    values["values"].as_array().unwrap().iter().find(|value| value["key"] == key).map(|value| value["cell"].clone())
+}
+
 #[tokio::test]
 async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_coverage_and_bounded_private_output() {
     use culprit_workspace::LocalCaptureAnalysisKind;
@@ -362,9 +367,9 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
             analyze(
                 &server,
                 &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
-                ),
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+                )),
             ),
         )
         .await;
@@ -372,32 +377,27 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         assert!(value.get("page_server_reads").is_none());
         let view = &value["memory_clerks"];
         assert_eq!(
-            view["title"],
+            view["header"]["title"]["text"],
             culprit_model::i18n::scope("en", || culprit_model::t!("collected.memory_clerks.title"))
         );
-        assert_eq!(view["native_rows"], groups);
-        assert_eq!(view["observed_rows"], groups);
-        assert_eq!(view["native_source_state"], json!(state));
-        assert_eq!(view["source_state"], json!(state));
-        assert_eq!(view["read_complete"], true, "native availability is independent of fully verified local bytes");
-        assert_eq!(view["historical_context"], true);
-        assert_eq!(view["independent_shared_scope"], true);
-        assert_eq!(view["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
-        assert_eq!(view["entries_presented"], groups.min(5));
-        assert_eq!(view["entries_limited"], groups > 5);
+        assert_eq!(view["header"]["sources"][0]["state"], json!(state));
+        assert_eq!(value["historical_context"], true);
+        assert_eq!(section_cell(&view["body"], "observed_from").unwrap()["at"], native.observed_from);
+        assert_eq!(section_cell(&view["body"], "observed_until").unwrap()["at"], native.observed_until);
+        assert_eq!(view["entries"], json!({"available":groups,"presented":groups.min(5)}));
+        assert_eq!(view["body"]["entries"].as_array().unwrap().len(), groups.min(5));
         assert_eq!(value["collected_from"], fixture.manifest.started_at);
         assert_eq!(value["collected_until"], fixture.manifest.finished_at.as_deref().unwrap());
         assert_eq!(value["local_verification_bytes"], fixture.original_bytes());
         if groups > 0 {
-            let fields = view["entries"][0]["fields"].as_array().unwrap();
-            let field = |name: &str| fields.iter().find(|field| field["key"] == name).unwrap();
-            assert_eq!(field("pages_kb")["value"], "9007199254740993");
-            assert_eq!(field("awe_allocated_kb")["value"], "0");
-            assert_eq!(field("shared_memory_reserved_kb")["value"], serde_json::Value::Null);
-            assert_eq!(view["entries"][0]["scope"], json!(culprit_model::MeasurementScope::Server));
+            assert_eq!(view["header"]["observed_rows"], groups);
+            let entry = &view["body"]["entries"][0];
+            assert_eq!(section_cell(entry, "pages_kb").unwrap(), json!({"kind":"counter","value":"9007199254740993"}));
+            assert_eq!(section_cell(entry, "awe_allocated_kb").unwrap(), json!({"kind":"counter","value":"0"}));
+            assert_eq!(section_cell(entry, "shared_memory_reserved_kb").unwrap(), json!({"kind":"missing"}));
         } else {
-            assert!(view["entries"].as_array().unwrap().is_empty());
-            assert!(view["source_reason"].is_string());
+            assert_eq!(view["header"]["status"], "unavailable");
+            assert!(!view["header"]["unavailable_reasons"].as_array().unwrap().is_empty());
         }
         let text = value.to_string();
         for private in [
@@ -416,7 +416,9 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let (error, repeated) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+            )),
         )
         .await;
         assert!(!error);
@@ -433,7 +435,9 @@ async fn selecting_the_wrong_local_family_never_returns_an_empty_success_or_cons
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
     let expected =
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks);
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        ));
     let (error, control) = analyze(&server, id, expected).await;
     assert!(!error && control["memory_clerks"].is_object(), "{control}");
     let (error, value) = call(&server, id).await;

@@ -4,6 +4,7 @@ use culprit_model::{
     EngineId,
     actual::{NodeProgress, NodeState, own_times},
     plan::{NativePlanFacts, PlanWire, PortablePlan},
+    waits::WaitClass,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -44,6 +45,8 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub running: Option<bool>,
     pub state: Option<String>,
     pub wait: Option<String>,
+    /// What kind of waiting `wait` is, by the engine's own rules. `None` when they have no class for it.
+    pub wait_class: Option<WaitClass>,
     pub wait_ms: Option<f64>,
     pub elapsed_ms: Option<f64>,
     pub cpu_ms: Option<f64>,
@@ -68,10 +71,11 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub hot_node: Option<u32>,
     /// A separately measured phase cannot stand in for whole-command progress.
     pub phase: Option<String>,
-    pub phase_percent: Option<f64>,
-    pub phase_percent_basis: Option<String>,
+    /// How far along this phase is, 0..1 like `estimate`.
+    pub phase_fraction: Option<f64>,
+    pub phase_basis: Option<String>,
     /// Why the view is coarser than full per-operator progress on this engine or server, in plain language.
-    pub note: Option<String>,
+    pub note: Option<culprit_model::i18n::ReportText>,
     pub current_work: Option<Box<Work>>,
     pub current_work_report: Option<Box<crate::reports::current_request_work_report::CurrentRequestWorkReport>>,
     /// Independent session observations carry no request-generation or cached-plan ownership.
@@ -89,6 +93,7 @@ impl<Plan, Work, PageReport> QueryProgress<Plan, Work, PageReport> {
             running: None,
             state: None,
             wait: None,
+            wait_class: None,
             wait_ms: None,
             elapsed_ms: None,
             cpu_ms: None,
@@ -102,8 +107,8 @@ impl<Plan, Work, PageReport> QueryProgress<Plan, Work, PageReport> {
             estimate: None,
             hot_node: None,
             phase: None,
-            phase_percent: None,
-            phase_percent_basis: None,
+            phase_fraction: None,
+            phase_basis: None,
             note: None,
             current_work: None,
             current_work_report: None,
@@ -125,6 +130,9 @@ impl<F: NativePlanFacts, Work, PageReport> QueryProgress<PlanWire<F>, Work, Page
         }
         if matches!(self.estimate, Some(StatementEstimate::OperatorRows { .. })) {
             self.estimate = None;
+        }
+        for node in &mut self.nodes {
+            node.assess();
         }
         let Some(plan) = self.plan.as_ref().filter(|plan| plan.engine_id() == &self.engine) else { return };
         if self.nodes.is_empty() {
@@ -161,7 +169,7 @@ fn operator_summary(plan: &PortablePlan, nodes: &[NodeProgress]) -> Option<Opera
     let (mut done, mut weight) = (0.0, 0.0);
     for node in nodes {
         let cost = costs.remove(&node.node_id)?;
-        if let Some(fraction) = node.fraction() {
+        if let Some(fraction) = node.fraction {
             done += cost * fraction;
             weight += cost;
         }

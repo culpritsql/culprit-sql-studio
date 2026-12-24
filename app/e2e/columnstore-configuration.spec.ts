@@ -12,8 +12,8 @@ test("columnstore configuration folds, supports the keyboard and wraps bounded n
     const report = structuredClone(current.report);
     const index = report.snapshot.indexes[0]!;
     index.kind = "CLUSTERED COLUMNSTORE";
-    index.mssql = {
-      configuration: null,
+    index.native = { engine: "mssql", facts: {
+      configuration: null, contention: null,
       columnstore: {
         table: { database_id: 7, object_id: 100, created_without_offset: "2026-11-10T07:00:00.123" },
         index_id: 1, schema: index.schema, table_name: index.table, name: index.name,
@@ -22,7 +22,7 @@ test("columnstore configuration folds, supports the keyboard and wraps bounded n
         column_store_order_availability: "available", data_clustering_availability: "unsupported",
         columns: [{ index_column_id: 1, column_id: 1, name: "owned<script>column</script>" + "界".repeat(300), column_store_order_ordinal: 0, data_clustering_ordinal: null }],
       },
-    };
+    } };
     setState({ report: { ...current, report } });
     openSchema({ kind: "table", key: `${index.schema}.${index.table}` });
   }, "/e2e/report-store.ts");

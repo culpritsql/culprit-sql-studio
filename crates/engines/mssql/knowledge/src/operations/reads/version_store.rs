@@ -43,28 +43,7 @@ pub fn bytes(sample: &NativeCounterSample) -> Option<f64> {
     (sample == &gauge(value)).then_some(value as f64 * 1024.0)
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::native_counters::CounterNature;
-
-    #[test]
-    fn matches_only_exact_mssql_version_store_space_gauge() {
-        let measured = gauge(42);
-        assert!(measured.is_valid());
-        assert_eq!(bytes(&measured), Some(42.0 * 1024.0));
-        assert_eq!(bytes(&gauge(0)), Some(0.0));
-        for other in [
-            NativeCounterSample { scope: MeasurementScope::Server, ..measured.clone() },
-            NativeCounterSample { key: "other".into(), ..measured.clone() },
-            NativeCounterSample { native_object: "other".into(), ..measured.clone() },
-            NativeCounterSample { native_name: "other".into(), ..measured.clone() },
-            NativeCounterSample { native_instance: Some("other".into()), ..measured.clone() },
-            NativeCounterSample { native_type: Some("other".into()), ..measured.clone() },
-            NativeCounterSample { unit: CounterUnit::Bytes, ..measured.clone() },
-            NativeCounterSample { nature: CounterNature::Cumulative, ..measured.clone() },
-        ] {
-            assert_eq!(bytes(&other), None);
-        }
-    }
-}
+mod tests;

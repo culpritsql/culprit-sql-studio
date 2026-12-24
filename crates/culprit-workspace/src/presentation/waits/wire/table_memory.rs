@@ -1,31 +1,30 @@
 //! Curated canonical historical values, without raw original manifests or native scope/proof payloads.
 use crate::reports::mssql::TableMemoryReport;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::without_secrets;
 use serde_json::{Value, json};
 
-use crate::presentation::mask::IdentityMasker;
-
 pub fn value(report: &TableMemoryReport, policy: SqlDisclosure) -> Value {
-    value_with(report, policy, &IdentityMasker::unstamped())
+    value_with(report, policy)
 }
 
-pub fn value_with(report: &TableMemoryReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn value_with(report: &TableMemoryReport, policy: SqlDisclosure) -> Value {
     let original = report.original.as_ref();
     let entries = if report.observed_rows == 1 {
         vec![json!({"observed_at":original.map(|original|&original.metadata.observed_at),"metrics":report.metrics})]
     } else {
         vec![]
     };
-    let source_reason = if policy.allows_original() { report.source.reason_text() } else { None };
+    let source_reason = report.source.reason.as_ref().and_then(|reason| policy.sentence(reason));
     let selected_target = original.map(|original| {
         json!({
             "database_id": original.target.database_id,
             "object_id": original.target.object_id,
-            "schema": masker.mask_if(policy, SensitiveKind::NativeIdentity, &original.metadata.schema),
-            "table": masker.mask_if(policy, SensitiveKind::NativeIdentity, &original.metadata.name),
+            "schema": without_secrets(&original.metadata.schema).into_owned(),
+            "table": without_secrets(&original.metadata.name).into_owned(),
         })
     });
-    render(report, entries, source_reason, selected_target)
+    render(report, entries, source_reason.as_deref(), selected_target)
 }
 
 pub(crate) fn local_operator_value(report: &TableMemoryReport) -> Value {

@@ -163,7 +163,7 @@ async fn a_retained_table_keeps_its_native_options_when_the_table_capture_arrive
     originals.push(&table);
     let (context, with_parent) = project(&primary, &originals);
     assert!(!context.issues().contains(&DerivedContextIssue::PartialCatalog));
-    assert!(with_parent.tables[0].mssql.is_some());
+    assert!(with_parent.tables[0].mssql().is_some());
     assert!(options(&with_parent).iter().any(|option| option == "trigger=Audit:Documents:IU"));
     assert!(options(&with_parent).iter().any(|option| option == "partition_bound=VALUES LESS THAN ('?'):p1"));
 }
@@ -276,8 +276,10 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
-    use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
+        analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest,
+    };
     let query = query().await;
     let original = query.verified_original().unwrap();
     let (source, rows) = table_rows(&original, "2020-01-01T10:00:00Z", false);

@@ -22,6 +22,7 @@ export function desktopWarehouses(invoke: Invoke): WarehousesApi {
     warehouseFleet: (connection, request, signal) => read("warehouse_fleet", { connection, request }, signal),
     warehouseResources: (connection, request, signal) => read("warehouse_resources", { connection, request }, signal),
     warehouseWindow: (connection, request, signal) => read("warehouse_window", { connection, request }, signal),
+    warehouseWindowComparison: (connection, request, signal) => read("warehouse_window_comparison", { connection, request }, signal),
     warehouseArtifacts: (connection, request, signal) => read("warehouse_artifacts", { connection, request }, signal),
     warehouseIncident: (connection, resource, around, signal) => read("warehouse_incident", { connection, resource, around }, signal),
   };

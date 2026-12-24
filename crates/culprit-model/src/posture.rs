@@ -55,10 +55,20 @@ pub struct PostureSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_full_backup_days: Option<f64>,
+    /// Age in days of a database whose backup history was read in full and holds no usable full backup. The history
+    /// may have been cleaned up or be kept on another replica, so this isn't the age of a backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub days_without_full_backup: Option<f64>,
     /// Age in days since the last known-good physical integrity check (`DBCC CHECKDB` / `dbccLastKnownGood`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_integrity_check_days: Option<f64>,
+    /// Age in days of a database for which the server has no successful integrity check on record. A check of a
+    /// restored copy or of another replica isn't recorded here, so this isn't the age of a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub days_without_integrity_check: Option<f64>,
     /// Non-secret coverage notes describing partial control-plane or catalog visibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverage_notes: Vec<LocalizedText>,
@@ -76,7 +86,9 @@ impl PostureSnapshot {
             || self.exported_log_types.is_some()
             || self.backup_retention_days.is_some()
             || self.last_full_backup_days.is_some()
+            || self.days_without_full_backup.is_some()
             || self.last_integrity_check_days.is_some()
+            || self.days_without_integrity_check.is_some()
             || !self.coverage_notes.is_empty()
     }
 
@@ -124,8 +136,14 @@ impl PostureSnapshot {
         if self.last_full_backup_days.is_none() {
             self.last_full_backup_days = other.last_full_backup_days;
         }
+        if self.days_without_full_backup.is_none() {
+            self.days_without_full_backup = other.days_without_full_backup;
+        }
         if self.last_integrity_check_days.is_none() {
             self.last_integrity_check_days = other.last_integrity_check_days;
+        }
+        if self.days_without_integrity_check.is_none() {
+            self.days_without_integrity_check = other.days_without_integrity_check;
         }
         for note in other.coverage_notes {
             self.record_coverage_note(note);
@@ -144,34 +162,74 @@ mod tests {
         stored.clear_rendered();
         let mut posture = PostureSnapshot { coverage_notes: vec![stored], ..Default::default() };
         posture.record_coverage_note(recipe.clone().into());
-        posture.record_coverage_note(crate::LocalizedText::raw(recipe.render()));
+        posture.record_coverage_note(crate::LocalizedText::engine(recipe.render()));
         assert_eq!(posture.coverage_notes.len(), 2);
         assert_eq!(posture.coverage_notes[0].source(), Some(&recipe));
         assert!(posture.coverage_notes[1].source().is_none());
     }
 
     #[test]
+    fn each_value_alone_is_an_observation() {
+        let empty = PostureSnapshot::default;
+        assert!(!empty().has_any_observation());
+        for (field, alone) in [
+            ("public_network_access", PostureSnapshot { public_network_access: Some(false), ..empty() }),
+            ("private_endpoint_only", PostureSnapshot { private_endpoint_only: Some(false), ..empty() }),
+            ("tls_enforced", PostureSnapshot { tls_enforced: Some(false), ..empty() }),
+            ("min_tls_version", PostureSnapshot { min_tls_version: Some("1.2".into()), ..empty() }),
+            ("unencrypted_sessions", PostureSnapshot { unencrypted_sessions: Some(0), ..empty() }),
+            ("password_auth_enabled", PostureSnapshot { password_auth_enabled: Some(false), ..empty() }),
+            ("auditing_enabled", PostureSnapshot { auditing_enabled: Some(false), ..empty() }),
+            ("exported_log_types", PostureSnapshot { exported_log_types: Some(Vec::new()), ..empty() }),
+            ("backup_retention_days", PostureSnapshot { backup_retention_days: Some(0), ..empty() }),
+            ("last_full_backup_days", PostureSnapshot { last_full_backup_days: Some(0.0), ..empty() }),
+            ("days_without_full_backup", PostureSnapshot { days_without_full_backup: Some(0.0), ..empty() }),
+            ("last_integrity_check_days", PostureSnapshot { last_integrity_check_days: Some(0.0), ..empty() }),
+            (
+                "coverage_notes",
+                PostureSnapshot { coverage_notes: vec![crate::LocalizedText::engine("note")], ..empty() },
+            ),
+        ] {
+            assert!(alone.has_any_observation(), "{field}");
+        }
+    }
+
+    #[test]
     fn merge_combines_db_and_cloud_posture_without_overwriting_existing_observations() {
         let mut db = PostureSnapshot {
             unencrypted_sessions: Some(2),
+            days_without_full_backup: Some(40.0),
             last_integrity_check_days: Some(21.0),
-            coverage_notes: vec!["db-note".into()],
+            coverage_notes: vec![crate::LocalizedText::engine("db-note")],
             ..Default::default()
         };
         db.merge(PostureSnapshot {
             public_network_access: Some(true),
             unencrypted_sessions: Some(0),
             backup_retention_days: Some(3),
-            coverage_notes: vec!["db-note".into(), "cloud-note".into()],
+            days_without_full_backup: Some(1.0),
+            coverage_notes: vec![crate::LocalizedText::engine("db-note"), crate::LocalizedText::engine("cloud-note")],
             ..Default::default()
         });
         assert_eq!(db.unencrypted_sessions, Some(2));
         assert_eq!(db.public_network_access, Some(true));
         assert_eq!(db.backup_retention_days, Some(3));
+        assert_eq!(db.days_without_full_backup, Some(40.0));
         assert_eq!(db.last_integrity_check_days, Some(21.0));
         assert_eq!(
             db.coverage_notes.iter().map(crate::LocalizedText::text).collect::<Vec<_>>(),
             ["db-note", "cloud-note"]
         );
+    }
+
+    /// That the server has no check on record was observed too, and another source doesn't replace it.
+    #[test]
+    fn a_missing_record_of_an_integrity_check_is_an_observation_that_a_merge_keeps() {
+        let unrecorded = |days| PostureSnapshot { days_without_integrity_check: Some(days), ..Default::default() };
+        assert!(unrecorded(400.0).has_any_observation());
+        let mut merged = PostureSnapshot::default();
+        merged.merge(unrecorded(400.0));
+        merged.merge(unrecorded(3.0));
+        assert_eq!(merged, unrecorded(400.0));
     }
 }

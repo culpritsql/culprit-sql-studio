@@ -92,7 +92,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
                 },
                 cohort: Some(NativeIdentity::new("query-store-execution-population").qualified("execution_type", "4")),
             },
-            executions: "1".into(),
+            executions: culprit_model::Counter::new(1),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,
@@ -192,7 +192,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     let answer = answer(&original, &completed, records);
     let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
     assert_eq!(observation.row_ordinal, 0, "position in this genuinely selected source stream");
-    assert_eq!(counters.compilations, "9007199254740993");
+    assert_eq!(counters.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(counters.average_duration_us, 1500.5);
     assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);

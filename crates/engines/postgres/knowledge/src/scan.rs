@@ -109,8 +109,19 @@ pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capt
 
 /// PostgreSQL timestamps from the configuration reload and index commit records.
 pub enum CatalogChange {
-    ConfigurationReloaded { at: String },
-    IndexCreated { at: String, table: EventTable, index: String },
+    ConfigurationReloaded {
+        at: String,
+    },
+    IndexCreated {
+        at: String,
+        table: EventTable,
+        index: String,
+    },
+    /// When indexes were created couldn't be read.
+    IndexesUnread {
+        since: String,
+        reason: culprit_model::i18n::Message,
+    },
 }
 
 impl CatalogChange {
@@ -118,6 +129,7 @@ impl CatalogChange {
         match self {
             Self::ConfigurationReloaded { .. } => "reload".into(),
             Self::IndexCreated { table, index, .. } => table.object_subject(index),
+            Self::IndexesUnread { .. } => "indexes".into(),
         }
     }
 
@@ -127,6 +139,7 @@ impl CatalogChange {
             Self::IndexCreated { table, index, .. } => {
                 culprit_model::message!("provider.postgres.change.index", index = index, table = table.qualified())
             }
+            Self::IndexesUnread { .. } => culprit_model::message!("provider.postgres.change.indexes_unread"),
         }
     }
 
@@ -136,6 +149,7 @@ impl CatalogChange {
                 Some(culprit_model::message!("provider.postgres.change.reload_detail"))
             }
             Self::IndexCreated { .. } => None,
+            Self::IndexesUnread { reason, .. } => Some(reason.clone()),
         }
     }
 
@@ -147,7 +161,7 @@ impl CatalogChange {
         match self {
             Self::ConfigurationReloaded { at } => CatalogChangeEvent {
                 kind: CatalogEventKind::Setting,
-                action: CatalogEventAction::Changed,
+                action: Some(CatalogEventAction::Changed),
                 subject,
                 at,
                 title,
@@ -157,7 +171,7 @@ impl CatalogChange {
             },
             Self::IndexCreated { at, table, index } => CatalogChangeEvent {
                 kind: CatalogEventKind::Index,
-                action: CatalogEventAction::Created,
+                action: Some(CatalogEventAction::Created),
                 subject,
                 at,
                 title,
@@ -165,6 +179,7 @@ impl CatalogChange {
                 table: Some(table),
                 object: Some(index),
             },
+            Self::IndexesUnread { since, reason } => CatalogChangeEvent::unread(&subject, since, title, reason),
         }
     }
 }
@@ -207,7 +222,7 @@ mod tests {
         use culprit_model::catalog::{CatalogEventAction, CatalogEventKind};
         let reload_event = reload.into_event();
         assert_eq!(reload_event.kind, CatalogEventKind::Setting);
-        assert_eq!(reload_event.action, CatalogEventAction::Changed);
+        assert_eq!(reload_event.action, Some(CatalogEventAction::Changed));
         assert_eq!(reload_event.subject, "reload");
         assert_eq!(reload_event.at, "2026-01-01T00:00:00Z");
         assert_eq!(reload_event.table, None);
@@ -216,7 +231,7 @@ mod tests {
 
         let index_event = index.into_event();
         assert_eq!(index_event.kind, CatalogEventKind::Index);
-        assert_eq!(index_event.action, CatalogEventAction::Created);
+        assert_eq!(index_event.action, Some(CatalogEventAction::Created));
         assert_eq!(index_event.subject, "public.orders.idx_orders_date");
         assert_eq!(index_event.at, "2026-01-01T00:00:00Z");
         assert_eq!(index_event.table, Some(EventTable::new("public", "orders")));

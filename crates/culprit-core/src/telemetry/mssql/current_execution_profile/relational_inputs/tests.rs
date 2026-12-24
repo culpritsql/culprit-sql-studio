@@ -1,5 +1,6 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
 use crate::telemetry::MssqlCurrentExecutionProfilePoint;
+use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -41,7 +42,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some((sql.len() * 2).to_string()),
+        source_text_bytes: Some(Counter::new(sql.len() as u64 * 2)),
         source_text_complete: true,
     });
     point.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, mssql.grammar());
@@ -221,7 +222,10 @@ fn same_serial_scan_compares_native_output_not_input_size_and_keeps_exact_bigint
         let comparison = evidence.nodes[0].input_rows.as_ref().unwrap();
         assert_eq!(
             comparison,
-            &ExecutionInputRows::SerialScan { returned: returned.into(), estimated: estimated.into() }
+            &ExecutionInputRows::SerialScan {
+                returned: culprit_model::Counter::parse(returned).unwrap(),
+                estimated: culprit_model::Counter::parse(estimated).unwrap()
+            }
         );
         assert_eq!(comparison.exceeds_estimate(), exceeds);
         assert!(evidence.is_valid());

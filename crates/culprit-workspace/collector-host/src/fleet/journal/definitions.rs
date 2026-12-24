@@ -35,6 +35,17 @@ pub(super) fn install(connection: &Connection) -> Result<()> {
     cache::install(connection)
 }
 
+/// Definitions are kept apart by route, and begin with their job so that a job can drop all of its own.
+fn scope(job: &str, route: &str) -> Result<String> {
+    Ok(format!("{job}/{}", capture_digest(&(job, route))?))
+}
+
+/// Drop what this job still had to read and every definition that it kept.
+pub(super) fn forget(connection: &Connection, job: &str) -> Result<()> {
+    connection.execute("DELETE FROM pending_definitions WHERE job=?1", [job]).map_err(failed)?;
+    cache::forget(connection, job)
+}
+
 struct Index<D: ScheduleDomain> {
     files: BlockingState<Files<D>>,
     scope: String,
@@ -55,7 +66,7 @@ impl<D: ScheduleDomain> DefinitionLookup for Index<D> {
 
 impl<D: ScheduleDomain> ScheduleJournal<D> {
     pub fn definition_index(&self, job: &str, route: &str) -> Result<HistoryDefinitions> {
-        let scope = capture_digest(&(job, route))?;
+        let scope = scope(job, route)?;
         Ok(HistoryDefinitions::new(Arc::new(Index { files: self.files.clone(), scope })))
     }
 
@@ -123,7 +134,7 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
         results: Vec<BodyRead>,
     ) -> Result<()> {
         let json = encode_state(checkpoint, MAX_CHECKPOINT_BYTES)?;
-        let scope = capture_digest(&(job, route))?;
+        let scope = scope(job, route)?;
         self.files
             .run(|| {
                 let job = job.to_owned();

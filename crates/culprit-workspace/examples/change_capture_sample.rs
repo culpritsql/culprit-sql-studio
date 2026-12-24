@@ -2,8 +2,7 @@
 
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
-use culprit_workspace::fixture_admission;
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
 use crate::capture_fixtures::cdc::CdcCase;
@@ -44,7 +43,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     {
         cases.insert(name, explain(family, change_capture_multiple_errors(family, 13))?);
     }
-    let reason = culprit_model::message!("view.change_capture.history.sharing_withheld");
+    let reason = culprit_model::message!("view.change_capture.history.invalid");
     cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_mssql::operations::cdc::unavailable(&reason)}));
     let path = std::env::args_os()
         .nth(1)

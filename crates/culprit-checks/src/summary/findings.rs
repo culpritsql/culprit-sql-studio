@@ -58,8 +58,8 @@ impl<'a, Facts> FindingSummary<'a, Facts> {
                 }
                 statements.extend(finding.queries.iter().map(|query| query.id.as_str()));
                 stopped.by_first_scan = stopped.by_first_scan
-                    && workload.zip(finding.last_seen.as_deref()).is_some_and(|(workload, last)| {
-                        culprit_check_kit::evidence::last_ran_by_first_scan(workload, last)
+                    && workload.zip(finding.last_seen.as_ref()).is_some_and(|(workload, last)| {
+                        culprit_check_kit::evidence::last_ran_by_first_scan(workload, last.as_str())
                     });
             } else {
                 context += 1;

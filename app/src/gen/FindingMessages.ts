@@ -3,6 +3,12 @@ import type { Message } from "./Message";
 import type { MessageValue } from "./MessageValue";
 
 /**
- * Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
+ * The recipe behind each text of a finding: the catalog message and its typed arguments. Sharing hides private
+ * arguments and keeps the fixed words, and it withholds a text that has no recipe.
  */
-export type FindingMessages = { title?: Message, summary?: Message, fix_summary?: Message, verify?: Array<Message>, metric_texts?: { [key in string]: MessageValue }, };
+export type FindingMessages = { title?: Message, summary?: Message, fix_summary?: Message, verify?: Array<Message>, metric_texts?: { [key in string]: MessageValue }, 
+/**
+ * Recipes of the caveats, labels, costs and notes, which refinement moves between findings. Each is found by the
+ * text it renders.
+ */
+other?: Array<Message>, };

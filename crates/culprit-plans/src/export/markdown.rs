@@ -65,7 +65,7 @@ pub fn fence(out: &mut String, lang: &str, text: &str) {
 }
 
 pub fn redaction_note(out: &mut String, options: &ExportOptions) {
-    if options.redact {
+    if options.redacts() {
         let _ = writeln!(out, "> {}\n", t!("engine.export.redacted"));
     }
 }
@@ -96,8 +96,8 @@ pub fn plan_markdown_in(
     exported_at: &str,
 ) -> String {
     let policy = view.policy();
-    let title = super::share_title(title, policy, options.redact);
-    let prepared = view.presentation(options.redact);
+    let title = super::share_title(title, policy, options.redacts());
+    let prepared = view.presentation(options.redacts());
     let view = prepared.input();
     let plan = view.wire();
     let mut out = String::new();
@@ -108,7 +108,7 @@ pub fn plan_markdown_in(
         engine = super::plan_engine_label_in(view),
         kind = kind_inline(plan.kind),
         n = count,
-        count = count.to_string(),
+        count = format::digits(count.to_string()),
         cost = estimated_cost(plan)
     );
     let _ = writeln!(out, "{line}\n");
@@ -168,7 +168,11 @@ fn plan_body_for(out: &mut String, view: crate::insights::PlanInput<'_>, notes: 
     }
     if rows.len() > MAX_STEPS {
         let more = rows.len() - MAX_STEPS;
-        let _ = writeln!(out, "\n_{}_", t!("engine.export.md.more_operators", n = more, count = more.to_string()));
+        let _ = writeln!(
+            out,
+            "\n_{}_",
+            t!("engine.export.md.more_operators", n = more, count = format::digits(more.to_string()))
+        );
     }
     let _ = writeln!(out);
     if let Some(note) = shares.note(None) {
@@ -291,8 +295,8 @@ pub(crate) fn diff_markdown_for(
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let before = a.presentation(options.redact);
-    let after = b.presentation(options.redact);
+    let before = a.presentation(options.redacts());
+    let after = b.presentation(options.redacts());
     let (a, b) = (before.input(), after.input());
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", t!("engine.export.plan_comparison", a = text(name_a), b = text(name_b)));
@@ -348,7 +352,12 @@ pub(crate) fn diff_markdown_for(
     }
     for (name, view) in [(name_a, a), (name_b, b)] {
         let count = view.wire().nodes().len();
-        let summary = t!("engine.export.md.plan_operators", name = text(name), n = count, count = count.to_string());
+        let summary = t!(
+            "engine.export.md.plan_operators",
+            name = text(name),
+            n = count,
+            count = format::digits(count.to_string())
+        );
         let _ = writeln!(out, "<details><summary>{summary}</summary>\n");
         plan_body_for(&mut out, view, None);
         let _ = writeln!(out, "</details>\n");
@@ -373,6 +382,10 @@ pub fn change_word(kind: ChangeKind) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::plan::{
+        ExportOptions, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
+    };
+
     use super::{cell, code, diff_markdown_for, text};
 
     #[test]
@@ -386,15 +399,9 @@ mod tests {
         assert_eq!(code("`a``b`"), "``` `a``b` ```");
     }
 
-    #[test]
-    fn compare_headlines_escape_only_names_not_structural_markdown() {
-        use culprit_model::plan::{
-            ExportOptions, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
-        };
-
-        let policy = crate::redact::test_plan_policy();
-        let make_plan = || PortablePlan {
-            engine: policy.id().clone(),
+    fn plan() -> PortablePlan {
+        PortablePlan {
+            engine: crate::redact::test_plan_policy().id().clone(),
             kind: PlanKind::Estimated,
             statement: None,
             total_cost: 1.0,
@@ -430,9 +437,27 @@ mod tests {
             raw: None,
             insights: None,
             view: None,
+        }
+    }
+
+    #[test]
+    fn a_step_without_an_estimate_isnt_said_to_return_no_rows() {
+        let mut plan = plan();
+        let tree = |plan: &PortablePlan| {
+            crate::export::format_plan_tree_in(
+                crate::insights::PlanInput::for_policy(plan, crate::redact::test_plan_policy()).unwrap(),
+            )
         };
-        let a = make_plan();
-        let b = make_plan();
+        assert!(tree(&plan).contains("rows est 1"), "{}", tree(&plan));
+        plan.root.set_stated_rows(None);
+        assert!(!tree(&plan).contains("rows est"), "{}", tree(&plan));
+    }
+
+    #[test]
+    fn compare_headlines_escape_only_names_not_structural_markdown() {
+        let policy = crate::redact::test_plan_policy();
+        let a = plan();
+        let b = plan();
         let diff = crate::PlanDiff {
             headlines: vec![
                 "Plan 69 scans _hyper_1_14_chunk where Plan 68 seeks ix_customers_email.".into(),
@@ -443,6 +468,7 @@ mod tests {
             cost_ratio: Some(1.0),
             time_a_ms: None,
             time_b_ms: None,
+            verdict: None,
             comparable: true,
             same_shape: true,
             changes: vec![],
@@ -461,7 +487,7 @@ mod tests {
             before_name: "Plan 68",
             after_name: "Plan 69",
         };
-        let md = diff_markdown_for(&comparison, &ExportOptions { redact: true, notes: vec![] }, "2026-12-07T00:00:00Z");
+        let md = diff_markdown_for(&comparison, &ExportOptions::default(), "2026-12-07T00:00:00Z");
         let lines: Vec<&str> = md.lines().collect();
         assert!(
             lines.contains(&"**Plan 69 scans \\_hyper\\_1\\_14\\_chunk where Plan 68 seeks ix\\_customers\\_email.**"),

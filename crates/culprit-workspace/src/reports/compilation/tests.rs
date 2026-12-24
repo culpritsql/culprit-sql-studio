@@ -23,7 +23,7 @@ fn snapshot(point: usize) -> Snapshot {
     snapshot.identity = Some(database);
     snapshot.id = ["20200101T120001.000Z", "20200101T120101.000Z"][point].into();
     snapshot.taken_at = context.observed_until.clone();
-    snapshot.compilations_before = None;
+    snapshot.mssql_mut().unwrap().compilations_before = None;
     snapshot.options.as_mut().unwrap().workload_population = None;
     let observations = records
         .into_iter()
@@ -100,7 +100,7 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
     .unwrap();
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&selected), &roster);
-    let before = current.compilations_before.as_ref().unwrap();
+    let before = current.mssql().unwrap().compilations_before.as_ref().unwrap();
     assert_eq!(before.reference.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
     assert_eq!(before.points.len(), 1);
     let references = current.baseline_references();
@@ -126,7 +126,7 @@ fn an_immediate_compilation_baseline_avoids_even_an_unreadable_directory() {
     let previous = snapshot(0);
     let mut current = snapshot(1);
     culprit_core::analysis::history::apply_native_baselines(&history, &mut current, Some(&previous));
-    assert!(current.compilations_before.is_some());
+    assert!(current.mssql().unwrap().compilations_before.is_some());
     assert_eq!(history.counts(), HistoryReadCounts::default());
 }
 
@@ -137,7 +137,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let previous = snapshot(0);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous), &roster);
-    let expected = current.compilations_before.clone().unwrap();
+    let expected = current.mssql().unwrap().compilations_before.clone().unwrap();
     save(
         directory.path(),
         &culprit_core::analysis::analyze_admitted(
@@ -152,7 +152,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let path = directory.path().join(format!("{}.json", current.id));
     let mut restored = load_snapshot(&path).unwrap();
     apply(directory.path(), &mut restored, None, &roster);
-    assert_eq!(restored.compilations_before, Some(expected));
+    assert_eq!(restored.mssql().unwrap().compilations_before, Some(expected));
     let report = comparison(restored, &roster);
     assert_eq!(report.baseline.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
     assert_eq!(report.entries[0].compilations, "1");
@@ -185,7 +185,7 @@ fn a_foreign_source_attached_to_another_snapshot_is_not_a_baseline_candidate() {
     previous.identity.as_mut().unwrap().incarnation = Some("a-different-snapshot-database".into());
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous), &roster);
-    assert!(current.compilations_before.is_none());
+    assert!(current.mssql().unwrap().compilations_before.is_none());
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn replay_prefers_the_newest_compilation_read_across_offsets_and_submillisecond_
 
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, None, &roster);
-    let reference = current.compilations_before.unwrap().reference.unwrap();
+    let reference = current.mssql().unwrap().compilations_before.clone().unwrap().reference.unwrap();
     assert_eq!(reference.id.as_deref(), Some(newer.0));
     assert_eq!(reference.taken_at, newer.1);
     assert_eq!(latest_summary(directory.path(), None).unwrap().id, newer.0);
@@ -243,7 +243,7 @@ fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
     let mut previous_report = crate::fixture_admission::analyze_fixture(previous.clone());
     save(directory.path(), &previous_report).unwrap();
     let control = crate::reading::open_in(&path, &roster).unwrap();
-    let baseline = control.snapshot.compilations_before.as_ref().unwrap();
+    let baseline = control.snapshot.mssql().unwrap().compilations_before.as_ref().unwrap();
     assert_eq!(baseline.reference.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
 
     let (_, mut native) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
@@ -257,7 +257,7 @@ fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
     save(directory.path(), &invalid).unwrap();
     for owners in [&all, &roster] {
         let replay = crate::reading::open_in(&path, owners).unwrap();
-        assert!(replay.snapshot.compilations_before.is_none());
+        assert!(replay.snapshot.mssql().unwrap().compilations_before.is_none());
     }
 
     // A detached plan has its own owner. Only a roster admitting both engines may use this neighbor.
@@ -271,7 +271,7 @@ fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
     assert!(roster.admit_value(&previous_report.snapshot).is_err());
     save(directory.path(), &previous_report).unwrap();
     let full = crate::reading::open_in(&path, &all).unwrap();
-    assert_eq!(full.snapshot.compilations_before.as_ref(), Some(baseline));
+    assert_eq!(full.snapshot.mssql().unwrap().compilations_before.as_ref(), Some(baseline));
     let narrow = crate::reading::open_in(&path, &roster).unwrap();
-    assert!(narrow.snapshot.compilations_before.is_none());
+    assert!(narrow.snapshot.mssql().unwrap().compilations_before.is_none());
 }

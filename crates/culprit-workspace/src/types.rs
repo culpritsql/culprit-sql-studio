@@ -135,7 +135,8 @@ pub struct EventLog {
     pub end: String,
     pub events: Vec<culprit_core::ChangeEvent>,
     /// Why something is missing (cloud metrics unavailable, not signed in).
-    pub notes: Vec<String>,
+    #[ts(as = "Vec<String>")]
+    pub notes: Vec<culprit_model::i18n::ReportText>,
 }
 
 /// What the UI and CLI send to save a connection. `input` is anything `connstr::parse` understands; explicit fields win over it.
@@ -199,7 +200,6 @@ mod auth_bindings {
 
     /// What the person needs to finish a device-code sign-in.
     #[derive(Serialize, TS)]
-    #[allow(dead_code)]
     pub(super) struct DeviceCodePrompt {
         pub user_code: String,
         pub verification_uri: String,
@@ -212,7 +212,6 @@ mod auth_bindings {
     /// Device-code sign-in progress, for whoever shows it (the CLI prints, the app opens a dialog).
     #[derive(Serialize, TS)]
     #[serde(tag = "state", rename_all = "lowercase")]
-    #[allow(dead_code)]
     pub(super) enum SignInEvent {
         Code { prompt: DeviceCodePrompt },
         Done,

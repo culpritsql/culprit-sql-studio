@@ -381,7 +381,7 @@ test("the typed Jobs section is mounted for an engine with no native UI and keep
     metrics: [{ key: "opaque-counter", label: "Exact count", text: "9007199254740993", value: 0, unit: "text" }],
     entry: { title: { text: "<em>Retained row</em>\u001b[31m" }, explanation: { text: "The original run failed." },
       values: [{ key: "native-start", label: { text: "Native local clock" },
-        cell: { kind: "text", text: { text: "2026-11-15T12:00:00.123456" } } }],
+        cell: { kind: "local-time", at: "2026-11-15T12:00:00.123456" } }],
       investigation: [], verification: [],
     },
   });

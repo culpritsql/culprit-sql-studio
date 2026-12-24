@@ -58,9 +58,6 @@ impl PublishedResourceContent {
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
         }
     }
-    pub fn accepts_observation_kind(self, kind: &str) -> bool {
-        self.observation_kind().is_none_or(|required| kind == required)
-    }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
         self.observation_kind().is_none_or(|kind| {
             values
@@ -233,7 +230,7 @@ pub(super) fn page(
 }
 
 fn overlaps(a: &culprit_protocol::PublishedResourceWindow, b: &culprit_protocol::PublishedResourceWindow) -> bool {
-    let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).ok();
+    let at = |value: &str| culprit_model::parse_utc_instant(value).ok();
     at(&a.from)
         .zip(at(&a.until))
         .zip(at(&b.from).zip(at(&b.until)))

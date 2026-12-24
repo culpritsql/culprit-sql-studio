@@ -1,91 +1,71 @@
+import type { WarehouseWindowComparisonQuery } from "../gen/WarehouseWindowComparisonQuery";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
 
 type DerivedFinding = WarehouseWindowReport["published"][number]["findings"][number]["finding"];
+type WindowGap = WarehouseWindowReport["gaps"][number]["kind"];
 
-export type ArchivedQueryRegression = {
-  queryId: string;
-  text: string;
-  baselineMeanMs: number;
-  currentMeanMs: number;
-  ratio: number;
-  currentExecutions: number;
+/** With which gaps a window can lack a finding that nobody saw. A new kind doesn't compile until somebody decides. */
+const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
+  "no-published-originals": true, // nothing was collected, so nothing shows that a finding is gone
+  "no-published-analyses": true,
+  "more-published-analyses": false, // only says that a next page follows
+  "publication-discovery": true,
+  "original-limit": true,
+  "unsupported-original": true,
+  "original-unavailable": true,
+  "unplaced-native-clock": false, // the analysis was read; one with several inputs never has a single time
+  "raw-without-published-analysis": true, // collected data that nobody analyzed can hold the finding
+  "unanalyzed-intervals": true,
+  "unavailable-analysis-inputs": true,
+  "incomplete-published-analysis": true,
+  "not-visible-yet": true,
 };
 
-export type ArchivedWindowDiff = {
-  newFindings: DerivedFinding[];
-  resolvedFindings: DerivedFinding[];
-  slowerQueries: ArchivedQueryRegression[];
-};
-
-function collectActiveFindings(report: WarehouseWindowReport): Map<string, DerivedFinding> {
-  const map = new Map<string, DerivedFinding>();
-  for (const analysis of report.published) {
-    for (const row of analysis.findings) {
-      if (!row.finding.finding.inactive) {
-        map.set(row.finding.finding.id, row.finding);
-      }
-    }
-  }
-  return map;
+/** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */
+export function windowComparisonRequest(baseline: WarehouseWindowReport, current: WarehouseWindowReport): WarehouseWindowComparisonQuery {
+  const { resource, window: recent, as_of } = current.request;
+  return { resource, baseline: baseline.request.window, recent, as_of };
 }
 
-function sameResource(a: WarehouseWindowReport, b: WarehouseWindowReport): boolean {
-  return (
-    a.request.resource.namespace_id === b.request.resource.namespace_id &&
-    a.request.resource.database === b.request.resource.database
-  );
+/** The pages read of one window, first to last. */
+type WindowPages = readonly WarehouseWindowReport[];
+
+function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
+  const findings = pages.flatMap((page) => page.published).flatMap((analysis) => analysis.findings.map((row) => row.finding));
+  return new Map(findings.filter(({ finding }) => !finding.inactive).map((row) => [row.finding.id, row]));
 }
 
-/** Pure comparison of two authenticated window reports for the same database resource. */
-export function compareArchivedWindows(
-  baseline: WarehouseWindowReport,
-  current: WarehouseWindowReport,
-): ArchivedWindowDiff | null {
-  if (!sameResource(baseline, current)) return null;
+const readInFull = (pages: WindowPages) =>
+  pages.at(-1)?.next === null && !pages.some((page) => page.gaps.some((gap) => HIDES_FINDINGS[gap.kind]));
 
-  const baseFindings = collectActiveFindings(baseline);
-  const currFindings = collectActiveFindings(current);
+/** The checks that found more than they list. Such a check can still see a finding it doesn't show. */
+const cutShort = (pages: WindowPages) => new Set(pages.flatMap((page) => page.published)
+  .flatMap((analysis) => analysis.context.description.finding_evaluations.checks)
+  .flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []));
 
-  const newFindings: DerivedFinding[] = [];
-  for (const [id, finding] of currFindings) {
-    if (!baseFindings.has(id)) newFindings.push(finding);
-  }
+/** Whether a window would show a finding of this check. The backend says which checks had what they need. When an
+ * analysis left out how it assessed some of its inputs, nobody can tell. */
+function showsFindingsOf(pages: WindowPages): (check: string) => boolean {
+  const analyses = pages.flatMap((page) => page.published);
+  if (analyses.some(({ context }) => context.description.finding_evaluations.omitted_assessments > 0)) return () => false;
+  const conclusive = new Set(analyses.flatMap((analysis) => analysis.conclusive_checks)), unlisted = cutShort(pages);
+  return (check) => conclusive.has(check) && !unlisted.has(check);
+}
 
-  const resolvedFindings: DerivedFinding[] = [];
-  for (const [id, finding] of baseFindings) {
-    if (!currFindings.has(id)) resolvedFindings.push(finding);
-  }
-
-  const slowerQueries: ArchivedQueryRegression[] = [];
-  if (baseline.workload.kind === "evaluated" && current.workload.kind === "evaluated") {
-    const baseQueries = new Map<string, { mean: number; runs: number }>();
-    for (const section of baseline.workload.analysis.sections) {
-      for (const q of section.analysis.workload?.queries ?? []) {
-        if (q.executions >= 5 && q.mean_time_ms > 0) {
-          baseQueries.set(q.id, { mean: q.mean_time_ms, runs: q.executions });
-        }
-      }
-    }
-    const seen = new Set<string>();
-    for (const section of current.workload.analysis.sections) {
-      for (const q of section.analysis.workload?.queries ?? []) {
-        if (seen.has(q.id) || q.executions < 5 || q.mean_time_ms <= 0) continue;
-        const prior = baseQueries.get(q.id);
-        if (prior && q.mean_time_ms >= prior.mean * 1.25) {
-          seen.add(q.id);
-          slowerQueries.push({
-            queryId: q.id,
-            text: q.text,
-            baselineMeanMs: prior.mean,
-            currentMeanMs: q.mean_time_ms,
-            ratio: q.mean_time_ms / prior.mean,
-            currentExecutions: q.executions,
-          });
-        }
-      }
-    }
-    slowerQueries.sort((a, b) => b.currentMeanMs * b.currentExecutions - a.currentMeanMs * a.currentExecutions);
-  }
-
-  return { newFindings, resolvedFindings, slowerQueries };
+/** The active findings that only one of two windows shows. `null` when the other window wasn't read in full: the
+ * finding may stand on a page that nobody read. `uncompared` counts those whose check couldn't have found them in the
+ * other window, so they are neither new nor gone. */
+export function compareArchivedFindings(baseline: WindowPages, current: WindowPages) {
+  const before = activeFindings(baseline), after = activeFindings(current);
+  let uncompared = 0;
+  const onlyIn = (findings: Map<string, DerivedFinding>, other: Map<string, DerivedFinding>, pages: WindowPages) => {
+    if (!readInFull(pages)) return null;
+    const shows = showsFindingsOf(pages);
+    const missing = [...findings].flatMap(([id, row]) => other.has(id) ? [] : [row]);
+    const comparable = missing.filter((row) => shows(row.finding.check));
+    uncompared += missing.length - comparable.length;
+    return comparable;
+  };
+  const newFindings = onlyIn(after, before, baseline), resolvedFindings = onlyIn(before, after, current);
+  return { newFindings, resolvedFindings, uncompared };
 }

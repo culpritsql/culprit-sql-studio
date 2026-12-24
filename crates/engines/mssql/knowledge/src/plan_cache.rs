@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words, severity_score,
+    ScoreBasis, Verdict, Wording, Words, severity_score, workload_family::PLAN_CACHE_SUBJECT,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
@@ -95,7 +95,7 @@ fn number(key: &'static str, value: f64, unit: Unit) -> Result<MetricEvidence> {
 
 fn decision(case: SingleUsePlans) -> Result<Decision<SingleUsePlans>> {
     Ok(Decision {
-        subject_key: "plan-cache".into(),
+        subject_key: PLAN_CACHE_SUBJECT.into(),
         subject: Subject { kind: SubjectKind::Setting, name: "plan cache".into() },
         evidence: Evidence {
             impact: ImpactEvidence {

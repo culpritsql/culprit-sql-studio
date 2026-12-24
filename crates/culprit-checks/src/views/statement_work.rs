@@ -120,3 +120,6 @@ fn outcome_metrics<Retries>(outcomes: &StatementOutcomeCounts<Retries>) -> Vec<M
 fn invalid() -> Error {
     Error::invalid(t!("view.statement_work.invalid"))
 }
+
+#[cfg(test)]
+mod tests;

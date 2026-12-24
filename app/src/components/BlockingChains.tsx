@@ -6,6 +6,7 @@ import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
+import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
 import { SessionActionControls } from "./SessionActionControls";
@@ -24,8 +25,8 @@ type Props = {
   onLocate: (session: string) => void;
 };
 
-function headLabel(kind: BlockingChain["head_kind"]): string {
-  switch (kind) {
+function headLabel({ head_kind, tree }: BlockingChain): string {
+  switch (head_kind) {
     case "idle-in-transaction":
       return t("ui.blocking_chains.head.idle_in_transaction");
     case "running":
@@ -33,7 +34,7 @@ function headLabel(kind: BlockingChain["head_kind"]): string {
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":
-      return t("ui.blocking_chains.not_visible");
+      return tree.transaction ?? t("ui.blocking_chains.not_visible");
   }
 }
 
@@ -58,7 +59,8 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
     if (el && !adviceOpen) setClamped(el.scrollHeight > el.clientHeight + 1);
   }, [chain.advice, adviceOpen]);
   const head = chain.tree.context;
-  const severity = chain.waiters >= 5 || (chain.longest_wait_ms ?? 0) > 60_000 ? "high" : "medium";
+  // A headline about a session says which lock is wanted, one about a transaction doesn't.
+  const lock = chain.tree.transaction && chain.tree.children.find((node) => node.lock && node.lock.session === chain.lock?.session)?.waits_for;
   const treeRef = useRef<HTMLDivElement>(null);
 
   const moveFocus = (e: React.KeyboardEvent) => {
@@ -75,11 +77,11 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
   return (
     <section className={`block-card ${chain.head_kind}`} aria-label={chain.headline}>
       <header className="block-head">
-        <span className={`sev ${severity}`} aria-hidden />
+        <span className={`sev ${severityOf(chain.status)}`} aria-hidden />
         <h3>{chain.headline}</h3>
       </header>
       <div className="block-facts">
-        <span className="fact">{headLabel(chain.head_kind)}</span>
+        <span className="fact">{headLabel(chain)}</span>
         {chain.transaction_ms != null && (
           <span className="fact">
             <span className="fact-label">{t("ui.blocking_chains.transaction_open")}</span> {duration(chain.transaction_ms)}
@@ -91,6 +93,11 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
         {chain.longest_wait_ms != null && (
           <span className="fact">
             <span className="fact-label">{t("ui.blocking_chains.longest_wait")}</span> {duration(chain.longest_wait_ms)}
+          </span>
+        )}
+        {lock && (
+          <span className="fact">
+            <span className="fact-label">{t("ui.blocking_chains.lock")}</span> {lock}
           </span>
         )}
         {chain.wait_type && <code className="fact-code" title={t("ui.blocking_chains.wait_type")}>{chain.wait_type}</code>}
@@ -151,7 +158,8 @@ function maintenanceLabel(kind: MaintenanceKind): string {
 
 function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; depth: number; onLocate: (id: string) => void; isHead?: boolean }) {
   const s = node.context;
-  const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : t("ui.blocking_chains.not_visible");
+  const { transaction } = node;
+  const who = s ? [s.user && s.host ? `${s.user}@${s.host}` : (s.user ?? s.host), s.application].filter(Boolean).join(" · ") : (transaction ?? t("ui.blocking_chains.not_visible"));
   const waited = s?.wait_ms ?? s?.elapsed_ms ?? null;
   return (
     <>
@@ -167,7 +175,8 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
         title={s ? t("ui.blocking_chains.locate") : undefined}
       >
         <span className="block-indent" aria-hidden />
-        <span className="block-session">{node.session}</span>
+        {/* The engine's marker for a transaction, such as PostgreSQL's 0, would read as a session. */}
+        <span className="block-session">{transaction ? null : node.session}</span>
         <span className="block-state">
           {s && (isHead ? (
             <span className="pill head">{s.state}</span>
@@ -176,7 +185,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           ))}
         </span>
         <span className="block-what">
-          <span className="block-who">{who}</span>
+          <span className="block-who" title={transaction}>{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}

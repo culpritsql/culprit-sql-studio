@@ -1,6 +1,13 @@
 //! Closed EXPLAIN JSON and plan-tree redaction vocabularies for ClickHouse.
 
-use culprit_model::{i18n::CatalogKey, plan::plan_redaction_codes as c};
+use culprit_model::{
+    i18n::CatalogKey,
+    plan::{
+        JsonKeyRole,
+        PlanMetric::{Duration, Uint},
+        PropKeyRole, TextMeasure,
+    },
+};
 
 pub const TRAILING_METRIC_KEYS: &[&str] = &[];
 
@@ -72,55 +79,55 @@ pub const OPERATORS: &[&str] = &[
 ];
 
 pub const TEXT_LABELS: &[&str] = &[];
-pub const TEXT_MEASURES: &[(&str, u8)] = &[];
+pub const TEXT_MEASURES: &[(&str, TextMeasure)] = &[];
 
-pub const JSON_KEYS: &[(&str, u8)] = &[
-    ("BranchTimeNs", c::METRIC_UINT),
-    ("Bytes", c::METRIC_UINT),
-    ("Children", c::JSON_PRODUCT_IDS),
-    ("Description", c::JSON_DESCRIPTION),
-    ("IO", c::JSON_CONTAINER),
-    ("Indexes", c::JSON_CONTAINER),
-    ("Initial Granules", c::METRIC_UINT),
-    ("Initial Parts", c::METRIC_UINT),
-    ("Node Id", c::JSON_PRODUCT_ID),
-    ("Node Type", c::JSON_ENUM_OP),
-    ("NodeId", c::JSON_PRODUCT_ID),
-    ("NodeType", c::JSON_ENUM_OP),
-    ("Nodes", c::JSON_CONTAINER),
-    ("OutputRows", c::METRIC_UINT),
-    ("Plan", c::JSON_CONTAINER),
-    ("Plans", c::JSON_CONTAINER),
-    ("Root", c::JSON_PRODUCT_ID),
-    ("Rows", c::METRIC_UINT),
-    ("Selected Granules", c::METRIC_UINT),
-    ("Selected Parts", c::METRIC_UINT),
-    ("Stages", c::JSON_CONTAINER),
-    ("Statistics", c::JSON_CONTAINER),
-    ("StepTimeNs", c::METRIC_UINT),
-    ("Time", c::JSON_CONTAINER),
-    ("Version", c::METRIC_UINT),
+pub const JSON_KEYS: &[(&str, JsonKeyRole)] = &[
+    ("BranchTimeNs", JsonKeyRole::Metric(Uint)),
+    ("Bytes", JsonKeyRole::Metric(Uint)),
+    ("Children", JsonKeyRole::ProductIds),
+    ("Description", JsonKeyRole::Description),
+    ("IO", JsonKeyRole::Container),
+    ("Indexes", JsonKeyRole::Container),
+    ("Initial Granules", JsonKeyRole::Metric(Uint)),
+    ("Initial Parts", JsonKeyRole::Metric(Uint)),
+    ("Node Id", JsonKeyRole::ProductId),
+    ("Node Type", JsonKeyRole::EnumOp),
+    ("NodeId", JsonKeyRole::ProductId),
+    ("NodeType", JsonKeyRole::EnumOp),
+    ("Nodes", JsonKeyRole::Container),
+    ("OutputRows", JsonKeyRole::Metric(Uint)),
+    ("Plan", JsonKeyRole::Container),
+    ("Plans", JsonKeyRole::Container),
+    ("Root", JsonKeyRole::ProductId),
+    ("Rows", JsonKeyRole::Metric(Uint)),
+    ("Selected Granules", JsonKeyRole::Metric(Uint)),
+    ("Selected Parts", JsonKeyRole::Metric(Uint)),
+    ("Stages", JsonKeyRole::Container),
+    ("Statistics", JsonKeyRole::Container),
+    ("StepTimeNs", JsonKeyRole::Metric(Uint)),
+    ("Time", JsonKeyRole::Container),
+    ("Version", JsonKeyRole::Metric(Uint)),
 ];
 
 pub const JSON_ENUMS: &[(&str, &[&str])] =
     &[("Type", &["BloomFilter", "DataSkipping", "MinMax", "Partition", "PrimaryKey", "Projection", "Set", "Skip"])];
 
-pub const PROP_KEYS: &[(&str, u8)] = &[
-    ("Bytes", c::METRIC_UINT),
-    ("Columns changed since capture", c::PROP_EXPR),
-    ("ElapsedMs", c::METRIC_DURATION),
-    ("Filter", c::PROP_EXPR),
-    ("Indexes on the table (catalog)", c::PROP_EXPR),
-    ("Initial Granules", c::METRIC_UINT),
-    ("Initial Parts", c::METRIC_UINT),
-    ("LIMIT rows (sample)", c::METRIC_UINT),
-    ("LastRunAt", c::PROP_TIMESTAMP),
-    ("LimitRows", c::METRIC_UINT),
-    ("Rows", c::METRIC_UINT),
-    ("Selected Granules", c::METRIC_UINT),
-    ("Selected Parts", c::METRIC_UINT),
-    ("Table Missing", c::PROP_IDENT),
-    ("Table not in the catalog", c::PROP_IDENT),
+pub const PROP_KEYS: &[(&str, PropKeyRole)] = &[
+    ("Bytes", PropKeyRole::Metric(Uint)),
+    ("Columns changed since capture", PropKeyRole::Expr),
+    ("ElapsedMs", PropKeyRole::Metric(Duration)),
+    ("Filter", PropKeyRole::Expr),
+    ("Indexes on the table (catalog)", PropKeyRole::Expr),
+    ("Initial Granules", PropKeyRole::Metric(Uint)),
+    ("Initial Parts", PropKeyRole::Metric(Uint)),
+    ("LIMIT rows (sample)", PropKeyRole::Metric(Uint)),
+    ("LastRunAt", PropKeyRole::Timestamp),
+    ("LimitRows", PropKeyRole::Metric(Uint)),
+    ("Rows", PropKeyRole::Metric(Uint)),
+    ("Selected Granules", PropKeyRole::Metric(Uint)),
+    ("Selected Parts", PropKeyRole::Metric(Uint)),
+    ("Table Missing", PropKeyRole::Ident),
+    ("Table not in the catalog", PropKeyRole::Ident),
 ];
 
 pub const PROP_ENUMS: &[(&str, &[&str])] = &[("Index Kind", &["minmax", "primary", "set", "skip"])];

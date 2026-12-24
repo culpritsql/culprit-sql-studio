@@ -8,16 +8,19 @@ use culprit_core::evidence::CommittedRange;
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::write_store::{AnalyticalStore as _, declared_columns};
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::delivery::sink::*;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::client;
 use culprit_store_adx::client::QueryRequest;
 use culprit_store_adx::client::QueryTransport;
 use culprit_store_adx::deployment::DeploymentAssets;
+use culprit_store_adx::ready::ReadyDispatcher;
 use culprit_store_adx::response::Column;
 use culprit_store_adx::response::QueryTable;
-use culprit_workspace::collector::delivery::sink::*;
+use culprit_store_adx::sink::AdxStore;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -118,7 +121,7 @@ fn scope(range: &CommittedRange) -> BTreeMap<String, Value> {
 struct Scenario {
     _scratch: tempfile::TempDir,
     range: CommittedRange,
-    sink: culprit_workspace::collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>,
+    sink: culprit_native_collector::collector::analytical::sink::AnalyticalSink<culprit_core::evidence::NativeRange>,
     blobs: Arc<Blobs>,
     ingested: Mutex<BTreeSet<String>>,
 }
@@ -200,6 +203,22 @@ impl Scenario {
         }
     }
 }
+/// Deploys the schema into an empty database, then takes one column away and adds it as an upgrade does.
+async fn missing_tables_and_columns(emulator: &Arc<Emulator>) {
+    let ingestion = Arc::new(ReadyDispatcher::new(Arc::new(Blobs::default())));
+    let store = AdxStore::new(emulator.clone(), ingestion).unwrap();
+    let tables = declared_columns(&SchemaCatalog::new().unwrap()).into_keys().collect::<Vec<_>>();
+    assert_eq!(store.missing_columns().await.unwrap(), tables);
+    for command in DeploymentAssets::new().unwrap().commands {
+        emulator.management(true, &command);
+    }
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
+    emulator.management(true, ".drop table CulpritCollectorConnectionsV1 columns (Purpose)");
+    assert_eq!(store.missing_columns().await.unwrap(), ["CulpritCollectorConnectionsV1.Purpose (string)"]);
+    emulator.management(true, ".create-merge table CulpritCollectorConnectionsV1 (Purpose:string)");
+    assert_eq!(store.missing_columns().await.unwrap(), Vec::<String>::new());
+}
+
 #[tokio::test]
 #[ignore = "Run only through dev/smoke-adx.py on its owned x86 Linux emulator; no Azure/ADX resources are used."]
 async fn functional_contract_and_canonical_sets() {
@@ -207,9 +226,7 @@ async fn functional_contract_and_canonical_sets() {
     assert!(port > 0);
     let emulator = Arc::new(Emulator { port });
     emulator.management(false,".create database CulpritFixture persist (@\"/kustodata/dbs/CulpritFixture/md\", @\"/kustodata/dbs/CulpritFixture/data\")");
-    for command in DeploymentAssets::new().unwrap().commands {
-        emulator.management(true, &command);
-    }
+    missing_tables_and_columns(&emulator).await;
     let catalog = SchemaCatalog::new().unwrap();
     query_helpers::run(&emulator, &catalog).await;
     provider_incident_readback(&emulator, &catalog).await;

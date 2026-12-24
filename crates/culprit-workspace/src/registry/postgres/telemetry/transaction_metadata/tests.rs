@@ -156,7 +156,7 @@ async fn request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::TransactionMetadata.bounded(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     request
@@ -320,13 +320,13 @@ fn source_budget_intersects_every_existing_caller_ceiling_without_baseline_or_co
         total_timeout_ms: 200,
         ..Default::default()
     };
-    let bounded = bounded_budget(&requested);
+    let bounded = Route::TransactionMetadata.bounded(&requested);
     assert_eq!(bounded.max_queries, 3);
     assert_eq!(bounded.max_snapshot_rows, 1);
     assert_eq!(bounded.page_rows, 1);
     assert_eq!(bounded.statement_timeout_ms, 20);
     assert_eq!(bounded.total_timeout_ms, 200);
-    let upper = bounded_budget(&CollectionBudget::upper_limits());
+    let upper = Route::TransactionMetadata.bounded(&CollectionBudget::upper_limits());
     assert_eq!(upper.max_queries, 12);
     assert_eq!(upper.max_snapshot_rows, 32);
     assert_eq!(upper.statement_timeout_ms, 1000);
@@ -451,7 +451,7 @@ async fn continuation_request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::TransactionMetadata.bounded(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     request

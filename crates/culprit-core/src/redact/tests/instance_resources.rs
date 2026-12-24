@@ -47,7 +47,7 @@ fn snapshot_with_instance_read(read: InstanceResourceRead) -> SnapshotDraft {
 }
 
 #[test]
-fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_masking_private_scope() {
+fn a_shared_instance_read_is_shown_as_it_was_taken() {
     let roster = culprit_portable_roster::builtin_roster();
     let read = private_instance_read();
     assert!(read.is_valid());
@@ -56,15 +56,7 @@ fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_mask
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let retained = shared.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap();
     assert!(retained.is_valid());
-    assert_eq!(retained.observation, read.observation);
-    assert_eq!(retained.source, read.source);
-    assert_eq!(retained.context.bounds(), read.context.bounds());
-    assert!(retained.context.native().unwrap().target.database().is_none());
-    assert_eq!(retained.observation.as_ref().unwrap().memory.physical_used_kib.as_deref(), Some("9007199254740993"));
-    assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_committed_kib.as_deref(), Some("0"));
-    assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_available_kib, None);
-    let public = serde_json::to_string(&shared).unwrap();
-    assert!(!public.contains("INSTANCE-PRIVATE"));
+    assert_eq!(serde_json::to_value(retained).unwrap(), serde_json::to_value(&read).unwrap());
     assert_eq!(
         serde_json::to_value(
             crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()

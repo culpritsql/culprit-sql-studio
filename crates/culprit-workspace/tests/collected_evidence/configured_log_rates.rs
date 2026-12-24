@@ -1,14 +1,21 @@
-use super::fixture::Fixture;
+use super::fixture::{Fixture, section};
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_model::coverage::SourceState;
+use culprit_model::{SectionCell, SectionStatus};
 use culprit_mssql::resources::log_rates::ConfiguredLogRateRead;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
+
+/// The limits of the workload group, the resource pool and the instance.
+fn limits(report: &culprit_model::GenericSection) -> Vec<Option<String>> {
+    let cells = report.body.entries.iter().map(|entry| entry.value("bytes_per_second").unwrap());
+    cells.map(|cell| (*cell != SectionCell::Missing).then(|| cell.shown())).collect()
+}
 
 #[tokio::test]
 async fn original_configuration_points_use_the_pure_view_without_extra_recovery_reads_or_losing_other_sources() {
@@ -17,7 +24,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILIES).await;
         assert_operational_capture(&capture, &source, &rows);
-        let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture).unwrap();
+        let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
         let point = rows.iter().find_map(|row| match row {
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
@@ -41,9 +48,15 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         assert_eq!(fixture.recovery_object_reads(), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);
         if let Some(point) = read.observation {
-            assert_eq!(analysis.report.entries[0].bytes_per_second, point.workload_group_bytes_per_second);
-            assert_eq!(analysis.report.entries[1].bytes_per_second, point.resource_pool_bytes_per_second);
-            assert_eq!(analysis.report.entries[2].bytes_per_second, point.instance_bytes_per_second);
+            assert_eq!(
+                limits(&analysis.report),
+                [
+                    point.workload_group_bytes_per_second,
+                    point.resource_pool_bytes_per_second,
+                    point.instance_bytes_per_second,
+                ]
+                .map(|limit| limit.map(String::from))
+            );
         }
     }
 }
@@ -61,25 +74,24 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         let fixture = Fixture::new(source, rows.clone()).await;
         let capture = fixture.read_families(FAMILIES).await;
         let read = |kind| {
-            collected_resources::explain_operational_in(
-                &capture,
-                LocalCaptureAnalysisKind::Mssql(kind),
-                &roster,
-                &Default::default(),
-            )
+            collected_resources::explain_operational_in(&capture, LocalCaptureAnalysisKind::Mssql(kind), &roster)
         };
-        let (context, report) = read(MssqlCaptureAnalysis::ConfiguredLogRates).unwrap();
-        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(registered)) = report else {
+        let (context, report) = read(MssqlCaptureAnalysis::Section(LabelledSection::ConfiguredLogRates)).unwrap();
+        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
+            section: LabelledSection::ConfiguredLogRates,
+            report: registered,
+        }) = report
+        else {
             panic!("expected configured log rates");
         };
-        let direct = collected_resources::configured_log_rates(&capture).unwrap();
+        let direct = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
         assert_eq!(context.records.len(), rows.len());
         assert_eq!(serde_json::to_value(registered).unwrap(), serde_json::to_value(direct.report).unwrap());
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
         assert!(read(MssqlCaptureAnalysis::DatabaseProperties).is_err());
         assert!(collected_resources::database_properties_in(&capture, &roster).is_err());
-        assert!(read(MssqlCaptureAnalysis::TempdbMetadataMemory).is_err());
-        assert!(collected_resources::tempdb_metadata_memory(&capture).is_err());
+        assert!(read(MssqlCaptureAnalysis::Section(LabelledSection::TempdbMetadataMemory)).is_err());
+        assert!(section(&capture, LabelledSection::TempdbMetadataMemory).is_err());
     }
 }
 
@@ -91,18 +103,17 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILIES).await;
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture).unwrap();
-    assert_eq!(analysis.report.native_rows, 1);
-    assert_eq!(analysis.report.observed_rows, 0);
-    assert!(analysis.report.entries.is_empty());
-    assert!(!analysis.report.read_complete);
-    assert_eq!(analysis.report.source_state, SourceState::Partial);
+    let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
+    assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "1");
+    assert_eq!(analysis.report.header.observed_rows, Some(0));
+    assert!(analysis.report.body.entries.is_empty());
+    assert_eq!(analysis.report.header.status, SectionStatus::Partial);
     assert_eq!(analysis.context.source.observation.snapshot().unwrap().sources.len(), 2);
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
 
 #[test]
-fn report_display_omits_absent_configuration_and_preserves_the_present_exact_report() {
+fn a_report_shows_the_exact_configured_limits_only_when_the_scan_has_them() {
     let (source, rows) = configured_log_rate_evidence_cases().remove(0);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -128,13 +139,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert!(absent.sections.configured_log_rates().is_none());
-    for wire in [
-        serde_json::to_value(&absent).unwrap(),
-        serde_json::to_value(culprit_workspace::reports::display(&absent)).unwrap(),
-    ] {
-        assert!(culprit_workspace::reports::displayed_detail(&wire, "native", "configured_log_rates").is_none());
-    }
+    assert!(absent.sections.section("configured_log_rates").is_none());
 
     snapshot.pressure.as_mut().unwrap().native.configured_log_rates = Some(Box::new(read));
     let present = {
@@ -142,20 +147,10 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let expected = present.sections.configured_log_rates().unwrap();
+    let shown = present.sections.section("configured_log_rates").unwrap();
+    assert_eq!(limits(shown)[..2], [Some("9007199254740993".into()), Some("0".into())]);
     let display = serde_json::to_value(culprit_workspace::reports::display(&present)).unwrap();
-    assert_eq!(
-        *culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap(),
-        serde_json::to_value(expected).unwrap()
-    );
-    assert_eq!(
-        culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap()["entries"][0]
-            ["bytes_per_second"],
-        "9007199254740993"
-    );
-    assert_eq!(
-        culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap()["entries"][1]
-            ["bytes_per_second"],
-        "0"
-    );
+    let sections = display["sections"].as_array().unwrap();
+    let shown = culprit_core::ReportSection::Generic(Box::new(shown.clone()));
+    assert!(sections.contains(&serde_json::to_value(shown).unwrap()));
 }

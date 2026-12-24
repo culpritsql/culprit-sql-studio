@@ -1,20 +1,29 @@
 use super::super::*;
-use crate::telemetry::local_point::fixtures::capture;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    performance::test_support::{authority, frames},
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    telemetry::local_point::LocalPointCapture,
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::{ReadResult, ReadSession};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::frozen::tests::{Scripted, scripted};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::local_point::{LocalPoint, LocalPointSample};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
+use culprit_mssql_knowledge::resources::reads::performance::database::fixture::{authority, frames};
 use std::sync::atomic::Ordering;
 
 fn budget() -> CollectionBudget {
     CollectionBudget::default()
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+fn capture(io: FakeRead, caller: &CollectionBudget) -> Scripted<LocalPoint> {
+    scripted(
+        "mssql.database-performance-counters",
+        io,
+        LocalPoint::DatabasePerformanceCounters,
+        &CollectionSubject::Database,
+        caller,
+        None,
+    )
+    .unwrap()
+}
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(3))])]),
         Ok(vec![metadata()]),
@@ -29,13 +38,12 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> LocalPointCapture {
-    capture(FakeRead::new(rows).with_generation(1), LocalPoint::DatabasePerformanceCounters, budget).0
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> Scripted<LocalPoint> {
+    capture(FakeRead::new(rows).with_generation(1), budget)
 }
 #[tokio::test]
 async fn original_database_counter_state_uses_one_family_full_native_header_and_exact_final_owner() {
-    let (mut source, trace) =
-        capture(FakeRead::new(replies()).with_generation(1), LocalPoint::DatabasePerformanceCounters, &budget());
+    let mut source = capture(FakeRead::new(replies()).with_generation(1), &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!(frame.context.database_writable, Some(true));
     assert!(frame.context.target.database().unwrap().incarnation.is_none());
@@ -51,8 +59,11 @@ async fn original_database_counter_state_uses_one_family_full_native_header_and_
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("AS catalog_matches")).count(), 1);
+    assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        source.trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("AS catalog_matches")).count(),
+        1
+    );
 }
 #[tokio::test]
 async fn partial_or_denied_point_retains_original_database_header_without_fabricated_zeroes() {
@@ -115,7 +126,7 @@ async fn final_database_process_role_or_socket_change_refuses_original_completio
         if change == "connection" {
             io = io.change_generation_at(9);
         }
-        let (mut source, _) = capture(io, LocalPoint::DatabasePerformanceCounters, &budget());
+        let mut source = capture(io, &budget());
         source.observe().await.unwrap();
         assert!(!matches!(source.verify().await, Ok(true)), "{change}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -138,12 +149,12 @@ async fn cancellation_timeout_or_pressure_never_dispatches_or_finishes_a_new_ori
             SourceShutdown::Quiescent
         };
         io.shutdown = expected;
-        let (mut source, trace) = capture(io, LocalPoint::DatabasePerformanceCounters, &budget());
+        let mut source = capture(io, &budget());
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), stop);
         assert_eq!(source.query_count(), 7);
         assert!(source.verify().await.is_err());
         assert_eq!(source.close().await, expected);
-        assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
+        assert_eq!(source.trace.closed.load(Ordering::SeqCst), 1);
     }
 }
 #[tokio::test]
@@ -173,28 +184,10 @@ async fn unsupported_platform_unknown_or_readonly_owner_refuses_before_counter_d
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
-#[test]
-fn independent_caller_limits_are_intersected_without_automatic_cost_or_default_admission() {
-    let upper = culprit_mssql_knowledge::local_point::database_counter_budget(&CollectionBudget::upper_limits());
-    assert_eq!(upper.max_queries, 12);
-    assert_eq!(upper.max_snapshot_rows, 1);
-    assert_eq!(upper.page_rows, 1);
-    assert_eq!(upper.statement_timeout_ms, 1000);
-    assert_eq!(upper.total_timeout_ms, 5000);
-    let lower = CollectionBudget {
-        max_queries: 4,
-        page_bytes: 1024,
-        total_bytes: 2048,
-        statement_timeout_ms: 20,
-        total_timeout_ms: 40,
-        ..upper
-    };
-    assert_eq!(culprit_mssql_knowledge::local_point::database_counter_budget(&lower), lower);
-}
 #[tokio::test]
 async fn a_small_query_cap_cannot_skip_final_native_database_verification() {
     let mut budget = budget();
-    budget.max_queries = 10;
+    budget.max_queries = 10 + ReadSession::SESSION_SETUP_QUERIES;
     let mut source = source(replies(), &budget);
     source.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);

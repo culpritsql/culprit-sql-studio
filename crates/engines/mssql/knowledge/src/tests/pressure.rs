@@ -1,0 +1,164 @@
+use culprit_check_kit::test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity};
+use culprit_model::{
+    MeasurementScope, Severity,
+    catalog::Setting,
+    finding::Finding,
+    resources::{DataIoAccounting, LimitUse, ResourceSample, Signal, SignalUnit, signal_id},
+    waits::{SignalScope, WaitClass, WaitStat},
+    workload::QueryFamily,
+};
+
+use super::healthy;
+use crate::{
+    activity::waits::SYNC_STATS_WAIT,
+    memory_queue::MemoryQueueDiagnosis,
+    pressure_checks::{
+        compile_pressure::CompilePressureDiagnosis, sync_stats_refresh::SyncStatsRefreshDiagnosis,
+        tier_limit::TierLimitDiagnosis, utilization::signals::refresh,
+    },
+};
+
+const TEN_DAYS: Option<f64> = Some(ScanFixture::WINDOW_HOURS);
+const MINUTE: f64 = 60_000.0;
+
+fn wait(category: Option<WaitClass>, wait_type: Option<&str>, wait_ms: f64) -> WaitStat {
+    WaitStat { category, wait_type: wait_type.map(Into::into), wait_ms: Some(wait_ms), tasks: None, mechanism: None }
+}
+
+/// Statements waited `wait_ms` for statistics to refresh, in `hours` of counters.
+fn statistics_waits(wait_ms: f64, hours: Option<f64>, asynchronous: bool) -> Vec<Finding> {
+    let fixture = healthy()
+        .with(|fields| {
+            fields.waits.push(wait(None, Some(SYNC_STATS_WAIT), wait_ms));
+            fields.settings.push(Setting {
+                name: "is_auto_update_stats_async_on".into(),
+                value: u8::from(asynchronous).to_string(),
+                default_value: None,
+                scope: "database".into(),
+            });
+        })
+        .pressure(|pressure| pressure.uptime_hours = hours)
+        .admit();
+    findings(&fixture, &SyncStatsRefreshDiagnosis::bind(fixture.origin()))
+}
+
+/// The server compiled for `ratio` of 100 batches, and this database has statements that differ only in a value.
+fn compiles(ratio: f64, batches: f64, hours: Option<f64>) -> Vec<Finding> {
+    let fixture = healthy()
+        .with(|fields| {
+            fields.query_families.push(QueryFamily {
+                key: "orders-by-id".into(),
+                sample: "SELECT total FROM app.orders WHERE id = 7".into(),
+                variants: 500.0,
+                executions: 500.0,
+                total_time_ms: 500.0,
+                cached_bytes: None,
+                query_ids: Vec::new(),
+            });
+        })
+        .signal(signal_id::COMPILES_PER_BATCH, ratio, SignalUnit::Count)
+        .signal(signal_id::BATCH_REQUESTS, batches, SignalUnit::Count)
+        .pressure(|pressure| pressure.uptime_hours = hours)
+        .admit();
+    findings(&fixture, &CompilePressureDiagnosis)
+}
+
+fn memory_queue(fixture: &FixtureScan) -> Vec<Finding> {
+    findings(fixture, &MemoryQueueDiagnosis::bind(fixture.contributed(None)))
+}
+
+/// Queries of this database that waited for a memory grant when the scan ran.
+fn waiting_grants(queries: f64) -> Vec<Finding> {
+    let mut signal = Signal::new(signal_id::MEMORY_GRANTS_PENDING, "", queries, SignalUnit::Count, SignalScope::Now);
+    signal.measurement_scope = Some(MeasurementScope::Database);
+    memory_queue(&healthy().pressure(|pressure| pressure.signals.push(signal)).admit())
+}
+
+/// The window's statements waited `an_hour` for memory, `share` of all their waiting.
+fn memory_waits(an_hour: f64, share: f64) -> Vec<Finding> {
+    let memory = an_hour * ScanFixture::WINDOW_HOURS;
+    let waits = [wait(Some(WaitClass::Memory), None, memory), wait(None, None, memory / share - memory)];
+    let fixture = healthy()
+        .query("orders", "SELECT * FROM app.orders ORDER BY total", |query| query.waits = waits.to_vec())
+        .with(|fields| fields.waits = waits.to_vec())
+        .admit();
+    memory_queue(&fixture)
+}
+
+/// Samples taken every 15 seconds, `at_limit` of them with the processor at its cap.
+fn cpu_samples(at_limit: usize, samples: usize) -> Vec<ResourceSample<()>> {
+    let samples = (0..samples).map(|sample| ResourceSample {
+        measurement: (),
+        data_io_accounting: DataIoAccounting::Unknown,
+        at: format!("2026-10-11T11:{:02}:{:02}Z", sample / 4, sample % 4 * 15),
+        cpu_pct: Some(if sample < at_limit { 95.0 } else { 94.0 }),
+        data_io_pct: None,
+        log_write_pct: None,
+        memory_pct: None,
+        workers_pct: None,
+    });
+    samples.collect()
+}
+
+fn cpu_at_its_cap(at_limit: usize, samples: usize) -> Vec<Finding> {
+    let samples = cpu_samples(at_limit, samples);
+    findings(&healthy().with(|fields| fields.resources = samples).admit(), &TierLimitDiagnosis)
+}
+
+/// The app draws its line there and says this share, instead of working out its own.
+#[test]
+fn a_capped_resource_says_how_often_it_was_at_its_limit() {
+    let samples = cpu_samples(30, 120);
+    let mut signals = Vec::new();
+    refresh(&samples, &samples[119].at, None, &mut signals);
+    let [cpu] = &signals[..] else { panic!("only the processor was measured") };
+    assert_eq!(cpu.limit, Some(LimitUse { from: 95.0, share: 0.25 }));
+}
+
+#[test]
+fn pressure_checks_report() {
+    assert_reports("sync-stats-refresh:server", Severity::High, statistics_waits(14_400_000.0, TEN_DAYS, false));
+    assert_reports("compile-pressure:server", Severity::Low, compiles(40.0, 50.0, TEN_DAYS));
+    assert_reports("memory-queue:server", Severity::Medium, waiting_grants(5.0));
+    assert_reports("tier-limit:cpu", Severity::High, cpu_at_its_cap(60, 120));
+}
+
+/// The first value of each rule that reports, or reports worse, beside the last that doesn't.
+#[test]
+fn pressure_checks_change_their_mind_at_the_stated_values() {
+    use Severity::{High, Low, Medium};
+
+    assert_eq!(severity(statistics_waits(4_999.0, Some(1.0), true)), None);
+    assert_eq!(severity(statistics_waits(5_000.0, Some(1.0), true)), Some(Low));
+    assert_eq!(severity(statistics_waits(239_999.0, TEN_DAYS, true)), None);
+    assert_eq!(severity(statistics_waits(240_000.0, TEN_DAYS, true)), Some(Low));
+    assert_eq!(severity(statistics_waits(2_400_000.0, TEN_DAYS, true)), Some(Medium));
+    assert_eq!(severity(statistics_waits(240_000.0, TEN_DAYS, false)), Some(Medium));
+    assert_eq!(severity(statistics_waits(14_399_999.0, TEN_DAYS, false)), Some(Medium));
+    assert_eq!(severity(statistics_waits(14_400_000.0, TEN_DAYS, false)), Some(High));
+    for asynchronous in [true, false] {
+        let undated = statistics_waits(14_400_000.0, None, asynchronous);
+        assert_eq!(severity(undated), Some(Low), "any amount could be small over a period nobody knows");
+    }
+
+    assert_eq!(severity(compiles(14.9, 5.0, TEN_DAYS)), None);
+    assert_eq!(severity(compiles(15.0, 4.9, TEN_DAYS)), None);
+    assert_eq!(severity(compiles(15.0, 5.0, TEN_DAYS)), Some(Low));
+    assert_eq!(severity(compiles(15.0, 5.0, None)), None);
+
+    assert_eq!(severity(waiting_grants(0.0)), None);
+    assert_eq!(severity(waiting_grants(1.0)), Some(Low));
+    assert_eq!(severity(waiting_grants(4.0)), Some(Low));
+    assert_eq!(severity(waiting_grants(5.0)), Some(Medium));
+    assert_eq!(severity(memory_waits(MINUTE, 0.04)), None);
+    assert_eq!(severity(memory_waits(MINUTE - 1.0, 0.5)), None);
+    assert_eq!(severity(memory_waits(MINUTE, 0.5)), Some(Medium));
+    assert_eq!(severity(memory_waits(10.0 * MINUTE, 0.1)), Some(Medium));
+    assert_eq!(severity(memory_waits(10.0 * MINUTE, 0.25)), Some(High));
+
+    assert_eq!(severity(cpu_at_its_cap(119, 119)), None, "less than half an hour");
+    assert_eq!(severity(cpu_at_its_cap(11, 120)), None);
+    assert_eq!(severity(cpu_at_its_cap(12, 120)), Some(Medium));
+    assert_eq!(severity(cpu_at_its_cap(35, 120)), Some(Medium));
+    assert_eq!(severity(cpu_at_its_cap(36, 120)), Some(High));
+}

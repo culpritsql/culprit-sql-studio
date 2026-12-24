@@ -1,9 +1,8 @@
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::catalog::reads::table_memory::capture::TableMemoryRequest;
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;
 use culprit_mssql::{
     operations::table_memory::{TableMemoryFrame, TableMemoryOrigin},
@@ -12,7 +11,7 @@ use culprit_mssql::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
-pub fn table_memory_target(request: &CollectionRequest) -> Result<&MssqlObjectIdentity> {
+fn table_memory_target(request: &CollectionRequest) -> Result<&MssqlObjectIdentity> {
     let super::MssqlFact::TableMemorySelection(target) =
         super::selected_snapshot::selected_target(request, MssqlDataset::TableMemory)?
     else {
@@ -41,8 +40,15 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
     super::selected_snapshot::bounded_observation(observation, &request.budget)
 }
 
-pub fn prepare_table_memory_capture(request: &CollectionRequest) -> Result<FrozenBinding<TableMemoryFrame>> {
-    request.validate()?;
-    table_memory_target(request)?;
-    Ok(FrozenBinding::new(request.clone(), bind_frame))
+impl CaptureBinding for TableMemoryRequest {
+    type Frame = TableMemoryFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        table_memory_target(request).cloned().map(Self)
+    }
+
+    fn bind(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }

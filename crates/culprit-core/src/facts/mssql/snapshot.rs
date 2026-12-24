@@ -10,7 +10,8 @@ use culprit_mssql::{
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_mssql::labelled::{Attach, AttachedRead, labelled};
+use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
 
 use super::MssqlFact;
 use crate::facts::{
@@ -19,7 +20,7 @@ use crate::facts::{
 };
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
-use culprit_model::error::Result;
+use culprit_model::{MeasurementScope, error::Result, error_detail::DeliveryProblem};
 use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
@@ -59,32 +60,64 @@ snapshot_field!(Mssql, MssqlFact::CachedRuntime(CachedRuntimeRead) => cached_run
     set set_cached_runtime(Box<CachedRuntimeRead>)
 );
 
-pub(crate) fn memory_clerk_samples(
+fn is_section(section: LabelledSection) -> impl Fn(&EngineFact) -> bool {
+    move |fact| matches!(fact, EngineFact::Mssql(MssqlFact::Section { section: owner, .. }) if *owner == section)
+}
+
+pub fn saved_section(snapshot: &Snapshot, section: LabelledSection) -> Option<&CapturedOperationalRead> {
+    match snapshot.singleton(is_section(section)).ok()?? {
+        EngineFact::Mssql(MssqlFact::Section { read, .. }) => Some(read),
+        _ => None,
+    }
+}
+
+pub fn saved_section_mut(snapshot: &mut Snapshot, section: LabelledSection) -> Option<&mut CapturedOperationalRead> {
+    match snapshot.singleton_mut(is_section(section)).ok()?? {
+        EngineFact::Mssql(MssqlFact::Section { read, .. }) => Some(read),
+        _ => None,
+    }
+}
+
+pub fn set_saved_section(
+    snapshot: &mut Snapshot,
+    section: LabelledSection,
+    read: Option<Box<CapturedOperationalRead>>,
+) -> Result<()> {
+    snapshot.replace_singleton(is_section(section), read.map(|read| MssqlFact::Section { section, read }))
+}
+
+/// Attach a saved read to a scan that has none, unless the scan read the same numbers itself.
+pub fn attach_section(
+    snapshot: &mut Snapshot,
+    section: LabelledSection,
+    read: Box<CapturedOperationalRead>,
+) -> Result<()> {
+    let Attach::Allowed { scope, .. } = labelled(section).attach else {
+        return Err(DeliveryProblem::InvalidContract.error());
+    };
+    if snapshot.singleton(is_section(section))?.is_some()
+        || !crate::analysis::labelled::leaves_room_for_saved(section, snapshot)
+    {
+        return Err(DeliveryProblem::Conflict.error());
+    }
+    if scope == MeasurementScope::Database && !snapshot.matches_captured_database(&read.description.target) {
+        return Err(DeliveryProblem::InvalidContract.error());
+    }
+    set_saved_section(snapshot, section, Some(read))
+}
+
+/// The saved read of a section of labels and values that the scan carries.
+pub fn attached_section(
     snapshot: &Snapshot,
-) -> impl Iterator<Item = &culprit_model::native_counters::NativeCounterSet> {
-    snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.resource_counters.as_deref())
-        .unwrap_or_default()
-        .iter()
-        .filter(|sample| culprit_mssql::resources::memory_clerks::memory_clerk_candidate(sample))
+    section: LabelledSection,
+) -> Option<AttachedRead<'_, CollectionDescription, Observation>> {
+    fn attached(fact: &EngineFact) -> Option<(LabelledSection, AttachedRead<'_, CollectionDescription, Observation>)> {
+        let EngineFact::Mssql(fact) = fact else { return None };
+        fact.attached_section()
+    }
+    let fact = snapshot.singleton(|fact| attached(fact).is_some_and(|(owner, _)| owner == section)).ok()??;
+    attached(fact).map(|(_, read)| read)
 }
-
-/// A shared historical read cannot supplement a second memory-clerk population or
-/// turn a current database scan into evidence for that historical member.
-pub fn append_memory_clerks(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    culprit_mssql::facts::snapshot::require_unpopulated_memory_clerks(
-        snapshot.singleton(memory_clerks::SELECT)?.is_some(),
-        snapshot.pressure.as_ref().and_then(|pressure| pressure.native.resource_counters.as_deref()),
-    )?;
-    set_memory_clerks(snapshot, Some(read))
-}
-
-snapshot_field!(Mssql, MssqlFact::MemoryClerks(CapturedOperationalRead) => memory_clerks,
-    take take_memory_clerks,
-    set set_memory_clerks(Box<CapturedOperationalRead>)
-);
 
 pub const TABLE_MEMORY: RecordedReads =
     recorded_reads!(Mssql, MssqlFact::TableMemory, MSSQL_TABLE_MEMORY_SOURCE, Database);
@@ -136,17 +169,6 @@ pub fn has_instance_resource_inputs(snapshot: &Snapshot) -> bool {
 pub const PROCESS_CPU_ORIGINALS: RecordedReads =
     recorded_reads!(Mssql, MssqlFact::ProcessCpuOriginal, INSTANCE_RESOURCES_SOURCE, Server);
 
-snapshot_field!(Mssql, MssqlFact::TempdbMetadataMemory(CapturedOperationalRead) => tempdb_metadata_memory,
-    take take_tempdb_metadata_memory,
-    set set_tempdb_metadata_memory(Box<CapturedOperationalRead>)
-);
-
-snapshot_field!(Mssql, MssqlFact::HyperscaleLogComponents(CapturedOperationalRead) => hyperscale_log_components,
-    edit hyperscale_log_components_mut,
-    take take_hyperscale_log_components,
-    set set_hyperscale_log_components(Box<CapturedOperationalRead>)
-);
-
 snapshot_field!(Mssql, MssqlFact::QueryCompilation(CompilationSnapshot) => query_compilation,
     edit query_compilation_mut,
     set set_query_compilation(CompilationSnapshot)
@@ -166,14 +188,6 @@ pub fn set_agent_jobs(snapshot: &mut Snapshot, value: Option<(Box<MssqlAgentJobs
         EngineFact::is_jobs_fact,
         value.map(|(snapshot, read_complete)| MssqlFact::AgentJobs { snapshot, read_complete }),
     )
-}
-
-pub fn take_agent_jobs(snapshot: &mut Snapshot) -> Option<(Box<MssqlAgentJobsSnapshot>, bool)> {
-    agent_jobs(snapshot)?;
-    match snapshot.take_singleton(EngineFact::is_jobs_fact).ok()?? {
-        EngineFact::Mssql(MssqlFact::AgentJobs { snapshot, read_complete }) => Some((snapshot, read_complete)),
-        _ => None,
-    }
 }
 
 snapshot_field!(Mssql, MssqlFact::ExtendedEvents(MssqlExtendedEventsSnapshot) => extended_events,
@@ -244,12 +258,4 @@ snapshot_field!(Mssql, MssqlFact::CompilerAdmission(CompilerAdmissionSnapshot) =
 snapshot_field!(Mssql, MssqlFact::DatabasePerformanceCounters(RecordedOperationalRead) => database_performance_counters,
     edit database_performance_counters_mut,
     set set_database_performance_counters(RecordedOperationalRead)
-);
-
-snapshot_field!(Mssql, MssqlFact::RuntimeFragments(RecordedQueryHistoryRead) => runtime_fragments,
-    set set_runtime_fragments(Box<RecordedQueryHistoryRead>)
-);
-
-snapshot_field!(Mssql, MssqlFact::QueryWaitFragments(RecordedQueryHistoryRead) => query_wait_fragments,
-    set set_query_wait_fragments(Box<RecordedQueryHistoryRead>)
 );

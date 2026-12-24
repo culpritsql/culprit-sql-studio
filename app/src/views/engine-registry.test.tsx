@@ -23,7 +23,7 @@ import {
   NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, NativeSchemaTableTags,
 } from "./engine-panels";
 import {
-  extractNativeActivityHistory, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
+  extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
   hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, hasNativeOperationalHealth,
   hasNativeTerminationHistory, matchNativeCleanupFact, resolveNativeNodeHealthSummary,
 } from "./health-evidence";
@@ -64,7 +64,6 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
     jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
     failures: [() => extractNativeFailures(snapshot), null],
-    activity: [() => extractNativeActivityHistory(snapshot), null],
     memory: [() => extractNativeSessionMemory(snapshot), null],
     termination: [() => hasNativeTerminationHistory(snapshot), false],
     nodeHealth: [() => resolveNativeNodeHealthSummary(snapshot), null],
@@ -92,7 +91,7 @@ test("an absent first registration leaves later jobs and resource rendering avai
   const snapshot = partial<Snapshot>({ observations: [{ source: JOBS_SOURCE, scope: "database", body: { kind: "engine", data: evidence.fact } }] });
   const query = partial<QueryStat>({
     executions: 1,
-    costs: { clickhouse: { bytes_read: 72n, max_memory_bytes: 38n, cpu_samples: 1n, total_cpu_us: 16n, latency_samples: 1n, p95_ms: 1, examples: [] } },
+    costs: { native: { engine: "clickhouse", facts: { bytes_read: 72n, max_memory_bytes: 38n, cpu_samples: 1n, total_cpu_us: 16n, latency_samples: 1n, p95_ms: 1, examples: [] } } },
   });
   ENGINES.unshift(engine);
   try {
@@ -109,17 +108,14 @@ test("query measures retain portable counters without registered native selector
   const query = partial<QueryStat>({
     cpu_time_ms: 10,
     executions: 2,
-    logical_reads: 12,
-    costs: {
-      clickhouse: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] },
-      docdb: { rows_scanned: 0 },
-    },
+    costs: { native: { engine: "clickhouse", facts: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] } } },
   });
+  const stored = partial<QueryStat>({ executions: 2, costs: { native: { engine: "yugabyte", facts: { rows_scanned: 0 } } } });
   const roster = ENGINES.splice(0, ENGINES.length, engine);
   try {
     expect(resourceValue(query, "cpu")).toBe(10);
     expect(resourceValue(query, "bytes_read")).toBeNull();
-    expect(readsPerRun(query)).toBe(6);
+    expect(readsPerRun(stored, { readsPerRun: 6 })).toBe(6);
   } finally {
     ENGINES.splice(0, ENGINES.length, ...roster);
   }

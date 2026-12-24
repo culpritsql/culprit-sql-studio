@@ -1,6 +1,6 @@
 //! Select the native proof carried by a recorded scope. Shared framing lives in Protocol.
 use super::{
-    EngineFact,
+    EngineFact, ask,
     clickhouse::CaptureEnvelope,
     mssql::{MssqlCaptureFact, MssqlHostFact},
     mysql::MysqlRecords,
@@ -20,21 +20,13 @@ impl ReadScope for EngineFact {
         if self.engine() != owner {
             return None;
         }
-        match self {
-            Self::Mssql(fact) => fact.captured_question(),
-            Self::Postgres(fact) => fact.captured_question(),
-            Self::Mysql(fact) => fact.captured_question(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        ask!(questions, self, |fact| fact.captured_question(), None)
     }
 }
 impl SampleScope for EngineFact {
     type Proof<'a> = ScopedHistory<'a>;
     fn sample_proof(&self, header: &SampleHistoryHeader) -> Option<ScopedHistory<'_>> {
-        match self {
-            Self::Mssql(fact) => fact.scoped_history(header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        ask!(investigations, self, |fact| fact.scoped_history(header), None)
     }
 }
 impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
@@ -42,16 +34,6 @@ impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
 
     fn accepts_activity_row(&self, row: &Self::Row) -> bool {
         self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
-    }
-    fn is_valid_focused_blocking_scope(
-        &self,
-        snapshot: &culprit_protocol::ActivitySnapshotDescription,
-        result: &crate::telemetry::ActivityBlockingFocusResult,
-    ) -> bool {
-        match self {
-            Self::Postgres(fact) => fact.is_valid_focused_blocking_scope(snapshot, result),
-            Self::Mssql(_) | Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
     }
     fn is_valid_activity_source_read_header(&self, snapshot: &culprit_protocol::ActivitySnapshotDescription) -> bool {
         self.metadata_lock_context().is_some_and(|context| context.is_valid_header(snapshot))
@@ -63,25 +45,24 @@ impl ActivityScope<ActivityBlockingFocusResult> for EngineFact {
     ) -> bool {
         self.metadata_lock_context().is_some_and(|context| context.is_valid_source(source, snapshot))
     }
+    fn is_valid_focused_blocking_scope(
+        &self,
+        snapshot: &culprit_protocol::ActivitySnapshotDescription,
+        result: &ActivityBlockingFocusResult,
+    ) -> bool {
+        matches!(self, Self::Postgres(fact) if fact.is_valid_focused_blocking_scope(snapshot, result))
+    }
 }
 impl SnapshotProof<SnapshotDataset> for EngineFact {
     type Row = crate::telemetry::ActivityObservation;
     type Source = crate::telemetry::CollectionDescription;
 
     fn scope_database_writable(&self) -> Option<bool> {
-        match self {
-            Self::Mssql(fact) => fact.scope_database_writable(),
-            Self::Postgres(fact) => fact.scope_database_writable(),
-            Self::Mysql(fact) => fact.scope_database_writable(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        ask!(questions, self, |fact| fact.scope_database_writable(), None)
     }
 
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
-        match self {
-            Self::Mssql(fact) => fact.investigation_database_writable(is_shared_target),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        ask!(investigations, self, |fact| fact.investigation_database_writable(is_shared_target), None)
     }
 
     fn matches_selection_scope(
@@ -102,7 +83,7 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
                 let Self::Clickhouse(selected) = target.as_ref() else { return false };
                 fact.matches_selection_scope(source, snapshot, selected)
             }
-            Self::Yugabyte(_) | Self::Sqlite(_) => false,
+            _ => false,
         }
     }
 
@@ -116,17 +97,15 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
             }
             Self::Postgres(fact) => fact.snapshot_collection(snapshot),
             Self::Mysql(fact) => fact.snapshot_collection(snapshot),
-            Self::Yugabyte(_) => crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset),
             Self::Clickhouse(fact) => fact.snapshot_collection(snapshot),
-            Self::Sqlite(_) => crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset),
+            _ => crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset),
         }
     }
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
         match self {
             Self::Mssql(fact) => fact.scope_focus_key(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => Ok(None),
             Self::Clickhouse(fact) => fact.scope_focus_key(),
-            Self::Sqlite(_) => Ok(None),
+            _ => Ok(None),
         }
     }
     fn snapshot_scope_covers_request(&self, snapshot: &crate::telemetry::StateSnapshotDescription) -> bool {
@@ -134,9 +113,8 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
             Self::Mssql(fact) => fact.snapshot_scope_covers_request(snapshot),
             Self::Postgres(fact) => fact.snapshot_scope_covers_request(snapshot),
             Self::Mysql(fact) => fact.snapshot_scope_covers_request(snapshot),
-            Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.snapshot_scope_covers_request(snapshot),
-            Self::Sqlite(_) => false,
+            _ => false,
         }
     }
 }

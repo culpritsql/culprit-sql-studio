@@ -36,13 +36,11 @@ pub use transport::{
 
 pub const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_ROUTE_NAME_BYTES: usize = 128;
-const MAX_QUEUE_TIMESTAMP_BYTES: usize = 64;
 
 fn valid_queue_timestamp(value: &str) -> bool {
-    value.len() <= MAX_QUEUE_TIMESTAMP_BYTES
-        && value.is_ascii()
+    value.is_ascii()
         && matches!(value.as_bytes().get(10), Some(b'T' | b't'))
-        && chrono::DateTime::parse_from_rfc3339(value).is_ok()
+        && culprit_model::parse_utc_instant(value).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -102,10 +100,6 @@ impl AlertSeverity {
     }
 }
 
-pub fn sanitize_text(value: &str, max_chars: usize) -> String {
-    format::escaped_preview(value.trim(), max_chars).text
-}
-
 /// Literal text inside a Markdown paragraph, heading, or Adaptive Card fact.
 pub fn markdown_text(value: &str) -> String {
     let mut text = String::with_capacity(value.len());
@@ -117,15 +111,6 @@ pub fn markdown_text(value: &str) -> String {
         text.push(ch);
     }
     text
-}
-
-pub fn validate_deep_link(url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    let rest = trimmed.strip_prefix("https://")?;
-    let host_end = rest.find('/').unwrap_or(rest.len());
-    let origin_candidate = &trimmed[..("https://".len() + host_end)];
-    https_origin(origin_candidate)?;
-    if trimmed.len() <= 512 && !trimmed.chars().any(char::is_control) { Some(trimmed.to_string()) } else { None }
 }
 
 /// Deterministic correlation key across PagerDuty, GitHub Issues, Slack, Teams, and webhooks.
@@ -448,7 +433,7 @@ impl Notifier {
         if !valid_queue_timestamp(queued_at) {
             return Err(Error::invalid(t!(
                 "notify.config.invalid_queue_timestamp",
-                limit = format::bytes(MAX_QUEUE_TIMESTAMP_BYTES as f64)
+                limit = format::bytes(culprit_model::MAX_INSTANT_BYTES as f64)
             )));
         }
         let active_routes: BTreeSet<&str> = routes.iter().map(|r| r.name.as_str()).collect();

@@ -3,12 +3,12 @@ mod mssql;
 mod mysql;
 
 use super::CapturedScanEvidence;
-use crate::collector::outbox::{
-    CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
-};
 use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
 use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
+use culprit_native_collector::collector::outbox::{
+    CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
+};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -41,11 +41,10 @@ impl CompletedCaptureAnalysis {
     }
 }
 
+type Decode = Box<dyn FnOnce(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence> + Send>;
+
 enum Attachment {
-    Snapshot {
-        dataset: SnapshotDataset,
-        decode: fn(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence>,
-    },
+    Snapshot { dataset: SnapshotDataset, decode: Decode },
     ResourceSamples(fn(CompletedResourceSamples, culprit_model::Engine) -> Result<CompletedOriginal>),
 }
 fn unsupported() -> culprit_model::error::Error {

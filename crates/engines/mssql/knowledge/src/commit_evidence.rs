@@ -19,10 +19,6 @@ pub fn is_log_catalog_file(native_type: &str) -> bool {
     native_type == "1"
 }
 
-pub fn has_log_records(count: Option<&str>) -> bool {
-    count.and_then(|value| value.parse::<u64>().ok()).is_some_and(|value| value > 0)
-}
-
 pub enum LogContext {
     Transaction,
     Allocation,

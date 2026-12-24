@@ -21,6 +21,9 @@ function PostgresMetadata({ row }: { row: PostgresLogFailureObservation }) {
       <div><dt>{t("ui.native_failures.sql_state")}</dt><dd><code>{row.sql_state}</code></dd></div>
       <div><dt>{t("ui.native_failures.severity")}</dt><dd><code>{row.severity ?? t("ui.common.unknown")}</code></dd></div>
       <div><dt>{t("ui.native_failures.database_context")}</dt><dd><code>{row.database ?? t("ui.common.unknown")}</code></dd></div>
+      <div><dt>{t("native_events.field.application")}</dt><dd><code>{row.client.application ?? t("ui.common.unknown")}</code></dd></div>
+      <div><dt>{t("native_events.field.user")}</dt><dd><code>{row.client.user ?? t("ui.common.unknown")}</code></dd></div>
+      <div><dt>{t("native_events.field.host")}</dt><dd><code>{row.client.host ?? t("ui.common.unknown")}</code></dd></div>
       <div><dt>{t("ui.native_failures.process_id")}</dt><dd><code>{row.process_id ?? t("ui.common.unknown")}</code></dd></div>
       <div><dt>{t("ui.native_failures.session_id")}</dt><dd><code>{row.session_id ?? t("ui.common.unknown")}</code></dd></div>
       <div><dt>{t("ui.native_failures.session_start")}</dt><dd><code>{row.session_start ?? t("ui.common.unknown")}</code></dd></div>

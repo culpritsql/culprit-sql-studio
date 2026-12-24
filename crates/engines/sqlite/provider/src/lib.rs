@@ -6,6 +6,11 @@ mod capture;
 mod collect;
 mod execution;
 mod file;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod native;
 mod plan;
 mod read;
@@ -85,9 +90,9 @@ impl SqliteProvider {
 
 #[cfg(test)]
 fn open(path: &std::path::Path) -> Result<Connection> {
-    let conn = read::open(path)?;
+    let conn = read::open(path, &culprit_read::ReadFence::default().start_work()?)?;
     conn.busy_timeout(Duration::from_secs(2)).map_err(|e| map_error(&e))?;
-    conn.execute_batch("PRAGMA query_only = 1;").map_err(|e| map_error(&e))?;
+    conn.execute_batch(&read::SESSION_SETUP.join(";")).map_err(|e| map_error(&e))?;
     Ok(conn)
 }
 
@@ -149,10 +154,10 @@ async fn interactive<T: Send + 'static>(
 impl SqliteProvider {
     pub fn capture_reader(
         &self,
-        dataset: culprit_sqlite_knowledge::reads::FileDataset,
+        read: &'static culprit_sqlite_knowledge::reads::Read,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<CaptureReader> {
-        CaptureReader::new(self.reader.clone(), dataset, budget)
+        CaptureReader::new(self.reader.clone(), read, budget)
     }
 
     pub fn engine(&self) -> culprit_model::Engine {
@@ -242,7 +247,7 @@ mod tests {
         }
     }
 
-    use culprit_model::{NewIndex, Online};
+    use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, NewIndexSpec, Online};
 
     // Expensive before its first row, but finite: a broken interrupt must fail the test without hanging runtime shutdown.
     const SLOW: &str =
@@ -265,7 +270,7 @@ mod tests {
         for max_queries in [1, CollectionBudget::default().max_queries] {
             let budget = CollectionBudget { max_queries, ..CollectionBudget::default() };
             let mut reader =
-                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables, &budget).unwrap();
+                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables.read(), &budget).unwrap();
             let first = reader.describe().await;
             if max_queries == 1 {
                 let error = first.err().expect("query budget exhausted");
@@ -300,7 +305,7 @@ mod tests {
         let original = path.with_extension("original");
         let mut reader = CaptureReader::new(
             read::FileReader::new(path.clone()),
-            FileDataset::Settings,
+            FileDataset::Settings.read(),
             &CollectionBudget::default(),
         )
         .unwrap();
@@ -677,7 +682,8 @@ mod tests {
     fn index_fixes_execute_in_main_and_attached_schemas() {
         let roster = DRIVER.roster();
         let conn = Connection::open_in_memory().unwrap();
-        let dialect = roster.require(&ID).unwrap().spec().dialect();
+        let spec = roster.require(&ID).unwrap().spec();
+        let dialect = spec.dialect();
         let attached = "audit.\"logs";
         conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached).unwrap())).unwrap();
         let table = "or.\"ders";
@@ -698,17 +704,19 @@ mod tests {
             [("main", true, "ix.\"main"), (attached, true, "ix.\"attached"), ("main", false, "ix.\"unqualified")]
         {
             let target =
-                if qualified { dialect.qualified(&[schema, table]).unwrap() } else { dialect.quote(table).unwrap() };
+                if qualified { AdviceRelation::Qualified { schema, table } } else { AdviceRelation::Table(table) };
             let sql = dialect
-                .create_index(&NewIndex {
-                    target: &target,
+                .create_index_advice(&NewIndexSpec {
+                    target,
                     unique: true,
                     name,
-                    keys: &keys,
+                    keys: AdviceIndexKeys::Catalog(&keys),
                     include: &[],
                     filter: Some(&filter),
                     online: Online::No,
                 })
+                .unwrap()
+                .render(AdviceDisclosure::Granted, dialect, spec.grammar())
                 .unwrap();
             conn.execute_batch(&sql).unwrap_or_else(|error| panic!("{sql}\n{error}"));
             let found: (String, bool) = conn

@@ -1,6 +1,5 @@
 //! Exercise the real CLI parser, saved command dispatcher and MCP server with one provisioned
 //! workspace. Each command reopens the saved route. Only the in-memory secret store is shared.
-use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
@@ -9,23 +8,32 @@ use culprit_workspace::{Workspace, reports::fixtures::ReportFixture, secrets::Me
 
 use crate::{Cli, Out, dispatch};
 
-use crate::test_support::{disclosure_probe, disclosure_snapshot};
+use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan};
 
+mod agreement;
 mod plan_parity;
 
 struct SavedWorkspace {
     workspace: Arc<Workspace>,
+    /// Gives an opened workspace what reads its databases. Without it no database is read.
+    reading: Reading,
     store: Arc<Memory>,
     root: tempfile::TempDir,
 }
 
+type Reading = Box<dyn Fn(Workspace) -> Workspace + Send + Sync>;
+
 impl SavedWorkspace {
     fn new() -> Self {
+        Self::reading(|workspace| workspace)
+    }
+
+    fn reading(reading: impl Fn(Workspace) -> Workspace + Send + Sync + 'static) -> Self {
         let root = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let store = Arc::new(Memory::default());
         let workspace = Workspace::create_in(root.path().join("workspace"), roster, store.clone()).unwrap();
-        Self { workspace: Arc::new(workspace), store, root }
+        Self { workspace: Arc::new(reading(workspace)), reading: Box::new(reading), store, root }
     }
 
     async fn publish(&self, arguments: &[&str]) -> String {
@@ -36,7 +44,9 @@ impl SavedWorkspace {
                 .unwrap();
         let mut document = tempfile::tempfile().unwrap();
         let out = Out::plain(cli.format.unwrap_or(crate::Format::Json), Some(document.try_clone().unwrap()));
+        let workspace = (self.reading)(workspace);
         assert_eq!(dispatch(cli.command, workspace, &out).await.unwrap(), 0, "{arguments:?}");
+        out.flush().unwrap();
         document.rewind().unwrap();
         let mut rendered = String::new();
         document.read_to_string(&mut rendered).unwrap();
@@ -73,8 +83,8 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     reports::save_for_connection(ws, name, &report).unwrap();
     for document in [saved.publish(&["export", name]).await, saved.publish(&["export", name, "--html"]).await] {
         assert_eq!(violation(&document), None);
-        let handle = format!("….{}.{}", disclosure_probe::SCHEMA, disclosure_probe::TABLE);
-        // Both the query handle in the finding and its SQL keep the complete public name.
+        let handle = format!("{}.{}", disclosure_probe::SCHEMA, disclosure_probe::TABLE);
+        // Both the query handle in the finding and its SQL keep the complete name.
         assert!(document.matches(&handle).count() >= 2, "{handle}");
     }
     let original = saved.publish(&["export", name, "--no-redact"]).await;
@@ -89,10 +99,53 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
 }
 
 #[tokio::test]
+async fn a_plan_of_another_engine_and_the_passwords_in_a_scan_are_masked_in_every_answer() {
+    use culprit_workspace::{NewConnection, reports};
+    let scans = disclosure_snapshot::engines().into_iter().flat_map(|engine| {
+        let (with_passwords, planted) =
+            disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(&engine));
+        assert!(!planted.is_empty(), "{}", engine.as_str());
+        let foreign = foreign_plan::snapshot_with_a_foreign_plan(&engine);
+        [(engine.clone(), foreign), (engine, with_passwords)]
+    });
+    for (engine, snapshot) in scans {
+        let saved = SavedWorkspace::new();
+        let ws = &saved.workspace;
+        let input = if engine == culprit_portable_roster::engine_ids::SQLITE {
+            "sqlite:///offline/fixture.sqlite".to_owned()
+        } else {
+            format!("{}://reader@fixture.invalid/shop", engine.as_str())
+        };
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: input.into(),
+                engine: Some(engine.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        let owner = ws.roster().require(&engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+        reports::save_for_connection(ws, "shop", &report).unwrap();
+        let findings = saved.json(&["--format", "json", "findings", "shop"]).await;
+        let ids = findings["findings"].as_array().unwrap().iter().map(|finding| finding["id"].as_str().unwrap());
+        let shown = ids.map(|id| vec!["show", "shop", id]);
+        for command in [vec!["findings", "shop"], vec!["top", "shop"]].into_iter().chain(shown) {
+            let answer = saved.publish(&[&["--format", "json"], command.as_slice()].concat()).await;
+            assert_eq!(disclosure_probe::violation(&answer), None, "{}: {command:?}", engine.as_str());
+        }
+        for command in [["export", "shop"].as_slice(), &["export", "shop", "--html"], &["findings", "shop"]] {
+            let answer = saved.publish(command).await;
+            assert_eq!(disclosure_probe::violation(&answer), None, "{}: {command:?}", engine.as_str());
+        }
+    }
+}
+
+#[tokio::test]
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     use culprit_core::Report;
     use culprit_core::telemetry::TelemetryRecord;
-    use culprit_model::{AuthKind, SensitiveKind};
+    use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
     use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, reports};
@@ -143,7 +196,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     // job projection. Both front doors must recover it from the recorded facts.
     let mut original = json!({});
     culprit_workspace::presentation::sections::ReportSections::prepared(&report.sections)
-        .write_json(&mut original, None);
+        .write_json(&mut original, false);
     // A replayed observation owns its clock even when the enclosing scan started earlier.
     original["job_section"]["header"]["provenance"]["taken_at"] =
         json!(source.observation.snapshot().unwrap().observed_until);
@@ -161,7 +214,15 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(mcp["connection_outcomes_unavailable"], cli["connection_outcomes_unavailable"]);
     assert!(cli.get("connection_outcomes").is_none());
     assert!(mcp.get("connection_outcomes").is_none());
-    assert_eq!(mcp["sections"], cli["sections"]);
+    // An agent gets the first entries of a section and their count.
+    let with_counts = |sections: &Value| {
+        let mut sections = sections.clone();
+        for section in sections.as_array_mut().unwrap() {
+            section["entries"] = json!({"available": 0, "presented": 0});
+        }
+        sections
+    };
+    assert_eq!(mcp["sections"], with_counts(&cli["sections"]));
     let history =
         cli["sections"].as_array().unwrap().iter().find(|section| section["header"]["id"] == "suspect_pages").unwrap();
     assert_eq!(history["header"]["status"], "unavailable");
@@ -185,7 +246,6 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
             .any(|metric| { metric["key"] == "view.mssql_agent_jobs.field.service_status" && metric["text"] == "4" })
     );
     assert!(!jobs.to_string().contains("private-recorded-server"));
-    let masker = ws.require_local_saved_report(name).unwrap().identity_masker().unwrap();
 
     ws.set_agent_access(name, AgentAccess::Query).unwrap();
     let reply = server.handle("contract", "waits", arguments).await;
@@ -196,20 +256,10 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(query["job_rows"], mcp["job_rows"]);
     assert_eq!(query["job_section"]["rows"], json!(original_rows[..presented]));
     assert_eq!(query["job_section"]["header"], original["job_section"]["header"]);
-    assert_eq!(query["sections"], original["sections"]);
-    for (private, public) in original_rows.iter().zip(rows) {
-        assert_eq!(public["state"], private["state"]);
-        assert_eq!(public["occurred_at"], private["occurred_at"]);
-        let observation = private["observation_key"].as_str().unwrap();
-        let token = masker.stamp(SensitiveKind::ObservationId, observation).unwrap();
-        assert_eq!(public["observation_key"], token.as_str());
-        assert_ne!(public["observation_key"], observation);
-        if let Some(id) = private["job_id"].as_str() {
-            let token = masker.stamp(SensitiveKind::NativeIdentity, id).unwrap();
-            assert_eq!(public["job_id"], token.as_str());
-            assert_ne!(public["job_id"], id);
-        } else {
-            assert!(private["job_id"].is_null() && public["job_id"].is_null());
+    assert_eq!(query["sections"], with_counts(&original["sections"]));
+    for (original, shared) in original_rows.iter().zip(rows) {
+        for field in ["state", "occurred_at", "observation_key", "job_id"] {
+            assert_eq!(shared[field], original[field], "{field}");
         }
     }
 }
@@ -256,7 +306,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
     yugabyte::set_node_resources(
         &mut snapshot,
         Some(NodeResources {
-            source: culprit_model::LocalizedText::raw("Native cluster measurements"),
+            source: culprit_model::LocalizedText::engine("Native cluster measurements"),
             observed_from: "2026-10-01T10:00:00.001Z".into(),
             observed_until: "2026-10-01T10:00:01.999Z".into(),
             nodes_expected: Some(13),
@@ -283,12 +333,12 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         yugabyte::set_termination_history(
             &mut snapshot,
             available.then(|| TerminationHistory {
-                source: culprit_model::LocalizedText::raw("Native termination buffer"),
+                source: culprit_model::LocalizedText::engine("Native termination buffer"),
                 requested_start: "2026-09-30T10:00:00Z".into(),
                 requested_end: "2026-10-01T10:00:00Z".into(),
                 scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
-                visibility: culprit_model::LocalizedText::raw("Login scope"),
+                visibility: culprit_model::message!("provider.yugabyte.terminations.complete_visibility").into(),
                 partial: false,
                 notes: vec![],
                 events: vec![],
@@ -316,20 +366,23 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         ws.set_agent_access(name, AgentAccess::Stats).unwrap();
         for key in ["node_resources", "terminations", "terminations_unavailable"] {
             assert_eq!(cli.get(key), mcp.get(key), "{key}");
+        }
+        for key in ["node_resources", "terminations"] {
             assert_eq!(granted.get(key), mcp.get(key), "{key}");
         }
-        for shared in [&cli["waits"], &mcp] {
-            let preview = &shared["categories"][0]["queries"][0];
+        for shared in [&cli, &mcp] {
+            let preview = &shared["waits"]["categories"][0]["queries"][0];
             assert_eq!(preview["id"], query_id);
             assert_eq!(preview["text"], "SELECT '?' AS sample");
             assert!(!shared.to_string().contains("wait-query-canary"));
         }
-        let preview = &granted["categories"][0]["queries"][0];
+        let preview = &granted["waits"]["categories"][0]["queries"][0];
         assert_eq!(preview["id"], query_id);
         assert_eq!(preview["text"], sql);
         let text = saved.publish(&["--format", "text", "waits", name]).await;
         assert!(!text.contains("wait-query-canary"));
         let resources = &cli["node_resources"];
+        assert_eq!(resources["source"]["text"], "Native cluster measurements");
         assert_eq!(resources["observed_until"], "2026-10-01T10:00:01.999Z");
         assert!(text.contains(resources["observed_until"].as_str().unwrap()));
         assert_eq!(resources["nodes_retained"], 13);
@@ -340,11 +393,13 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         assert_eq!(resources["nodes"][1]["cpu_user_fraction"], 0.0);
         if available {
             assert_eq!(cli["terminations"]["records_retained"], 0);
+            assert_eq!(cli["terminations"]["source"]["text"], "Native termination buffer");
             assert_eq!(cli["terminations"]["requested_end"], "2026-10-01T10:00:00Z");
             assert!(text.contains(cli["terminations"]["requested_end"].as_str().unwrap()));
             assert!(cli.get("terminations_unavailable").is_none());
         } else {
             assert_eq!(cli["terminations_unavailable"], culprit_model::t!("core.redact.collection_omitted"));
+            assert_eq!(granted["terminations_unavailable"], "Native termination history unavailable.");
             assert!(text.contains(cli["terminations_unavailable"].as_str().unwrap()));
             assert!(cli.get("terminations").is_none());
         }
@@ -357,23 +412,15 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         if available {
             let history = yugabyte::termination_history(&saved.snapshot).unwrap();
             assert_eq!(history.source.text(), "Native termination buffer");
-            assert_eq!(history.visibility.text(), "Login scope");
         } else {
             assert_eq!(
                 saved.snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]).as_deref(),
                 Some("Native termination history unavailable.")
             );
         }
-        for public in [cli.to_string(), mcp.to_string(), granted.to_string(), text] {
-            for private in [
-                "Native cluster measurements",
-                "Native termination buffer",
-                "Login scope",
-                "Native termination history unavailable.",
-                private_node.as_str(),
-            ] {
-                assert!(!public.contains(private), "shared cluster output exposed {private}");
-            }
+        assert!(resources.to_string().contains(&private_node));
+        for public in [cli.to_string(), mcp.to_string(), text] {
+            assert!(!public.contains("Native termination history unavailable."), "{public}");
         }
     }
 }
@@ -449,135 +496,4 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
             assert!(!public.contains(private), "{public}");
         }
     }
-}
-
-#[tokio::test]
-async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native_receipt() {
-    use culprit_core::SnapshotDraft;
-    use culprit_core::telemetry::*;
-    use culprit_model::AuthKind;
-    use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
-    use culprit_portable_roster::engine_ids;
-    use culprit_protocol::{ReferenceCoverage, TelemetryStream};
-    use culprit_workspace::fixture_admission::recorded::saved_query_fragments;
-    use culprit_workspace::{AgentAccess, NewConnection, reports};
-    use serde_json::{Value, json};
-
-    fn read(
-        source: CollectionDescription,
-        rows: Vec<TelemetryRecord>,
-        stream: TelemetryStream,
-    ) -> Box<CapturedQueryHistoryRead> {
-        let capture = CaptureIdentity {
-            observation_id: "query-fragments-original".into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "fixture-outbox".into(),
-                owner_epoch: "1".into(),
-                sequence: "1".into(),
-            }),
-        };
-        let rows = rows
-            .into_iter()
-            .filter(|row| {
-                matches!(
-                    (stream, row),
-                    (TelemetryStream::QueryRuntime, TelemetryRecord::QueryRuntime(_))
-                        | (TelemetryStream::QueryWaits, TelemetryRecord::QueryWaits(_))
-                )
-            })
-            .enumerate()
-            .map(|(ordinal, row)| (ExportedRecord::new(&source, &capture, row).unwrap(), ordinal as u32))
-            .collect::<Vec<_>>();
-        let receipt = CapturedReadRef::new(
-            &source,
-            capture,
-            digest(b"private-fragment-manifest"),
-            vec![CapturedStreamRows { stream, rows: rows.len() as u32 }],
-        )
-        .unwrap();
-        Box::new(
-            CapturedQueryHistoryRead::from_exports(
-                source,
-                receipt,
-                ReferenceCoverage::default(),
-                ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
-                rows.into_iter().map(Ok),
-                true,
-            )
-            .unwrap(),
-        )
-    }
-
-    let saved = SavedWorkspace::new();
-    let ws = saved.workspace.clone();
-    let name = "saved-fragments";
-    ws.connections()
-        .add(NewConnection {
-            name: name.into(),
-            input: "Server=source.example,14333;Database=culprit_demo".into(),
-            engine: Some(engine_ids::MSSQL),
-            auth: Some(AuthKind::PASSWORD),
-            ..Default::default()
-        })
-        .unwrap();
-    ws.set_agent_access(name, AgentAccess::Stats).unwrap();
-    let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.identity = None;
-    let ((source, rows), (wait_source, wait_rows)) = saved_query_fragments();
-    assert_eq!(source.target, wait_source.target);
-    let database = source.target.database().unwrap();
-    assert_eq!(database.engine, snapshot.server.engine);
-    snapshot.server.database.clone_from(&database.database);
-    let runtime_window = source.query_history().unwrap().interval.clone();
-    let runtime = read(source, rows, TelemetryStream::QueryRuntime);
-    culprit_core::facts::mssql::set_runtime_fragments(
-        &mut snapshot,
-        Some(Box::new(RecordedQueryHistoryRead::Captured { read: runtime })),
-    )
-    .unwrap();
-    let wait_window = wait_source.query_history().unwrap().interval.clone();
-    let waits = read(wait_source, wait_rows, TelemetryStream::QueryWaits);
-    culprit_core::facts::mssql::set_query_wait_fragments(
-        &mut snapshot,
-        Some(Box::new(RecordedQueryHistoryRead::Captured { read: waits })),
-    )
-    .unwrap();
-    let owner = ws.roster().require(&snapshot.server.engine).unwrap();
-    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
-    reports::save_for_connection(&ws, name, &report).unwrap();
-
-    let cli = saved.json(&["--format", "json", "waits", name]).await;
-    let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
-    let args = json!({ "connection": name, "report_id": report.snapshot.id }).as_object().unwrap().clone();
-    let reply = server.handle("contract", "waits", args.clone()).await;
-    let mcp: Value = serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
-    assert_ne!(reply.is_error, Some(true), "{mcp}");
-    ws.set_agent_access(name, AgentAccess::Query).unwrap();
-    let query_reply = server.handle("contract", "waits", args).await;
-    assert_ne!(query_reply.is_error, Some(true));
-    let query: Value = serde_json::from_str(&query_reply.content[0].as_text().unwrap().text).unwrap();
-    let markdown = saved.publish(&["--format", "md", "waits", name]).await;
-    assert!(markdown.contains("2020-01-02T00:00:01Z"));
-    assert!(markdown.contains(runtime_window.from.as_str()));
-    assert!(markdown.contains(wait_window.until.as_str()));
-    assert!(!markdown.contains("fixture-outbox"));
-    for (key, window) in [("runtime_fragments", runtime_window), ("query_wait_fragments", wait_window)] {
-        let section = &cli[key];
-        assert_eq!(&mcp[key], section);
-        assert_eq!(&query[key], section);
-        assert_eq!(section["history_window"], json!({ "from": window.from, "until": window.until }));
-        assert_eq!(section["collected_until"], "2020-01-02T00:00:01Z");
-        assert_eq!(section["entries_presented"], 2);
-        assert!(section["entries"][0]["reference"].is_string());
-        assert!(section.get("description").is_none() && section.get("read").is_none());
-        assert!(section["entries"][0].get("native").is_none());
-        assert!(!section.to_string().contains("fixture-outbox"));
-    }
-    assert!(cli["runtime_fragments"].to_string().contains("9007199254740993"));
-    let wait = culprit_model::t!(
-        "view.query_wait_fragments.quantity",
-        value = culprit_model::format::digits("9007199254740993".into()),
-        unit = "µs"
-    );
-    assert_eq!(cli["query_wait_fragments"]["entries"][0]["metrics"][0]["text"], wait);
 }

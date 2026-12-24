@@ -62,7 +62,7 @@ export function PlanHead({
   const weighed = plan != null && (canPlanEstimates(plan.engine) || plan.kind === "actual");
   const label = kindLabel ?? (plan ? planKindLabel(plan) : "");
   return (
-    <div className="pv-head">
+    <div className="culprit-pv pv-head">
       <span className="pv-kind">
         <span className="pv-kind-label">{label}</span>
         {note && (

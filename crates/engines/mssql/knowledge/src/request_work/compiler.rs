@@ -309,11 +309,14 @@ impl Gateway {
         }
         Ok(Some(Signal {
             measurement_scope: Some(MeasurementScope::Server),
-            healthy_message: Some(culprit_model::message!(
-                "provider.mssql.signal.compiler_gateway.context",
-                active = culprit_model::i18n::MessageValue::Count(self.active as f64),
-                maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
-            )),
+            healthy: Some(
+                culprit_model::message!(
+                    "provider.mssql.signal.compiler_gateway.context",
+                    active = culprit_model::i18n::MessageValue::Count(self.active as f64),
+                    maximum = culprit_model::i18n::MessageValue::Count(self.maximum as f64)
+                )
+                .into(),
+            ),
             ..Signal::new(
                 &format!("compiler-gateway:{}", self.counters().key()?),
                 culprit_model::message!(
@@ -443,5 +446,46 @@ mod participant_tests {
         assert_eq!(coverage.stopped, Some(super::CollectionStop::SourceUnavailable));
         assert!(!read(FocusedRequestMembership::NotObserved, None).is_complete_scope());
         assert!(!read(FocusedRequestMembership::Unavailable, None).is_complete_scope());
+    }
+}
+
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
+
+    fn counters() -> NativeCounterSet {
+        decode_gateways([&reads::fixture::row()]).unwrap()[0].counters()
+    }
+
+    #[test]
+    fn a_gateway_is_one_gate_of_one_pool_with_its_own_counters() {
+        let own = counters();
+        let facts = CompilerGatewayFacts::from_counters(&own).unwrap();
+        assert_eq!((facts.resource_pool_id, facts.maximum_compilers, facts.waiting_compilers), ("2", 1, 2));
+        assert!(facts.required && facts.threshold_bytes == Some(9_007_199_254_740_993));
+
+        let accepted = |change: &dyn Fn(&mut NativeCounterSet)| {
+            let mut counters = counters();
+            change(&mut counters);
+            CompilerGatewayFacts::from_counters(&counters).is_ok()
+        };
+        let labelled = |name: &'static str, value: &'static str| {
+            accepted(&|counters| {
+                counters.identity.qualifiers.insert(name.into(), value.into());
+            })
+        };
+        assert!(labelled("resource_pool_id", "3"));
+        assert!(!labelled("resource_pool_id", "-3") && !labelled("resource_pool_id", "03"));
+        assert!(!labelled("native_object", "sys.dm_os_schedulers"));
+        assert!(!labelled("another label", "2"));
+        assert!(!accepted(&|counters| {
+            counters.properties.insert("is_active".into(), "2".into());
+        }));
+        assert!(!accepted(&|counters| {
+            counters.properties.insert("threshold".into(), "1".into());
+        }));
+        assert!(!accepted(&|counters| {
+            counters.counters.pop();
+        }));
     }
 }

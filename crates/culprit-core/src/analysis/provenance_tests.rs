@@ -222,7 +222,7 @@ impl Check for ObservedDescription {
             title: format!("observation-{count}"),
             category: culprit_model::finding::Category::Queries,
             description: String::new(),
-            engines: engines.where_supported(|_| true),
+            engines: engines.ids(),
             requires: vec![],
         }
     }
@@ -346,9 +346,9 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             if self.retained {
                 query.plan_history = Some(crate::PlanHistory {
-                    source: culprit_model::LocalizedText::raw("saved plan"),
+                    source: culprit_model::LocalizedText::engine("saved plan"),
                     kind: culprit_model::workload::PlanHistoryKind::Workload,
-                    note: culprit_model::LocalizedText::raw("retained plan"),
+                    note: culprit_model::LocalizedText::engine("retained plan"),
                     captured_plan_id: None,
                     captured_plan: Some(self.plan.clone()),
                 });

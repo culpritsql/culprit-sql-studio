@@ -9,6 +9,9 @@ pub use crate::catalog::sql::PartitionSelection as Selection;
 
 pub use crate::catalog::sql::partitions as select_sql;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Boundary>> {
     let rows = super::bounded_rows(
         reader,
@@ -30,3 +33,6 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Bound
     }
     Ok(values)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,5 +1,6 @@
 use crate::analysis::views::replication::render;
 use crate::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::{MeasurementScope, t};
 use culprit_mssql::replication::samples::Sample;
@@ -54,7 +55,7 @@ fn replica() -> AvailabilityReplicaContext {
         last_connect_error_without_offset: None,
         failover_mode: Some(1),
         native_failover_mode: Some("MANUAL".into()),
-        session_timeout_seconds: Some("10".into()),
+        session_timeout_seconds: Some(Counter::new(10)),
         primary_role_allow_connections: Some(2),
         native_primary_role_allow_connections: Some("ALL".into()),
         secondary_role_allow_connections: Some(1),
@@ -83,7 +84,7 @@ fn group() -> AvailabilityGroupContext {
         synchronization_health: Some(0),
         native_synchronization_health: Some("NOT_HEALTHY".into()),
         failure_condition_level: Some(3),
-        health_check_timeout_ms: Some("30000".into()),
+        health_check_timeout_ms: Some(Counter::new(30_000)),
         automated_backup_preference: Some(2),
         native_automated_backup_preference: Some("SECONDARY".into()),
         is_distributed: Some(false),
@@ -92,8 +93,8 @@ fn group() -> AvailabilityGroupContext {
         database_failover: None,
         cluster_type: None,
         native_cluster_type: None,
-        required_synchronized_secondaries_to_commit: Some("0".into()),
-        configuration_sequence: Some("9007199254740993".into()),
+        required_synchronized_secondaries_to_commit: Some(Counter::new(0)),
+        configuration_sequence: Some(Counter::new(9_007_199_254_740_993)),
     }
 }
 
@@ -127,9 +128,9 @@ fn exact_native_positions_queues_and_unzoned_times_are_preserved_without_an_eta_
     sample.progress.last_redone_lsn = Some("9007199254740993".into());
     sample.progress.last_commit_lsn = Some("9007199254740992".into());
     sample.progress.last_sent_without_offset = Some("2020-01-01T01:00:00.0030000".into());
-    sample.progress.log_send_queue_kb = Some("9007199254740993".into());
-    sample.progress.redo_queue_kb = Some("0".into());
-    sample.progress.redo_rate_kb_per_second = Some("123456789".into());
+    sample.progress.log_send_queue_kb = Some(Counter::new(9_007_199_254_740_993));
+    sample.progress.redo_queue_kb = Some(Counter::new(0));
+    sample.progress.redo_rate_kb_per_second = Some(Counter::new(123_456_789));
     let result = explain_database(sample);
     let fields = values(&result);
     assert_eq!(fields["recovery_lsn"], Some("9999999999999999999999999"));
@@ -155,7 +156,7 @@ fn a_suspended_native_zero_lag_point_is_not_recovery_and_reason_only_explains_ac
     let mut sample = database();
     sample.progress.suspend_reason = Some(0);
     sample.progress.native_suspend_reason = Some("SUSPEND_FROM_USER".into());
-    sample.progress.secondary_lag_seconds = Some("0".into());
+    sample.progress.secondary_lag_seconds = Some(Counter::new(0));
     for suspended in [Some(true), Some(false), None] {
         sample.progress.is_suspended = suspended;
         let result = explain_database(sample.clone());
@@ -247,7 +248,7 @@ fn geo_primary_secondary_and_unknown_roles_keep_separate_clock_availability() {
         link_id: GROUP.into(),
         role: Some(0),
         state: Some(2),
-        lag_seconds: Some("0".into()),
+        lag_seconds: Some(Counter::new(0)),
         last_replication_at: Some("2020-01-01T00:00:00Z".into()),
         last_commit_at: Some("2020-01-01T00:00:01.123456700Z".into()),
         secondary_allow_connections: Some(0),

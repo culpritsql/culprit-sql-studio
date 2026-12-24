@@ -9,6 +9,8 @@ template = ".github/wasm-repo/"
 [viewer]
 package = "packages/culprit-plan-viewer/"
 stylesheet = "packages/culprit-plan-viewer/src/styles.css"
+controls = "packages/culprit-plan-viewer/src/controls.css"
+theme = "packages/culprit-plan-viewer/src/theme.css"
 template = ".github/plan-viewer-repo/"
 english = "locales/en.json"
 cardinals = "locales/.cldr/cardinals.json"

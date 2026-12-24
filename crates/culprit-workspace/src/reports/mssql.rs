@@ -7,16 +7,8 @@ pub(crate) type DatabasePropertiesReport = culprit_mssql_portable::reports::cata
 pub(crate) type IndexedViewsReport =
     culprit_mssql_portable::reports::catalog::IndexedViewsReport<culprit_protocol::NativeReadContext>;
 
-pub(crate) type ConfiguredLogRateReport =
-    culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
-pub(crate) type HyperscaleLogComponentReport =
-    culprit_mssql_portable::reports::capacity::HyperscaleLogComponentReport<culprit_protocol::NativeReadContext>;
 pub(crate) type PerformanceCounterReport =
     culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;
-pub(crate) type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
-    culprit_protocol::CollectionTarget,
-    culprit_protocol::ObservationReadContext,
->;
 
 pub(crate) type CdcReport =
     culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
@@ -46,11 +38,6 @@ pub(crate) type SchedulerReport =
 pub(crate) type NumaNodeReport =
     culprit_mssql_portable::reports::instance::NumaNodeReport<culprit_protocol::ObservationReadContext>;
 
-pub(crate) type MemoryClerkReport =
-    culprit_mssql_portable::reports::memory::MemoryClerkReport<culprit_protocol::ObservationReadContext>;
-pub(crate) type TempdbMetadataMemoryReport =
-    culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
-
 pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::StorageReport<
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,
@@ -79,16 +66,6 @@ pub(crate) type BackupHistoryReport =
 
 pub(crate) type PageTaskHolderTargetCheck =
     culprit_mssql_portable::reports::page_waits::PageTaskHolderTargetCheck<culprit_protocol::NativeReadContext>;
-pub(crate) type PageWaitActivityReference =
-    culprit_mssql_portable::reports::page_waits::PageWaitActivityReference<culprit_protocol::DiagnosticEvidenceRef>;
-pub(crate) type PageWaitBlockingContext =
-    culprit_mssql_portable::reports::page_waits::PageWaitBlockingContext<culprit_protocol::DiagnosticEvidenceRef>;
-pub(crate) type PageWaitBlockingParticipation =
-    culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation<
-        culprit_protocol::DiagnosticEvidenceRef,
-        culprit_protocol::NativeReadContext,
-        culprit_protocol::activity::ActivityWaitOwner,
-    >;
 pub(crate) type PageWaitReport = culprit_mssql_portable::reports::page_waits::PageWaitReport<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,

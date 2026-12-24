@@ -1,13 +1,13 @@
 //! The scan and lazy projections shared by all checks in one run.
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
-use culprit_check_kit::{Check, Scan};
+use culprit_check_kit::{Check, Findings, Scan};
 use culprit_checks::{
     AdmittedScan,
     indexes::{AdmittedCatalog, filter_groups::PreparedScans},
     posture::PostureInput,
 };
-use culprit_model::{EngineRefusal, Result};
+use culprit_model::{EngineRefusal, FindingId, Result};
 
 use super::{indexes::diagnosis, mssql};
 use crate::{Finding, ResolvedSnapshot};
@@ -21,6 +21,7 @@ pub(crate) struct CheckContext<'s> {
     scans: OnceCell<Result<PreparedScans<'s>>>,
     posture: OnceCell<PostureInput<'s>>,
     pub(super) mssql: mssql::prepared::Inputs<'s>,
+    unlisted: RefCell<Vec<FindingId>>,
 }
 
 impl<'s> CheckContext<'s> {
@@ -35,6 +36,7 @@ impl<'s> CheckContext<'s> {
             scans: OnceCell::new(),
             posture: OnceCell::new(),
             mssql: mssql::prepared::Inputs::default(),
+            unlisted: RefCell::default(),
         })
     }
 
@@ -67,14 +69,24 @@ impl<'s> CheckContext<'s> {
     }
 
     pub(crate) fn evaluate(&self, check: &dyn Check) -> Result<Vec<Finding>> {
-        Ok(self.admitted.evaluate(check)?.into_iter().map(Finding::from).collect())
+        Ok(self.list(self.admitted.evaluate(check)?.map(Finding::from)))
+    }
+
+    /// Set the findings aside that the report has no room for, until [`Self::with_unlisted`] asks for them.
+    pub(super) fn list<T>(&self, found: Findings<T>) -> Vec<T> {
+        self.unlisted.borrow_mut().extend(found.unlisted);
+        found.listed
+    }
+
+    pub(crate) fn with_unlisted<T>(&self, listed: Vec<T>) -> Findings<T> {
+        Findings { listed, unlisted: self.unlisted.take() }
     }
 
     pub(in crate::analysis) fn extensions<'c>(
         &self,
         checks: &[&'c dyn Check],
         claimed: std::collections::BTreeSet<&'c culprit_model::CheckId>,
-    ) -> Result<Vec<culprit_check_kit::Finding>> {
+    ) -> Result<Findings> {
         self.admitted.evaluate_extensions(checks, claimed)
     }
 }

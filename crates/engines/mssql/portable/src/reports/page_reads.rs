@@ -201,3 +201,6 @@ pub struct PageServerReadReport<Ref, Read, Evidence, Coverage> {
     #[ts(optional)]
     pub definition_read: Option<Box<QueryStoreDefinitionRead>>,
 }
+
+#[cfg(test)]
+mod tests;

@@ -5,9 +5,11 @@ use crate::catalog::database_properties::{
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{Coverage, Error, ErrorCode, Result};
 use culprit_protocol::CollectionStop;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod replica_role;
 
 const PREFIX: &str = "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,CAST(0 AS int) AS property_error_number,@culprit_properties_database_id AS selected_database_id,@culprit_properties_database_name AS selected_database,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS native_engine_edition,d.database_id AS catalog_database_id,d.name AS database_name,CONVERT(varchar(23),d.create_date,126) AS catalog_created_without_offset,d.state,d.state_desc,d.user_access,d.user_access_desc,CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(128)) AS updateability,d.is_read_only,d.is_in_standby,d.is_broker_enabled,d.collation_name,d.compatibility_level,d.snapshot_isolation_state,d.snapshot_isolation_state_desc,d.is_read_committed_snapshot_on,d.is_auto_shrink_on,d.is_auto_create_stats_on,d.is_auto_update_stats_on,d.is_auto_update_stats_async_on,d.is_parameterization_forced";
@@ -177,21 +179,20 @@ pub async fn collect_posture(
     client: &mut impl SqlServerSession,
     probe: &crate::probe::Probe,
     properties: Option<&DatabasePropertiesRead>,
+    coverage: &mut Coverage,
 ) -> Option<DatabasePosture> {
-    let last_integrity_check_days =
-        properties.and_then(|read| read.scan_integrity_check_days(probe.capabilities.deployment));
+    let integrity_check = properties.and_then(|read| read.scan_integrity_check(probe.capabilities.deployment));
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
-        crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
+        let count = crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
             .await
-            .ok()
-            .and_then(|row| integer(&row, "unencrypted_sessions").ok())
-            .and_then(|count| u64::try_from(count).ok())
+            .and_then(|row| Ok(integer(&row, "unencrypted_sessions")?.unsigned_abs()));
+        crate::sources::read(coverage, &crate::sources::UNENCRYPTED_SESSIONS, count, || probe.grant_hint())
     } else {
         None
     };
 
-    DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
+    DatabasePosture::observed(unencrypted_sessions, integrity_check)
 }
 
 #[cfg(test)]
@@ -214,3 +215,6 @@ mod tests {
         assert!(!sql.contains("SELECT *"));
     }
 }
+
+#[cfg(test)]
+mod read_tests;

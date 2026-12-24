@@ -25,15 +25,15 @@ fn populate_backup_history(
         original.is_read_complete(),
     )?;
     RetainedCoverage::record(&mut snapshot.sources, culprit_mssql::backup_history::source_outcome(&report)?);
-    if let Some(age) = culprit_mssql::backup_history::last_full_backup(&report) {
-        if let Some(key) = age.observation_key {
+    if let Some(backup) = culprit_mssql::backup_history::last_full_backup(&report) {
+        if let Some(key) = backup.observation_key() {
             let &(position, _) = points
                 .iter()
                 .find(|(_, row)| row.source == MSSQL_BACKUP_HISTORY_SOURCE && row.key == key)
                 .ok_or_else(|| locate_error!(invalid()))?;
             measured.record(FindingCause::FullBackupAge, position);
         }
-        snapshot.posture_or_insert_default()?.last_full_backup_days = Some(age.days);
+        backup.record(snapshot.posture_or_insert_default()?);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())
@@ -52,12 +52,14 @@ fn populate_plan_cache(
         points.iter().map(|&(position, row)| PlanCacheSummary::recorded_counter(row).map(|sample| (position, sample)));
     let complete = original.is_read_complete();
     let summary = PlanCacheSummary::retained(&header.sources, samples, complete)?;
-    snapshot.plan_cache = summary.map(|point| {
+    let plan_cache = summary.map(|point| {
         for position in point.advice_positions {
             measured.record(FindingCause::PlanCache, position);
         }
         point.application
     });
+    snapshot.native =
+        Some(culprit_mssql::snapshot_facts::MssqlSnapshotFacts { plan_cache, ..Default::default() }.into());
     culprit_evidence::original_projection::state::record_sources(
         &mut snapshot.sources,
         &header.sources,
@@ -128,16 +130,16 @@ pub(crate) fn apply_operational_population(
         return Ok(());
     }
     if header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
-        let storage = StorageRead::from_borrowed(original.source(), rows(), complete)?;
+        let storage = StorageRead::from_source(original.source(), rows(), complete)?;
         apply_retained_storage(snapshot, storage)?;
     }
     let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {
         return Ok(());
     };
     let properties = DatabasePropertiesRead::from_rows(original.source(), rows(), complete)?;
-    if let Some(days) = properties.retained_integrity_check_days() {
+    if let Some(check) = properties.retained_integrity_check() {
         measured.record(FindingCause::IntegrityCheckAge, position);
-        snapshot.posture_or_insert_default()?.last_integrity_check_days = Some(days);
+        check.record(snapshot.posture_or_insert_default()?);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())

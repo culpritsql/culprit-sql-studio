@@ -1,5 +1,6 @@
 //! SQL Server's pure read declarations and native authority checks.
 
+pub use check_list::MssqlCheck;
 pub use culprit_mssql_portable::ID;
 pub use culprit_mssql_portable::mssql_statistics_target as statistics_maintenance_table;
 
@@ -7,18 +8,22 @@ const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 
 #[cfg(test)]
 mod bindings;
+#[cfg(test)]
+mod tests;
 
 pub mod activity;
 pub mod agent_jobs;
 pub mod analysis_policy;
 pub mod backup_history;
-#[cfg(feature = "plan-codecs")]
+#[cfg(feature = "native-reads")]
 pub mod capture_recipes;
 pub mod catalog;
+mod check_list;
 pub mod columnstore_rowgroups;
 pub mod commit_evidence;
 pub mod config_check;
 pub mod configured_log_rates;
+mod connection_churn;
 pub mod database_identity;
 pub mod dataset;
 pub mod deadlock_history;
@@ -32,9 +37,11 @@ pub mod included_columns;
 pub mod index_filter;
 pub mod index_widening;
 pub mod instance;
+pub mod labelled;
 pub mod last_actual_plans;
 pub mod local_point;
 pub mod local_source;
+pub mod lost_read;
 pub mod native_failures;
 mod native_time;
 pub mod operational_sections;
@@ -42,6 +49,7 @@ pub mod operations;
 pub mod page_wait_blocking;
 pub mod plan_cache;
 pub mod plan_capture;
+mod plan_catalog;
 pub mod plan_labels;
 pub mod platform;
 pub mod probe;
@@ -63,6 +71,7 @@ pub mod scan;
 pub mod secondary_recovery;
 pub mod session;
 pub mod session_work;
+pub mod snapshot_facts;
 pub mod source_read;
 pub mod sources;
 pub mod sql_lint;
@@ -75,6 +84,8 @@ pub mod storage_file_census;
 pub mod subject;
 pub mod suspect_pages;
 pub mod synthesis;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
 pub mod wait_policy;
 pub mod worker_queue;
 

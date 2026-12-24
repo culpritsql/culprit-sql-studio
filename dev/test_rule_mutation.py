@@ -1,0 +1,299 @@
+"""Which lines count as rules, which changes need a test and which engine answers can be silenced."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from unittest import mock
+
+import rule_mutation as mutation
+
+SOURCE = '''use a::b;
+const LIMIT: f64 = 1_000.5;
+pub(crate) const RUNS: usize = 20;
+// if old >= limit
+#[allow(unused)]
+fn rule(a: f64, b: Option<f64>) -> bool {
+    if a >= LIMIT && b.is_some() { say("a > b && c") } // was a > 3
+    a < 2.0 || a == 3.0
+}
+#[cfg(test)]
+mod tests {
+    fn check() { a >= b }
+}
+'''
+
+
+def found(lines=None):
+    return [(change.line, change.old.strip(), change.new.strip()) for change in
+            mutation.changes("rule.rs", SOURCE, lines)]
+
+
+class Rules(unittest.TestCase):
+    def test_comparisons_and_constants_are_rules_but_text_comments_and_tests_are_not(self):
+        self.assertEqual(found(), [
+            (2, "1_000.5", "3002.5"), (3, "20", "61"),
+            (7, ">=", "<"), (7, "&&", "||"), (7, ".is_some()", ".is_none()"),
+            (8, "<", ">="), (8, "==", "!="), (8, "||", "&&"),
+        ])
+
+    def test_a_test_only_item_hides_none_of_the_rules_after_it(self):
+        for item in ("mod tests;", "pub(crate) use other::{\n    a,\n    b,\n};", "fn fixture() -> bool {\n    a > b\n}",
+                     "#[path = \"x.rs\"]\nmod other;"):
+            source = f"#[cfg(test)]\n{item}\n\nconst BAR: u32 = 2;\n"
+            self.assertEqual([change.new for change in mutation.changes("rule.rs", source)], ["7"], item)
+
+    def test_a_report_can_be_limited_to_changed_lines(self):
+        self.assertEqual(found({3, 12}), [(3, "20", "61")])
+
+    def test_the_column_points_at_the_text_to_replace(self):
+        for change in mutation.changes("rule.rs", SOURCE):
+            self.assertTrue(SOURCE.split("\n")[change.line - 1].startswith(change.old, change.column), change)
+
+    def test_changed_lines_come_from_the_new_side_of_the_diff(self):
+        diff = "\n".join([
+            "--- a/crates/x/src/old.rs", "+++ b/crates/x/src/new.rs",
+            "@@ -1,2 +4,3 @@ fn a()", "+one", "@@ -9 +12 @@", "+two", "@@ -20,2 +22,0 @@", "-gone",
+            "--- a/crates/x/src/dead.rs", "+++ /dev/null", "@@ -1,5 +0,0 @@", "-gone",
+        ])
+        self.assertEqual(mutation.changed_lines(diff), {"crates/x/src/new.rs": {4, 5, 6, 12}})
+
+    def test_only_rule_owners_are_measured(self):
+        self.assertEqual(mutation.package_of("crates/culprit-checks/src/lock_time.rs"), "culprit-checks")
+        self.assertEqual(mutation.package_of("crates/engines/mssql/knowledge/src/hot_rows.rs"), "culprit-mssql")
+        self.assertIsNone(mutation.package_of("crates/engines/mssql/provider/src/lib.rs"))
+        self.assertIsNone(mutation.package_of("crates/culprit-workspace/src/lib.rs"))
+
+    def test_every_package_either_answers_for_its_rules_or_says_why_not(self):
+        packages = {path.parent.relative_to(mutation.ROOT).as_posix()
+                    for path in mutation.ROOT.glob("crates/**/Cargo.toml") if (path.parent / "src").is_dir()}
+        patterns = [*mutation.OWNERS, *(pattern for left_out in mutation.LEFT_OUT.values() for pattern in left_out)]
+        for package in sorted(packages):
+            matching = [pattern for pattern in patterns if Path(package).match(pattern)]
+            self.assertEqual(len(matching), 1, f"{package}: name it once, in OWNERS or in LEFT_OUT with the reason")
+        for pattern in patterns:
+            self.assertTrue(any(Path(package).match(pattern) for package in packages), f"{pattern} finds no package")
+
+    def test_every_listed_survivor_is_still_a_rule_and_has_a_reason(self):
+        listed = tomllib.loads((mutation.ROOT / mutation.SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())
+        today = {change.rule for rules in mutation.candidates(None, None).values() for change in rules}
+        for entry in listed:
+            self.assertIn(entry["rule"], today, "this rule is gone: take it out of the list")
+            self.assertTrue(entry["reason"].strip(), entry["rule"])
+
+
+class ChangedRules(unittest.TestCase):
+    """A repository with one package, whose tests notice a change only in the rules named TESTED."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root, self.state = Path(temporary.name).resolve(), Path(temporary.name) / "state.json"
+        self.rules, self.list = self.root / "crates/culprit-checks/src/lib.rs", self.root / mutation.SURVIVORS
+        for path in (self.rules, self.list):
+            path.parent.mkdir(parents=True)
+        (self.root / "crates/culprit-checks/Cargo.toml").write_text('[package]\nname = "culprit-checks"\n')
+        (self.root / ".gitignore").write_text("state.json\n")
+        self.enterContext(mock.patch.multiple(mutation, ROOT=self.root, run_tests=self.own_tests))
+        self.enterContext(mock.patch.dict(mutation.os.environ))
+        mutation.os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.commit("const TESTED_OLD: u32 = 1;\nconst OLD: u32 = 1;\n")
+        self.list.write_text("# Empty\n")
+        self.switched_on = self.commit("const TESTED_OLD: u32 = 1;\nconst OLD: u32 = 2;\n")
+
+    def own_tests(self, tree, package, seconds, only=(), variables=None):
+        text = (tree / "crates/culprit-checks/src/lib.rs").read_text()
+        tested = [line for line in self.rules.read_text().splitlines() if "TESTED" in line]
+        return ("passed" if all(line in text for line in tested) else "noticed"), ""
+
+    def commit(self, rules):
+        self.rules.write_text(rules)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                        "commit", "-q", "-m", "rules"], cwd=self.root, check=True)
+        return mutation.git("rev-parse", "HEAD").strip()
+
+    def check(self, since=None, state=None, minutes=60):
+        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            failed = mutation.check_changed(since, None, state, minutes)
+        return failed, output.getvalue()
+
+    def allow(self, rule):
+        self.list.write_text(f"[[survivor]]\nrule = '''{rule}'''\nreason = \"Only a hint\"\n")
+
+    def test_a_changed_rule_needs_a_test_or_a_reason(self):
+        self.commit("const TESTED: u32 = 1;\n")
+        self.assertFalse(self.check()[0])
+        self.commit("const TESTED: u32 = 1;\nconst FREE: u32 = 5;\n")
+        failed, output = self.check()
+        self.assertTrue(failed)
+        self.assertIn("- crates/culprit-checks/src/lib.rs:2 `5` to `16` in `const FREE: u32 = 5;`", output)
+        rule = "crates/culprit-checks/src/lib.rs `5` to `16` in `const FREE: u32 = 5;`"
+        self.assertIn(f"rule = '''{rule}'''", output)
+        self.allow(rule)
+        failed, output = self.check()
+        self.assertFalse(failed)
+        self.assertIn(": Only a hint", output)
+
+    def test_a_reason_goes_when_a_test_notices_the_change(self):
+        self.commit("const TESTED: u32 = 1;\n")
+        self.allow("crates/culprit-checks/src/lib.rs `1` to `4` in `const TESTED: u32 = 1;`")
+        for _ in range(2):
+            failed, output = self.check(state=self.state)
+            self.assertTrue(failed)
+            self.assertIn("A test notices these now", output)
+
+    def test_rules_that_changed_before_the_check_was_switched_on_are_not_asked_for(self):
+        first = mutation.git("rev-list", "--max-parents=0", "HEAD").strip()
+        self.assertEqual(mutation.starting_point(first), self.switched_on)
+        self.assertFalse(self.check(since=first)[0])
+        later = self.commit("const FREE: u32 = 5;\n")
+        self.assertEqual(mutation.starting_point("HEAD"), later)
+        self.assertEqual(mutation.starting_point(None), self.switched_on)
+
+    def test_what_a_run_left_out_is_named_and_tried_by_the_next_one(self):
+        head = self.commit("const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\nconst TESTED_C: u32 = 3;\n")
+        for left in (2, 1):
+            failed, output = self.check(state=self.state, minutes=0)
+            self.assertFalse(failed)
+            self.assertEqual(output.split("Not tried yet")[1].count("\n- "), left)
+            self.assertEqual(json.loads(self.state.read_text())["since"], self.switched_on)
+        failed, output = self.check(state=self.state, minutes=0)
+        self.assertNotIn("Not tried yet", output)
+        self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": []})
+
+    def test_a_rule_without_a_test_is_no_new_starting_point(self):
+        self.commit("const TESTED: u32 = 1;\nconst FREE: u32 = 5;\n")
+        self.commit(self.rules.read_text() + "const TESTED_LATER: u32 = 1;\n")
+        for _ in range(2):
+            failed, output = self.check(state=self.state)
+            self.assertTrue(failed)
+            self.assertIn("const FREE", output)
+            self.assertEqual(json.loads(self.state.read_text())["since"], self.switched_on)
+
+    def test_a_slow_package_is_only_asked_for_a_few_rules_and_always_the_same(self):
+        text = "".join(f"const TESTED_{name}: u32 = 1;\n" for name in "ABCDE")
+        head = self.commit(text)
+        with mock.patch.dict(mutation.SAMPLED, {"culprit-checks": 2}):
+            failed, output = self.check(state=self.state)
+            rules = mutation.candidates(self.switched_on, None)["culprit-checks"]
+            asked, others = mutation.fixed_sample("culprit-checks", rules)
+            kept = mutation.fixed_sample("culprit-checks", [asked[1], others[2], asked[0]])
+        self.assertFalse(failed)
+        self.assertIn("noticed 2 of 2 rule changes", output)
+        self.assertEqual(output.count("\n- "), 3, output)
+        self.assertEqual((len(asked), len(others)), (2, 3))
+        self.assertEqual(set(kept[0]), set(asked))
+        self.assertEqual(json.loads(self.state.read_text())["since"], head)
+
+    def test_two_changes_that_read_the_same_are_both_tried_again(self):
+        self.commit("const TESTED: u32 = 1;\nconst TESTED: u32 = 1;\n")
+        self.check(state=self.state, minutes=0)
+        self.assertEqual(json.loads(self.state.read_text())["done"], [])
+
+    def test_a_random_sample_only_reports(self):
+        self.commit("const FREE: u32 = 5;\nconst TESTED: u32 = 1;\n")
+        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(mutation.report_sample("culprit-checks", 40, "seed", 60))
+        self.assertIn("noticed 1 of 2 rule changes", output.getvalue())
+        self.assertIn("Tried 2 of 2, picked at random.", output.getvalue())
+
+
+FACTS = '''impl EngineFact {
+    pub(crate) fn statement(&self) -> Option<&str> {
+        match self {
+            Self::Mysql(fact) => fact.statement(),
+            Self::Mssql(fact) => fact.statement(),
+            Self::Sqlite(_) => None,
+        }
+    }
+
+    fn redact(
+        &mut self,
+        mask: &mut dyn FnMut(&str),
+    ) {
+        if let Self::Postgres(fact) = self {
+            fact.redact(mask);
+        }
+    }
+
+    pub fn key(&self) -> Result<String> {
+        match self {
+            Self::Mssql(fact) => fact.key(),
+        }
+    }
+
+    fn is_known(&self) -> bool {
+        self.statement().is_some()
+    }
+
+    fn has_jobs(&self) -> bool {
+        ask!(
+            jobs,
+            self,
+            |fact| fact.has_jobs(),
+            false
+        )
+    }
+
+    fn clear(&mut self) {
+        ask!(every, self, |fact| RequiredAnswers::clear(fact))
+    }
+}
+
+impl RequiredAnswers for MysqlFact {
+    fn clear(&mut self) {
+        self.names.clear();
+    }
+}
+
+impl RequiredAnswers for SqliteFact {
+    fn clear(&mut self) {}
+}
+
+macro_rules! ask {
+    (every, $($ask:tt)+) => { ask!(@ [Mssql Mysql Sqlite] $($ask)+) };
+    (jobs, $($ask:tt)+) => { ask!(@ [Mssql Mysql] $($ask)+) };
+}
+'''
+
+
+class Answers(unittest.TestCase):
+    def test_every_engine_a_question_names_can_be_silenced_except_where_nothing_is_an_error(self):
+        edited, pairs = mutation.silence(FACTS, mutation.answered_by([FACTS]))
+        self.assertEqual(pairs, [("mssql", "statement"), ("mysql", "statement"), ("postgres", "redact"),
+                                 ("mssql", "has_jobs"), ("mysql", "has_jobs"), ("mysql", "clear")])
+        self.assertIn('if crate::silenced(self.engine(), "statement") {\n            return None;', edited)
+        self.assertIn('if crate::silenced(self.engine(), "redact") {\n            return ();', edited)
+        self.assertEqual(edited.count("crate::silenced"), 4)
+
+    def test_a_list_of_facts_with_nothing_to_hide_is_no_answer(self):
+        quiet = "        match self {\n            // Names.\n            Self::A(_) | Self::B { .. } => {}\n            Self::C(_) => {}\n        }\n"
+        self.assertTrue(mutation.says_nothing(quiet))
+        self.assertTrue(mutation.says_nothing("        // Counts.\n        let OnlyFact::Health(_) = self;\n"))
+        self.assertFalse(mutation.says_nothing(quiet.replace("Self::C(_) => {}", "Self::C(point) => point.redact(),")))
+        self.assertFalse(mutation.says_nothing("        self.redact_sample();\n"))
+
+    def test_nothing_fits_the_type_of_the_answer(self):
+        for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
+                              ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None)):
+            self.assertEqual(mutation.nothing(answer), empty, answer)
+        with self.assertRaises(KeyError):
+            mutation.nothing("Verdict")
+
+    def test_every_engine_in_core_has_answers_to_silence(self):
+        core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
+                if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())]
+        named = mutation.answered_by(core)
+        pairs = [pair for source in core for pair in mutation.silence(source, named)[1]]
+        self.assertEqual({engine for engine, _ in pairs},
+                         {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})
+        self.assertGreater(len(pairs), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

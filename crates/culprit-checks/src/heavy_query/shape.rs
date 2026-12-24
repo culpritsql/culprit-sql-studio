@@ -36,7 +36,8 @@ impl StatementKind {
 }
 
 fn classify(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork, locks_rows: bool) -> StatementKind {
-    let verb = main_statement(text).split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+    let verb =
+        main_statement(text, grammar).split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
     if ["insert", "update", "delete", "merge", "replace"].iter().any(|keyword| verb.eq_ignore_ascii_case(keyword)) {
         return StatementKind::Write;
     }
@@ -46,7 +47,7 @@ fn classify(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork, locks_ro
     if locks_rows || locking_syntax(text, grammar, work) == Some(true) {
         return StatementKind::Locking;
     }
-    let lower = squeeze(culprit_model::sql::without_parameter_list(text));
+    let lower = squeeze(&culprit_model::sql::code_for_grammar(text, grammar).text);
     let aggregate = ["count(", "sum(", "avg(", "min(", "max(", "string_agg(", "array_agg(", "group_concat("]
         .iter()
         .any(|f| calls(&lower, f))

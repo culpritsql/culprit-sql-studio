@@ -109,7 +109,7 @@ pub(crate) fn drift_sarif(
             })
         });
 
-        let mut text = item.title.clone();
+        let mut text = item.title.to_string();
         if let (Some(sql), Some(target)) = (&item.sql, &item.sql_for) {
             let sql = policy.present_suggested(sql)?;
             text.push_str(&format!(

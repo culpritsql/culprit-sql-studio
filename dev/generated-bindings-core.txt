@@ -42,6 +42,7 @@ IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
+LimitUse.ts
 LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts
@@ -51,6 +52,7 @@ NativeLockEvidence.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts
+NewPlan.ts
 NothingToCheck.ts
 ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts
@@ -76,22 +78,23 @@ ReplicationObservation.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts
-RunsSaid.ts RuntimeDistribution.ts
+RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-Snapshot.ts NativeDataset.ts
+Snapshot.ts NativeDataset.ts NativeIndexFacts.ts NativeQueryCosts.ts NativeSnapshotFacts.ts NativeTableFacts.ts
 SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
+StorageReading.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
-TableStat.ts TableStorage.ts
+TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts
 TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts

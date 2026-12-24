@@ -1,10 +1,13 @@
 //! Supplied PostgreSQL structured records retain native conditions and local context, not query ownership.
 use std::collections::BTreeSet;
 
-use chrono::DateTime;
+use culprit_model::redact::public;
 use culprit_model::{
     EngineOwners, Result,
-    plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
+    plan::{
+        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern,
+        failure_position_key,
+    },
     sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
     time::canonical_time,
 };
@@ -50,6 +53,7 @@ pub struct PostgresLogFailureObservation {
     pub query_id: Option<String>,
     pub leader_process_id: Option<String>,
     pub backend_type: Option<String>,
+    pub client: ActivityClient,
     pub statement: DefinitionPayload,
     pub deadlock: Option<PostgresLogDeadlock>,
 }
@@ -79,14 +83,9 @@ impl PostgresLogFailureObservation {
         } else {
             value.replacen(' ', "T", 1)
         };
-        let canonical = canonical_time(&candidate).ok()?;
-        // Chrono represents leap seconds using nanoseconds >= 1e9. PostgreSQL does not implement leap seconds;
-        // preserve that supplied clock as unqualified native text rather than granting it an exact UTC instant.
+        // PostgreSQL has no leap seconds, so a logged second 60 stays native text instead of becoming a moment.
         // https://www.postgresql.org/docs/current/datatype-datetime.html#DATATYPE-TIMEZONES
-        DateTime::parse_from_rfc3339(&canonical)
-            .ok()
-            .filter(|instant| instant.timestamp_subsec_nanos() < 1_000_000_000)
-            .map(|_| canonical)
+        canonical_time(&candidate).ok()
     }
 
     pub fn kind(&self) -> PostgresFailureKind {
@@ -113,6 +112,7 @@ impl PostgresLogFailureObservation {
             && self.query_id.as_deref().is_none_or(query_id)
             && self.leader_process_id.as_deref().is_none_or(process_id)
             && self.backend_type.as_deref().is_none_or(|value| native_text(value, 128))
+            && self.client.is_valid()
             && valid_statement(&self.statement)
             && self.deadlock.as_ref().is_none_or(|graph| self.valid_deadlock(graph))
     }
@@ -133,8 +133,6 @@ impl PostgresLogFailureObservation {
     /// and qualified clocks. The original observation retains native context for a granted display.
     fn redact_for_sharing(&mut self) {
         self.redact();
-        self.database = None;
-        self.backend_type = None;
         self.severity = self.severity.take().filter(|label| {
             matches!(label.as_str(), "ERROR" | "FATAL" | "PANIC" | "WARNING" | "NOTICE" | "INFO" | "LOG" | "DEBUG")
         });
@@ -145,12 +143,38 @@ impl PostgresLogFailureObservation {
         }
     }
 
+    /// A new field has to say here whether it can hold a value.
     pub fn redact(&mut self) {
-        redact_statement(&mut self.statement);
-        if let Some(graph) = &mut self.deadlock {
-            for process in &mut graph.processes {
-                process.statement =
-                    process.statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
+        let Self {
+            position,
+            timestamp,
+            timestamp_utc,
+            sql_state,
+            severity,
+            database,
+            process_id,
+            session_id,
+            session_start,
+            session_line_number,
+            virtual_transaction_id,
+            transaction_id,
+            query_id,
+            leader_process_id,
+            backend_type,
+            client,
+            statement,
+            deadlock,
+        } = self;
+        public((position, timestamp, timestamp_utc, sql_state, severity, database, process_id, session_id));
+        public((session_start, session_line_number, virtual_transaction_id, transaction_id, query_id));
+        public((leader_process_id, backend_type));
+        redact_statement(statement);
+        client.hide_secrets();
+        if let Some(PostgresLogDeadlock { processes, resources, pattern }) = deadlock {
+            public((resources, pattern));
+            for PostgresLogDeadlockProcess { process_id, victim, wait_mode, statement } in processes {
+                public((process_id, victim, wait_mode));
+                *statement = statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
             }
         }
     }
@@ -336,6 +360,7 @@ mod tests {
             query_id: Some("-9007199254740993".into()),
             leader_process_id: Some("0".into()),
             backend_type: Some("client backend".into()),
+            client: ActivityClient { application: Some("billing".into()), user: Some("reader".into()), host: None },
             statement: DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-token' FROM items WHERE id = 42",
                 PROFILE.grammar(),
@@ -556,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn export_redacts_sql_without_free_form_messages_or_client_labels_and_accepts_native_quoted_names() {
+    fn a_shared_log_failure_names_its_client_and_leaves_out_the_values_and_the_free_text() {
         let mut row = deadlock();
         let raw = "SELECT 'private-token' FROM items WHERE id = 42";
         row.statement = DefinitionPayload::Available {
@@ -575,7 +600,11 @@ mod tests {
         let json = serde_json::to_string(&row).unwrap();
         assert!(!json.contains("private-token"));
         let object = serde_json::to_value(&row).unwrap();
-        for absent in ["message", "detail", "context", "client", "connection_from", "remote_port"] {
+        assert_eq!(
+            (&object["client"]["application"], &object["client"]["user"]),
+            (&"billing".into(), &"reader".into())
+        );
+        for absent in ["message", "detail", "context", "connection_from", "remote_port"] {
             assert!(object.get(absent).is_none(), "{absent} is not an export field");
         }
         row.database = Some("tenant\napp".into());

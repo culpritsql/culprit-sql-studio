@@ -49,3 +49,6 @@ pub fn availability(rows: Vec<NativeRow>) -> Result<NativeRows> {
     };
     Ok(NativeRows::Unavailable(Error::new(code, culprit_model::t!("provider.mssql.replication.native_unavailable"))))
 }
+
+#[cfg(test)]
+mod tests;

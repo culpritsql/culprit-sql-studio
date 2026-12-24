@@ -6,8 +6,10 @@ pub async fn from_plan_cache(
     current_types: bool,
     budget: &culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<WorkloadResult> {
-    let rows = crate::plan_cache::reads::cached_runtime::summary(client).await?;
+    let mut unread_counts = Vec::new();
+    let rows = crate::plan_cache::reads::cached_runtime::summary(client, &mut unread_counts).await?;
     let mut coverage = Coverage::default();
+    coverage.unread_counts(&crate::sources::PLAN_CACHE, &unread_counts);
     if rows.iter().any(|summary| summary.counts.is_none()) {
         coverage.partial(
             &crate::sources::PLAN_CACHE,
@@ -109,7 +111,11 @@ pub async fn from_plan_cache(
         .collect();
 
     // Each plan counts from its own compile: the time an hour of every entry's life, to weigh shares by (`share_of`).
-    let window_end = rows.iter().map(|(summary, _)| summary.last_seen_utc_estimate.clone()).max();
+    let window_end = rows
+        .iter()
+        .filter_map(|(summary, _)| UtcInstant::parse(&summary.last_seen_utc_estimate).ok())
+        .max()
+        .map(UtcInstant::into_string);
     let end = window_end.as_deref().and_then(culprit_model::format::epoch_seconds);
     let hourly_time_ms: f64 = rows
         .iter()
@@ -129,7 +135,11 @@ pub async fn from_plan_cache(
         source: "Plan cache".into(),
         kind: Some(culprit_model::WorkloadKind::PlanCache),
         windowed: false,
-        window_start: rows.iter().map(|(summary, _)| summary.first_seen_utc_estimate.clone()).min(),
+        window_start: rows
+            .iter()
+            .filter_map(|(summary, _)| UtcInstant::parse(&summary.first_seen_utc_estimate).ok())
+            .min()
+            .map(UtcInstant::into_string),
         window_end,
         window_hours: rows.first().map(|_| window_hours),
         total_time_ms: totals.time_ms,

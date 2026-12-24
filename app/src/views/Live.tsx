@@ -1,13 +1,14 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
-import { Lock, Pause, Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { Deadlocks, QueryProgressPanel } from "./deferred-panels";
 import { useCallback, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
+import { LiveCalm } from "../components/LiveCalm";
 import { SessionCensus } from "../components/SessionCensus";
-import { sessionPresentationKey } from "../lib/live-census";
+import { sampledSeries, type Sample, sessionPresentationKey } from "../lib/live-census";
 import { savedConnectionRouteKey } from "../lib/saved-connection-route";
-import { LIVE_REFRESH_MS, type Sample, useLiveSessions } from "../lib/use-live-sessions";
+import { LIVE_REFRESH_MS, useLiveSessions } from "../lib/use-live-sessions";
 import { useSessionDetail, useSessionLocation } from "../lib/use-session-detail";
 import { EngineBoundary } from "../components/EngineBoundary";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
@@ -20,9 +21,8 @@ import { SessionActionControls } from "../components/SessionActionControls";
 import { api } from "../lib/api";
 import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
-import { svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { key, t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
 import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
@@ -89,13 +89,11 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const route = state?.session_action_route ?? null;
 
   const sessions = state?.sessions ?? [];
-  const blocked = sessions.filter((s) => s.blocked_by);
-  const heads = [...new Set(blocked.map((s) => s.blocked_by!))].filter((id) => !blocked.some((b) => b.id === id));
+  const chains = state?.blocking?.chains ?? [];
+  const heads = new Set(chains.map((chain) => chain.head));
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
-  const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.includes(s.id));
-  const chains = state?.blocking?.chains ?? [];
-  const activeNow = census.active;
+  const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.has(s.id));
   const freshness = paused
     ? t("ui.live.paused")
     : hidden
@@ -119,7 +117,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
             <button type="button" role="tab" aria-selected={activeTab === "sessions"} tabIndex={activeTab === "sessions" ? 0 : -1} className={activeTab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
               {t("ui.live.tab.sessions")}
-              {blocked.length > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: blocked.length, count: String(blocked.length) })}</span>}
+              {census.waiting > 0 && <span className="tab-count warn">{t(census.blocked === null ? key("ui.live.waiting_at_least") : key("ui.live.waiting"), { n: census.waiting, count: String(census.waiting) })}</span>}
             </button>
             <button type="button" role="tab" aria-selected={activeTab === DEADLOCK_GRAPHS_TAB} tabIndex={activeTab === DEADLOCK_GRAPHS_TAB ? 0 : -1} className={activeTab === DEADLOCK_GRAPHS_TAB ? "on" : ""} onClick={() => chooseTab(DEADLOCK_GRAPHS_TAB)}>
               {t("ui.live.tab.deadlocks")}
@@ -164,28 +162,8 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           onInterrupt={interrupt}
           onLocate={locate}
         />
-      ) : blocked.length > 0 ? (
-        <div className="live-calm">
-          <span className="sev medium" aria-hidden />{" "}
-          {heads.length === 1
-            ? t("ui.live.waits_on_session", { n: blocked.length, count: String(blocked.length), session: heads[0]! })
-            : t("ui.live.waits_on_sessions", { n: blocked.length, count: String(blocked.length), heads: String(heads.length) })}
-        </div>
       ) : (
-        <div className="live-calm good">
-          <span className="pulse" aria-hidden />{" "}
-          {state?.sessions.some((s) => s.waiting_on_lock)
-            ? t("ui.live.lock_waits")
-            : state?.notes?.length
-              ? t("ui.live.limited")
-              : t("ui.live.no_blocking")}
-          {state ? ` · ${t("ui.live.active_sessions", { n: activeNow, count: String(activeNow) })}` : ""}
-          {state?.session_actions_note && (
-            <span className="muted live-note" title={t("ui.live.actions_note")}>
-              <Lock size={12} /> {state.session_actions_note}
-            </span>
-          )}
-        </div>
+        <LiveCalm state={state} active={census.active} stopped={paused || hidden} />
       )}
       {state?.notes?.length ? <details className="notice"><summary>{t("ui.live.limitations", { count: String(state.notes.length) })}</summary>{state.notes.map((note) => <p key={note}>{note}</p>)}</details> : null}
       {state?.session_census && censusOpen && <div id="live-census" className="live-census"><SessionCensus report={state.session_census} /></div>}
@@ -207,22 +185,27 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           </thead>
           <tbody>
             {visible.map((s) => (
-              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={detail.selected === s} onOpen={() => detail.toggle(s)} />
+              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.has(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={detail.selected === s} onOpen={() => detail.toggle(s)} />
             ))}
           </tbody>
         </table>
-        {state && visible.length === 0 && (
-          <div className="empty" style={{ height: 240 }}>
-            <h3>{t("ui.live.quiet")}</h3>
-            <p>{t("ui.live.quiet_detail")}</p>
-          </div>
-        )}
+        {state && visible.length === 0 && <NoSessions incomplete={state.blocking_incomplete} />}
       </div>
       {detail.selected && (
         <QueryProgressPanel key={sessionPresentationKey(detail.selected)} connection={connection} session={detail.selected.id} onClose={detail.close} />
       )}
         </>
       )}
+    </div>
+  );
+}
+
+/** An empty list says that the database is quiet only when the read could see every session. */
+export function NoSessions({ incomplete }: { incomplete: boolean }) {
+  return (
+    <div className="empty" style={{ height: 240 }}>
+      <h3>{incomplete ? t("ui.live.none_seen") : t("ui.live.quiet")}</h3>
+      <p>{incomplete ? t("ui.live.none_seen_detail") : t("ui.live.quiet_detail")}</p>
     </div>
   );
 }
@@ -236,21 +219,22 @@ function Sparkline({ samples }: { samples: Sample[] }) {
   // Headroom above the busiest moment, so a steady load reads as a calm line rather than a filled block.
   const top = Math.max(2, peak) * 1.4;
   // Spread what has been seen so far across the full width; the label says how long that is.
-  const x = (i: number) => (i / (samples.length - 1)) * w;
+  const from = samples[0]!.at, span = Math.max(1, samples.at(-1)!.at - from);
+  const x = (at: number) => ((at - from) / span) * w;
   const y = (v: number) => h - 2 - (v / top) * (h - 4);
-  const line = (key: "active" | "blocked") => samples.map((s, i) => `${i ? "L" : "M"} ${svgPoint(x(i), y(s[key]))}`).join(" ");
-  const anyBlocked = samples.some((s) => s.blocked > 0);
-  const area = `${line("active")} L ${svgPoint(x(samples.length - 1), h)} L ${svgPoint(x(0), h)} Z`;
-  const blockedPeak = Math.max(...samples.map((s) => s.blocked));
+  const drawn = (key: "active" | "blocked") => sampledSeries(samples, key, LIVE_REFRESH_MS, { x, y, floor: h });
+  const active = drawn("active");
+  const blockedPeak = Math.max(0, ...samples.map((s) => s.blocked ?? 0));
+  const anyBlocked = blockedPeak > 0;
   const sparkMinutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at + LIVE_REFRESH_MS) / 60000));
   return (
     <svg className="live-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={anyBlocked
       ? t("ui.live.spark.label_blocked", { n: sparkMinutes, minutes: String(sparkMinutes), peak: String(peak), blocked: String(blockedPeak) })
       : t("ui.live.spark.label", { n: sparkMinutes, minutes: String(sparkMinutes), peak: String(peak) })}>
       <title>{anyBlocked ? t("ui.live.spark.title_blocked", { peak: String(peak), blocked: String(blockedPeak) }) : t("ui.live.spark.title", { peak: String(peak) })}</title>
-      <path d={area} className="spark-area" />
-      <path d={line("active")} className="spark-line" />
-      {anyBlocked && <path d={line("blocked")} className="spark-blocked" />}
+      <path d={active.area} className="spark-area" />
+      <path d={active.line} className="spark-line" />
+      {anyBlocked && <path d={drawn("blocked").line} className="spark-blocked" />}
     </svg>
   );
 }

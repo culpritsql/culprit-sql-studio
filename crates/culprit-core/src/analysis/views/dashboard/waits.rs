@@ -1,6 +1,6 @@
 use culprit_model::Capability;
 fn waits(source: &crate::ResolvedSnapshot<'_>) -> culprit_model::reports::dashboard::Tile {
-    super::readings(source).waits(source.waits().as_ref(), source.wire().workload.as_ref())
+    super::readings(source.wire(), source.access()).waits(source.waits().as_ref(), source.wire().workload.as_ref())
 }
 use culprit_model::reports::dashboard::TileStatus;
 

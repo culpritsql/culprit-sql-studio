@@ -141,8 +141,8 @@ pub fn words(case: &CaptureCase<'_>, db: &str) -> Words {
                 t!("check.config.query_store_size.title", share = format::percent(used / max)),
                 t!(
                     "check.config.query_store_size.summary",
-                    used = used.round().to_string(),
-                    max = max.round().to_string()
+                    used = format::digits(used.round().to_string()),
+                    max = format::digits(max.round().to_string())
                 ),
                 Fix {
                     summary: t!("check.config.query_store_size.fix"),
@@ -212,7 +212,7 @@ fn read_only_words(db: &str, reason: u64, fix: CaptureModeRemedy, max: Option<f6
         .map(|(_, why)| culprit_model::i18n::t(why, &[]))
         .collect();
     let why = if reasons.is_empty() {
-        t!("check.config.query_store_read_only.reason.code", code = reason.to_string())
+        t!("check.config.query_store_read_only.reason.code", code = format::digits(reason.to_string()))
     } else {
         format::list(&reasons)
     };

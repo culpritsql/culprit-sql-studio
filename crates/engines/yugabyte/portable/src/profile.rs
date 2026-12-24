@@ -2,14 +2,14 @@
 
 use crate::dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 use culprit_model::{
-    Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
-    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
-    LockHistory, PartitionTail, PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile,
-    PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind,
-    RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange,
-    StatementMetricValues, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key,
+    Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
+    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
+    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCostInput, PlanCoverageWording,
+    PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, ReadSafetyProfile, ReadUnit,
+    ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
+    SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -17,6 +17,7 @@ use culprit_model::{
         IdentifierQuote, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
     },
     key, t,
+    time::{Clock, parse_clock},
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod, profile};
@@ -96,8 +97,6 @@ fn is_public_yugabyte_phase_count(_: &str) -> bool {
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &[],
-        compatibility_label: Some("YSQL PostgreSQL"),
         check_family: None,
         saved_product: None,
         external_history_hint: None,
@@ -171,7 +170,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 pub(crate) static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, schema, _| schema.is_some_and(family::is_catalog_schema),
-    catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: true, parallel_settings: None },
+    logical_table_row_estimates: true,
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
@@ -194,8 +193,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     query_work: &family::QUERY_WORK,
     unsupported_format: Some(family::unsupported_explain_format),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
-    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Yugabyte,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -213,9 +210,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: true,
-    redact_database_qualifiers: false,
     preserve_subplan_references: true,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: family::plan::redaction::OPERATORS,
@@ -228,8 +223,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: family::plan::redaction::PROP_ENUMS,
     plan_fact_enums: family::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: family::plan::redaction::YUGABYTE_FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -310,7 +304,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: family::REDACT_TEMPLATE_LEADS,
     redact_ddl_modifiers: family::REDACT_DDL_MODIFIERS,
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: family::REDACT_EXPLAIN_FORMS,
     redact_explain_paren_options: family::REDACT_EXPLAIN_PAREN_OPTIONS,
     redact_known_non_template_leads: family::REDACT_KNOWN_NON_TEMPLATE_LEADS,
@@ -321,8 +315,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
     redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
-    two_part_relation_leads_with_database: false,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 
@@ -342,25 +334,6 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     hide_index: family::hide_index,
     unused_index_advice,
     change_setting,
-    public_setting_states: &[
-        "auto",
-        "all",
-        "top",
-        "none",
-        "default",
-        "change",
-        "block_based_sampling",
-        "database",
-        "detect_by_peeking",
-        "fatal",
-        "json",
-        "legacy_mode",
-        "read committed",
-        "simple_clock_lru",
-        "strict",
-        "force_generic_plan",
-        "force_custom_plan",
-    ],
     default_setting_values: &[],
     database_setting,
     supports_online_rebuild: family::supports_online_rebuild,
@@ -379,7 +352,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::Unavailable,
@@ -435,35 +407,9 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         ),
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.yugabyte.refusal.other"), hint: None },
-    check_support: CheckSupport {
-        deadlocks: false,
-        over_indexed: false,
-        index_usage: true,
-        filtered_scan: true,
-        scan_heavy: false,
-        duplicate_index: true,
-        unindexed_foreign_key: true,
-        plan_insights: true,
-        repeated_request: true,
-        stale_stats: false,
-        config: false,
-        server_posture: false,
-        network_posture: true,
-        backup_posture: true,
-        operational_signals: false,
-        chatty_query: true,
-        plan_warnings: true,
-        regression: true,
-        big_result: true,
-        failing_query: false,
-        large_rows: false,
-        log_volume: false,
-        planning_time: false,
-    },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: true,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
@@ -482,7 +428,7 @@ static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit
 
 pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     unavailable_wait_categories: None,
-    query_family_grouping: Some(QueryFamilyGrouping::NormalizedValueLists),
+    query_family_grouping: None,
     lock_history,
     integrity_history_note: None,
     statement_metrics: StatementMetricValues {
@@ -520,9 +466,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason: profile::no_storage_latency_samples,
         missing_connection_signal_reason: profile::default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: profile::default_missing_unfinished_runs_reason,
-        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
-        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
-        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -549,11 +492,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.server_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::KeyShare,
-        query_store_waits_only: false,
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -564,13 +505,12 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
-    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.yugabyte"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.yugabyte"), args: &[] },
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: family::SESSION_STATES,
     is_public_progress_phase: is_public_yugabyte_progress_phase,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: is_public_yugabyte_progress_wait,
@@ -635,17 +575,6 @@ fn index_advice_sources(_: ServerPolicyInput<'_>, has_workload: bool) -> Option<
         t!("core.engines.yugabyte.index_advice_sources.workload")
     } else {
         t!("core.engines.yugabyte.index_advice_sources.no_workload")
-    })
-}
-
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: false,
-        detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.yugabyte")),
-        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.yugabyte")),
     })
 }
 
@@ -723,9 +652,7 @@ pub fn session_target(session: &str) -> culprit_model::Result<(String, i32, Stri
     if parts.next().is_some()
         || node.len() != 32
         || !node.bytes().all(|b| b.is_ascii_hexdigit())
-        || chrono::DateTime::parse_from_rfc3339(started)
-            .or_else(|_| chrono::DateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S%.f%#z"))
-            .is_err()
+        || !matches!(parse_clock(started), Some(Clock::Utc(_)))
     {
         return Err(invalid());
     }

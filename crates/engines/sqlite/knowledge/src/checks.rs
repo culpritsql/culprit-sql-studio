@@ -66,10 +66,6 @@ pub struct LoggedError<'s> {
 }
 
 impl LoggedError<'_> {
-    pub fn is_allocation_failure(&self) -> bool {
-        self.code == ErrorCode::Allocation
-    }
-
     pub fn verdict(&self) -> (Severity, Actionability) {
         if self.critical {
             (Severity::Medium, Actionability::NeedsAttention)
@@ -83,7 +79,7 @@ pub fn assess_log_failure(failure: &LoggedFailure, now: Option<f64>, window_seco
     if !failure.count.is_finite() || failure.count <= 0.0 {
         return None;
     }
-    let last = failure.last_at.as_deref().and_then(format::epoch_seconds);
+    let last = failure.last_at.as_ref().map(UtcInstant::epoch_seconds);
     let recent = now.zip(last).is_some_and(|(now, at)| at <= now && at >= now - window_seconds);
     let code = ErrorCode::of(&failure.code);
     let critical = recent && matches!(code, ErrorCode::Full | ErrorCode::Storage | ErrorCode::Allocation);
@@ -179,7 +175,7 @@ pub fn wal_words(wal: &LargeWal<'_>) -> Words {
         title: t!("check.sqlite_wal.title", size = format::bytes(wal.bytes)),
         summary: [
             t!("check.sqlite_wal.summary.read"),
-            match wal.before {
+            match wal.before.map(|(at, growth)| (format::moment(at), growth)) {
                 Some((at, growth)) if growth < 0.0 => {
                     t!("check.sqlite_wal.summary.shrank", size = format::bytes(growth.abs()), at = at)
                 }
@@ -264,8 +260,8 @@ impl ErrorCode {
 pub fn logged_error_words(error: &LoggedError<'_>) -> Words {
     let e = error.failure;
     let count = format::count(e.count);
-    let dated = match e.last_at.as_deref() {
-        Some(at) => t!("check.logged_errors.summary.latest", at = at),
+    let dated = match &e.last_at {
+        Some(at) => t!("check.logged_errors.summary.latest", at = format::moment(at.as_str())),
         None => t!("check.logged_errors.summary.undated"),
     };
     Words {

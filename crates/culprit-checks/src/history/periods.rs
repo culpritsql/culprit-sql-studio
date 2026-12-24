@@ -3,9 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::trends::{self, Counters, QueryMeta, StepKind};
 use culprit_model::changes::{
-    ChangeRequest, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, iso, resolve,
+    ChangeRequest, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, resolve,
 };
-use culprit_model::{Result, t, workload::TimelineSource};
+use culprit_model::{
+    Result,
+    format::{self, iso_from_epoch as iso},
+    i18n::ReportText,
+    message, t,
+    workload::TimelineSource,
+};
 
 /// The plan identity of a scan comparison is local to this query and pair of periods.
 /// No shape, identifier or unkeyed hash of the shape crosses the comparison boundary.
@@ -117,7 +123,6 @@ fn span(points: &[(f64, &Counters)], from: usize, to: usize) -> Span {
             }
         }
         for (id, value) in out.queries.iter_mut() {
-            // Sources report first-seen to the second; an entry created in the scan's own second is new.
             let first = b.meta.get(id).and_then(|m| m.first_seen.as_deref()).and_then(epoch);
             let step = match (a.queries.get(id), b.queries.get(id)) {
                 (_, Some(_)) => trends::query_step(kind, ta, a, b, id, first),
@@ -159,11 +164,10 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     let at = |p: &Period| (epoch(&p.start).unwrap_or(0.0), epoch(&p.end).unwrap_or(0.0));
     let ((b0, _), (r0, r1)) = (at(baseline), at(recent));
     if points.len() < 3 {
-        let why = format!(
-            "{} {}",
-            t!("engine.changes.too_few_scans", count = points.len().to_string()),
-            t!("engine.changes.scan_again")
-        );
+        let why = ReportText::worded(|| {
+            let few = t!("engine.changes.too_few_scans", count = format::digits(points.len().to_string()));
+            [few, t!("engine.changes.scan_again")].join(" ")
+        });
         data.notes.push(why.clone());
         data.unavailable = Some(why);
         return data;
@@ -178,7 +182,7 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
         }
     }
     if !(start < mid && mid < end) {
-        let why = t!("engine.changes.outside_periods");
+        let why = ReportText::from(message!("engine.changes.outside_periods"));
         data.notes.push(why.clone());
         data.unavailable = Some(why);
         return data;
@@ -187,19 +191,27 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     data.recent = Period { start: iso(points[mid].0), end: iso(points[end].0) };
     let wanted = (r0 - b0).max(1.0);
     data.baseline_coverage = ((points[mid].0 - points[start].0) / wanted).clamp(0.0, 1.0);
+    // What the scans say about a later or earlier stretch says nothing about the one that was asked for.
+    let observed = points[end].0.min(r1) - points[mid].0.max(r0);
+    data.recent_coverage = Some((observed / (r1 - r0).max(1.0)).clamp(0.0, 1.0));
+    // A later scan holds what ran after this one, even when the period ends nearer to this one.
+    let last = end + 1 == points.len();
+    data.recorded_until = (last && points[end].0 < r1).then(|| iso(points[end].0));
     let scans = end - start + 1;
-    data.periods_from_scans = Some(t!(
-        "engine.changes.periods_follow_scans",
-        n = scans,
-        count = scans.to_string(),
-        from = culprit_model::changes::short_time(&iso(points[start].0)),
-        to = culprit_model::changes::short_time(&iso(points[end].0))
-    ));
+    data.periods_from_scans = Some(ReportText::worded(|| {
+        t!(
+            "engine.changes.periods_follow_scans",
+            n = scans,
+            count = format::digits(scans.to_string()),
+            from = culprit_model::changes::short_time(&iso(points[start].0)),
+            to = culprit_model::changes::short_time(&iso(points[end].0))
+        )
+    }));
 
     let before = span(&points, start, mid);
     let after = span(&points, mid, end);
     if before.unknown_steps + after.unknown_steps > 0 {
-        data.notes.push(t!("engine.changes.lower_bound"));
+        data.notes.push(message!("engine.changes.lower_bound").into());
     }
     data.baseline_total = PeriodStats::measured(before.executions, before.time_ms);
     data.recent_total = PeriodStats::measured(after.executions, after.time_ms);
@@ -218,16 +230,20 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
         let unknown_after = after.queries.get(&id).is_none_or(Option::is_none);
         let meta = latest_meta(&id, start, end);
         let untracked = match (&b, &r) {
-            (None, Some(_)) if unknown_before && baseline_empty => Some(t!("engine.changes.untracked.empty_before")),
-            (None, Some(_)) if unknown_before => Some(t!("engine.changes.untracked.not_tracked")),
-            (Some(_), None) if unknown_after => Some(t!("engine.changes.untracked.dropped_out")),
+            (None, Some(_)) if unknown_before && baseline_empty => {
+                Some(message!("engine.changes.untracked.empty_before"))
+            }
+            (None, Some(_)) if unknown_before => Some(message!("engine.changes.untracked.not_tracked")),
+            (Some(_), None) if unknown_after => Some(message!("engine.changes.untracked.dropped_out")),
             _ => None,
         };
         // A query the source says last ran before the recent period really stopped; one it says first ran after the
         // baseline really is new (pg_stat_statements' stats_since, Query Store's first execution).
         let stopped = meta.and_then(|m| m.last_seen.as_deref()).and_then(epoch).is_some_and(|t| t < points[mid].0);
-        let started =
-            meta.and_then(|m| m.first_seen.as_deref()).and_then(epoch).is_some_and(|t| t + 1.0 >= points[mid].0);
+        let started = meta
+            .and_then(|m| m.first_seen.as_deref())
+            .and_then(epoch)
+            .is_some_and(|first| trends::first_ran_after(first, points[mid].0));
         let untracked = if stopped || (started && b.is_none()) { None } else { untracked };
 
         let shape_before =
@@ -272,8 +288,11 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
             baseline: b,
             recent: r,
             plans,
-            untracked,
+            untracked: untracked.map(ReportText::from),
         });
     }
     data
 }
+
+#[cfg(test)]
+mod tests;

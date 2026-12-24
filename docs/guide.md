@@ -34,7 +34,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `unstable-query` | The same statement has widely varying durations; source evidence guides the possible causes |
 | `temp-spill` | Sorts and hashes exceeding `work_mem` |
 | `unindexed-fk` | Foreign keys with no index on the referencing columns |
-| `unused-index` | Indexes maintained on every write but never read |
+| `unused-index` | Indexes maintained on every write but never read, or never read on the server that was scanned |
 | `duplicate-index` | Identical or left-prefix-redundant indexes |
 | `stale-stats` | Optimizer statistics far behind the data |
 | `heap-table` | Large tables without a clustered index |
@@ -153,7 +153,7 @@ Live activity retains native client application, login and host metadata. It exc
 
 Culprit's own queries remain in the raw history so monitoring overhead can be investigated. Query definitions identify application, Culprit monitoring, other tagged Culprit, engine-internal and unknown statements before SQL redaction removes comments. Monitoring definitions also retain a template ID, which excludes bound arguments. Application recommendations leave Culprit's queries out. Native runtime rows retain duration, CPU, reads, writes, rows, memory, parallelism, CLR, log and tempdb measurements with their units and explicit unknown values.
 
-Query Store can omit monitoring statements under its capture policy, so native history alone does not establish total collector cost. Each capture's `manifest.json` also contains `read_metrics`: bounded per-template client elapsed time, decoded rows, charged decoded-value bytes, failures, timeouts, cancellations and unconfirmed cancellations. These measurements require no extra SQL, persist no bound argument values, and correlate with native history through the template ID. Client elapsed time is not database CPU; charged bytes are not disk or network I/O. Metrics unavailable from a source remain `null`; `active_tasks` and `untracked_tasks` make unfinished or capacity-limited accounting explicit.
+Query Store can omit monitoring statements under its capture policy, so native history alone does not establish total collector cost. Each capture's `manifest.json` also contains `read_metrics`: bounded per-template client elapsed time, decoded rows, charged decoded-value bytes, failures, timeouts, cancellations and unconfirmed cancellations. These measurements require no extra SQL, persist no bound argument values, and correlate with native history through the template ID. `slowest` describes the one execution that took longest, each time counted from sending it: `first_row_ms`, `last_row_ms` and `round_trip_ms`, the shortest statement that the same reader had finished before. A first row also waits for a worker and a memory grant, so a late one does not prove that the statement itself was slow. Client elapsed time is not database CPU; charged bytes are not disk or network I/O. Metrics unavailable from a source remain `null`; `active_tasks` and `untracked_tasks` make unfinished or capacity-limited accounting explicit.
 
 “Complete” describes the native reads and reference closure. Unavailable payloads remain visible separately. Source-generation continuity is unverified, and pages are reconcilable observations rather than an atomic snapshot. Definition discriminators reduce native ID reuse collisions but do not prove that Query Store was never cleared. Files are flushed before completion; `directory_synced` states whether directory entries were also flushed on this platform.
 
@@ -325,10 +325,11 @@ culprit collect once shop-staging --collection deadlock-history \
   --outbox ./telemetry-outbox --json
 ```
 
-The capture contains `deadlocks.ndjson` and `manifest.json`. Events retain native session generation and event sequence, precise time,
-victims, redacted statements, participants, resource edges and a typed pattern. Login, host and application identities
-are omitted. The source is read under pressure and work budgets and rechecked before completion; changing membership
-or a result exceeding `--max-snapshot-rows` leaves the capture incomplete. Choose smaller windows for a busy source.
+The capture contains `deadlocks.ndjson` and `manifest.json`. Events retain native session generation and event
+sequence, precise time, victims, redacted statements, participants with their login, host and application, resource
+edges and a typed pattern. A password inside one of these names is hidden. The source is read under pressure and work
+budgets and rechecked before completion; changing membership or a result exceeding `--max-snapshot-rows` leaves the
+capture incomplete. Choose smaller windows for a busy source.
 
 `history_complete: false` and an unknown retained horizon describe a native limitation. Successful emptiness means
 that no matching event was visible in that read; it does not establish complete deadlock history. No diagnostic export,
@@ -367,9 +368,9 @@ shard and a physical admission group. A database and its shared pool/instance ca
 separate schedules and checkpoints. A shared native resource has one owner across the complete inventory, even
 when several member connections can read it. Databases sharing an instance or elastic pool must use the same
 admission group; a group cannot be split across shards. Only one process may own a shard's scheduling state and
-outbox. The workspace permits one native operation at a time, including interactive reads. Group names do not
-establish measurement scope. See [shared-subject discovery and collection](collector.md#database-and-shared-subjects)
-for the available native routes.
+outbox. The workspace permits one native operation at a time for each saved connection, including interactive reads.
+Group names do not establish measurement scope. See
+[shared-subject discovery and collection](collector.md#database-and-shared-subjects) for the available native routes.
 
 ```json
 {
@@ -406,9 +407,9 @@ culprit collect fleet --inventory ./inventory.json --shard alpha \
 
 Each schedule can supply a complete `budget` object with the same fields as `CollectionBudget`; omitting it uses the shared collection defaults. An activity schedule similarly defaults to the normal incident policy. Unknown configuration fields are rejected. Other collection kinds are `resource-history` and `deadlock-history` (each with `window_seconds` and `overlap_seconds`), and `snapshot` (with a `dataset` matching a point collection listed above). A capture window including overlap may span at most one day; interval metadata discovery can cover up to seven days. Provider support and coverage limits remain unchanged; scheduling does not enable missing native features.
 
-Schedules never run faster than once a minute. Positive jitter is added to the period after a completed attempt, and each physical group waits at least a minute between native operations. Pressure suppresses the whole group with increasing delays up to fifteen minutes; failed sources back off independently. Old backfill and recent Query Store reconciliation have separate durable turns, so a long backfill cannot monopolize history collection. Confirmed older captures outside the reconciliation horizon are skipped using the outbox receipts. Failed windows and unconsumed interval pages survive restart. Backfill is bounded to seven days; uncovered older windows and native-retention failures are recorded as durable gaps, rather than reported as successful collection.
+Schedules never run faster than once a minute. Positive jitter is added to the period after a completed attempt, and each physical group rests for two to 60 seconds after a read, depending on what the read cost. After a read with a time limit of more than 30 seconds it always rests for 60. Pressure suppresses the whole group with increasing delays up to fifteen minutes; failed sources back off independently. Old backfill and recent Query Store reconciliation have separate durable turns, so a long backfill cannot monopolize history collection. Confirmed older captures outside the reconciliation horizon are skipped using the outbox receipts. Failed windows and unconsumed interval pages survive restart. If the clock of the collector's machine is set back, a schedule that reads windows waits until the clock has passed the end of its last one again, and says so in the log. Backfill is bounded to seven days; uncovered older windows and native-retention failures are recorded as durable gaps, rather than reported as successful collection.
 
-Fleet authentication requires explicitly configured unattended Azure credentials for Entra connections, or `--password-env` credentials saved on a password connection. It never falls back to the Azure CLI or a keychain prompt. A changed inventory, ownership assignment or observed database identity requires draining and replacing the scheduling state; pending captures are not redirected. Ctrl+C and SIGTERM request cancellation and await the existing native shutdown path. Unconfirmed shutdown retains the workspace fence and stops the runner. `--max-work` limits work items, including interval discovery and local skips; a discovery success is not a successful data capture.
+Fleet authentication requires explicitly configured unattended Azure credentials for Entra connections, or `--password-env` credentials saved on a password connection. It never falls back to the Azure CLI or a keychain prompt. A changed inventory or ownership assignment requires draining and replacing the scheduling state; pending captures are not redirected. A connection that leads to another database than before is no longer read, and the others go on. If the new database is right, run `culprit collect admission accept-database CONNECTION --state DIRECTORY` with the fleet's state directory, and the collector reads it from the beginning. Ctrl+C and SIGTERM request cancellation and await the existing native shutdown path. If nobody can confirm that a read has stopped, its connection stays fenced and its physical group is held, while the runner goes on with the other groups. `--max-work` limits work items, including interval discovery and local skips; a discovery success is not a successful data capture.
 
 This command captures locally. Remote delivery, automatic eviction, deployment and production overhead qualification have separate acceptance gates; an outbox capacity limit pauses source work without proving any data reached a remote destination.
 
@@ -452,14 +453,7 @@ culprit collect outbox replay ./telemetry-outbox OBSERVATION_ID \
 
 Recovery examines unfinished attempts and the directory inventory. It commits sealed, valid files when native work was confirmed stopped; otherwise it records an interrupted or quarantined attempt without advancing its range head. Collection runs recovery automatically before reserving its first attempt. An incomplete capture is retained for inspection; there is no resume within an interval. Repeat `collect once` explicitly to reread it. `verify` audits a ready capture against its original journal receipts and quarantines corruption. `replay` verifies and copies the original bytes to a new directory, publishing the original manifest last. These outbox commands neither open database connections nor allocate capture revisions. Recovery does not rehash the whole retained backlog; use `verify` or `replay` to audit a ready capture.
 
-An interrupted active request or an unconfirmed cancellation blocks further collection through that outbox, including after restart. First run recovery and independently establish that the old collector's database work has stopped. Then explicitly acknowledge that observation:
-
-```sh
-culprit collect outbox acknowledge ./telemetry-outbox OBSERVATION_ID \
-  --source-quiescent --json
-```
-
-The workspace also keeps a durable safety record for each saved connection, including standalone `--output` exports. Uncertain native work blocks that saved connection across restarts, renames, and changes of outbox or output directory. Other saved connections have independent records. Draft connection tests share a separate record. List pending observations without connecting to the database:
+The workspace keeps a durable safety record for each saved connection, including standalone `--output` exports. An interrupted request or an unconfirmed cancellation blocks that saved connection across restarts, renames, and changes of outbox or output directory. Other saved connections have independent records. A fleet also stops reading the other connections in the same `admission_group`, because they share the server or pool where the earlier read may still run. Every other group goes on. Draft connection tests share a separate record. List pending observations without connecting to the database:
 
 ```sh
 culprit collect admission status --json
@@ -471,11 +465,11 @@ The `pending` list shows the original configured database target and whether its
 culprit collect admission acknowledge OBSERVATION_ID --source-quiescent --json
 ```
 
-For an outbox capture, acknowledge both the outbox and workspace records. The workspace command confirms the single acknowledgement. Run status again to see what remains. An active owner prevents acknowledgement. SQL Studio shows the original target and observation on the connection the scan used. After checking database activity, confirm the request has stopped. **Resume scanning** is available while both the recorded start and the captured scan still match the saved route. After a rename or endpoint edit, acknowledge the earlier request and choose the intended connection for a fresh scan. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
+This is the only acknowledgement. An outbox follows the workspace's record: a running collector notices within a minute, and otherwise the next capture or `collect outbox recover` does. Run status again to see what remains. A read that is still running prevents acknowledgement. The collector service asks SQL Server itself whether a lost read has ended and does this for you when the answer is clear. SQL Studio shows the original target and observation on the connection the scan used. After checking database activity, confirm the request has stopped. **Resume scanning** is available while both the recorded start and the captured scan still match the saved route. After a rename or endpoint edit, acknowledge the earlier request and choose the intended connection for a fresh scan. This ownership applies to processes using the same workspace directory. Separate workspaces and hosts are not coordinated.
 
 An unsupported safety journal blocks source work in its scope. An old workspace-wide journal blocks source work for the entire workspace. Preserve its files and verify that prior database work has stopped before using a different workspace.
 
-Defaults retain up to 1 GiB of charged capture space and 256 attempts, including incomplete and quarantined attempts. `init --max-bytes` and `--max-captures` set these limits. Each attempt reserves its total-byte budget plus 256 KiB before source work; completed attempts are charged their artifact sizes plus 4 KiB. A full outbox refuses new collection before the provider starts. The SQLite database has a separate 16 MiB ceiling plus its WAL and shared-memory files. Status is paginated with `--limit` (1–500) and `--after` using the returned `next_cursor`. These local CLI commands do not automatically deliver or evict captures.
+Defaults retain up to 1 GiB of charged capture space and 8,192 attempts, including incomplete and quarantined attempts. `init --max-bytes` and `--max-captures` set these limits when they create a queue. The queue of the collector service takes the `limits` of its configuration at each start, unless it holds more than they allow or they leave no room to finish its diagnoses. Each attempt reserves its total-byte budget plus 256 KiB before source work; completed attempts are charged their artifact sizes plus 4 KiB. A full outbox refuses new collection before the provider starts. What the SQLite database keeps about them counts towards the same limit. Status is paginated with `--limit` (1–500) and `--after` using the returned `next_cursor`. These local CLI commands do not automatically deliver or evict captures.
 
 Use a private directory on a local filesystem and preserve it as a unit; do not copy, restore or share it with an active owner. Tests cover process termination around the local commit boundary. They do not establish power-loss durability or network-filesystem support.
 
@@ -598,7 +592,7 @@ cd app && bun run dev                         # UI in a browser, backed by fixtu
 - **Linux.** The desktop app needs WebKitGTK; on Debian and Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev libxdo-dev`. `bunx tauri build --bundles deb` makes a `.deb`. File dialogs use the desktop portal. The Debian package installs the required helpers. For the AppImage, install a GTK, GNOME or KDE portal backend and Zenity. Passwords go to the Secret Service (GNOME Keyring, KWallet); on servers, containers and CI, which have none, pass passwords with `--password-env NAME` and set `CULPRIT_KEYCHAIN=off`. Configuration and reports follow the XDG directories (`~/.config/culprit`, `~/.local/share/culprit`).
 - **Windows.** Passwords go to Windows Credential Manager, and configuration and reports to `%APPDATA%\culprit`. The Azure and AWS CLIs are run as `az.cmd` and `aws.exe`. `bunx tauri build --bundles msi` makes an installer. Shortcut labels read Ctrl where macOS shows ⌘.
 
-CI (`.github/workflows/ci.yml`) checks formatting, runs clippy and the tests on Linux, macOS and Windows, and builds the desktop app on all three, keeping the unsigned bundles as build artifacts.
+Every push to `main` gets a fast run of `.github/workflows/guards.yml`, which checks formatting, generated files, package boundaries and the counts in `dev/budgets.toml`, checks that Core's tests notice when an engine stops answering, reports rule changes that no test noticed, and adds a trial check to see which forgotten steps go unnoticed. CI (`.github/workflows/ci.yml`) runs clippy and the tests on Linux, macOS and Windows, and builds the desktop app on all three, keeping the unsigned bundles as build artifacts. It takes about two hours, so on `main` only the newest waiting commit runs next.
 
 ## Layout
 

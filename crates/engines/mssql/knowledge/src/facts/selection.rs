@@ -18,7 +18,7 @@ use serde::Serialize;
 mod operational;
 mod scope;
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn selection_recipe_kind(&self, dataset: DatasetFields<MssqlDataset>) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
             Self::TableMemorySelection(_) => MssqlFocusedRecipeKind::TableMemory,
@@ -30,7 +30,7 @@ impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
             Self::PageTaskHoldersSelection(_) => MssqlFocusedRecipeKind::PageTaskHolders,
             _ => return None,
         };
-        (dataset == DatasetFields::Native(focused_recipe::dataset(kind))).then_some(kind)
+        (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset)).then_some(kind)
     }
 
     pub fn selection_diagnostic_focus(
@@ -63,11 +63,11 @@ impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
     {
         let kind = question.recipe();
         if question.participant().target.engine() != crate::ID
-            || partition.is_some() && !focused_recipe::permits_shared_execution(kind)
+            || partition.is_some() && !focused_recipe::rules(kind).shared_execution
         {
             return None;
         }
-        let dataset = DatasetFields::Native(focused_recipe::dataset(kind).into());
+        let dataset = DatasetFields::Native(focused_recipe::rules(kind).dataset.into());
         let target = |fact: Self| SnapshotInput::Target(Box::new(fact.into()));
         let input = match question {
             MssqlDiagnosticFocus::PageWait { focus } => SnapshotInput::Focused {
@@ -128,7 +128,7 @@ impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
         }
     }
 }
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
     pub fn scope_focus_key(&self) -> culprit_model::Result<Option<String>>
     where
         RequestPoint<N, L>: Serialize,
@@ -168,8 +168,8 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
         }
     }
 }
-impl<N: RequestSession, L: ActivityLock, Source, Row, Session> SelectionTarget<RequestPoint<N, L>>
-    for MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+impl<N: RequestSession, L: ActivityLock, Source, Row> SelectionTarget<RequestPoint<N, L>>
+    for MssqlFact<RequestPoint<N, L>, Source, Row>
 {
     type Dataset = MssqlDataset;
 

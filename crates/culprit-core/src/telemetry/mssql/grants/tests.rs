@@ -3,6 +3,7 @@ use crate::telemetry::{
     CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::CaptureIdentity;
+use culprit_model::Counter;
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -35,7 +36,7 @@ fn row(generation: &str) -> StatementGrantStatistics {
             query_hash: Some("0x0123456789ABCDEF".into()),
             origin: StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some((statement.encode_utf16().count() * 2).to_string()),
+            source_text_bytes: Some(Counter::new(statement.encode_utf16().count() as u64 * 2)),
             source_text_complete: true,
         },
         statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(
@@ -43,10 +44,10 @@ fn row(generation: &str) -> StatementGrantStatistics {
             crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
         available_columns: vec!["total_grant_kb".into(), "total_used_grant_kb".into()],
-        executions: Some("40".into()),
+        executions: Some(Counter::new(40)),
         last_execution_without_offset: Some("2020-01-01T10:01:00.0070000".into()),
-        total_grant_kibibytes: Some("9007199254740993".into()),
-        total_used_kibibytes: Some("0".into()),
+        total_grant_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        total_used_kibibytes: Some(Counter::new(0)),
         last_grant_kibibytes: None,
         last_used_kibibytes: None,
         min_grant_kibibytes: None,
@@ -134,7 +135,7 @@ fn capture_identity_separates_same_clock_reads_without_changing_a_qualified_entr
     assert_eq!(first.scope_key().unwrap(), second.scope_key().unwrap());
     assert_eq!(first.entry_key(&first.observations[0]).unwrap(), second.entry_key(&second.observations[0]).unwrap());
 
-    second.observations[0].total_grant_kibibytes = Some("9007199254740994".into());
+    second.observations[0].total_grant_kibibytes = Some(Counter::new(9_007_199_254_740_994));
     assert_eq!(first.entry_key(&first.observations[0]).unwrap(), second.entry_key(&second.observations[0]).unwrap());
     second.observations[0].context.identity.plan_generation = "2".into();
     assert_ne!(first.entry_key(&first.observations[0]).unwrap(), second.entry_key(&second.observations[0]).unwrap());
@@ -161,7 +162,7 @@ fn missing_native_member_or_epoch_isolated_to_its_original_read_never_becomes_a_
             first.entry_key(&first.observations[0]).unwrap(),
             second.entry_key(&second.observations[0]).unwrap()
         );
-        assert_eq!(first.observations[0].total_grant_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(first.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         let raw = serde_json::to_value(&first).unwrap();
         let decoded: StatementGrantSnapshot = serde_json::from_value(raw).unwrap();
         assert_eq!(decoded, first);
@@ -301,7 +302,7 @@ fn available_statement_needs_complete_native_text_positive_bytes_and_nonzero_han
                 value.context.source_text_complete = false;
                 value.context.source_text_bytes = None;
             }
-            "zero-bytes" => value.context.source_text_bytes = Some("0".into()),
+            "zero-bytes" => value.context.source_text_bytes = Some(Counter::new(0)),
             "sql-handle" => value.context.identity.sql_handle = "0x0000".into(),
             _ => {
                 value.context.identity.plan_handle = "0x0000".into();

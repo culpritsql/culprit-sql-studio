@@ -1,0 +1,689 @@
+use super::*;
+use crate::delivery::scripted::{Machine, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
+use culprit_evidence::{
+    analytical::test_support::FixtureDomain,
+    delivery::{object_store::state::order_key, recovery::RecoveryOrder},
+};
+use culprit_protocol::DeliveryPhase;
+use std::{collections::BTreeSet, sync::atomic::Ordering};
+use tokio::time::{sleep, sleep_until};
+
+const fn secs(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
+}
+/// Runs all loops on the test's clock until the script ends. Also returns the second in which the worker ended.
+async fn run(worker: &mut DeliveryWorker<'_, FixtureDomain>, script: impl Future<Output = ()>) -> (Result<()>, u64) {
+    run_reporting(worker, &|_, _| Ok(()), script).await
+}
+async fn run_reporting(
+    worker: &mut DeliveryWorker<'_, FixtureDomain>,
+    report: &ReportDelivery<'_>,
+    script: impl Future<Output = ()>,
+) -> (Result<()>, u64) {
+    let started = Instant::now();
+    let cancellation = CancellationToken::new();
+    let worker = async {
+        let result = worker.run_by(&move || started.elapsed().as_millis() as i64, &cancellation, report).await;
+        (result, started.elapsed().as_secs())
+    };
+    let script = async {
+        script.await;
+        cancellation.cancel();
+    };
+    tokio::join!(worker, script).0
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_call_keeps_one_place_and_new_ranges_are_sent_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=PLACES as u32);
+    let (new, stuck) = ranges.split_last().unwrap();
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.slow = stuck.iter().map(|range| (range.range_id.clone(), secs(200))).collect();
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(stuck.to_vec());
+    let script = async {
+        sleep(secs(10)).await;
+        outbox.finish([new.clone()]);
+        sleep(secs(5)).await;
+    };
+    let (result, ended) = run(&mut worker, script).await;
+    result.unwrap();
+    let sent = warehouse.sent(&new.range_id);
+    assert!(sent.len() == 1 && sent[0] <= 11_000, "committed at 10 s and sent at {sent:?} ms");
+    assert_eq!(ended, 200);
+}
+
+/// Each range needs about five calls of half a second, so one at a time could deliver one every 2.5 seconds.
+#[tokio::test(start_paused = true)]
+async fn ranges_go_side_by_side_and_each_takes_one_step_at_a_time() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.call_takes = Duration::from_millis(500);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let ranges = captures(1..=180);
+    let started = Instant::now();
+    let script = async {
+        for (index, range) in ranges.iter().enumerate() {
+            sleep_until(started + Duration::from_millis(500 * index as u64)).await;
+            outbox.finish([range.clone()]);
+        }
+        sleep(secs(200)).await;
+    };
+    run(&mut worker, script).await.0.unwrap();
+    let mut waits = vec![];
+    for (index, range) in ranges.iter().enumerate() {
+        let sent = warehouse.sent(&range.range_id);
+        assert_eq!(sent.len(), 1, "range {index} was sent more than once");
+        waits.push(sent[0] - 500 * index as i64);
+    }
+    waits.sort_unstable();
+    let (median, longest) = (waits[waits.len() / 2], waits[waits.len() - 1]);
+    assert!(median <= 1_000 && longest <= 3_000, "from commit to send: median {median} ms, longest {longest} ms");
+    drop(worker);
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_more_ranges_than_places_have_an_open_call() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.call_takes = secs(10);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let ranges = captures(1..=20);
+    outbox.finish(ranges.clone());
+    // The second eight are on their way when the worker is told to stop.
+    let (result, ended) = run(&mut worker, sleep(secs(12))).await;
+    result.unwrap();
+    assert!((20..=21).contains(&ended), "ended at {ended} s, not when the open calls did");
+    drop(worker);
+    let mut waiting = 0;
+    for range in &ranges {
+        let sent = warehouse.sent(&range.range_id);
+        assert!(sent.iter().all(|at| *at < 12_000), "sent at {sent:?} ms");
+        let phase = machine.analytical.status(&range.range_id).await.unwrap().phase;
+        assert_eq!(phase == DeliveryPhase::AwaitingData, !sent.is_empty(), "an open call must be saved: {phase:?}");
+        waiting += usize::from(!sent.is_empty());
+    }
+    assert_eq!((waiting, warehouse.most_calls_at_once()), (2 * PLACES, PLACES));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fatal_error_ends_the_worker_when_the_open_calls_have_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    store.replaced.store(true, Ordering::SeqCst);
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=2);
+    let [published, slow] = &ranges[..] else { unreachable!() };
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.slow = [(slow.range_id.clone(), secs(150))].into();
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    // One look for the rows and one for the marker, a minute each. Then the store refuses the retirement.
+    let (result, ended) = run(&mut worker, sleep(secs(1_000))).await;
+    assert_eq!(result.unwrap_err().detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
+    assert!((150..=152).contains(&ended), "ended at {ended} s");
+    drop(worker);
+    let phases = [published, slow].map(|range| machine.analytical.status(&range.range_id));
+    let [published, slow] = phases;
+    assert_eq!(published.await.unwrap().phase, DeliveryPhase::Published);
+    assert_eq!(slow.await.unwrap().phase, DeliveryPhase::AwaitingData, "its transfer had ended and was saved");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_always_fails_uses_up_its_own_attempts_and_no_others() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=12);
+    let (failing, others) = ranges.split_first().unwrap();
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.refused = [failing.range_id.clone()].into();
+    let mut machine = Machine::new(root.path());
+    machine.policy.max_attempts = 3;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    let (result, _) = run(&mut worker, sleep(secs(200))).await;
+    result.unwrap();
+    drop(worker);
+    let entry = machine.analytical.status(&failing.range_id).await.unwrap();
+    assert_eq!((entry.phase, entry.problem), (DeliveryPhase::Quarantined, Some(DeliveryProblem::Capacity)));
+    assert_eq!(warehouse.sent(&failing.range_id).len(), 3);
+    assert!(others.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_was_set_aside_is_sent_again_after_the_journal_forgets_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.refused = [ranges[0].range_id.clone()].into();
+    let mut machine = Machine::new(root.path());
+    machine.policy.max_attempts = 3;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    let mut machine = machine.restarted(root.path());
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().quarantined, 1);
+
+    assert_eq!(machine.analytical.forget_quarantined().await.unwrap(), 1);
+    assert_eq!(machine.analytical.forget_quarantined().await.unwrap(), 0, "it leaves the others alone");
+    warehouse.refused.clear();
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    assert_eq!(ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>(), [4, 1, 1]);
+    let left = store.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap();
+    assert!(left.range_ids.is_empty(), "the archive still waits for {:?}", left.range_ids);
+}
+
+/// Rows that arrive without a column never match the archive, so their range would be given up for good.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_sent_until_the_warehouse_has_every_column_and_no_restart_is_needed() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let lacks = |columns: &[&str]| {
+        *warehouse.missing.lock().unwrap() = Some(columns.iter().map(|name| (*name).into()).collect());
+    };
+    lacks(&["Findings", "Published.Purpose"]);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let reported = std::sync::Mutex::new(vec![]);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        reported.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    outbox.finish(ranges.clone());
+    let sent = || ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
+    let script = async {
+        sleep(secs(600)).await;
+        assert_eq!(sent(), [0, 0, 0]);
+        assert!(outbox.is_empty(), "the archive goes on");
+        let text = obstacles.columns().expect("the reason");
+        assert!(text.contains("Findings, Published.Purpose"), "{text}");
+        let told = std::mem::take(&mut *reported.lock().unwrap());
+        assert!((2..=10).contains(&told.len()) && told.iter().all(|told| *told == text), "{told:?}");
+        // No answer isn't a new one, so what was missing still is.
+        *warehouse.missing.lock().unwrap() = None;
+        sleep(secs(300)).await;
+        assert_eq!((sent(), obstacles.columns()), (vec![0, 0, 0], Some(text)));
+        lacks(&[]);
+        sleep(secs(600)).await;
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert_eq!((sent(), obstacles.columns()), (vec![1, 1, 1], None));
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
+}
+
+/// No answer may hide a missing column, so it doesn't start anything. Each range is sent once when the answer is complete.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_sent_before_the_warehouse_has_answered_once_that_it_has_every_column() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let answers = |missing: Option<&[&str]>| {
+        *warehouse.missing.lock().unwrap() = missing.map(|names| names.iter().map(|name| (*name).into()).collect());
+    };
+    answers(None);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    outbox.finish(ranges.clone());
+    let sent = || ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
+    let script = async {
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.columns()), (vec![0, 0, 0], None));
+        assert!(outbox.is_empty(), "the archive goes on");
+        let text = obstacles.unverified_columns().expect("the reason");
+        assert!(text.contains(&DeliveryProblem::Transport.error().message), "{text}");
+        warehouse.silent.store(true, Ordering::SeqCst);
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.unverified_columns()), (vec![0, 0, 0], Some(text)), "it doesn't even refuse");
+        warehouse.silent.store(false, Ordering::SeqCst);
+        answers(Some(&["Findings"]));
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.unverified_columns()), (vec![0, 0, 0], None));
+        assert!(obstacles.columns().is_some());
+        answers(Some(&[]));
+        sleep(secs(600)).await;
+    };
+    run(&mut worker, script).await.0.unwrap();
+    assert_eq!((sent(), obstacles.columns(), obstacles.unverified_columns()), (vec![1, 1, 1], None, None));
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
+}
+
+/// Every range would be given up in turn, or the process would end, although one table explains all of them. What still
+/// arrives in the other tables doesn't say that this one was corrected.
+#[tokio::test(start_paused = true)]
+async fn an_answer_with_other_columns_pauses_sending_until_the_table_is_corrected() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=40);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    *warehouse.changed.lock().unwrap() = ranges.iter().step_by(2).map(|range| range.range_id.clone()).collect();
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let told = std::sync::Mutex::new(vec![]);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        told.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    let script = async {
+        // The first ones are read back after a minute.
+        outbox.finish(ranges[..PLACES].to_vec());
+        sleep(secs(120)).await;
+        outbox.finish(ranges[PLACES..].to_vec());
+        let sent = || ranges.iter().filter(|range| !warehouse.sent(&range.range_id).is_empty()).count();
+        let before = sent();
+        for step in 1..=60 {
+            sleep(secs(10)).await;
+            let text = obstacles.columns().unwrap_or_else(|| panic!("no reason in step {step}"));
+            assert!(text.contains("Count (long)") && text.to_lowercase().contains("nothing is sent"), "{text}");
+        }
+        assert_eq!(sent(), before);
+        assert!(outbox.is_empty(), "the archive goes on");
+        let told = std::mem::take(&mut *told.lock().unwrap());
+        assert!(!told.is_empty() && told.iter().all(|told| told.contains("Count (long)")), "{told:?}");
+        warehouse.changed.lock().unwrap().clear();
+        sleep(secs(900)).await;
+        assert_eq!(obstacles.columns(), None);
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1), "nothing was sent twice");
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "no range is given up");
+}
+
+/// A refused sign-in is no answer of the warehouse, and it is over with the next answer.
+#[tokio::test(start_paused = true)]
+async fn a_failed_sign_in_to_the_warehouse_ends_nothing_and_is_named_until_it_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=6);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let told = std::sync::Mutex::new(BTreeSet::new());
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        told.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    let script = async {
+        // At the start nobody can even ask for the columns. Later it happens in the middle of the work.
+        for (step, ranges) in ranges.chunks(3).enumerate() {
+            warehouse.signed_out.store(true, Ordering::SeqCst);
+            outbox.finish(ranges.to_vec());
+            sleep(secs(600)).await;
+            assert_eq!(obstacles.sign_in().as_deref(), Some("no token"), "step {step}");
+            assert_eq!(obstacles.unverified_columns(), None, "one reason is enough");
+            assert!(outbox.is_empty(), "the archive goes on");
+            warehouse.signed_out.store(false, Ordering::SeqCst);
+            sleep(secs(600)).await;
+            assert_eq!((obstacles.sign_in(), obstacles.columns()), (None, None), "step {step}");
+        }
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert!(ranges.iter().all(|range| !warehouse.sent(&range.range_id).is_empty()));
+    assert_eq!(*told.lock().unwrap(), BTreeSet::from(["no token".to_owned()]), "the log says why");
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0));
+}
+
+/// Without a pause such a range would be due again at once, and the test's clock would never move on.
+#[tokio::test(start_paused = true)]
+async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved_pauses() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=12);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    machine.holds(&store, &ranges).await;
+    let journal = rusqlite::Connection::open(root.path().join("analytical/delivery.sqlite3")).unwrap();
+    let damages = [
+        ("delivery_manifests SET manifest=replace(manifest,'1','2')", "delivery.journal.manifest_digest"),
+        ("delivery_manifests SET manifest=CAST(x'ff' AS TEXT)", "delivery.journal.columns_read"),
+        ("deliveries SET state=json_set(state,'$.unknown',1)", "delivery.journal.state_decodes"),
+        ("deliveries SET state=json_remove(state,'$.times')", "delivery.journal.state_decodes"),
+    ];
+    let (damaged, others) = ranges.split_at(damages.len());
+    let (unsaved, healthy) = others.split_first().unwrap();
+    for (range, (damage, _)) in damaged.iter().zip(damages) {
+        assert_eq!(journal.execute(&format!("UPDATE {damage} WHERE id=?1"), [&range.range_id]).unwrap(), 1);
+    }
+    let conflict = format!(
+        "CREATE TRIGGER conflict BEFORE UPDATE ON deliveries WHEN old.id='{}' BEGIN SELECT RAISE(IGNORE); END",
+        unsaved.range_id
+    );
+    journal.execute_batch(&conflict).unwrap();
+    drop(journal);
+
+    let failures = std::sync::Mutex::new(std::collections::BTreeMap::<String, u32>::new());
+    let report = |before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        if result.is_err() {
+            let mut failures = failures.lock().unwrap();
+            let steps = failures.entry(before.unwrap().range_id.clone()).or_default();
+            *steps += 1;
+            assert!(*steps <= 100, "the same step again and again");
+        }
+        Ok(())
+    };
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run_reporting(&mut worker, &report, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    let failures = failures.into_inner().unwrap();
+    let steps = |range: &crate::delivery::scripted::Manifest| failures.get(&range.range_id).copied().unwrap_or(0);
+    for (range, (_, rule)) in damaged.iter().zip(damages) {
+        let entry = machine.analytical.status(&range.range_id).await.unwrap();
+        assert_eq!((entry.phase, entry.problem), (DeliveryPhase::Quarantined, Some(DeliveryProblem::Integrity)));
+        assert_eq!((entry.quarantine_rule.as_ref().map(|rule| rule.as_str()), steps(range)), (Some(rule), 1));
+    }
+    assert!((30..=40).contains(&steps(unsaved)), "{} steps with 5 seconds between them", steps(unsaved));
+    assert!(healthy.iter().all(|range| steps(range) == 0 && warehouse.sent(&range.range_id).len() == 1));
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (1, damages.len() as u32));
+    assert_eq!(backlog.quarantine_rules.by_rule.values().sum::<u32>(), damages.len() as u32);
+}
+
+/// The rule of each failure and of each quarantine that is reported.
+fn rule_of(result: &Result<DeliveryEntry>) -> Option<String> {
+    match result {
+        Ok(entry) => entry.quarantine_rule.as_ref().map(|rule| rule.as_str().into()),
+        Err(error) => error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned),
+    }
+}
+/// Archives until nothing waits any more, and returns the rules that were reported.
+async fn archive(worker: &mut DeliveryWorker<'_, FixtureDomain>, outbox: &ScriptedOutbox) -> Vec<String> {
+    let rules = std::sync::Mutex::new(Vec::new());
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        rules.lock().unwrap().extend(rule_of(&result));
+        Ok(())
+    };
+    for _ in 0..40 {
+        if outbox.is_empty() {
+            break;
+        }
+        if let Err(error) = worker.archive.work_once(0, &CancellationToken::new(), &Report(&report)).await {
+            assert!(!fatal(&error), "{error:?} would end the worker");
+        }
+    }
+    assert!(outbox.is_empty(), "a capture still waits behind a damaged one");
+    rules.into_inner().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_damaged_archive_row_is_registered_again_and_keeps_its_commit() {
+    let ranges = captures(1..=3);
+    let id = &ranges[0].range_id;
+    for committed in [false, true] {
+        for (damage, rule) in [
+            ("delivery_manifests SET sha=manifest", "delivery.journal.manifest_digest"),
+            ("deliveries SET state=json_set(state,'$.unknown',1)", "delivery.journal.state_decodes"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let store = ScriptedStore::new();
+            let outbox = ScriptedOutbox::new(&store);
+            let warehouse = ScriptedWarehouse::arriving_after(0);
+            let mut machine = Machine::new(root.path());
+            outbox.finish(ranges.clone());
+            outbox.loses_next_mark.store(committed, Ordering::SeqCst);
+            store.refuses_next_commit.store(!committed, Ordering::SeqCst);
+            let mut worker = machine.worker(&outbox, &store, &warehouse);
+            assert!(worker.archive_turn(0, &CancellationToken::new()).await.is_err());
+            assert_eq!(store.commits(), u64::from(committed), "those behind the first capture wait for it");
+            let journal = rusqlite::Connection::open(root.path().join("archive/delivery.sqlite3")).unwrap();
+            assert_eq!(journal.execute(&format!("UPDATE {damage} WHERE id=?1"), [id]).unwrap(), 1);
+
+            // The outbox checks that it hears of its captures in their order.
+            assert_eq!(archive(&mut worker, &outbox).await, [rule]);
+            assert_eq!(store.commits(), 3, "each capture is committed once");
+            assert!(outbox.quarantined.lock().unwrap().is_empty());
+            let left: u32 = journal.query_row("SELECT count(*) FROM deliveries", [], |row| row.get(0)).unwrap();
+            assert_eq!(left, 0);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let mut outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let ranges = captures(1..=5);
+    let id = |range: usize| ranges[range].capture.observation_id.clone();
+    outbox.damaged = [(id(1), false), (id(2), true)].into();
+    outbox.finish(ranges.clone());
+    let mut machine = Machine::new(root.path());
+    // The first row is damaged each time, and so is what the journal says about the fourth one.
+    let journal = rusqlite::Connection::open(root.path().join("archive/delivery.sqlite3")).unwrap();
+    for (name, range, damage) in [
+        ("first", 0, "delivery_manifests SET sha=''"),
+        ("fourth", 3, "deliveries SET state=json_remove(state,'$.times')"),
+    ] {
+        let range = &ranges[range].range_id;
+        let trigger = format!(
+            "CREATE TRIGGER {name} AFTER INSERT ON deliveries WHEN new.id='{range}'
+             BEGIN UPDATE {damage} WHERE id='{range}'; END"
+        );
+        journal.execute_batch(&trigger).unwrap();
+    }
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let reported = archive(&mut worker, &outbox).await;
+
+    let (digest, state) = ("delivery.journal.manifest_digest", "delivery.journal.state_decodes");
+    let files = "outbox.test.files_match";
+    assert_eq!(reported, [digest, digest, files, files, state, state]);
+    let quarantined = outbox.quarantined.lock().unwrap();
+    let expected = [(id(0), digest), (id(1), files), (id(2), files), (id(3), state)];
+    for (observation, rule) in &expected {
+        assert_eq!(quarantined[observation].as_ref().map(|rule| rule.as_str()), Some(*rule));
+    }
+    assert_eq!(quarantined.len(), expected.len());
+    assert_eq!(store.commits(), 2, "the last capture, and the one that was damaged after its commit");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scan_reaches_what_is_behind_ranges_that_the_archive_lost() {
+    // The scan reads 128 ranges at a time, so the second case fills the first pages from both ends.
+    for (lost, memory_full) in [(2, false), (130, false), (130, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let ranges = captures(1..=2 * lost + 1);
+        let healthy = &ranges[lost as usize];
+        let mut store = ScriptedStore::new();
+        for (place, range) in ranges.iter().enumerate().filter(|(_, range)| *range != healthy) {
+            let problem = match place % 3 {
+                0 => DeliveryProblem::NotReady,
+                1 => DeliveryProblem::Integrity,
+                _ => {
+                    store.lost_commits.insert(place as u64 + 1);
+                    continue;
+                }
+            };
+            store.lost.insert(range.range_id.clone(), problem);
+        }
+        ranges.iter().for_each(|range| store.commit_elsewhere(range));
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(0);
+        let mut machine = Machine::new(root.path());
+        if memory_full {
+            for made_up in 0..crate::delivery::journal::MAX_LOST {
+                machine.analytical.pass_over(&made_up.to_string(), &DeliveryProblem::NotReady.error()).await.unwrap();
+            }
+        }
+        let reported = std::sync::Mutex::new(std::collections::BTreeMap::<String, u32>::new());
+        let report = |before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+            if result.is_err() {
+                *reported.lock().unwrap().entry(before.unwrap().range_id.clone()).or_default() += 1;
+            }
+            Ok(())
+        };
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        run_reporting(&mut worker, &report, sleep(secs(200))).await.0.unwrap();
+        drop(worker);
+
+        assert_eq!(warehouse.sent(&healthy.range_id).len(), 1, "{lost} lost ranges, memory full: {memory_full}");
+        let lost_ids = store.lost.keys().cloned().chain(store.lost_commits.iter().map(|order| order_key(*order)));
+        let expected = if memory_full { Default::default() } else { lost_ids.map(|id| (id, 1)).collect() };
+        assert_eq!(*reported.lock().unwrap(), expected);
+        let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+        let known = if memory_full { crate::delivery::journal::MAX_LOST } else { 2 * lost as usize };
+        let counted = backlog.quarantine_rules.by_rule.values().sum::<u32>() + backlog.quarantine_rules.unknown;
+        assert_eq!((backlog.pending, backlog.quarantined, counted), (0, known as u32, known as u32));
+    }
+}
+
+/// Its transfer is given up after ten seconds. The next start of the loops sends the range again.
+#[tokio::test(start_paused = true)]
+async fn a_step_that_ends_halfway_gives_its_place_back() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=PLACES as u32);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.call_takes = secs(20);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    assert!(tokio::time::timeout(secs(10), run(&mut worker, sleep(secs(100)))).await.is_err());
+    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
+    run(&mut worker, sleep(secs(400))).await.0.unwrap();
+    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 2));
+    drop(worker);
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_refusal_for_too_many_calls_pauses_all_places() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=40);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.call_takes = Duration::from_millis(100);
+    warehouse.busy = Some((Duration::ZERO..secs(45), Some(30)));
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    run(&mut worker, sleep(secs(300))).await.0.unwrap();
+    // Once at the start and once after the first pause. The second pause outlasts the busy time.
+    let refusals = warehouse.refusals.load(Ordering::SeqCst);
+    assert!(refusals <= 2 * PLACES, "the warehouse had to refuse {refusals} calls");
+    drop(worker);
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_hour_of_refusals_costs_no_range_its_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=60);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.call_takes = Duration::from_millis(100);
+    // By then some ranges wait for their rows and others for their marker.
+    warehouse.busy = Some((secs(90)..secs(90 + 3_600), None));
+    let mut machine = Machine::new(root.path());
+    machine.policy.max_attempts = 3;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let script = async {
+        for (ranges, pause) in ranges.chunks(20).zip([60, 540, 4_200]) {
+            outbox.finish(ranges.to_vec());
+            sleep(secs(pause)).await;
+        }
+    };
+    run(&mut worker, script).await.0.unwrap();
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0));
+    assert!(ranges.iter().all(|range| !warehouse.sent(&range.range_id).is_empty()));
+    let refusals = warehouse.refusals.load(Ordering::SeqCst);
+    assert!(refusals <= 25 * PLACES, "the warehouse had to refuse {refusals} calls in an hour");
+}
+
+/// The scan's page is older than what delivery has done since, because the store takes its time to answer.
+#[tokio::test(start_paused = true)]
+async fn a_range_that_was_retired_while_a_page_was_on_its_way_is_not_sent_again() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = ScriptedStore::new();
+    store.page_takes = secs(130);
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    machine.holds(&store, std::slice::from_ref(&range)).await;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run(&mut worker, sleep(secs(400))).await.0.unwrap();
+    assert_eq!(warehouse.sent(&range.range_id).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_never_waits_for_a_page_of_a_slow_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = ScriptedStore::new();
+    store.page_takes = secs(1_000);
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let (result, ended) = run(&mut worker, sleep(secs(20))).await;
+    result.unwrap();
+    assert_eq!(ended, 20);
+}
+
+#[test]
+fn a_full_outbox_never_stops_the_worker_that_empties_it() {
+    let policy = DeliveryPolicy { max_attempts: 2, ..Default::default() };
+    let emitted = std::sync::atomic::AtomicU32::new(0);
+    let callback = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        assert!(result.is_err());
+        emitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    };
+    let report = Report(&callback);
+    for full in [OutboxProblem::CapturesFull, OutboxProblem::BytesFull] {
+        let mut failed = 0;
+        for _ in 0..policy.max_attempts * 2 {
+            handle_turn(Err(full.error()), &report, policy, "archive", &mut failed).unwrap();
+        }
+    }
+    assert_eq!(emitted.load(std::sync::atomic::Ordering::SeqCst), 8);
+    for refused in [OutboxProblem::Integrity, OutboxProblem::SourceUnconfirmed, OutboxProblem::Capacity] {
+        assert!(handle_turn(Err(refused.error()), &report, policy, "archive", &mut 0).is_err());
+    }
+    let mut failed = 0;
+    let transport = || DeliveryProblem::Transport.error();
+    handle_turn(Err(transport()), &report, policy, "archive", &mut failed).unwrap();
+    assert!(handle_turn(Err(transport()), &report, policy, "archive", &mut failed).is_err());
+}

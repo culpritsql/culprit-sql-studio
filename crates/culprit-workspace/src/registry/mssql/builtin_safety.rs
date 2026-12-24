@@ -1,24 +1,26 @@
 //! Bind the native SQL owner's guarded read to the installed selector and budget.
 use culprit_core::telemetry::{BuiltinRecipeSafety, RecipeSelector};
 use culprit_model::error::Result;
-use culprit_mssql_provider::{capture_recipes::NativeRecipe, safety};
+use culprit_mssql_provider::{capture_recipes::CaptureRead, safety};
 use culprit_protocol::CollectionBudget;
 
 pub(super) fn policy(
-    recipe: &NativeRecipe,
+    recipe: &CaptureRead,
     selector: RecipeSelector,
     budget: &CollectionBudget,
 ) -> Option<BuiltinRecipeSafety> {
-    let read = recipe.guard?;
+    if !recipe.builtin_safety {
+        return None;
+    }
     Some(BuiltinRecipeSafety {
         id: format!("{}.sql16-azure-safety", recipe.id),
         version: 2,
         recipe_id: recipe.id.into(),
         recipe_version: recipe.version,
-        purpose: read.purpose(),
+        purpose: recipe.purpose,
         selector,
         component: culprit_mssql_provider::component_version(),
-        templates_sha256: safety::fingerprint(read, budget).ok()?,
+        templates_sha256: safety::fingerprint(&recipe.sql, budget).ok()?,
         budget: budget.clone(),
     })
 }

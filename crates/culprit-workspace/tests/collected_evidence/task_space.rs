@@ -4,6 +4,7 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
+use culprit_model::Counter;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -36,7 +37,7 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&TaskSpaceObservation> {
 async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_statement_or_become_a_retention_cause() {
     let (source, rows) = task_space_evidence_cases().pop().unwrap();
     let original = observations(&rows).into_iter().find(|row| row.task.execution_context_id == "5").unwrap();
-    assert_eq!(original.user_allocated_pages.as_deref(), Some("64"));
+    assert_eq!(original.user_allocated_pages, Some(Counter::new(64)));
     assert!(original.request.is_none());
     assert!(original.statement_identity.is_none());
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
@@ -166,11 +167,11 @@ async fn task_counter_exactness_and_unqualified_context_survive_readback_without
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(recorded.iter().any(|row| row.user_allocated_pages.as_deref() == Some("9223372036854775807")));
+    assert!(recorded.iter().any(|row| row.user_allocated_pages == Some(Counter::new(9_223_372_036_854_775_807))));
     assert!(
         recorded
             .iter()
-            .any(|row| row.user_deallocated_pages.as_deref() == Some("0") && row.internal_allocated_pages.is_none())
+            .any(|row| row.user_deallocated_pages == Some(Counter::new(0)) && row.internal_allocated_pages.is_none())
     );
     let changed = recorded.iter().find(|row| row.request_context() == TaskRequestContext::Changed).unwrap();
     assert!(!changed.request.as_ref().unwrap().statement.is_available());

@@ -13,14 +13,12 @@ use culprit_model::finding::{Category, Confidence, Finding, FindingFacts, Impact
 use culprit_model::{CheckId, FindingId, Metric, Profile, ServerInfo, Severity, Unit, format, key, t};
 
 pub use lex::{
-    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, contains_identifier,
-    identifier_parts_for_grammar, parse_paren_list, split_statement_spans, split_statements, split_top_level_commas,
-    tokenize, try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded,
-    unquote_ident_for_grammar,
+    StatementSpan, TokenizeError, clean_identifier_for_grammar, compact_sql, identifier_parts_for_grammar,
+    parse_paren_list, split_statement_spans, split_statements, split_top_level_commas, tokenize,
+    try_contains_identifier, try_split_statement_spans, try_tokenize, try_tokenize_bounded, unquote_ident_for_grammar,
 };
 pub use rewrite::{
-    AcceptedSpan, ConfirmedStatement, CursorToken, LintScript, RewriteCursor, SourceName, confirmed_statement_spans,
-    try_confirmed_statement_spans,
+    AcceptedSpan, ConfirmedStatement, CursorToken, LintScript, RewriteCursor, SourceName, try_confirmed_statement_spans,
 };
 pub use target::{IndexTarget, established_index, established_table};
 
@@ -83,7 +81,7 @@ pub struct LintTable<'a> {
 }
 
 impl<'a> LintTable<'a> {
-    pub fn observed<S>(table: &'a TableStat<S>, planner_rows: Option<f64>) -> Self {
+    pub fn observed(table: &'a TableStat, planner_rows: Option<f64>) -> Self {
         Self {
             schema: &table.schema,
             name: &table.name,
@@ -244,8 +242,6 @@ pub struct AlterTableRuleContext<'a> {
 /// Why a DDL lint rule skipped emitting a finding or refused input rather than panicking or truncating an untrusted name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlLintLimitation {
-    /// The input script exceeded [`MAX_LINT_SQL_BYTES`] before any lexing ran.
-    InputTooLarge { bytes: usize, max_bytes: usize },
     /// The input script exceeded [`MAX_LINT_STATEMENTS`].
     TooManyStatements { max_statements: usize },
     /// A single statement exceeded [`MAX_LINT_SQL_BYTES`] before tokenization.
@@ -269,9 +265,6 @@ pub enum SqlLintLimitation {
 impl fmt::Display for SqlLintLimitation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::InputTooLarge { bytes, max_bytes } => {
-                write!(f, "SQL script size ({bytes} bytes) exceeds the {max_bytes}-byte lint limit")
-            }
             Self::TooManyStatements { max_statements } => {
                 write!(f, "SQL script exceeds the {max_statements}-statement lint limit")
             }

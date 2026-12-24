@@ -16,7 +16,7 @@ fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
     assert!(!diff_wire.contains("private-first-canary"));
     assert!(!diff_wire.contains("private-second-canary"));
     for redacted in [true, false] {
-        let options = ExportOptions { redact: redacted, ..Default::default() };
+        let options = if redacted { ExportOptions::default() } else { ExportOptions::for_local_reader() };
         for output in [
             crate::fixture_admission::fixture_diff_file(
                 (&a, "A"),

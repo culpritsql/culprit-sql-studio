@@ -273,6 +273,7 @@ pub fn invalid() -> Error {
 mod tests {
     use super::*;
     use culprit_model::SourceId;
+    use serde_json::json;
 
     #[test]
     fn missing_configurations_downgrade_state_and_map_source_errors() {
@@ -303,5 +304,50 @@ mod tests {
             source_error_message(ErrorCode::QueryFailed),
             message!("view.index_configuration.source_error", reason = i18n::MessageValue::keyword("read"))
         );
+    }
+
+    fn configuration() -> MssqlIndexConfiguration {
+        serde_json::from_value(json!({
+        "parent_kind":"table","parent_object":{"database_id":5,"object_id":100,"created_without_offset":"2026-11-10T07:00:00.123"},
+        "parent_schema":"dbo","parent_name":"Orders","parent_modified_without_offset":"2026-11-10T07:01:00.123",
+        "index_id":2,"name":"ix_orders","type_code":2,
+        "options":{"fill_factor_availability":"available","fill_factor":0,"padded_availability":"available","padded":false,
+            "ignore_duplicate_key_availability":"available","ignore_duplicate_key":false,"allow_row_locks_availability":"available","allow_row_locks":true,"allow_page_locks_availability":"available","allow_page_locks":true},
+        "partition_identity_availability":"available","data_compression_availability":"available","data_compression_description_availability":"available",
+        "xml_compression_availability":"unsupported","xml_compression_description_availability":"unsupported","partitions_complete":true,
+        "partitions":[
+            {"object_id":100,"index_id":2,"partition_id":"9007199254740993","partition_number":1,"hobt_id":"9007199254740995","data_compression":1,"data_compression_description":"ROW","xml_compression":null,"xml_compression_description":null},
+            {"object_id":100,"index_id":2,"partition_id":"9007199254740994","partition_number":2,"hobt_id":"9007199254740996","data_compression":2,"data_compression_description":"PAGE","xml_compression":null,"xml_compression_description":null}
+        ]
+    })).unwrap()
+    }
+
+    #[test]
+    fn native_values_and_mixed_partitions_keep_their_own_state_and_offset_free_time() {
+        let configuration = configuration();
+        let report = entry(&configuration, Some("original")).unwrap();
+        assert_eq!(report.fields[0].text, t!("view.index_configuration.native_default"));
+        assert_eq!(report.parent_object.created_without_offset, "2026-11-10T07:00:00.123");
+        assert_eq!(report.partitions[0].partition_id, "9007199254740993");
+        assert_ne!(report.partitions[0].fields[0].text, report.partitions[1].fields[0].text);
+        assert_eq!(report.partitions[0].fields[3].availability, MssqlCatalogAvailability::Unsupported);
+        assert!(report.limitations.contains(&t!("view.index_configuration.limit.configuration")));
+    }
+
+    #[test]
+    fn known_null_denied_and_future_native_values_are_not_repaired_or_graded() {
+        let mut native = configuration();
+        native.options.as_mut().unwrap().fill_factor = None;
+        native.partitions[0].data_compression = Some(255);
+        native.partitions[0].data_compression_description = Some("FUTURE".into());
+        let report = entry(&native, None).unwrap();
+        assert_eq!(report.fields[0].text, t!("view.index_configuration.native_null"));
+        assert!(report.partitions[0].fields[0].text.contains("255"));
+        assert_eq!(report.partitions[0].fields[1].text, "FUTURE");
+        native.options.as_mut().unwrap().fill_factor_availability = MssqlCatalogAvailability::PermissionDenied;
+        let denied = entry(&native, None).unwrap();
+        assert_eq!(denied.fields[0].availability, MssqlCatalogAvailability::PermissionDenied);
+        assert_eq!(denied.fields[0].text, t!("view.index_configuration.availability", state = "denied"));
+        assert_eq!(denied.fields[3].availability, MssqlCatalogAvailability::Available);
     }
 }

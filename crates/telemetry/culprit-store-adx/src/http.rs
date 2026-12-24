@@ -5,6 +5,7 @@ use crate::authentication::kusto_origin;
 use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
 use ring::rand::SecureRandom;
@@ -14,12 +15,11 @@ use std::{sync::OnceLock, time::Duration};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-mod emulator_diagnostics;
-
 const METADATA_BYTES: u64 = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(45);
-const MAX_PARALLEL_REQUESTS: usize = 2;
+/// ADX shows all rows of a batching window at once, so hundreds of ranges ask for their receipts together. With two
+/// requests at a time they stood in line.
+const MAX_PARALLEL_REQUESTS: usize = 4;
 static METADATA_REQUESTS: Semaphore = Semaphore::const_new(2);
 
 pub(crate) struct Service {
@@ -83,7 +83,9 @@ impl Service {
     ) -> Result<T> {
         let permit =
             Arc::new(self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?);
-        let token = self.credential.bearer_token(self.audience(&permit).await?.resource()).await?;
+        let audience = self.audience(&permit).await?;
+        let token = self.credential.bearer_token(audience.resource()).await;
+        let token = token.map_err(|cause| SignIn::Warehouse.failed(cause))?;
         let origin = self.origin.clone();
         let https_only = self.https_only;
         tokio::task::spawn_blocking(move || {
@@ -155,12 +157,12 @@ pub(crate) fn audience(origin: &str, bytes: &[u8]) -> Result<Audience> {
     if bytes.len() as u64 > METADATA_BYTES {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let metadata: Value = serde_json::from_slice(bytes).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let metadata: Value = serde_json::from_slice(bytes).map_err(|_| response::unreadable())?;
     let advertised = metadata
         .get("AzureAD")
         .and_then(|azure| azure.get("KustoServiceResourceId"))
         .and_then(Value::as_str)
-        .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+        .ok_or_else(response::unreadable)?;
     Audience::kusto(origin, advertised)
 }
 #[allow(clippy::too_many_arguments)]

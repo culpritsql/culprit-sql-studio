@@ -1,11 +1,11 @@
 //! Interpret finite sequence bounds and qualified 32-bit catalog keys using the recorded values.
 
-use culprit_check_kit::evidence::requirements::{Observation, Requirement};
+use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
+    SharedCheck, Verdict, Wording, Words,
     partition_tail::{ExpiringPartition, expiring_partition_words},
     workload_finding::number,
 };
@@ -27,15 +27,19 @@ pub struct CapacityEvidence {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("sequence-capacity").expect("declared check ID"),
+        SharedCheck::SequenceCapacity,
         Category::Maintenance,
-        &[Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY])],
+        &[
+            Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY]),
+            Requirement::IndexCatalog,
+            Requirement::Tables(TableMeasure::Capacity),
+        ],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.sequence_capacity.info.title"),
             description: culprit_model::t!("check.sequence_capacity.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn;
     declaration
 });
 
@@ -194,7 +198,9 @@ fn metrics(case: &NearLimit<'_>) -> Vec<MetricEvidence> {
                 number(key!("check.sequence_capacity.metric.steps"), *remaining as f64, Unit::Count),
             ];
             if let Some(table) = &seq.table {
-                rows.push(text(key!("check.sequence_capacity.metric.table"), table));
+                let key = culprit_model::MetricKey::parse(key!("check.sequence_capacity.metric.table"));
+                let key = Some(key.expect("declared check metric"));
+                rows.push(MetricEvidence { key, value: MetricValue::Name(table.to_string()) });
             }
             rows
         }
@@ -272,10 +278,10 @@ fn words(case: &NearLimit<'_>) -> Words {
                 summary: [
                     t!(
                         "check.sequence_capacity.summary.recorded",
-                        current = &seq.current,
-                        increment = &seq.increment,
-                        minimum = &seq.minimum,
-                        maximum = &seq.maximum
+                        current = format::digits(seq.current.clone()),
+                        increment = format::digits(seq.increment.clone()),
+                        minimum = format::digits(seq.minimum.clone()),
+                        maximum = format::digits(seq.maximum.clone())
                     ),
                     if seq.allocated {
                         t!("check.sequence_capacity.summary.allocated")
@@ -331,3 +337,6 @@ fn words(case: &NearLimit<'_>) -> Words {
         .collect();
     words
 }
+
+#[cfg(test)]
+mod tests;

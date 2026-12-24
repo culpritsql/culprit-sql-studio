@@ -6,9 +6,10 @@ import type { Changes } from "../lib/report-events";
 import type { ChangeStatus } from "../gen/ChangeStatus";
 import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
+import type { WorkloadDirection } from "../gen/WorkloadDirection";
 import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Report } from "../gen/Report";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "./OpenQueryInEditor";
 import { count, decimal, duration, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -21,9 +22,9 @@ import type { ReactNode } from "react";
 import { AroundThen, PeriodStrip } from "./ChangeTimeline";
 import { EventIcon, eventTone } from "./EventIcon";
 import { MarkButton } from "./MarkButton";
+import { shownConnection } from "../lib/store";
 import { rangeLabel, when } from "./TimeChart";
-
-type State = { status: "loading" } | { status: "ready"; changes: Changes } | { status: "error"; error: ApiError };
+import { useResource } from "../lib/use-resource";
 
 const GROUPS: { status: ChangeStatus; label: () => string; hint: () => string; tone: string }[] = [
   { status: "regressed", label: () => t("ui.what_changed.group.regressed"), hint: () => t("ui.what_changed.group.regressed_hint"), tone: "high" },
@@ -132,7 +133,6 @@ function toInputLocal(iso: string | null | undefined): string {
 
 export default function WhatChanged({ report, request, onClose, jobComparison }: { report: Report; request: ChangeRequest; onClose: () => void; jobComparison?: ReactNode }) {
   const language = useLanguage();
-  const [state, setLocal] = useState<State>({ status: "loading" });
   const [open, setOpen] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const [showUnchanged, setShowUnchanged] = useState(false);
@@ -144,28 +144,22 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
   // A mark added or removed anywhere changes what explains the queries.
   const marks = useEventsVersion();
 
+  const comparison = useMemo(() => ({ connection, asked, marks, language }), [connection, asked, marks, language]);
+  const state = useResource(comparison, async ({ connection, asked }, signal) => {
+    const target = shownConnection(connection);
+    const changes = await (await api(signal)).changes(target, asked);
+    if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {
+      throw { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null } satisfies ApiError;
+    }
+    return changes;
+  });
+  // The open row and the cursor belong to the comparison they were chosen in.
   useEffect(() => {
-    let cancelled = false;
-    setLocal({ status: "loading" });
     setOpen(null);
     setCursor(0);
-    api()
-      .then((client) => client.changes(connection, asked))
-      .then((changes) => {
-        if (cancelled) return;
-        if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {
-          setLocal({ status: "error", error: { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null } });
-          return;
-        }
-        setLocal({ status: "ready", changes });
-      })
-      .catch((e) => !cancelled && setLocal({ status: "error", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, asked, marks, language]);
+  }, [comparison]);
 
-  const changes = state.status === "ready" ? state.changes : null;
+  const changes = state.status === "ready" ? state.value : null;
   const rows = useMemo(() => (changes ? changes.queries.filter((q) => q.status !== "unchanged" || showUnchanged) : []), [changes, showUnchanged]);
   const scale = useMemo<[number, number]>(() => {
     const values = rows.flatMap((q) => [q.baseline?.mean_ms, q.recent?.mean_ms]).filter((v): v is number => v != null && v > 0);
@@ -369,13 +363,16 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
   );
 }
 
+const WORKLOAD_TONE: Record<WorkloadDirection, string> = { rose: "high", fell: "good", same: "" };
+
 export function ChangesSummary({ changes }: { changes: Changes }) {
+  const { workload } = changes;
   const rate = (s: PeriodStats, p: { start: string; end: string }) => s.total_ms == null ? null : s.total_ms / Math.max(hoursOf(p), 1 / 3600);
   const short = hoursOf(changes.baseline) < 1 || hoursOf(changes.recent) < 1;
   const before = rate(changes.baseline_total, changes.baseline);
-  const after = rate(changes.recent_total, changes.recent);
-  const ratio = before != null && before > 0 && after != null ? after / before : null;
-  const tone = ratio == null ? "" : ratio >= 1.15 ? "high" : ratio <= 1 / 1.15 ? "good" : "";
+  // Nothing measured in a period that wasn't recorded doesn't mean that nothing ran.
+  const recentTotal = changes.recent_recorded || changes.recent_total.executions !== 0 ? changes.recent_total : null;
+  const after = recentTotal && rate(recentTotal, changes.recent);
   const counts = (status: ChangeStatus) => changes.queries.filter((q) => q.status === status).length;
   return (
     <div className="wc-summary">
@@ -384,8 +381,8 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
         <span className="value">
           {short ? duration(changes.baseline_total.total_ms) : duration(before)}
           <ArrowRight size={13} />
-          <b>{short ? duration(changes.recent_total.total_ms) : duration(after)}</b>
-          {ratio != null && Number.isFinite(ratio) && <span className={`wc-ratio ${tone}`}>{t("ui.what_changed.rate", { ratio: decimal(ratio, ratio >= 10 ? 0 : 1) })}</span>}
+          <b>{short ? duration(recentTotal?.total_ms) : duration(after)}</b>
+          {workload && <span className={`wc-ratio ${WORKLOAD_TONE[workload.direction]}`}>{t("ui.what_changed.rate", { ratio: decimal(workload.ratio, workload.ratio >= 10 ? 0 : 1) })}</span>}
         </span>
         {short && (
           <span className="hint">
@@ -398,7 +395,7 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
         <span className="value">
           {count(changes.baseline_total.executions)}
           <ArrowRight size={13} />
-          <b>{count(changes.recent_total.executions)}</b>
+          <b>{count(recentTotal?.executions)}</b>
         </span>
       </div>
       <div className="wc-stat">
@@ -411,7 +408,6 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
       </div>
       <p className="wc-source">
         {changesSourceNote(changes.source)}
-        {changes.baseline_coverage < 0.99 && <span className="medium"> · {t("ui.what_changed.coverage", { share: percent(changes.baseline_coverage) })}</span>}
       </p>
     </div>
   );

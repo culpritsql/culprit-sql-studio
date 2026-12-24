@@ -32,7 +32,7 @@ pub struct ExportNote {
 pub struct ExportOptions {
     /// Replace literal values in SQL text, predicates and parameter values with placeholders. On unless asked.
     #[serde(default = "on")]
-    pub redact: bool,
+    redact: bool,
     /// Notes to include with the plan (e.g. insights). The insights engine fills these; exports render them.
     #[serde(default)]
     pub notes: Vec<ExportNote>,
@@ -42,9 +42,35 @@ fn on() -> bool {
     true
 }
 
+/// For a reader who gets no private value.
 impl Default for ExportOptions {
     fn default() -> Self {
         ExportOptions { redact: true, notes: Vec::new() }
+    }
+}
+
+impl ExportOptions {
+    /// For the person at this computer, who asked to keep the values.
+    pub fn for_local_reader() -> Self {
+        ExportOptions { redact: false, notes: Vec::new() }
+    }
+
+    /// For an agent, by what its access allows.
+    pub fn under(policy: crate::disclosure::SqlDisclosure) -> Self {
+        ExportOptions { redact: !policy.allows_original(), notes: Vec::new() }
+    }
+
+    /// For a plan and notes that are masked already. Masking a plan twice would lose the parts that were left.
+    pub fn of_masked(notes: Vec<ExportNote>) -> Self {
+        ExportOptions { redact: false, notes }
+    }
+
+    pub fn with_notes(self, notes: Vec<ExportNote>) -> Self {
+        ExportOptions { notes, ..self }
+    }
+
+    pub fn redacts(&self) -> bool {
+        self.redact
     }
 }
 

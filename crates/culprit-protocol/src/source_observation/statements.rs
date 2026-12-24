@@ -37,12 +37,12 @@ impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Datase
                 matches!(snapshot.dataset, DatasetFields::StatementCounters)
                     && snapshot.is_valid()
                     && source.partition_is_consistent()
-                    && ObservationBounds::new(&snapshot.observed_from, &sample.observed_at).is_some()
+                    && ObservationBounds::new(&snapshot.observed_from, sample.observed_at.as_str()).is_some()
                     && sample.matches_partition(partition, partition.is_qualified())
             }
             Self::Snapshot { snapshot, .. } if matches!(snapshot.dataset, DatasetFields::StatementCounters) => {
                 Self::snapshot_read_context(source).is_ok_and(|context| {
-                    snapshot.observation_bounds().is_some_and(|bounds| bounds.contains(&sample.observed_at))
+                    snapshot.observation_bounds().is_some_and(|bounds| bounds.contains(sample.observed_at.as_str()))
                         && sample.matches_population(&context)
                 })
             }

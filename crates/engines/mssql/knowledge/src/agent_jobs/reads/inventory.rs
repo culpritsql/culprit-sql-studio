@@ -1,6 +1,8 @@
 //! A failed or cancelled observation retires its previous epoch proof.
 use super::{ReadSubject, capture, unsupported};
 use crate::agent_jobs::capture::AgentInventory;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{FrozenDeclaration, SqlServerSession};
 use culprit_model::{Result, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
@@ -13,17 +15,19 @@ pub struct Capture {
     verified: bool,
 }
 
-impl Capture {
-    pub fn new(subject: &CollectionSubject, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
-        let supported = match subject {
+/// The SQL Server Agent jobs of an instance.
+#[derive(Clone, Copy)]
+pub struct AgentJobsRequest;
+
+impl FrozenRequest for AgentJobsRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Capture> {
+        let supported = match &subject {
             CollectionSubject::Database => true,
             CollectionSubject::Shared { resource } => resource.kind == SharedResourceKind::Instance,
             CollectionSubject::ConfiguredConnection { .. } => false,
         };
-        if !supported {
-            return Err(unsupported());
-        }
-        Ok(Self { subject: subject.clone(), budget, host, port, verified: false })
+        supported.then_some(Capture { subject, budget, host, port, verified: false }).ok_or_else(unsupported)
     }
 }
 

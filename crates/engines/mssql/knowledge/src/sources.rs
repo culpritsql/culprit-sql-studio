@@ -152,6 +152,12 @@ pub const DATABASE_PROPERTIES: Source = Source {
     reads: culprit_model::key!("view.database_properties.source"),
     delivers: &[],
 };
+/// sys.dm_exec_connections: the sessions of this database that nothing encrypts.
+pub const UNENCRYPTED_SESSIONS: Source = Source {
+    name: "unencrypted-sessions",
+    reads: culprit_model::key!("provider.mssql.source.unencrypted_sessions"),
+    delivers: &[],
+};
 pub const FOREIGN_KEYS: Source = Source {
     name: read_sources::catalog::FOREIGN_KEYS.id,
     reads: read_sources::catalog::FOREIGN_KEYS.reads,
@@ -434,48 +440,6 @@ pub const GEO_REPLICATION_LINKS: Source = Source {
 };
 
 pub const SCHEMA: &[Source] = &[TABLES, INDEXES, COLUMNS, FOREIGN_KEYS, STATISTICS, CONSTRAINTS, MISSING_INDEXES];
-pub const WORKLOAD: &[Source] = &[QUERY_STORE, QUERY_WAITS, PLAN_CACHE];
-pub const MISC: &[Source] = &[
-    SETTINGS,
-    DATABASE_PROPERTIES,
-    DATABASE_SETTINGS,
-    SCOPED_SETTINGS,
-    SERVER_SETTINGS,
-    QUERY_STORE_SETTINGS,
-    WAITS,
-    QUERY_FAMILIES,
-    PLAN_CACHE_USE,
-    TUNING,
-    TUNING_OPTIONS,
-    TUNING_RECOMMENDATIONS,
-    FORCED_PLANS,
-    QUERY_HINTS,
-    PROCESSOR_TOPOLOGY,
-    COMPILATION_GATEWAYS,
-    COMPILATION_QUEUE,
-    PERFORMANCE_COUNTERS,
-    LOGINS,
-    PENDING_GRANTS,
-    WORKER_QUEUE,
-    VERSION_STORE,
-    PERSISTENT_VERSION_STORE,
-    WAIT_TOTALS,
-    GRANTS,
-    OPEN_TRANSACTIONS,
-];
-pub const SIGNAL_READS: &[Source] = &[
-    REPLICATION,
-    QUERY_COSTS,
-    QUERY_COMPILATION,
-    INDEX_CONTENTION,
-    FORWARDED_FETCHES,
-    FILE_LATENCY,
-    LOG_CAPACITY,
-    FILE_CAPACITY,
-    TEMP_CAPACITY,
-    SEQUENCE_CAPACITY,
-    SUSPECT_PAGES,
-];
 
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[
@@ -547,6 +511,7 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     DATABASE_SETTINGS,
     DATABASE_PROPERTIES,
+    UNENCRYPTED_SESSIONS,
     SCOPED_SETTINGS,
     SERVER_SETTINGS,
     QUERY_STORE_SETTINGS,
@@ -611,18 +576,29 @@ pub const CPU_HISTORY: Source = Source {
 };
 
 /// The availability and geo-replication reports carry independent coverage.
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources {
-        scan: ALL,
-        independent: &[AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name],
-        additional: &[
-            crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
-            culprit_model::coverage::sources::DEADLOCKS,
-            culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
-            culprit_model::coverage::sources::WORKLOAD,
-        ],
-    },
+pub(crate) const ARCHIVE: ArchiveSources = ArchiveSources {
+    scan: ALL,
+    independent: &[AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name],
+    additional: &[
+        crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
+        culprit_model::coverage::sources::DEADLOCKS,
+        culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
+        culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
+        culprit_model::coverage::sources::WORKLOAD,
+    ],
+};
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[
+        crate::activity::blocking::SOURCE,
+        crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+        crate::replication::MSSQL_REPLICATION_STATE_SOURCE,
+        crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+        crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
+        crate::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    ],
     retained_plans: Some(RETAINED_PLANS),
     optional: OptionalSources {
         request_memory: &[CURRENT_REQUEST_MEMORY.name],

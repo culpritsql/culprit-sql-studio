@@ -6,7 +6,7 @@ use std::borrow::Borrow;
 use std::ops::Deref;
 use ts_rs::TS;
 
-#[derive(Clone, Debug, TS, crate::EngineOwners)]
+#[derive(Clone, Default, TS, crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 #[ts(export, type = "string")]
 pub struct ReportText(LocalizedText);
@@ -14,7 +14,21 @@ pub struct ReportText(LocalizedText);
 impl ReportText {
     /// A wire value or an opaque placeholder has no replayable recipe.
     pub fn display_only(text: impl Into<String>) -> Self {
-        Self(LocalizedText::raw(text))
+        Self(LocalizedText::engine(text))
+    }
+
+    /// Word a text twice, the second time to learn its recipe, so that a shared copy can write it again.
+    pub fn worded(word: impl Fn() -> String) -> Self {
+        super::recipe(word).into()
+    }
+
+    /// Take the recipe that `recorded`, the same text worded during a recording, turned out to have.
+    pub fn keep(&mut self, recorded: &Self, recording: &super::Recording) {
+        if self.source().is_none()
+            && let Some(recipe) = recording.message(recorded, self)
+        {
+            *self = recipe.into();
+        }
     }
 
     /// Forward the producer's recipe to a retained section without reinterpreting displayed text.
@@ -57,15 +71,28 @@ impl ReportText {
     }
 }
 
+/// Finished words. Their recipe is learned by wording them once more, see [`ReportText::keep`].
+impl From<String> for ReportText {
+    fn from(words: String) -> Self {
+        Self::display_only(words)
+    }
+}
+
+impl From<&str> for ReportText {
+    fn from(words: &str) -> Self {
+        Self::display_only(words)
+    }
+}
+
 impl From<&ReportText> for super::Arg {
     fn from(value: &ReportText) -> Self {
-        value.as_str().into()
+        value.0.to_string().into()
     }
 }
 
 impl From<ReportText> for super::Arg {
     fn from(value: ReportText) -> Self {
-        value.as_str().into()
+        value.0.to_string().into()
     }
 }
 
@@ -101,9 +128,16 @@ impl AsRef<str> for ReportText {
     }
 }
 
+/// The words, as in every output. Two texts that read the same are equal.
+impl std::fmt::Debug for ReportText {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), out)
+    }
+}
+
 impl std::fmt::Display for ReportText {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(self.as_str())
+        self.0.fmt(out)
     }
 }
 
@@ -133,12 +167,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_text_worded_as_plain_text_keeps_its_recipe() {
+        let word = || crate::t!("evidence.named_source_partial", name = "waits");
+        let recipe = crate::message!("evidence.named_source_partial", name = "waits");
+        assert_eq!(ReportText::worded(word).source(), Some(&recipe));
+        assert_eq!(ReportText::worded(|| "alice owes 4,217".into()).source(), None);
+
+        let word = || ReportText::display_only(word());
+        let mut kept = word();
+        let (recorded, recording) = crate::i18n::record(word);
+        kept.keep(&recorded, &recording);
+        assert_eq!(kept.source(), Some(&recipe));
+        let mut other = ReportText::display_only("alice owes 4,217");
+        other.keep(&recorded, &recording);
+        assert_eq!(other.source(), None);
+    }
+
+    #[test]
     fn report_projection_preserves_only_authenticated_recorded_words() {
         let recipe = crate::message!("view.jobs.source.partial");
         let recorded = LocalizedText::new(recipe.clone());
         let shown = ReportText::from(&recorded);
         assert_eq!(shown.localized().source(), Some(&recipe));
-        let raw = LocalizedText::raw(recorded.text());
+        let raw = LocalizedText::engine(recorded.text());
         let mut stale = serde_json::to_value(&recorded).unwrap();
         stale["text"] = "stale-source-reason".into();
         for untrusted in [raw, serde_json::from_value(stale).unwrap()] {

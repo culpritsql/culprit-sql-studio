@@ -146,7 +146,7 @@ pub(super) fn relation(schema: Option<&str>, table: &str) -> Option<PlanRelation
 }
 
 pub(crate) fn new_node(id: &mut u32, op: &str, kind: NodeKind) -> PlanNode {
-    let node = PlanNode {
+    let mut node = PlanNode {
         facts: Default::default(),
         id: *id,
         names: Default::default(),
@@ -171,6 +171,7 @@ pub(crate) fn new_node(id: &mut u32, op: &str, kind: NodeKind) -> PlanNode {
         props: Properties::new(),
         children: Vec::new(),
     };
+    node.set_stated_rows(None);
     *id += 1;
     node
 }
@@ -190,7 +191,7 @@ fn query_block(block: &Map<String, Value>, cx: &Context, id: &mut u32) -> PlanNo
     let children: f64 = root.children.iter().map(|c| c.subtree_cost).sum();
     let query_cost = block.get("cost_info").and_then(|c| number(c, "query_cost")).unwrap_or(0.0);
     root.subtree_cost = query_cost.max(children);
-    root.est_rows = root.children.last().map(|c| c.est_rows).unwrap_or(0.0);
+    root.set_stated_rows(root.children.last().and_then(PlanNode::stated_rows));
     // Scalar subqueries in the SELECT list; DEPENDENT and not cacheable ones re-run for every row.
     for sub in block.get("select_list_subqueries").and_then(Value::as_array).into_iter().flatten() {
         if let Some(inner) = sub.get("query_block").and_then(Value::as_object) {
@@ -265,7 +266,7 @@ fn wrapper(key: &str, map: &Map<String, Value>, cx: &Context, id: &mut u32) -> P
     node.children = operations(map, cx, id);
     let sort_cost = map.get("cost_info").and_then(|c| number(c, "sort_cost")).unwrap_or(0.0);
     node.subtree_cost = sort_cost + node.children.iter().map(|c| c.subtree_cost).sum::<f64>();
-    node.est_rows = node.children.last().map(|c| c.est_rows).unwrap_or(0.0);
+    node.set_stated_rows(node.children.last().and_then(PlanNode::stated_rows));
     copy_node_facts(map, &mut node);
     if temporary {
         node.facts_mut().temporary_table = Some(match key {
@@ -298,7 +299,7 @@ fn nested_loop(value: &Value, cx: &Context, id: &mut u32) -> PlanNode {
         prefix = child.est_rows_total();
     }
     node.subtree_cost = node.children.iter().map(|c| c.subtree_cost).sum();
-    node.est_rows = node.children.last().map(|c| c.est_rows_total()).unwrap_or(0.0);
+    node.set_stated_rows(node.children.last().and_then(PlanNode::stated_rows_total));
     node
 }
 
@@ -360,7 +361,7 @@ fn table_node(table: &Map<String, Value>, cx: &Context, id: &mut u32) -> PlanNod
     let examined = number_field(table, "rows_examined_per_scan");
     let produced = number_field(table, "rows_produced_per_join");
     node.rows_read = examined;
-    node.est_rows = produced.or(examined).unwrap_or(0.0);
+    node.set_stated_rows(produced.or(examined));
     let filtered = number_field(table, "filtered");
     node.facts_mut().estimated_filtered_percent = filtered.and_then(culprit_model::plan::facts::percentage);
     // MySQL's fixed guesses for conditions it has no statistics on say nothing about how much the filter keeps.
@@ -878,6 +879,22 @@ mod tests {
         assert_eq!(lookup.seek_predicate.as_deref(), Some("customer_id = const"));
         assert_eq!(lookup.detail.as_deref(), Some("covering index"));
         assert_eq!(join.children[0].object.as_deref(), Some("shop.customers"));
+    }
+
+    #[test]
+    fn a_step_without_rows_has_an_unknown_estimate() {
+        let json = r#"{"query_block": {"union_result": {"using_temporary_table": true, "query_specifications": [
+            {"query_block": {"select_id": 1, "table": {"table_name": "o", "access_type": "ALL",
+                "rows_examined_per_scan": 1000, "rows_produced_per_join": 1000, "filtered": "100.00"}}},
+            {"query_block": {"select_id": 2, "table": {"message": "No tables used"}}}
+        ]}}}"#;
+        let plan = read_mysql_fixture(json, PlanKind::Estimated, None, Some("shop")).unwrap();
+        let unknown = |node: &PlanNode| node.facts().estimated_rows_unavailable;
+        let union = &plan.root.children[0];
+        assert!(unknown(union) && unknown(&plan.root), "MySQL gives a UNION no rows");
+        let [read, message] = union.children.as_slice() else { panic!("{union:?}") };
+        assert!(!unknown(read) && !unknown(&read.children[0]));
+        assert!(unknown(message) && unknown(&message.children[0]));
     }
 
     #[test]

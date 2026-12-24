@@ -1,11 +1,12 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_model::Counter;
 use culprit_model::native_counters::CounterUnit;
 use culprit_model::{
     MeasurementScope,
     coverage::SourceState,
     engine_access::EngineAccess,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},
@@ -44,9 +45,8 @@ fn local_file_rows() -> Vec<NativeRow> {
 }
 
 fn local_file_replies(ed: i64, writable: bool) -> Replies {
-    let unsupported =
-        || Err(ScriptError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")));
-    let platform = replace(&instance_metadata(), &[("edition", Val::Int(ed))]);
+    let unsupported = || Err(scripted::refusal(ErrorCode::Unsupported, 40515));
+    let platform = scripted::metadata_of(ed);
     let pressure = || replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00Z".into()))]);
     vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(ed)), ("configured_log_rate_capability", Val::Int(0))])]),
@@ -110,7 +110,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
         for row in &rows {
             export_roundtrip(&description, &format!("local-file-{ed}-{writable}"), row.clone());
         }
-        let storage = StorageRead::from_source(&description, operational_rows(&rows), true).unwrap();
+        let storage = StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap();
         let report = culprit_core::analysis::storage::explain(&storage).unwrap();
         let summary = report.file_summary.as_ref().unwrap();
         assert_eq!(
@@ -126,12 +126,12 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     }
 
     let mut denied = local_file_replies(3, true);
-    denied[8] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture file permission denied")));
+    denied[8] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, _) = source(denied, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let report = culprit_core::analysis::storage::explain(
-        &StorageRead::from_source(&description, operational_rows(&rows), true).unwrap(),
+        &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap();
     assert_eq!(report.file_summary.unwrap().data_file_count, None);
@@ -146,7 +146,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let summary = culprit_core::analysis::storage::explain(
-        &StorageRead::from_source(&description, operational_rows(&rows), true).unwrap(),
+        &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap()
     .file_summary
@@ -198,10 +198,9 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
                 assert_eq!(file.reset, ResetMarker::Unknown);
             }
         }
-        let report = culprit_core::analysis::storage::explain(
-            &StorageRead::from_source(&description, obs.clone(), true).unwrap(),
-        )
-        .unwrap();
+        let report =
+            culprit_core::analysis::storage::explain(&StorageRead::from_source(&description, &obs, true).unwrap())
+                .unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
         let versions = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
         let ObservationBody::CounterSample(version) = &versions.body else { panic!() };
@@ -218,9 +217,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
         let mut data = full_local_replies(3, true);
         match case {
-            "permission" => {
-                data[12] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "version denied")))
-            }
+            "permission" => data[12] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
             "null" => {
                 data[12] = Ok(vec![NativeRow::of(&[
                     ("native_rows", Val::Int(1)),
@@ -413,9 +410,9 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     let ObservationBody::OperationalSpace(space) = &tempdb.body else { panic!() };
     assert_eq!(space.population, StoragePopulation::SharedTempdbDataFiles);
     assert_eq!(space.scope, FileScope::Server);
-    assert_eq!(space.total_bytes.as_deref(), Some("1048576"));
-    assert_eq!(space.used_bytes.as_deref(), Some("327680"));
-    let read = StorageRead::from_source(&original, vec![tempdb.clone()], true).unwrap();
+    assert_eq!(space.total_bytes, Some(Counter::new(1_048_576)));
+    assert_eq!(space.used_bytes, Some(Counter::new(327_680)));
+    let read = StorageRead::from_source(&original, [tempdb], true).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.target, original.target);
     assert_eq!(read.sources.len(), 1);

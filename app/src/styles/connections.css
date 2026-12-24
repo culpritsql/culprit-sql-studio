@@ -148,18 +148,6 @@
   border-color: var(--focus);
 }
 
-.notice {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--sunken);
-  color: var(--text-2);
-  font-size: var(--fs-ui);
-  line-height: 1.5;
-}
-
 .notice.error {
   background: var(--high-bg);
   color: var(--high-text);

@@ -109,9 +109,9 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     .unwrap();
     cached.facts_mut().constants_redacted = true;
     q.plan_history = Some(culprit_core::PlanHistory {
-        source: culprit_model::LocalizedText::raw("yb_pg_stat_plans"),
+        source: culprit_model::LocalizedText::engine("yb_pg_stat_plans"),
         kind: culprit_model::workload::PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Retained cache periods are independent of statement statistics"),
+        note: culprit_model::LocalizedText::engine("Retained cache periods are independent of statement statistics"),
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
@@ -168,7 +168,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
             ..Default::default()
         })
         .unwrap();
-    let catalog = workspace.execution().catalog("catalog").await.unwrap();
+    let catalog = workspace.execution().catalog(&workspace.connections().select("catalog").unwrap()).await.unwrap();
     assert_eq!(catalog.databases, ["replay-db"]);
     assert_eq!(catalog.tables.len(), 1);
     assert_eq!(catalog.tables[0].name, "replayed");
@@ -408,7 +408,11 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         .expect("save connection");
     let plan = ws
         .execution()
-        .explain("wrapped", "SELECT * FROM events ORDER BY created_at DESC", ExplainMode::Estimated, true)
+        .explain(
+            &ws.connections().select("wrapped").unwrap(),
+            "SELECT * FROM events ORDER BY created_at DESC",
+            ExplainMode::Estimated,
+        )
         .await
         .expect("explained");
     assert_eq!((plan.root.facts().sort_space_kb, plan.root.facts().sort_on_disk), (Some(20480.0), Some(true)));
@@ -464,8 +468,12 @@ impl ProviderReads for SharedResourceReplay {
                     Some(Box::new(instance_resources_read()));
             }
             SharedResourceEvidence::MemoryClerks => {
-                culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(memory_clerk_read())))
-                    .unwrap();
+                culprit_core::facts::mssql::set_saved_section(
+                    &mut snapshot,
+                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+                    Some(Box::new(memory_clerk_read())),
+                )
+                .unwrap();
             }
             SharedResourceEvidence::None => {}
         }
@@ -621,7 +629,14 @@ async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await.unwrap();
     let snapshot = &report.snapshot;
-    assert!(culprit_core::analysis::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
+    assert!(
+        culprit_core::analysis::labelled::explain_scan(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+            snapshot
+        )
+        .unwrap()
+        .is_some()
+    );
     assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();
@@ -923,14 +938,17 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         limit: 100,
     };
     for name in ["prod", "dev"] {
-        let result = ws.execution().preview_table(name, &preview).await.unwrap();
+        let result = ws.execution().preview_table(&ws.connections().select(name).unwrap(), &preview).await.unwrap();
         assert_eq!(path(result.result), "read", "Table previews always use the read-only provider path");
         assert!(result.sql.ends_with("ORDER BY \"id\" DESC LIMIT 100"));
     }
     preview.filter = Some("1=1); DELETE FROM orders; --".into());
-    assert!(ws.execution().preview_table("dev", &preview).await.is_err());
+    assert!(ws.execution().preview_table(&ws.connections().select("dev").unwrap(), &preview).await.is_err());
     preview.filter = Some("pg_advisory_lock(1) IS NULL".into());
-    assert_eq!(ws.execution().preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(
+        ws.execution().preview_table(&ws.connections().select("dev").unwrap(), &preview).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
     assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
     assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
     assert_eq!(
@@ -962,8 +980,8 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
 }
 
 #[tokio::test]
-async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl() {
-    let home = temp_home("verify-index");
+async fn a_plugin_explains_a_statement_with_a_virtual_index_and_never_gets_other_ddl() {
+    let home = temp_home("virtual-index");
     let ws = provisioned_workspace(home.clone(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
             engine_ids::POSTGRES,
@@ -986,18 +1004,14 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
         .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    assert!(ws.execution().verify_index("replayed", &q.text, &[]).await.is_err());
-    assert!(ws.execution().verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
+    let source = ws.require_local_saved_report("replayed").unwrap();
+    let refused = source.explain_hypothetical(&q.text, &["DROP TABLE orders".into()]).await.unwrap_err();
+    assert_eq!(refused.message, culprit_model::t!("engine.execution.not_an_index"));
 
-    let verified = ws
-        .execution()
-        .verify_index("replayed", &q.text, &["CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".into()])
-        .await
-        .expect("verify_index succeeds");
-    assert!(verified.uses_virtual_index);
-    assert_eq!(verified.virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
-    assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
-    assert!(verified.diff().cost_ratio.is_some_and(|r| r < 1.0));
+    let index = "CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".to_string();
+    let plan = source.explain_hypothetical(&q.text, &[index]).await.unwrap();
+    assert_eq!(plan.facts().virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
+    assert_eq!(plan.root.index.as_deref(), Some("<13542>btree_hypothetical_ix"));
     let _ = std::fs::remove_dir_all(home);
 }
 

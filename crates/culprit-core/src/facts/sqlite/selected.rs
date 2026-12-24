@@ -8,7 +8,7 @@ use crate::{
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_sqlite_knowledge::{
-    reads::{self, FileRecipe},
+    reads::{self, Read},
     selected::{self, RetainedSqliteRecord, SelectedRow},
 };
 
@@ -19,15 +19,14 @@ impl crate::read_adapter::PageBinding<BuiltinCaptureFiles, selected::SelectedHea
     for SelectedPageBinding
 {
     fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
-        let recipe = FileRecipe::from_native(header.read.dataset).ok_or_else(invalid)?;
-        recipe.require_file(&header.database, header.read.source)?;
+        header.read.require_file(&header.database, header.read.source)?;
         Ok(CollectionDescription {
             partition: culprit_protocol::SourcePartition::Target,
             target: header.database.clone().into(),
             source: header.read.source.into(),
             continuity: culprit_model::time::SourceContinuity::Unverified,
             observation: SourceObservation::paged(crate::telemetry::PagedSnapshotDescription {
-                dataset: recipe.dataset,
+                dataset: header.read.dataset.recorded(),
                 observed_from: header.observed_from.as_str().into(),
                 sources: vec![header.read.source.into()],
             }),
@@ -64,7 +63,7 @@ fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
-fn selection(source: &CollectionDescription) -> Result<FileRecipe<crate::telemetry::NativeDataset>> {
+fn selection(source: &CollectionDescription) -> Result<&'static Read> {
     let (wire, names) = match &source.observation {
         SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
             (snapshot.dataset, snapshot.sources.iter().map(String::as_str).collect::<Vec<_>>())
@@ -74,9 +73,9 @@ fn selection(source: &CollectionDescription) -> Result<FileRecipe<crate::telemet
         }
         _ => return Err(invalid()),
     };
-    let recipe = FileRecipe::from_snapshot(&wire).ok_or_else(invalid)?;
-    recipe.validate_scope(&source.target, &source.partition, &source.source, &names)?;
-    Ok(recipe)
+    let read = Read::from_snapshot(&wire).ok_or_else(invalid)?;
+    read.validate_scope(&source.target, &source.partition, &source.source, &names)?;
+    Ok(read)
 }
 
 pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
@@ -84,7 +83,7 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
 }
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    let dataset = selection(source)?.read.dataset;
+    let dataset = selection(source)?.dataset;
     let input = match record {
         TelemetryRecord::Setting(row) => RetainedSqliteRecord::Setting(row),
         TelemetryRecord::ObjectDefinition(row) => RetainedSqliteRecord::ObjectDefinition {
@@ -119,7 +118,7 @@ pub(crate) fn catalog_section(
 ) -> Result<Option<culprit_model::GenericSection>> {
     use culprit_sqlite_knowledge::catalog_section::CatalogRecord;
 
-    let recipe = selection(source)?;
+    let read = selection(source)?;
     let records = records.iter().map(|record| match record {
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             fact: ObjectDefinitionFact::NativeCatalog(row),
@@ -131,7 +130,7 @@ pub(crate) fn catalog_section(
         _ => None,
     });
     let database = source.target.database().ok_or_else(invalid)?;
-    recipe.catalog_section(database, source.observation.snapshot(), records, read_complete)
+    read.catalog_section(database, source.observation.snapshot(), records, read_complete)
 }
 
 pub(crate) struct WalProjection;
@@ -179,95 +178,4 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
 fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
     let ObservationBody::CounterSet(point) = &observation.body else { return None };
     selected::retained_wal(point)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::reads;
-    use culprit_model::{MeasurementScope, error_detail::CollectionStop};
-    use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
-    use culprit_sqlite_knowledge::selected::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_retained_setting};
-
-    fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
-        SettingObservation {
-            source: reads::FILE_SOURCE.into(),
-            namespace: SETTINGS_NAMESPACE.into(),
-            name: name.into(),
-            scope: MeasurementScope::Database,
-            nature,
-            value: Some(value.into()),
-            value_in_use: None,
-            value_for_secondary: None,
-            unit: None,
-            native_context: Some(SETTINGS_CONTEXT.into()),
-            native_source: None,
-            pending_restart: None,
-            native_is_default: None,
-            default_value: None,
-            default_source: SettingDefaultSource::Unknown,
-        }
-    }
-
-    #[test]
-    fn retained_file_settings_reject_values_and_provenance_the_file_never_supplied() {
-        let baseline = setting_row("journal_mode", "wal", SettingNature::Configuration);
-        for case in ["effective", "secondary", "unit", "origin", "restart", "default"] {
-            let mut changed = baseline.clone();
-            match case {
-                "effective" => changed.value_in_use = Some("delete".into()),
-                "secondary" => changed.value_for_secondary = Some("delete".into()),
-                "unit" => changed.unit = Some("ms".into()),
-                "origin" => changed.native_source = Some("configuration".into()),
-                "restart" => changed.pending_restart = Some(false),
-                _ => changed.native_is_default = Some(false),
-            }
-            assert!(changed.is_valid(), "{case}");
-            for for_checks in [true, false] {
-                let error = project_retained_setting(&changed, for_checks).unwrap_err();
-                assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{case}");
-            }
-        }
-    }
-
-    #[test]
-    fn project_setting_rejects_state_and_unknown_natures_for_configuration_and_measurement_pragmas() {
-        for for_checks in [true, false] {
-            let projected =
-                project_retained_setting(&setting_row("journal_mode", "wal", SettingNature::Configuration), for_checks)
-                    .unwrap()
-                    .unwrap();
-            assert_eq!(projected.name, "journal_mode");
-            assert_eq!(projected.value, "wal");
-            assert_eq!(projected.scope, "database");
-
-            for nature in [SettingNature::State, SettingNature::Unknown, SettingNature::Measurement] {
-                let error =
-                    project_retained_setting(&setting_row("journal_mode", "wal", nature), for_checks).unwrap_err();
-                assert_eq!(
-                    CollectionStop::from_error(&error),
-                    CollectionStop::InvalidPage,
-                    "journal_mode {nature:?} for_checks={for_checks}"
-                );
-            }
-
-            for nature in [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown] {
-                let error =
-                    project_retained_setting(&setting_row("page_count", "128", nature), for_checks).unwrap_err();
-                assert_eq!(
-                    CollectionStop::from_error(&error),
-                    CollectionStop::InvalidPage,
-                    "page_count {nature:?} for_checks={for_checks}"
-                );
-            }
-        }
-
-        assert!(
-            project_retained_setting(&setting_row("page_count", "128", SettingNature::Measurement), true)
-                .unwrap()
-                .is_none()
-        );
-        let error =
-            project_retained_setting(&setting_row("page_count", "128", SettingNature::Measurement), false).unwrap_err();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
-    }
 }

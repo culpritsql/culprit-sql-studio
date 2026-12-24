@@ -1,4 +1,5 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage, time::ObservationBounds};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
@@ -71,13 +72,13 @@ pub struct MssqlTableMemory {
     pub table: MssqlObjectIdentity,
     pub observed_at: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub allocated_table_kibibytes: Option<String>,
+    pub allocated_table_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub used_table_kibibytes: Option<String>,
+    pub used_table_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub allocated_indexes_kibibytes: Option<String>,
+    pub allocated_indexes_kibibytes: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub used_indexes_kibibytes: Option<String>,
+    pub used_indexes_kibibytes: Option<Counter>,
 }
 impl MssqlTableMemory {
     fn validate_admission(
@@ -92,17 +93,13 @@ impl MssqlTableMemory {
             && self.observed_at.len() <= 64
             && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
             && [
-                &self.allocated_table_kibibytes,
-                &self.used_table_kibibytes,
-                &self.allocated_indexes_kibibytes,
-                &self.used_indexes_kibibytes,
+                self.allocated_table_kibibytes,
+                self.used_table_kibibytes,
+                self.allocated_indexes_kibibytes,
+                self.used_indexes_kibibytes,
             ]
             .into_iter()
-            .all(|value| {
-                value.as_deref().is_none_or(|value| {
-                    value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == value)
-                })
-            })
+            .all(crate::row::fits_bigint)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {

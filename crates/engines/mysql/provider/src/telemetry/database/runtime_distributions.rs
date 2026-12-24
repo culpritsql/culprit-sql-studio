@@ -131,7 +131,7 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
         panic!("first population")
     };
     let summary = &records[0];
-    assert_eq!(summary.observed_at, "2020-01-01T12:00:00.200000Z");
+    assert_eq!(summary.observed_at.as_str(), "2020-01-01T12:00:00.200000Z");
     assert_eq!(summary.distribution.population.sample_count(), None);
     assert_eq!(summary.reset, ResetMarker::Unknown);
     let CollectionReadFields::Page { records, next_cursor: None } = stream.page(Some(&cursor), &budget()).unwrap()
@@ -139,7 +139,7 @@ async fn independent_native_populations_keep_own_clocks_and_freeze_before_paging
         panic!("histogram population")
     };
     let histogram = &records[0];
-    assert_eq!(histogram.observed_at, "2020-01-01T12:00:00.300000Z");
+    assert_eq!(histogram.observed_at.as_str(), "2020-01-01T12:00:00.300000Z");
     assert_eq!(histogram.distribution.population.sample_count(), Some(1000));
     assert_eq!(histogram.distribution.p99.as_ref().unwrap().upper_ms(), Some(1000.0));
     assert_eq!(source.query_count(), 5, "paging cannot dispatch a native query");
@@ -193,7 +193,7 @@ async fn histogram_permission_failure_preserves_only_the_independent_summary_and
     assert_eq!(histogram.records, 0);
     assert_eq!(histogram.error_code, Some(ErrorCode::PermissionDenied));
     let [point] = points.as_slice() else { panic!("summary only") };
-    assert_eq!(point.observed_at, "2020-01-01T12:00:00.200000Z");
+    assert_eq!(point.observed_at.as_str(), "2020-01-01T12:00:00.200000Z");
     assert_eq!(point.distribution.population.sample_count(), None);
     assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

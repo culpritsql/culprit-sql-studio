@@ -33,3 +33,11 @@ node dev/smoke-plan-viewer.mjs
 Before publishing, run `python3 -B .github/scripts/check_browser_surface.py plan-viewer` with network access. The comparison covers every declaration shipped in `pkg/`, including files moved by an internal refactor. If the surface changed, raise the viewer’s minor or major version in [the package floors](../browser-version-floors.json) and follow [the consumer checks](../culprit-wasm/README.md#changing-either-browser-package). The parser and viewer have independent release versions.
 
 Culprit's desktop UI (`app/`) imports directly from `packages/culprit-plan-viewer/src/*` so desktop and npm stay a single source of truth.
+
+The styles have three sources, which the build joins into `pkg/styles.css`:
+
+| File | Holds | In the app |
+|---|---|---|
+| `src/theme.css` | The colours, sizes and resets of a viewer without a host | Left out: the app supplies the same tokens |
+| `src/controls.css` | Buttons, tags, notices and segmented controls | Imported, and used for the app's own controls |
+| `src/styles.css` | Plans, comparisons, deadlocks and event files | Imported |

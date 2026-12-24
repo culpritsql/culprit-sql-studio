@@ -215,18 +215,11 @@ impl ReadSession {
         self
     }
     pub async fn finish<T>(mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
+        let value = culprit_protocol::confirm_shutdown(self.close().await, result)?;
+        if let Some(scope) = &self.application_scope {
+            scope.finish()?;
         }
-        match result {
-            Ok(value) => {
-                if let Some(scope) = &self.application_scope {
-                    scope.finish()?;
-                }
-                Ok(value)
-            }
-            Err(error) => Err(error),
-        }
+        Ok(value)
     }
     fn remaining(&self) -> Result<Duration> {
         let time = self
@@ -458,7 +451,7 @@ impl ReadSession {
     async fn finish_active(&mut self) -> NativeResult<ReadRows> {
         let completed = self.active.as_mut().expect("a native read is owned").await;
         self.active.take();
-        match completed {
+        let result = match completed {
             Ok(completed) if completed.confirmed => {
                 if completed.client.is_none() {
                     self.initialized = false;
@@ -466,11 +459,21 @@ impl ReadSession {
                 self.client = completed.client;
                 completed.result
             }
-            _ => {
+            completed => {
                 self.fence.mark_uncertain();
-                Err(CollectionStop::CancellationUnconfirmed.error().into())
+                let result = completed.map_or_else(
+                    |_| Err(CollectionStop::InvalidPage.error()),
+                    |completed| completed.result.map_err(|cause| cause.error),
+                );
+                culprit_protocol::confirm_shutdown(SourceShutdown::Unconfirmed, result).map_err(Into::into)
             }
+        };
+        if self.client.is_none()
+            && let (Some(profile), Err(cause)) = (&self.profile, &result)
+        {
+            profile.session_ended(&cause.error);
         }
+        result
     }
 }
 #[async_trait::async_trait]
@@ -515,7 +518,7 @@ impl NativeRead for ReadSession {
             let _ = self.finish_active().await;
         }
         self.client.take();
-        let shutdown = if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent };
+        let shutdown = self.fence.shutdown();
         self.observe_work();
         if let Some(observer) = self.observation.take() {
             (observer.settle)(shutdown);

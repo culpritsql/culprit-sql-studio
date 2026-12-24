@@ -14,7 +14,7 @@ use api::{ApiFailure, ApiRequest, ApiResult};
 use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
 use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 
-use culprit_core::WarehouseIncidentView;
+use culprit_core::{WarehouseIncidentView, compare_archived_windows};
 use culprit_evidence::reader_contract::FleetReadFailure;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
@@ -35,7 +35,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
-    WarehouseWindowQuery,
+    WarehouseWindowComparisonQuery, WarehouseWindowQuery,
 };
 use culprit_protocol::{
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
@@ -174,7 +174,7 @@ impl ArchiveApi {
             }
             ("POST", "/api/archive/resources") => {
                 let query: PublishedResourceRequest = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let report = self.incidents.resources(&query, cancellation).await?;
                 for resource in &report.resources {
                     self.roster.require(&resource.engine)?;
@@ -184,6 +184,8 @@ impl ArchiveApi {
             ("POST", "/api/archive/incident") => {
                 let (resource, around) = request.incident()?;
                 resource.validate().map_err(ApiFailure::BadRequest)?;
+                culprit_model::parse_utc_instant(&around)
+                    .map_err(|_| ApiFailure::BadRequest(culprit_protocol::invalid_request_field("around")))?;
                 let mut report = self.incidents.incident(&resource, &around, cancellation).await?;
                 disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
                 let view = WarehouseIncidentView::new(report);
@@ -195,7 +197,7 @@ impl ArchiveApi {
             }
             ("POST", "/api/archive/window") => {
                 let query: WarehouseWindowQuery = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let mut report = self.incidents.window(&query, cancellation).await?;
                 let database = &query.resource.database;
                 self.roster.admit_value(&report).map_err(Error::from)?;
@@ -211,9 +213,26 @@ impl ArchiveApi {
                     culprit_model::AdviceDisclosure::Redacted,
                 )?)
             }
+            ("POST", "/api/archive/window-comparison") => {
+                let query: WarehouseWindowComparisonQuery = request.archive()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
+                // One after the other in this request's own slot, each within the limits of a single window's read.
+                let mut reports = Vec::with_capacity(2);
+                for window in query.windows() {
+                    let report = self.incidents.window(&window, cancellation).await?;
+                    self.roster.admit_value(&report).map_err(Error::from)?;
+                    reports.push(report);
+                }
+                let comparison = compare_archived_windows(query, &reports[0], &reports[1], &self.roster)?;
+                json_ok(&culprit_model::present_json_for_owners(
+                    &comparison,
+                    &self.roster,
+                    culprit_model::AdviceDisclosure::Redacted,
+                )?)
+            }
             ("POST", "/api/archive/artifacts") => {
                 let query: WarehouseArtifactQuery = request.archive()?;
-                query.validate()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
                 let mut report = self.incidents.artifacts(&query, cancellation).await?;
                 for record in &mut report.records {
                     disclosure::artifact_plans(&mut record.artifacts, &record.engine, &self.roster)?;
@@ -417,11 +436,12 @@ struct ExportDiffBody {
     options: ExportOptions,
 }
 
-fn parse_plan_json<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
+/// Say where a request stops being readable. JSON's own words would repeat what the caller sent.
+fn parse_request<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
     serde_json::from_slice(body).map_err(|error| {
         culprit_model::i18n::scope(lang, || {
             Error::invalid(culprit_model::message!(
-                "archive_web.plan.invalid_request",
+                "archive_web.http.invalid_request",
                 reason = culprit_plans::json_parse_message(&error, Some(body))
             ))
         })
@@ -514,7 +534,11 @@ mod tests {
         WarehouseWindowQuery,
     };
 
+    #[path = "../../../../tests/support/disclosure.rs"]
+    #[allow(dead_code, reason = "The archive needs only some of the planted values")]
+    mod disclosure_probe;
     mod fleet_fixture;
+    mod window_comparison;
 
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -553,13 +577,15 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
     }
 
+    type WindowReply = dyn Fn(&WarehouseWindowQuery) -> Result<WarehouseWindowReport> + Send + Sync;
+
     #[derive(Default)]
     struct StubReader {
         collector_target: Option<culprit_protocol::WarehouseCollectorTarget>,
         fleet_reads: AtomicUsize,
         fleet_error: Option<fn() -> Error>,
         incident_reply: Option<Arc<dyn Fn() -> Result<IncidentReadReport> + Send + Sync>>,
-        window_reply: Option<Arc<dyn Fn() -> Result<WarehouseWindowReport> + Send + Sync>>,
+        window_reply: Option<Arc<WindowReply>>,
     }
 
     impl WarehouseIncidentReader<BuiltinWarehouseReplies> for StubReader {
@@ -583,11 +609,15 @@ mod tests {
                 })
             })
         }
-        fn window<'a>(&'a self, _: &'a WarehouseWindowQuery, _: &'a CancellationToken) -> WarehouseWindowTask<'a> {
+        fn window<'a>(
+            &'a self,
+            request: &'a WarehouseWindowQuery,
+            _: &'a CancellationToken,
+        ) -> WarehouseWindowTask<'a> {
             let reply = self.window_reply.clone();
             Box::pin(async move {
                 if let Some(reply) = reply {
-                    return reply();
+                    return reply(request);
                 }
                 Err::<WarehouseWindowReport, _>(Error::not_found("none"))
             })
@@ -726,7 +756,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                let request: DiffPlansBody = parse_plan_json(body.as_bytes(), "en").unwrap();
+                let request: DiffPlansBody = parse_request(body.as_bytes(), "en").unwrap();
                 let roster = culprit_portable_roster::builtin_roster();
                 let plans = plan_scope(&roster);
                 let [a, b] = decode_plan_pair(&plans, &request.a, &request.b).unwrap();
@@ -781,7 +811,7 @@ mod tests {
                     value,
                     serde_json::json!({
                         "code":"invalid_input",
-                        "message":format!("Impossible de lire la requête de plan : données invalides à la ligne 3, colonne {column}"),
+                        "message":format!("Impossible de lire la requête : données invalides à la ligne 3, colonne {column}"),
                         "hint":null
                     }),
                     "{endpoint}"
@@ -884,7 +914,7 @@ mod tests {
         tampered["insights"]["items"] = json!([forged]);
         tampered["view"] = json!({"note": "FORGED_VIEW"});
         let pair = json!({"a":parsed,"b":tampered,"nameA":"before","nameB":"after"});
-        let request: DiffPlansBody = parse_plan_json(&serde_json::to_vec(&pair).unwrap(), "en").unwrap();
+        let request: DiffPlansBody = parse_request(&serde_json::to_vec(&pair).unwrap(), "en").unwrap();
         let [before, after] = decode_plan_pair(&scope, &request.a, &request.b).unwrap();
         assert!(before.insights.is_some() && before.view.is_some());
         assert_eq!(before.encode_wire().unwrap(), after.encode_wire().unwrap());
@@ -902,7 +932,7 @@ mod tests {
         let comparison = |format| {
             json!({
                 "a":tampered,"b":parsed,"nameA":"before","nameB":"after","format":format,
-                "options":{"redact":false,"notes":[{"title":"<script>archive_private_value</script>"}]}
+                "options":{"redact":false,"notes":[{"title":"<script>slower</script> where status = 'archive_private_value'"}]}
             })
         };
         let compared = post_plan(&app, "export-diff", comparison("html")).await;
@@ -910,12 +940,12 @@ mod tests {
         assert_eq!(compared["format"], "html");
         let html = compared["contents"].as_str().unwrap();
         assert!(html.contains("<html") && html.contains("<h1>") && html.contains("<footer>"));
-        assert!(html.contains("<li>…</li>") && !html.contains("<script>"));
+        assert!(html.contains("<li>&lt;script&gt;slower&lt;/script&gt; where status = ") && !html.contains("<script>"));
         let markdown = post_plan(&app, "export-diff", comparison("markdown")).await;
         assert_eq!(markdown["name"], "plan-comparison.md");
         assert_eq!(markdown["format"], "markdown");
         let document = markdown["contents"].as_str().unwrap();
-        assert!(document.starts_with("## ") && document.contains("- …") && !document.contains("<script>"));
+        assert!(document.starts_with("## ") && document.contains("slower") && !document.contains("<script>"));
     }
 
     #[test]
@@ -959,11 +989,11 @@ mod tests {
         let app = test_app(test_options());
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Filter":"(secret = 'fixture_private_value' AND enabled = true)"}}"#).unwrap();
         let mut portable = plan.portable().clone();
-        portable.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        portable.root.object = Some("sales.shop.orders".into());
         portable.root.index = Some("ix;CANARY_INDEX".into());
         portable.root.names.alias = Some(culprit_model::SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
         portable.root.names.relation = Some(culprit_model::PlanRelationName {
-            catalog: Some(culprit_model::SqlIdent::new("CANARY_CATALOG").unwrap()),
+            catalog: Some(culprit_model::SqlIdent::new("sales").unwrap()),
             schema: Some(culprit_model::SqlIdent::new("shop").unwrap()),
             relation: culprit_model::SqlIdent::new("orders").unwrap(),
         });
@@ -971,8 +1001,10 @@ mod tests {
         let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::disclosure::plan(&plan, &roster).unwrap();
-        assert!(!serde_json::to_string(&published).unwrap().contains("CANARY"));
-        assert_eq!(published.root.object.as_deref(), Some("shop.orders"));
+        // The alias and the index aren't names that an engine can report.
+        let refused = |output: &str| assert!(!output.contains("CANARY") && !output.contains('\u{202e}'), "{output}");
+        refused(&serde_json::to_string(&published).unwrap());
+        assert_eq!(published.root.object.as_deref(), Some("sales.shop.orders"));
         let diff =
             culprit_plans::compare_in((&plan, "a"), (&other, "b"), Default::default(), plan_scope(&roster)).unwrap();
         let expected = serde_json::to_value(diff).unwrap();
@@ -1007,7 +1039,7 @@ mod tests {
             assert_eq!(response.status, status, "{endpoint}");
             let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
             assert!(!json.to_string().contains("fixture_private_value"), "{endpoint}: {json}");
-            assert!(!json.to_string().contains("CANARY"), "{endpoint}: {json}");
+            refused(&json.to_string());
             if endpoint == "diff" {
                 for key in ["same_shape", "matches", "only_a", "only_b", "cost_a", "cost_b"] {
                     assert_eq!(json[key], expected[key], "{key}");
@@ -1193,6 +1225,7 @@ mod tests {
             namespace_id: "missing-digest".into(),
             database: IncidentDatabaseSelector::from_route(&target).unwrap(),
         };
+        let comparison = WarehouseWindowComparisonQuery { resource: invalid.clone(), ..window_comparison::query() };
         let fleet = WarehouseFleetRequest { page_rows: 0, ..Default::default() };
         for (path, mut body) in [
             ("/api/archive/fleet", json!({"connection": stale, "request": fleet})),
@@ -1200,6 +1233,7 @@ mod tests {
                 "/api/archive/incident",
                 json!({"connection": stale, "resource": invalid, "around":"2026-04-01T12:00:00Z"}),
             ),
+            ("/api/archive/window-comparison", json!({"connection": stale, "request": comparison})),
         ] {
             let post = |body: Vec<u8>| {
                 let app = &app;
@@ -1216,6 +1250,39 @@ mod tests {
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 409, "{path}");
             body["connection"] = json!(app.api.connection.reference);
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 400, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_archive_request_is_answered_with_its_field_and_without_its_value() {
+        use serde_json::json;
+
+        const PRIVATE: &str = "payroll-host";
+        let app = test_app(test_options());
+        let connection = json!(app.api.connection.reference);
+        let query = json!(window_comparison::query());
+        let resource = &query["resource"];
+        let window = |request: &str| {
+            json!({"resource": resource, "window": query[request], "as_of": PRIVATE, "view": "query-history",
+                "page_rows": 1, "after": null})
+        };
+        let artifacts = json!({"resource": resource, "references": [], "full_payloads": false,
+            "text": {"kind": "complete"}, "expected_sql_sha256": PRIVATE});
+        let resources = json!({"as_of": PRIVATE, "window": null, "after": null, "page_rows": 1});
+        let envelope = |request| json!({"connection": connection, "request": request});
+        for (path, body, named) in [
+            ("resources", envelope(resources), "as_of"),
+            ("window", envelope(window("recent")), "as_of"),
+            ("artifacts", envelope(artifacts), "references"),
+            ("incident", json!({"connection": connection, "resource": resource, "around": PRIVATE}), "around"),
+            ("resources", envelope(json!({ PRIVATE: PRIVATE })), "line 1"),
+        ] {
+            let body = serde_json::to_vec(&body).unwrap();
+            let reply =
+                app.api.dispatch("POST", &format!("/api/archive/{path}"), None, &body, &Default::default()).await;
+            let said = String::from_utf8(reply.body).unwrap();
+            assert_eq!(reply.status, 400, "{path}: {said}");
+            assert!(said.contains(named) && !said.contains(PRIVATE), "{path}: {said}");
         }
     }
 
@@ -1782,7 +1849,7 @@ mod tests {
         .unwrap();
         let caller = DerivedCaller {
             client: Some(ActivityClient {
-                application: Some("canary_app".into()),
+                application: Some(disclosure_probe::stored_client()),
                 user: Some("canary_user".into()),
                 host: Some("canary_host".into()),
             }),
@@ -1893,7 +1960,7 @@ mod tests {
             assert_eq!(err, serde_json::to_value(DeliveryProblem::DestinationChanged.error()).unwrap());
         }
 
-        // 4. Valid rostered `/api/archive/incident` redacts SQL literals and withholds caller/client/application/user/host.
+        // 4. Valid rostered `/api/archive/incident` hides SQL literals and names the caller.
         let report_ok = base_report.clone();
         let ok_reader = Arc::new(StubReader {
             incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
@@ -1905,18 +1972,22 @@ mod tests {
             .await;
         assert_eq!(ok_resp.status, 200);
         let wire = String::from_utf8(ok_resp.body).unwrap();
-        for forbidden in ["CANARY_INCIDENT_SECRET", "canary_app", "canary_user", "canary_host"] {
-            assert!(!wire.contains(forbidden), "/api/archive/incident leaked `{forbidden}`: {wire}");
-        }
+        assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
+        assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
-        assert!(ok_json["report"]["incidents"][0]["caller"].is_null());
-        assert!(ok_json["report"]["incidents"][0]["affected_queries"][0]["caller"].is_null());
-        assert!(ok_json["report"]["incidents"][0]["candidate_queries"][0]["caller"].is_null());
+        let incident = &ok_json["report"]["incidents"][0];
+        for shown in [incident, &incident["affected_queries"][0], &incident["candidate_queries"][0]] {
+            let client = &shown["caller"]["client"];
+            assert_eq!(
+                [&client["application"], &client["user"], &client["host"]],
+                [disclosure_probe::SHOWN_CLIENT, "canary_user", "canary_host"]
+            );
+        }
         let published_sql = ok_json["report"]["incidents"][0]["affected_queries"][0]["sql"]["text"].as_str().unwrap();
         assert!(published_sql.contains("'?'"), "expected redacted SQL literal in `{published_sql}`");
 
-        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted` (withholding private catalog qualifiers
-        // and deadlock participant details), masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
+        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted`, names who took part in a deadlock,
+        // masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
         let roster = culprit_portable_roster::builtin_roster();
         let mssql_owner = roster.require(&ids::MSSQL).unwrap();
         let advice = mssql_owner
@@ -1934,9 +2005,9 @@ mod tests {
                     "victim": true,
                     "statement": "SELECT 'CANARY_DEADLOCK_SECRET' FROM dbo.orders",
                     "procedure": null,
-                    "login": "canary_deadlock_login",
-                    "host": "canary_deadlock_host",
-                    "application": "canary_deadlock_app",
+                    "login": "reader",
+                    "host": "app-2",
+                    "application": disclosure_probe::reported_client(),
                     "database": "ExactDB",
                     "isolation": null,
                     "wait_mode": "S",
@@ -1983,7 +2054,7 @@ mod tests {
             telemetry: Some(WindowTelemetry {
                 deadlocks: vec![deadlock],
                 schema: Some(WindowSchemaCatalog {
-                    observed_at: Some("2020-01-01T12:00:00Z".into()),
+                    observed_at: Some(culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap()),
                     tables: vec![],
                     indexes: vec![],
                     columns: vec![ColumnInfo {
@@ -2002,8 +2073,10 @@ mod tests {
                 ..Default::default()
             }),
         };
-        let win_reader =
-            Arc::new(StubReader { window_reply: Some(Arc::new(move || Ok(win_report.clone()))), ..Default::default() });
+        let win_reader = Arc::new(StubReader {
+            window_reply: Some(Arc::new(move |_| Ok(win_report.clone()))),
+            ..Default::default()
+        });
         let window_app = web_app(win_reader, test_options(), Arc::new(roster));
         let win_body = serde_json::to_vec(&json!({
             "connection": test_connection().reference,
@@ -2014,21 +2087,21 @@ mod tests {
             window_app.dispatch(peer, "POST", "/api/archive/window", &headers, &win_body, &cancellation).await;
         assert_eq!(win_resp.status, 200, "{}", String::from_utf8_lossy(&win_resp.body));
         let win_wire = String::from_utf8(win_resp.body).unwrap();
-        for forbidden in [
-            "CANARY_ADVICE_CATALOG",
-            "CANARY_DEADLOCK_SECRET",
-            "canary_deadlock_login",
-            "canary_deadlock_host",
-            "canary_deadlock_app",
-            "CANARY_SCHEMA_DEFAULT",
-            "CANARY_INCIDENT_SECRET",
-            "canary_app",
-            "canary_user",
-            "canary_host",
-        ] {
+        for forbidden in
+            ["CANARY_DEADLOCK_SECRET", disclosure_probe::PASSWORD, "CANARY_SCHEMA_DEFAULT", "CANARY_INCIDENT_SECRET"]
+        {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
+        assert_eq!(
+            win_json["incidents"]["incidents"][0]["caller"]["client"]["application"],
+            disclosure_probe::SHOWN_CLIENT
+        );
+        let participant = &win_json["telemetry"]["deadlocks"][0]["processes"][0];
+        assert_eq!(
+            [&participant["session"], &participant["login"], &participant["host"], &participant["application"]],
+            ["61", "reader", "app-2", disclosure_probe::SHOWN_CLIENT]
+        );
         let presented_fix_sql = win_json["telemetry"]["deadlocks"][0]["fixes"][0]["sql"]
             .as_str()
             .expect("AdviceSql must be presented as a rendered string under AdviceDisclosure::Redacted");

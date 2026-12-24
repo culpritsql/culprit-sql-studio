@@ -1,9 +1,7 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
 use culprit_model::i18n::Message;
-use culprit_model::{
-    AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail, SensitiveKind,
-};
+use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail};
 use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
@@ -112,13 +110,9 @@ impl Probe {
             None => (self.user.as_str(), None),
         };
         let mut sql = AdviceSql::builder();
-        sql.fragment(grant).sensitive(SensitiveKind::LoginName, login, AdviceIdentifierQuote::StringLiteral);
+        sql.fragment(grant).identifier(login, AdviceIdentifierQuote::StringLiteral);
         if let Some(host) = host {
-            sql.fragment(advice::ACCOUNT_HOST).sensitive(
-                SensitiveKind::HostEndpoint,
-                host,
-                AdviceIdentifierQuote::StringLiteral,
-            );
+            sql.fragment(advice::ACCOUNT_HOST).identifier(host, AdviceIdentifierQuote::StringLiteral);
         }
         sql.fragment(advice::SEMICOLON);
         let statement = sql.build();
@@ -515,37 +509,30 @@ mod tests {
     #[test]
     fn grant_target_escapes_backslashes_and_quotes_in_user_and_host() {
         let mut probe = fixture(Flavor::Mysql, true);
-        for (account, expected, masked) in [
-            (r"app\@host\", r"'app\\'@'host\\'", "[login-name]@[server]"),
-            (r"o'brien\@10.0.0.1\", r"'o''brien\\'@'10.0.0.1\\'", "[login-name]@[server]"),
-            (r"service\", r"'service\\'", "[login-name]"),
-            ("data@team@host's", "'data@team'@'host''s'", "[login-name]@[server]"),
+        for (account, expected) in [
+            (r"app\@host\", r"'app\\'@'host\\'"),
+            (r"o'brien\@10.0.0.1\", r"'o''brien\\'@'10.0.0.1\\'"),
+            (r"service\", r"'service\\'"),
+            ("data@team@host's", "'data@team'@'host''s'"),
         ] {
             probe.user = account.into();
             let sql = probe.select_grant(GrantSource::PerformanceSchema).unwrap();
             let render = |disclosure| sql.render(disclosure, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-            assert_eq!(
-                render(AdviceDisclosure::Granted),
-                format!("GRANT SELECT ON performance_schema.* TO {expected};")
-            );
-            assert_eq!(
-                render(AdviceDisclosure::Redacted),
-                format!("GRANT SELECT ON performance_schema.* TO {masked};")
-            );
+            for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                assert_eq!(render(level), format!("GRANT SELECT ON performance_schema.* TO {expected};"));
+            }
         }
     }
 
     #[test]
-    fn stored_redacted_grant_cannot_recover_the_login_or_host() {
+    fn a_shared_grant_names_the_login_and_the_host() {
         let mut probe = fixture(Flavor::Mariadb, false);
-        probe.user = "private-user@private-host".into();
+        probe.user = "reader@app-1".into();
         let sql = probe.select_grant(GrantSource::SlowLog).unwrap();
         let scrubbed = sql.redact(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        let wire = serde_json::to_string(&scrubbed).unwrap();
-        assert!(!wire.contains("private-user") && !wire.contains("private-host"));
         assert_eq!(
             scrubbed.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-            "GRANT SELECT ON mysql.slow_log TO [login-name]@[server];"
+            "GRANT SELECT ON mysql.slow_log TO 'reader'@'app-1';"
         );
     }
 

@@ -65,10 +65,10 @@ fn recorded() -> LiveState {
     all.remove("postgres").unwrap()
 }
 
-// The browser demo shows this capture as recorded, so its idle-in-transaction list must be what each engine's own
-// classifier says about the captured sessions.
+// The browser demo shows this capture as recorded, so it must say what each engine's finished read says about the
+// captured sessions.
 #[test]
-fn the_live_sample_lists_the_sessions_each_engine_classifies_idle_in_a_transaction() {
+fn the_live_sample_says_what_a_finished_read_says() {
     let all: std::collections::BTreeMap<String, LiveState> =
         serde_json::from_str(include_str!("../../../fixtures/live.sample.json")).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
@@ -76,10 +76,10 @@ fn the_live_sample_lists_the_sessions_each_engine_classifies_idle_in_a_transacti
         [("mssql", engine_ids::MSSQL), ("mysql", engine_ids::MYSQL), ("postgres", engine_ids::POSTGRES)]
     {
         let recorded = &all[key];
-        let mut classified = recorded.clone();
-        classified.classify_sessions(roster.require(&engine).unwrap().spec());
-        assert!(!classified.idle_in_transaction.is_empty(), "{key} has an idle transaction to show");
-        assert_eq!(recorded.idle_in_transaction, classified.idle_in_transaction, "{key}");
+        let mut finished = recorded.clone();
+        finished.finish_read(roster.require(&engine).unwrap().spec());
+        assert!(!finished.finished.idle_in_transaction.is_empty(), "{key} has an idle transaction to show");
+        assert_eq!(recorded.finished, finished.finished, "{key}");
     }
 }
 
@@ -92,7 +92,7 @@ fn dashboard() -> Dashboard {
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     dashboard.connection = "replayed".into();
     dashboard.report_id = CHOSEN_REPORT.into();
-    dashboard.coverage = Some("The selected report's coverage".into());
+    dashboard.coverage = Some(culprit_model::i18n::ReportText::display_only("The selected report's coverage"));
     dashboard
 }
 
@@ -156,22 +156,17 @@ fn fixture_in(
 }
 
 #[tokio::test]
-async fn detached_replay_needs_no_route_key_until_a_live_read_contributes() {
+async fn a_dashboard_names_its_database_without_the_workspaces_key() {
     use culprit_model::disclosure::SqlDisclosure;
 
     let fixture = fixture("detached-live", Ok(recorded()));
     let source = fixture.ws.require_local_saved_report("replayed").unwrap();
-    let offline = source.dashboard(None, false).await.unwrap();
-    let policy = SqlDisclosure::redacted(offline.engine());
-    let board = offline.present(policy, || panic!("detached report attempted to use the route key")).unwrap();
-    assert_eq!(board.database, culprit_model::REDACTED_PLACEHOLDER);
-    assert_eq!(fixture.reads.load(Ordering::SeqCst), 0);
-
-    let refreshed = source.dashboard(None, true).await.unwrap();
-    assert_eq!(fixture.reads.load(Ordering::SeqCst), 1);
-    let error = refreshed.present(policy, || source.identity_masker()).unwrap_err();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));
+    for live in [false, true] {
+        let prepared = source.dashboard(None, live).await.unwrap();
+        let policy = SqlDisclosure::redacted(prepared.engine());
+        assert_eq!(prepared.present(policy).unwrap().database, "demo");
+        assert_eq!(fixture.reads.load(Ordering::SeqCst), usize::from(live));
+    }
 }
 
 fn actor(id: &str) -> culprit_model::ActivityKey {
@@ -260,7 +255,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
         ..Default::default()
     };
     let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
-    let error = f.ws.execution().live("replayed").await.unwrap_err();
+    let error = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
@@ -271,7 +266,7 @@ async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_t
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
-    let reply = f.ws.execution().live("replayed").await.unwrap().into_live();
+    let reply = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
 }
 
@@ -446,7 +441,7 @@ async fn the_blocking_summary_and_dashboard_count_the_same_live_sessions() {
     }
     live.blocking = None;
     let f = fixture("activity-count", Ok(live));
-    let prepared = f.ws.execution().live("replayed").await.unwrap();
+    let prepared = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap();
     let tile = culprit_core::analysis::dashboard::now(prepared.engine().spec(), prepared.view());
     assert_eq!(prepared.active_session_count(), 1);
     assert_eq!(tile.metric("active").unwrap().value, Some(prepared.active_session_count() as f64));
@@ -522,6 +517,31 @@ async fn renaming_a_connection_keeps_its_saved_dashboard_refreshable() {
         f.ws.execution().dashboard_live("renamed", &pinned.report_id, binding.as_deref().unwrap()).await.unwrap();
     assert!(refreshed.live.is_some());
     assert!(refreshed.error.is_none());
+}
+
+#[tokio::test]
+async fn a_saved_report_has_the_name_and_environment_its_connection_has_today() {
+    let f = fixture("renamed-report", Ok(recorded()));
+    let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.snapshot.connection = "replayed".into();
+    report.snapshot.environment = culprit_model::Environment::Production;
+    culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
+    f.ws.connections().rename("replayed", "renamed").unwrap();
+
+    // A brief says which connection to scan again, so each of its readers has to know the new name.
+    let id = &report.snapshot.id;
+    let today = f.ws.connections().get("renamed").unwrap().environment;
+    assert_ne!(today, report.snapshot.environment);
+    for read in [
+        f.ws.require_local_saved_report("renamed").unwrap().report().unwrap().unwrap(),
+        f.ws.require_local_saved_report("renamed").unwrap().select(|_| Ok(())).unwrap().unwrap().0,
+        f.ws.reports().select_at("renamed", id, |_| Ok(())).unwrap().0,
+        f.ws.reports().at("renamed", id).unwrap(),
+        f.ws.reports().latest("renamed", Default::default()).unwrap().unwrap(),
+        f.ws.agent_read("renamed").unwrap().report(None, None).unwrap().unwrap(),
+    ] {
+        assert_eq!((read.snapshot.connection.as_str(), read.snapshot.environment), ("renamed", today));
+    }
 }
 
 #[test]

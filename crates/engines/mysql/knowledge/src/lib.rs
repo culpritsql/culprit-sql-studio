@@ -1,6 +1,7 @@
 //! Declared MySQL and MariaDB reads and pure interpretation of their typed results.
 //! The provider supplies the native session, authenticates the source, and settles the read.
 
+pub use check_list::MysqlCheck;
 pub use culprit_mysql_portable::ID;
 use culprit_protocol::CollectionStop;
 
@@ -14,7 +15,9 @@ pub mod auto_increment;
 pub mod blocking_capture;
 pub mod capture_dataset;
 pub mod catalog;
+mod check_list;
 pub mod checks;
+mod connection_churn;
 pub mod connection_limit_words;
 pub mod digest_history;
 pub mod facts;
@@ -30,6 +33,7 @@ pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
 pub mod paged_capture;
+mod plan_catalog;
 pub mod plan_labels;
 pub mod probe;
 pub mod read_request;

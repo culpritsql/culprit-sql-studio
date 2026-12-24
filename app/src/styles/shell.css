@@ -8,8 +8,14 @@
 }
 
 /* Technical text and coordinate systems retain their own direction inside a localized layout. */
-code, .mono, .sql, .cm-editor, .diagram-scroll, .tc-plot, .tc-axis, .tc-lane,
-.resource-plot, .resource-xaxis, .dash-ticks, .pstrip {
+.cm-editor,
+.tc-plot,
+.tc-axis,
+.tc-lane,
+.resource-plot,
+.resource-xaxis,
+.dash-ticks,
+.pstrip {
   direction: ltr;
   unicode-bidi: isolate;
 }

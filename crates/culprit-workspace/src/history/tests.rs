@@ -15,7 +15,6 @@ fn latest_creation(index: &culprit_core::IndexStat, events: &[ChangeEvent], firs
     ages::latest_creation((&index.schema, &index.table), &index.name, &events, first)
 }
 
-use super::setting_text;
 use super::*;
 use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{Report, SnapshotDraft as Snapshot};
@@ -27,14 +26,6 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 
 mod jobs;
-
-#[test]
-fn setting_values_lose_trailing_zeros() {
-    assert_eq!(setting_text("10.000000"), "10");
-    assert_eq!(setting_text("0.500000"), "0.5");
-    assert_eq!(setting_text(" ON "), "ON");
-    assert_eq!(setting_text("1.2.3"), "1.2.3");
-}
 
 fn demo() -> Snapshot {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json");
@@ -894,6 +885,48 @@ fn scans_notice_schema_settings_and_restarts() {
     let mut again = after.clone();
     again.taken_at = "2026-10-11T13:00:00Z".into();
     assert!(diff_in(Some(&after), &again, vec![], access).iter().all(|e| e.kind == EventKind::Statistics));
+}
+
+/// The index list of one scan failed. No index came or went, and one that appeared around that scan isn't an old one.
+#[test]
+fn an_index_list_that_was_not_read_drops_nothing_and_dates_only_what_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+    let mut full = demo();
+    full.indexes.iter_mut().for_each(|index| index.counters_since = None);
+    let position = full.indexes.iter().position(|index| !index.is_primary_key).unwrap();
+    let new = full.indexes.remove(position);
+    let mut previous = None;
+    let mut scan = |hour: u32, change: &dyn Fn(&mut Snapshot)| {
+        let mut snapshot = full.clone();
+        snapshot.id = format!("20261010T{hour:02}0000.000Z");
+        snapshot.taken_at = format!("2026-10-10T{hour:02}:00:00Z");
+        change(&mut snapshot);
+        let access = culprit_model::engine_access::EngineAccess::admitted(engine);
+        let changes = diff_in(previous.as_ref(), &snapshot, Vec::new(), access);
+        reports::save(dir.path(), &crate::fixture_admission::analyze_fixture(snapshot.clone())).unwrap();
+        keep_scan(dir.path(), &snapshot, previous.as_ref(), &changes);
+        previous = Some(snapshot.clone());
+        (snapshot, changes)
+    };
+    scan(8, &|_| {});
+    let unread = |snapshot: &mut Snapshot| {
+        snapshot.indexes.clear();
+        let source = snapshot.sources.iter_mut().find(|source| source.source == "indexes").unwrap();
+        (source.state, source.reason) =
+            (culprit_model::SourceState::Unavailable, Some(culprit_model::LocalizedText::engine("timed out")));
+    };
+    for (_, changes) in [scan(9, &unread), scan(10, &|snapshot| snapshot.indexes.push(new.clone()))] {
+        let told: Vec<_> = changes.iter().filter(|event| event.kind != EventKind::Statistics).collect();
+        let [gap] = told.as_slice() else { panic!("{told:?}") };
+        assert_eq!((gap.kind, gap.object.as_deref()), (EventKind::NotCompared, Some("indexes")));
+    }
+    let (mut current, _) = scan(11, &|snapshot| snapshot.indexes.push(new.clone()));
+    date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut current, &[], engine).unwrap();
+    let dated: Vec<_> =
+        current.indexes.iter().filter_map(|index| Some((&index.name, index.created_at_latest.as_deref()?))).collect();
+    assert_eq!(dated, [(&new.name, "2026-10-10T10:00:00Z")]);
 }
 
 #[test]

@@ -2,10 +2,10 @@ use super::test_support::Queries;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_native_collector::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
+use culprit_native_collector::collector::delivery::sink::DeliveryAttempt;
+use culprit_native_collector::collector::delivery::sink::TelemetrySink;
 use culprit_store_adx::catalog::SchemaCatalog;
-use culprit_workspace::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
-use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
-use culprit_workspace::collector::delivery::sink::TelemetrySink;
 use std::{path::Path, sync::Arc};
 
 struct HeldUpload {
@@ -42,7 +42,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
         self.release.notified().await;
         assert_eq!(std::fs::read(path).unwrap().len() as u64, bytes);
         self.finished.notify_one();
-        Ok(culprit_evidence::delivery::object_store::transport::ObjectWrite::Written)
+        Ok(culprit_evidence::delivery::object_store::transport::ObjectWrite::Written(None))
     }
 }
 
@@ -95,7 +95,8 @@ async fn cancelling_ready_dispatch_retains_the_projection_until_the_transport_fi
     })
     .await
     .unwrap();
-    culprit_workspace::collector::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
+    culprit_native_collector::collector::analytical::test_support::released_spool(catalog, recovery, scratch.path())
+        .await;
 }
 fn scratch_files(directory: &Path) -> usize {
     std::fs::read_dir(directory)
@@ -179,11 +180,10 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
     assert_eq!(scratch_files(temp.path()), 1);
     drop(encoder);
     let lock_path = temp.path().join("projection-owner.lock");
-    let other = std::fs::OpenOptions::new().read(true).write(true).open(lock_path).unwrap();
-    assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    let owned = || culprit_admission::durable_fs::own_file(&lock_path).is_err();
+    assert!(owned());
     drop(batch);
-    assert!(other.try_lock().is_ok());
-    other.unlock().unwrap();
+    assert!(!owned());
     assert_eq!(scratch_files(temp.path()), 0);
     BatchEncoder::new(catalog, recovery, temp.path(), std::sync::Arc::new(culprit_core::evidence::NativePublication))
         .unwrap();

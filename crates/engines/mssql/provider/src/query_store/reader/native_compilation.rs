@@ -6,11 +6,8 @@ use crate::{
     read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
     test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt},
 };
-use culprit_model::{
-    NativeQueryIdentity,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-};
-use culprit_protocol::ReadQueryMetrics;
+use culprit_model::NativeQueryIdentity;
+use culprit_model::plan::digest;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::Path, time::Duration};

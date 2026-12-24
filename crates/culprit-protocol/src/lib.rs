@@ -52,9 +52,9 @@ mod delivery;
 mod diagnostic_capture;
 mod diagnostic_inputs;
 pub use diagnostic_capture::{
-    CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
+    CheckpointEpisode, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, DiagnosticScopeKey,
+    DiagnosticRecoveryProof, DiagnosticScopeKey, diagnostic_checkpoint_key,
 };
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;
@@ -86,7 +86,7 @@ pub mod read_metrics;
 mod read_statements;
 pub use read_statements::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
-    valid_read_templates,
+    StatementTiming, valid_read_templates,
 };
 mod read_fingerprint;
 mod recorded_statement;
@@ -94,6 +94,7 @@ pub mod redact;
 pub use recorded_statement::RecordedStatement;
 mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
+pub mod lost_read;
 pub mod query_definitions;
 mod query_history;
 pub mod query_progress;
@@ -162,23 +163,20 @@ pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain
 pub use collected_window::{
     CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
 };
-pub use connection::{
-    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpecExt, ResolvedConnection,
-    describe_connection_security,
-};
+pub use connection::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection, describe_connection_security};
 pub use counter_history::{CounterEndpoint, MAX_COUNTER_HISTORY_SPAN};
 pub use credentials::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
     DatabaseTokenProvider, DatabaseTokenRequest, PasswordCredential,
 };
 pub use custody::*;
-pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
-pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
+pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryTimes, QuarantineCounts};
+pub use diagnostic_restore::DiagnosticCapturePolicy;
 pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{
-    FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory, FleetHealthSchedule,
-    FleetScheduleRetry, FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
-    MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus,
+    ChangedDatabase, FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory,
+    FleetHealthSchedule, FleetScheduleRetry, FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap,
+    MonitoringGapReason, MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus, RefusedFollowup,
 };
 pub use incident_read::*;
 pub use native_read_sql::{CatalogDefinitionKind, GenericExplain, NativeRow};

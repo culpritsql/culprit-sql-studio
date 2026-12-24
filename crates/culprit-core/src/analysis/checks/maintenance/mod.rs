@@ -15,13 +15,3 @@ pub(crate) use crate::analysis::checks::postgres::xid_age::XidAgeCheck;
 pub(crate) use stale_stats::StaleStatsCheck;
 #[cfg(test)]
 pub(crate) use stale_stats::stale_stats;
-
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &super::clickhouse::ColumnarHealthCheck,
-    &StaleStatsCheck,
-    &HeapTableCheck,
-    &DeadRowsCheck,
-    &XidAgeCheck,
-    &crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck,
-];

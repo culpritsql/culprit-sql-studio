@@ -9,11 +9,13 @@ Deploys one hardened, non-root Culprit collector shard (`StatefulSet`) for bound
 No local Rust or CLI installation is needed—the published multi-arch container image (`linux/amd64` + `linux/arm64`) is the CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 \
   collect schema --store adx --format json > adx-schema.json
 ```
 
-Apply the generated table and helper DDL to your existing ADX or ClickHouse database.
+Apply the generated table and helper DDL to an ADX or ClickHouse database that has no Culprit tables yet. If a collector
+older than 0.7.2 already writes to it, two tables need a new column first. See
+[Move a collector to 0.7.2](../../../docs/collector.md#move-a-collector-to-072).
 
 ### 2. Create `values.yaml` (Azure AKS Workload Identity + ADX example)
 
@@ -27,7 +29,7 @@ activation:
 
 image:
   repository: ghcr.io/culpritsql/culprit-collector
-  tag: v0.7.1
+  tag: v0.7.2
 
 serviceAccount:
   create: false
@@ -86,7 +88,7 @@ persistence:
 
 Keep `persistence.generation` fixed across restarts. An empty value mounts the PVC root.
 A named generation mounts `generations/<name>` for both connection setup and the collector.
-When changing the inventory or journal format, drain delivery, stop the previous owner and
+When changing the inventory or the version that wrote the saved state, drain delivery, stop the previous owner and
 confirm source quiescence. Check free space, choose an unused generation and matching fresh
 recovery prefix, then follow the two steps below. Earlier state remains on the volume.
 Never use a fresh directory to bypass an unresolved cancellation.
@@ -97,7 +99,7 @@ Never use a fresh directory to bypass an unresolved cancellation.
 # Step 1: Deploy ConfigMap + one-shot namespace init Job (replicaCount=0)
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace db-monitoring \
   --wait --wait-for-jobs \
   -f values.yaml
@@ -105,7 +107,7 @@ helm upgrade --install culprit-collector \
 # Step 2: Activate the collector shard once init completes and source quiescence is confirmed
 helm upgrade culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace db-monitoring \
   -f values.yaml \
   --set activation.initNamespaceJob.enabled=false \

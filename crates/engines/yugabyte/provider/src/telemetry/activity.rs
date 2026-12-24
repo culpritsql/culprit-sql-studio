@@ -4,7 +4,10 @@ use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown, activity::ActivityFrame, text_query::MeteredQuery as _};
 use culprit_read::NativeFrozenCapture;
-use culprit_yugabyte_knowledge::{family::activity_point::BackendPoint, reads::activity::capture};
+use culprit_yugabyte_knowledge::{
+    family::activity_point::BackendPoint,
+    reads::{activity::capture, recipes::Route},
+};
 
 pub struct ActivityReader {
     io: ReadSession,
@@ -15,7 +18,7 @@ pub struct ActivityReader {
 }
 impl ActivityReader {
     pub(crate) fn new(connector: Connector, budget: &CollectionBudget) -> Self {
-        let budget = crate::execution::activity_budget(budget);
+        let budget = budget.intersection(&Route::Activity.declared().limit);
         Self {
             host: connector.host.clone(),
             port: connector.port,

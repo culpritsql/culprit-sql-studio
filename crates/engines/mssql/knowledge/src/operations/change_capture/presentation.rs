@@ -38,7 +38,7 @@ mod tests {
     fn withdrawn_native_reports_claim_the_owner_without_imputing_an_original() {
         let empty = Roster::new([], &[]).unwrap();
         let owner = Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap();
-        let reason = culprit_model::message!("view.change_capture.history.sharing_withheld");
+        let reason = culprit_model::message!("view.change_capture.history.invalid");
         let report = ChangeCaptureReports {
             cdc: Some(vec![cdc::unavailable(&reason)]),
             change_feed: Some(vec![change_feed::unavailable(&reason)]),

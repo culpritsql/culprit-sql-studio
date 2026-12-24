@@ -63,20 +63,11 @@ fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and
     );
 }
 #[test]
-fn native_labels_are_bounded_escaped_and_unavailable_history_is_not_zero_measured_wait() {
+fn native_labels_are_bounded_and_escaped() {
     let mut report = report();
     report.entries[0].category_description = Some("native\nlabel\u{1b}[31m😀".repeat(70));
     let text = query_wait_fragments(&report);
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("native\nlabel"));
     assert!(text.contains(&statement::preview(report.entries[0].category_description.as_deref().unwrap())));
-    let unavailable =
-        culprit_core::analysis::query_wait_fragments::explain_recorded(&RecordedQueryHistoryRead::Unavailable {
-            reason: culprit_model::message!("view.query_wait_fragments.sharing_withheld"),
-        })
-        .unwrap();
-    let text = query_wait_fragments(&unavailable);
-    assert!(text.contains(&unavailable.summary));
-    assert!(text.contains(unavailable.source_reason.as_deref().unwrap()));
-    assert_eq!(Fragment::Waits(&unavailable).public_json().unwrap()["selected_rows"], serde_json::Value::Null);
 }

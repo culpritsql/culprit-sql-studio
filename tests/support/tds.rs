@@ -4,6 +4,10 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub(crate) const DONE: [u8; 13] = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// The last answer of a request that the client asked to stop: SQL Server confirms that nothing runs any more.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub(crate) const STOPPED: [u8; 13] = [0xfd, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
 pub(crate) async fn packet(client: &mut TcpStream, expected: u8) -> Vec<u8> {
     let mut body = Vec::new();
     loop {

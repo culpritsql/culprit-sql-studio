@@ -59,6 +59,8 @@ impl ProviderReads for PlanSource {
             baseline_total: before.clone(),
             recent_total: after.clone(),
             baseline_coverage: 1.0,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries: vec![QueryPeriods {
                 query_id: "42".into(),
                 text: self.first.statement.clone().unwrap(),
@@ -168,14 +170,23 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
             PlanSource { first: plan.clone(), second: None },
             "postgres://reader@sample.invalid/postgres",
         );
-        let explained =
-            scoped.execution().explain("sample", "SELECT id FROM orders", ExplainMode::Estimated, false).await.unwrap();
+        let explained = scoped
+            .execution()
+            .explain(&scoped.connections().select("sample").unwrap(), "SELECT id FROM orders", ExplainMode::Estimated)
+            .await
+            .unwrap();
         assert_eq!(explained.depth(), depth);
         assert_eq!(
             serde_json::to_value(explained.view.as_ref().unwrap()).unwrap(),
             serde_json::to_value(crate::plan_view::inputs::plan_view(&plan, None)).unwrap()
         );
-        let progress = scoped.execution().query_progress("sample", "42", true).await.unwrap().plan.unwrap();
+        let progress = scoped
+            .execution()
+            .query_progress(&scoped.connections().select("sample").unwrap(), "42", true)
+            .await
+            .unwrap()
+            .plan
+            .unwrap();
         assert_eq!(progress.depth(), depth);
         let mut saved = plan;
         let view = culprit_plans::view::present_progress_plan_in(crate::plan_boundary::portable_input(&saved));
@@ -289,7 +300,7 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
         PlanSource { first: first.clone(), second: Some(second.clone()) },
         input,
     );
-    let result = full.timeline().changes("sample", &request).await.unwrap();
+    let result = full.timeline().changes(&full.connections().select("sample").unwrap(), &request).await.unwrap();
     let switch = result.queries[0].plan_switch.as_ref().unwrap();
     assert_eq!((switch.from.as_str(), switch.to.as_str()), ("101", "102"));
     assert_eq!(switch.from_label.as_deref(), first.hottest().map(|node| node.op.as_str()));
@@ -308,12 +319,13 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
     .unwrap();
     let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(foreign) }, input);
     let expected = culprit_model::error::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
-    let refused = scoped.timeline().changes("sample", &request).await.unwrap_err();
+    let refused =
+        scoped.timeline().changes(&scoped.connections().select("sample").unwrap(), &request).await.unwrap_err();
     assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
 
     let dir = tempfile::tempdir().unwrap();
     let no_pair = workspace(dir.path(), root_only(), PlanSource { first, second: None }, input);
-    let missing = no_pair.timeline().changes("sample", &request).await.unwrap();
+    let missing = no_pair.timeline().changes(&no_pair.connections().select("sample").unwrap(), &request).await.unwrap();
     let switch = missing.queries[0].plan_switch.as_ref().unwrap();
     assert_eq!((switch.from_label.as_ref(), switch.to_label.as_ref(), switch.what.as_ref()), (None, None, None));
 }

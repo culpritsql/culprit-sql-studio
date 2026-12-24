@@ -1,5 +1,6 @@
 //! PostgreSQL autovacuum findings grounded in table measurements and qualified cleanup horizons.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use crate::autovacuum::{self, VacuumAdjustment, VacuumBacklog, VacuumDecision, VacuumPolicy};
@@ -17,13 +18,12 @@ use culprit_model::finding::{
     Actionability, CatalogObjectRef, Category, Confidence, FindingCause, Subject, SubjectKind,
 };
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_model::{Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 use culprit_postgres_portable::advice_fragments as sql;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("dead-rows").expect("declared check ID");
     let mut declaration = CheckDecl::new(
-        id,
+        PostgresCheck::DeadRows,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::DeadRows), Requirement::Settings],
         || culprit_check_kit::CheckText {
@@ -203,7 +203,7 @@ fn backlog<'s>(
     taken_at: &str,
     holders: &[OpenTransaction],
 ) -> Backlog<'s> {
-    let VacuumBacklog { live, dead, trigger, adjustment } = measurement;
+    let VacuumBacklog { live, dead, trigger, assumed, adjustment } = measurement;
     let ratio = dead / (live + dead).max(1.0);
     let last = t
         .last_vacuum
@@ -243,7 +243,7 @@ fn backlog<'s>(
         options,
         severity: if autovacuum::table_disabled(autovacuum::options(t)) {
             Severity::High
-        } else if ratio >= 0.5 && dead >= 1_000_000.0 {
+        } else if ratio >= 0.5 && dead >= 1_000_000.0 && !assumed {
             Severity::Medium
         } else {
             Severity::Low
@@ -344,7 +344,7 @@ fn backlog_words(b: &Backlog<'_>) -> Words {
         Cause::Behind(tr) => t!(
             "check.dead_rows.summary.behind",
             trigger = format::count(tr),
-            times = format!("{:.1}", b.dead / tr.max(1.0))
+            times = format::digits(format!("{:.1}", b.dead / tr.max(1.0)))
         ),
         Cause::Off => t!("check.dead_rows.summary.off"),
     });
@@ -352,7 +352,9 @@ fn backlog_words(b: &Backlog<'_>) -> Words {
         LastVacuum::DaysAgo(days) => {
             t!("check.dead_rows.summary.vacuumed_ago", ago = format::duration(days * 86_400_000.0))
         }
-        LastVacuum::On(date) => t!("check.dead_rows.summary.vacuumed_on", date = date.get(..10).unwrap_or(date)),
+        LastVacuum::On(date) => {
+            t!("check.dead_rows.summary.vacuumed_on", date = format::moment(date.get(..10).unwrap_or(date)))
+        }
         LastVacuum::Never => t!("check.dead_rows.summary.never_vacuumed"),
     });
     words.summary = summary.join(" ");

@@ -8,7 +8,7 @@ use crate::telemetry::{
     MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
     TelemetryRecord,
 };
-use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
 /// serialization alone cannot grant a native member, original role or a durable capture revision.
@@ -50,14 +50,18 @@ impl DiagnosticEpisode {
             }
             _ => return Ok(DiagnosticFocusPlan::NotRequired),
         };
-        let Some(focus) = self.original_request_focus(source, original, reference)? else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        let focus = match self.original_request_focus(source, original, reference)? {
+            Ok(focus) => focus,
+            Err(part) => return Ok(part.into()),
         };
-        if statement_identity.is_none()
-            || focus.partition.native_epoch().is_none()
-            || original.scope != ActivityScopeBasis::RequestDatabase
-        {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        if let Some(part) = focus.partition.missing_part() {
+            return Ok(part.into());
+        }
+        if original.scope != ActivityScopeBasis::RequestDatabase {
+            return Ok(MissingIdentity::Database.into());
+        }
+        if statement_identity.is_none() {
+            return Ok(MissingIdentity::Statement.into());
         }
         let question = if compilation {
             DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus: Box::new(focus) })

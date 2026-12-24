@@ -77,7 +77,6 @@ pub struct DeclaredRead<E: EngineTypes, Section> {
     pub admit: fn(&CollectionDescription<E>) -> Result<()>,
     pub validate: fn(&CapturedRead<E>) -> Result<()>,
     pub meaning: ReadMeaning<E, Section>,
-    pub share: fn(Section) -> Section,
 }
 
 impl<E: EngineTypes, Section> DeclaredRead<E, Section> {

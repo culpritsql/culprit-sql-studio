@@ -1,6 +1,6 @@
 //! A participant's wait and original native lock measurements in the same frame.
-use super::{ActivityWaitClass, ActivityWaitOwner, LockWait, MAX_ACTIVITY_LOCK_RESOURCES, valid_activity_counter};
-use culprit_model::{ActivityKey, identity::valid_activity_label, wait_resources::ObservedWaitResource};
+use super::{ActivityWaitClass, ActivityWaitOwner, LockWait, MAX_ACTIVITY_LOCK_RESOURCES};
+use culprit_model::{ActivityKey, Counter, identity::valid_activity_label, wait_resources::ObservedWaitResource};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,7 +14,7 @@ pub struct ActivityWait<Native> {
     /// Identified wait targets only. An empty list does not establish absence of resource contention.
     pub identified_resources: Vec<ObservedWaitResource>,
     pub native_type: Option<String>,
-    pub elapsed_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
     pub owners: Vec<ActivityWaitOwner>,
     /// None is uncollected lock detail, distinct from an observed empty set.
     pub resources: Option<Vec<LockWait<Native>>>,
@@ -33,7 +33,6 @@ impl ActivityLock for std::convert::Infallible {
 impl<Native: ActivityLock> ActivityWait<Native> {
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         self.native_type.as_deref().is_none_or(valid_activity_label)
-            && self.elapsed_ms.as_deref().is_none_or(valid_activity_counter)
             && self.identified_resources.len() <= culprit_model::wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES
             && self.identified_resources.iter().all(ObservedWaitResource::is_valid)
             && self.identified_resources.iter().collect::<std::collections::HashSet<_>>().len()

@@ -1,22 +1,23 @@
 use crate::evidence::requirements::Requirement;
 use std::sync::LazyLock;
 
-use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
+use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, SharedCheck, Tense, Words, severity_score};
 use culprit_model::{
-    AdviceSql, CheckId, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
+    AdviceSql, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
     SourceState, WorkloadKind,
     counter_rates::{AdmittedCounterRate, counter_span_seconds},
     coverage::source_outcome,
     finding::{Category, Subject, SubjectKind},
     format, i18n, t,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, Workload},
 };
 
 /// All configuration checks share a catalog slot. Each native evaluator
 /// further restricts it to the owner and the settings source it actually reads.
 pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("config").expect("registered check id"),
+        SharedCheck::Config,
         Category::Configuration,
         &[Requirement::Settings, Requirement::ConfigurationApplicability],
         || crate::CheckText {
@@ -24,7 +25,7 @@ pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.config.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().config);
+    declaration.applicability = Applicability::OptIn;
     declaration
 });
 
@@ -208,14 +209,41 @@ pub fn counters_measure_a_day<P, C, V, W>(
     per_day_is_measured(days) && !statement_counters_may_have_reset(server, workload, profile)
 }
 
-pub fn since_phrase<P, C, V, W>(
-    server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W>>,
-    uptime_hours: Option<f64>,
-    taken_at: &str,
-    profile: &Profile,
-) -> String {
-    CounterClock::observed(server, workload, uptime_hours, taken_at, profile).words()
+/// "since SQL Server started 3 days ago". `opening` starts a sentence with it.
+pub fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
+    match (hours, opening) {
+        (Some(h), opening) if h >= 47.0 => {
+            let n = (h / 24.0).round();
+            if opening {
+                t!("common.since_started.days_opening", engine = engine, n = n, days = format::digits(format!("{n}")))
+            } else {
+                t!("common.since_started.days", engine = engine, n = n, days = format::digits(format!("{n}")))
+            }
+        }
+        (Some(h), opening) if h >= 1.5 => {
+            let n = h.round();
+            if opening {
+                t!("common.since_started.hours_opening", engine = engine, n = n, hours = format::digits(format!("{n}")))
+            } else {
+                t!("common.since_started.hours", engine = engine, n = n, hours = format::digits(format!("{n}")))
+            }
+        }
+        (Some(h), opening) => {
+            let n = (h * 60.0).round().max(1.0);
+            if opening {
+                t!(
+                    "common.since_started.minutes_opening",
+                    engine = engine,
+                    n = n,
+                    minutes = format::digits(format!("{n}"))
+                )
+            } else {
+                t!("common.since_started.minutes", engine = engine, n = n, minutes = format::digits(format!("{n}")))
+            }
+        }
+        (None, false) => t!("common.since_started.unknown", engine = engine),
+        (None, true) => t!("common.since_started.unknown_opening", engine = engine),
+    }
 }
 
 pub fn days_between(from: &str, to: &str) -> Option<f64> {
@@ -235,9 +263,10 @@ pub fn counter_days_for_rate(uptime_hours: Option<f64>) -> Option<f64> {
     counter_days(uptime_hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
 }
 
-/// A cumulative counter's `total` as a daily rate for comparing with a threshold.
-pub fn counter_rate_per_day(uptime_hours: Option<f64>, total: f64) -> Option<f64> {
-    counter_days_for_rate(uptime_hours).map(|d| total / d)
+/// A cumulative counter's `total` as a daily rate for comparing with a threshold. A total below zero is no count, so it
+/// has no rate.
+pub fn counter_rate_per_day(counted_hours: Option<f64>, total: f64) -> Option<f64> {
+    AdmittedCounterRate::new(total, counted_hours? * 3_600.0).map(AdmittedCounterRate::per_day)
 }
 
 /// A counter's own declared reset, without borrowing the server or workload clock.
@@ -246,9 +275,7 @@ pub fn counter_days_since(reset: &ResetMarker, taken_at: &str) -> Option<f64> {
 }
 
 pub fn counter_rate_per_day_since(total: f64, reset: &ResetMarker, taken_at: &str) -> Option<f64> {
-    counter_days_since(reset, taken_at)
-        .and_then(|days| AdmittedCounterRate::new(total, days * 86_400.0))
-        .map(AdmittedCounterRate::per_day)
+    AdmittedCounterRate::new(total, counter_span_seconds(reset, taken_at)?).map(AdmittedCounterRate::per_day)
 }
 
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
@@ -273,20 +300,26 @@ pub fn watched_days<'a, P, C, V, W>(
         }
         // Each contributing node can reset independently. The latest proven reset bounds absence, but cannot be
         // used as the denominator of older positive totals from the other nodes.
-        return index_read_counters_since
-            .map(|since| days_between(since?, taken_at))
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .filter(|d| *d >= 0.0)
-            .reduce(f64::min);
+        return days_since_each(index_read_counters_since, taken_at)?.reduce(f64::min);
     }
     if statement_counters_may_have_reset(server, workload, profile) {
         return workload.and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
     }
-    counter_days(uptime_hours)
+    // Without a start for all counters, the read of each index says since when it counts. The longest period is the
+    // scan's: an index whose own counters started later is judged by its own (`index_findings::too_new`).
+    counter_days(uptime_hours).or_else(|| days_since_each(index_read_counters_since, taken_at)?.reduce(f64::max))
 }
 
-/// Whether usage counters have watched for at least a week (`MIN_ABSENCE_HOURS / 24.0`).
+/// The days each index has been counted. `None` when one of them doesn't say.
+fn days_since_each<'a>(
+    starts: impl Iterator<Item = Option<&'a str>>,
+    taken_at: &str,
+) -> Option<impl Iterator<Item = f64>> {
+    let days = starts.map(|since| days_between(since?, taken_at)).collect::<Option<Vec<_>>>()?;
+    Some(days.into_iter().filter(|days| *days >= 0.0))
+}
+
+/// Whether the usage counters have counted long enough to say that nothing read or changed something.
 #[allow(clippy::too_many_arguments)]
 pub fn watched_long_enough<'a, P, C, V, W>(
     server: &ServerInfo,
@@ -298,8 +331,7 @@ pub fn watched_long_enough<'a, P, C, V, W>(
     index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
     profile: &Profile,
 ) -> bool {
-    let min_days = crate::evidence::MIN_ABSENCE_HOURS / crate::evidence::HOURS_PER_DAY;
-    watched_days(
+    crate::evidence::absence_is_supported(watched_days(
         server,
         workload,
         uptime_hours,
@@ -308,8 +340,7 @@ pub fn watched_long_enough<'a, P, C, V, W>(
         per_node_index_usage_source,
         index_read_counters_since,
         profile,
-    )
-    .is_some_and(|d| d >= min_days)
+    ))
 }
 
 #[cfg(test)]
@@ -334,10 +365,21 @@ mod tests {
     }
 
     #[test]
+    fn a_start_after_the_scan_counts_no_days_and_a_missing_one_leaves_all_unknown() {
+        let days = |starts: &[Option<&str>]| {
+            days_since_each(starts.iter().copied(), "2026-10-11T12:00:00Z").map(Iterator::collect::<Vec<_>>)
+        };
+        let (early, same, late) = ("2026-10-01T12:00:00Z", "2026-10-11T12:00:00Z", "2026-10-11T12:00:01Z");
+        assert_eq!(days(&[Some(early), Some(same), Some(late)]), Some(vec![10.0, 0.0]));
+        assert_eq!(days(&[Some(early), None]), None);
+    }
+
+    #[test]
     fn epoch_parsing_handles_offsets() {
         let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
         let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();
         assert_eq!(a, b);
-        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00").unwrap(), 10.5);
+        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11T12:00:00Z"), Some(10.5));
+        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00"), None);
     }
 }

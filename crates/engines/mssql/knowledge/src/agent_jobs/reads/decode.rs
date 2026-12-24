@@ -5,8 +5,13 @@ use crate::agent_jobs::{
     MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
 };
 use crate::row::{boolean, optional_counter, optional_signed_integer, signed_integer};
-use culprit_model::time::canonical_time;
+use culprit_model::{time::canonical_time, without_secrets};
 use culprit_protocol::CollectionStop;
+
+/// A person writes the names of jobs and steps, and can put a password in one.
+fn label(row: &NativeRow, name: &str) -> Result<String> {
+    Ok(without_secrets(&text(row, name)?).into_owned())
+}
 
 pub(super) fn job(row: &NativeRow) -> Result<AgentRow> {
     let session = optional_counter(row, "activity_session_id")?;
@@ -45,7 +50,7 @@ pub(super) fn job(row: &NativeRow) -> Result<AgentRow> {
     let point = MssqlAgentJob {
         observed_at: at(row)?,
         job_id: text(row, "job_id")?,
-        name: text(row, "name")?,
+        name: label(row, "name")?,
         enabled: boolean(row, "enabled")?,
         start_step_id: count(row, "start_step_id")?,
         version_number: count(row, "version_number")?,
@@ -60,7 +65,7 @@ pub(super) fn step(row: &NativeRow) -> Result<AgentRow> {
         observed_at: at(row)?,
         job_id: text(row, "job_id")?,
         step_id: count(row, "step_id")?,
-        name: text(row, "step_name")?,
+        name: label(row, "step_name")?,
         subsystem: text(row, "subsystem")?,
         database_name: optional_text(row, "database_name")?,
     }))
@@ -71,7 +76,7 @@ pub(super) fn history(row: &NativeRow) -> Result<AgentRow> {
         job_id: text(row, "job_id")?,
         instance_id: count(row, "instance_id")?,
         step_id: count(row, "step_id")?,
-        stored_step_name: optional_text(row, "step_name")?,
+        stored_step_name: optional_text(row, "step_name")?.map(|name| without_secrets(&name).into_owned()),
         run_status: crate::row::narrow::<i32>(signed_integer(row, "run_status")?)?,
         run_date: count(row, "run_date")?,
         run_time: count(row, "run_time")?,

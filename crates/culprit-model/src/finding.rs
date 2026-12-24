@@ -3,10 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{
-    Capability, CheckId, EngineId, FindingId, Fix, Metric, MetricKey, Severity, catalog::TableDdl, t,
-    workload::StatementCost,
-};
+use crate::{Capability, CheckId, EngineId, FindingId, Fix, Metric, MetricKey, Severity, catalog::TableDdl, t};
 
 mod brief;
 mod facts;
@@ -170,7 +167,7 @@ pub struct Finding<Facts = FindingFacts> {
     pub verification_basis: VerificationBasis,
     pub caveats: Vec<String>,
     /// When the affected queries last ran, for query findings.
-    pub last_seen: Option<String>,
+    pub last_seen: Option<crate::UtcInstant>,
     /// The affected queries stopped running well before the end of the window: a deploy may have fixed or replaced them.
     pub inactive: bool,
     #[serde(default, skip_serializing_if = "empty_facts")]
@@ -196,7 +193,7 @@ struct FindingWire<Facts> {
     verify: Vec<String>,
     verification_basis: VerificationBasis,
     caveats: Vec<String>,
-    last_seen: Option<String>,
+    last_seen: Option<crate::UtcInstant>,
     inactive: bool,
     #[serde(default)]
     facts: Facts,
@@ -327,16 +324,6 @@ pub struct Summary {
     /// Why the scan has no statement statistics ("Query Store is OFF on this database."), `None` when it has them: one
     /// sentence every surface shows instead of deciding for itself which capability explains it.
     pub no_workload: Option<String>,
-    /// How the runs of the statements a rate a day would misstate are said ([`crate::workload::Workload::cadence`]): those that
-    /// came in bursts, and in a window of a day or more those that ran fewer times than it has days. Every surface
-    /// that lists statements says these instead of a rate a day ("750 runs on Oct 11, 15:51–15:55 UTC"); the others'
-    /// runs came a day at a time, or are counted in a window under a day.
-    pub runs_said: Vec<RunsSaid>,
-    /// What Culprit's own scans measured of the statements they did, on a source of running totals with a day or more
-    /// of them ([`crate::workload::Workload::scans_of`]): their share, runs a day and average as every surface states them
-    /// ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
-    /// their totals over the window.
-    pub over_scans: Vec<StatementCost>,
     /// One assessment per query in workload order. Absent only when there is no workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -350,6 +337,11 @@ pub struct Summary {
     pub index_counting: String,
     /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
+    /// What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
+    pub storage: Option<StorageReading>,
+    /// The queries that matter which started using another plan inside the window, biggest share first: what the
+    /// dashboard's database-time tile lists and the workload chart flags.
+    pub new_plans: Vec<NewPlan>,
     /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_ddls: Vec<TableDdl>,
@@ -415,6 +407,27 @@ pub struct IndexNote {
     pub finding: Option<FindingId>,
 }
 
+/// What a scan's file timings establish about storage, in one sentence ([`Summary::storage`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StorageReading {
+    pub status: crate::reports::dashboard::TileStatus,
+    pub text: String,
+}
+
+/// A plan a query started using inside the window ([`Summary::new_plans`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NewPlan {
+    /// The statement's id in the workload.
+    pub query: String,
+    pub plan: String,
+    /// When the plan first ran (RFC 3339).
+    pub at: String,
+    /// The query's share of database time, 0..1.
+    pub share: f64,
+}
+
 /// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -425,16 +438,6 @@ pub struct ForeignKeyIndex {
     pub name: String,
     /// `None` where the index catalog can't establish it (a source failed, or native sharding metadata is missing).
     pub indexed: Option<bool>,
-}
-
-/// How one statement's runs are said where a rate a day would misstate them ([`Summary::runs_said`]).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct RunsSaid {
-    /// The statement's id in the workload.
-    pub query: String,
-    /// "750 runs on Oct 11, 15:51–15:55 UTC", "120K runs on Oct 11 and Oct 17", "3 runs in the last 6 days".
-    pub runs: String,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
@@ -516,5 +519,25 @@ mod tests {
         ] {
             assert_eq!(w.label(), label);
         }
+    }
+
+    // What a finding's category and actionability are called, word for word: they come from locales/en.json.
+    #[test]
+    fn categories_and_actionability_are_named_in_english() {
+        assert_eq!(
+            [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture,]
+                .map(|c| c.label()),
+            ["Indexes", "Queries", "Maintenance", "Configuration", "Health"]
+        );
+        assert_eq!(
+            [
+                Actionability::NeedsAttention,
+                Actionability::OptionalImprovement,
+                Actionability::Information,
+                Actionability::History
+            ]
+            .map(|a| a.label()),
+            ["Needs attention", "Optional improvement", "Information", "History"]
+        );
     }
 }

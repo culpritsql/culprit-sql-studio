@@ -71,9 +71,9 @@ fn markdown_paragraph(value: &str) -> String {
     }
 }
 
-// GitHub issue titles recognize inline code and emoji. Keep such field values inside a single code span.
+// GitHub issue titles recognize inline code, emoji and references. Keep such field values inside a single code span.
 fn title_field(value: &str) -> Cow<'_, str> {
-    if value.contains(['`', ':']) { code_span(value).into() } else { value.into() }
+    if value.contains(['`', ':', '@', '#']) { code_span(value).into() } else { value.into() }
 }
 
 fn markdown_destination(url: &str) -> String {
@@ -283,6 +283,28 @@ mod tests {
         assert_eq!(markdown_paragraph("    shop"), "&#32;   shop");
     }
 
+    #[test]
+    fn a_name_from_outside_mentions_nobody_and_adds_no_markup() {
+        const NAME: &str = "@octocat #7 <!channel> <@U1> [x](https://evil.example) `y` *b* <at>all</at>\n# next";
+        let event: RedactedAlertEvent = serde_json::from_value(json!({
+            "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
+            "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
+            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
+        }))
+        .unwrap();
+        let event = event.sanitized_in(&culprit_portable_roster::builtin_roster());
+        let code = "`` @octocat #7 <!channel> <@U1> [x](https://evil.example) `y` *b* <at>all</at> # next ``";
+        assert_eq!(super::title_field(&event.resource_alias), code);
+        for plain in ["@octocat", "shop#7"] {
+            assert_eq!(super::title_field(plain), format!("`{plain}`"));
+        }
+        let body = GitHubIssueSink::render_body(&event);
+        assert!(body.lines().any(|line| line == format!("- **Resource:** {code}")), "{body}");
+        let summary = r"\@octocat \#7 \<\!channel\> \<\@U1\> \[x\]\(https\://evil\.example\) \`y\` \*b\* \<at\>all\</at\> \# next";
+        assert!(body.lines().any(|line| line.contains(summary)), "{body}");
+    }
+
     #[tokio::test]
     async fn github_sink_creates_issue_with_marker_and_closes_matching_issue_on_resolution() {
         let sink = GitHubIssueSink::new();
@@ -329,11 +351,12 @@ mod tests {
         let calls = transport.calls();
         let issue: Value = serde_json::from_slice(calls[3].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(issue["labels"], json!(["database", "culprit"]));
-        assert_eq!(issue["title"], "[Culprit] [redacted]: High-severity finding");
+        assert_eq!(issue["title"], "[Culprit] orders-prod: High-severity finding");
         let body = issue["body"].as_str().unwrap();
         assert_eq!(body.lines().next(), Some(marker.as_str()));
         assert!(body.contains(r"- **Correlation key:** `culprit:high-finding:480217663b13b00dde576b54983407d9`"));
-        assert!(!body.contains("orders-prod") && !body.contains("archive.example.org"));
+        assert!(body.lines().any(|line| line == "- **Resource:** `orders-prod`"));
+        assert!(!body.contains("archive.example.org"));
         assert!(
             body.lines()
                 .any(|line| line == r"Open the saved observation in Culprit to review the evidence and next steps\.")

@@ -2,7 +2,7 @@ use crate::{Finding, SnapshotDraft, source_id};
 use culprit_model::finding::Actionability;
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
-    Capability, Severity,
+    Capability, Severity, UtcInstant,
     coverage::{SourceOutcome, SourceState},
 };
 
@@ -25,8 +25,8 @@ fn snapshot(code: &str, last_at: Option<&str>) -> SnapshotDraft {
         statement: "SELECT value FROM items WHERE id = ?".into(),
         code: code.into(),
         count: 1.0,
-        first_at: last_at.map(str::to_owned),
-        last_at: last_at.map(str::to_owned),
+        first_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
+        last_at: last_at.map(|at| UtcInstant::parse(at).unwrap()),
     }]);
     snapshot
 }
@@ -78,12 +78,16 @@ fn bound_file_diagnoses_reject_evidence_from_another_scan() {
 
     let contributions = culprit_check_kit::Contributions::default();
     let pair = source.checked_pair().unwrap();
-    let scan = culprit_check_kit::Scan::open(pair.base(), owner, &contributions).unwrap();
+    let scan =
+        culprit_check_kit::Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies())
+            .unwrap();
     assert!(checks.iter().all(|check| check.run(&scan).is_ok()));
 
     let mut other = source.clone();
     other.id.push_str("-other");
     let pair = other.checked_pair().unwrap();
-    let scan = culprit_check_kit::Scan::open(pair.base(), owner, &contributions).unwrap();
+    let scan =
+        culprit_check_kit::Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies())
+            .unwrap();
     assert!(checks.iter().all(|check| check.run(&scan).is_err()));
 }

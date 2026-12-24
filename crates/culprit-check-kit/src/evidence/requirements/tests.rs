@@ -1,28 +1,34 @@
-use culprit_model::catalog::{ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, TableStorage};
+use culprit_model::catalog::{
+    ForeignKey, IndexStat, IndexUsageScope, Setting, StatisticsInfo, TableStat, TableStorage,
+};
 use culprit_model::check_evidence::CheckEvidence;
 use culprit_model::coverage::sources;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::plan::{
     DeadlockReport, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
 };
+use culprit_model::posture::PostureSnapshot;
 use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass, WaitStat};
 use culprit_model::workload::{
-    ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence, RuntimePopulation,
-    RuntimePopulationCatalog, RuntimePopulationMembership, StatementTemporaryWork, Timeline, TimelineSource, Workload,
+    DistributionPopulation, ParallelWorkerCounts, PlanVariant, QueryCosts, QueryStat, QueryTrend, RequestEvidence,
+    RuntimeDistribution, RuntimeDistributionIssue, RuntimeDistributionOrigin, RuntimePopulation,
+    RuntimePopulationCatalog, RuntimePopulationMembership, RuntimeQuantile, Spread, StatementTemporaryWork, Timeline,
+    TimelineSource, Workload,
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
     NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, SourceId, SourceOutcome, SourceState,
-    UtcInstant, t,
+    UtcInstant, message, t,
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
-    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_in,
-    index_catalog_with,
+    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PostureMeasure, QueryMeasure,
+    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
+    variance_is_measured,
 };
-use crate::tests::profile;
+use crate::test_support::{ScanFixture, profile};
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {
@@ -75,11 +81,7 @@ fn assemble(fields: SnapshotBaseFields) -> SnapshotBase {
 }
 
 fn outcome(name: &str, state: SourceState, reason: Option<&str>) -> SourceOutcome {
-    SourceOutcome {
-        source: SourceId::parse(name).unwrap(),
-        state,
-        reason: reason.map(|text| LocalizedText::from(text.to_owned())),
-    }
+    SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: reason.map(LocalizedText::engine) }
 }
 
 fn portable_plan() -> PortablePlan {
@@ -250,7 +252,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             mean_time_ms: 10.0,
             first_seen: Some("2026-10-01T12:00:00Z".into()),
             last_seen: Some("2026-10-05T12:00:00Z".into()),
-            is_forced: None,
+            is_forced: Some(false),
             min_time_ms: None,
             max_time_ms: None,
             stddev_time_ms: None,
@@ -267,7 +269,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             mean_time_ms: 30.0,
             first_seen: Some("2026-10-06T12:00:00Z".into()),
             last_seen: Some("2026-10-10T12:00:00Z".into()),
-            is_forced: None,
+            is_forced: Some(false),
             min_time_ms: None,
             max_time_ms: None,
             stddev_time_ms: None,
@@ -282,6 +284,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         plan_ms: Some(15.0),
         jit_ms: Some(5.0),
         log_bytes: Some(4096.0),
+        log_share: Some(0.5),
         parallel_workers: Some(ParallelWorkerCounts { requested: Counter::new(4), launched: Counter::new(2) }),
         ..Default::default()
     });
@@ -294,6 +297,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
     q.trend = Some(QueryTrend {
         time_ms: vec![Some(10.0), Some(12.0), Some(15.0), Some(20.0)],
         executions: vec![Some(1.0), Some(1.0), Some(1.0), Some(1.0)],
+        ..Default::default()
     });
 
     let mut w = workload(vec![q]);
@@ -400,10 +404,8 @@ fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty
         (Some(outcome(sources::WORKLOAD, SourceState::NotApplicable, None)), None),
         (Some(outcome(sources::QUERY_COSTS, SourceState::Partial, Some("missing details"))), None),
         (Some(outcome(sources::WORKLOAD, SourceState::Partial, Some("partial counters"))), Some("partial counters")),
-        (
-            Some(outcome(sources::WORKLOAD, SourceState::Unavailable, None)),
-            Some("workload was not completely collected."),
-        ),
+        (Some(outcome(sources::WORKLOAD, SourceState::Partial, None)), Some("workload was only partly collected.")),
+        (Some(outcome(sources::WORKLOAD, SourceState::Unavailable, None)), Some("workload was unavailable.")),
     ] {
         let mut counters = fields();
         counters.workload = Some(workload(vec![query("q1")]));
@@ -424,7 +426,7 @@ fn a_window_without_statements_keeps_the_empty_window_reason_before_coverage() {
     let access = EngineAccess::admitted(profile::engine());
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &source, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.no_statements")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.no_statements")
     ));
 }
 
@@ -436,14 +438,14 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     let mut missing = fields();
     missing.server.missing.push(MissingCapability {
         capability: Capability::StatementStats,
-        reason: LocalizedText::from("Statement history is disabled."),
-        fix: Some(LocalizedText::from("Enable statement history.")),
+        reason: LocalizedText::engine("Statement history is disabled."),
+        fix: Some(LocalizedText::engine("Enable statement history.")),
         action: None,
     });
     let missing_base = assemble(missing);
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &missing_base, access),
-        CheckEvidence::Unavailable(reason) if reason == "Statement history is disabled."
+        CheckEvidence::Unavailable(reason) if reason.text() == "Statement history is disabled."
     ));
 
     let mut partial = fields();
@@ -466,7 +468,7 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     assert!(!crate::evidence::complete_workload(partial_base.workload().unwrap(), partial_base.sources()));
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &partial_base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("pipeline.note.runtime_population_observed")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("pipeline.note.runtime_population_observed")
     ));
 }
 
@@ -520,12 +522,11 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             healthy: None,
             status: SignalStatus::Good,
             measurement_scope: None,
-            healthy_message: None,
+            limit: None,
             label_message: culprit_model::i18n::Message::from("Fixture signal"),
         }],
         files: vec![FileIo {
             name: "data".into(),
-            name_token: None,
             kind: FileKind::Data,
             context: FileIoContext::STORAGE,
             database: None,
@@ -588,6 +589,8 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         TableMeasure::RowSize,
         TableMeasure::Scans,
         TableMeasure::Writes,
+        TableMeasure::Changes,
+        TableMeasure::Capacity,
     ] {
         assert!(
             matches!(assess_in(&[Requirement::Tables(measure)], &base, access), CheckEvidence::Available),
@@ -597,7 +600,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     assert!(matches!(assess_in(&[Requirement::Statistics], &base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_in(&[Requirement::ForeignKeys], &base, access),
-        CheckEvidence::NotApplicable(reason) if reason == t!("evidence.no_foreign_keys")
+        CheckEvidence::NotApplicable(reason) if reason.text() == t!("evidence.no_foreign_keys")
     ));
     assert!(matches!(
         assess_in(
@@ -630,11 +633,12 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
     assert!(matches!(
         assess_in(&[], &base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.undeclared")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.undeclared")
     ));
 
-    // Foreign keys present -> Available.
+    // Foreign keys present, on tables of known size -> Available.
     let mut with_fk = fields();
+    with_fk.tables = vec![table("orders")];
     with_fk.foreign_keys.push(ForeignKey {
         schema: "app".into(),
         table: "orders".into(),
@@ -645,7 +649,430 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         ref_columns: vec!["id".into()],
         delete_rule: Some("NO ACTION".into()),
     });
-    assert!(matches!(assess_in(&[Requirement::ForeignKeys], &assemble(with_fk), access), CheckEvidence::Available));
+    assert!(matches!(
+        assess_in(&[Requirement::ForeignKeys], &assemble(with_fk.clone()), access),
+        CheckEvidence::Available
+    ));
+    with_fk.tables[0].rows = None;
+    assert!(matches!(
+        assess_in(&[Requirement::ForeignKeys], &assemble(with_fk), access),
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.tables_unmeasured")
+    ));
+}
+
+/// Without a value that a check goes by, finding nothing doesn't mean that the problem is gone.
+#[test]
+fn evidence_without_a_value_the_check_reads_is_not_enough() {
+    let access = EngineAccess::admitted(profile::engine());
+    let is_enough = |requirement: Requirement<'_>, change: &dyn Fn(&mut SnapshotBaseFields)| {
+        let mut f = fields();
+        f.tables = vec![table("orders")];
+        f.waits = vec![WaitStat {
+            wait_type: Some("LOCK".into()),
+            category: None,
+            mechanism: None,
+            wait_ms: Some(0.0),
+            tasks: None,
+        }];
+        change(&mut f);
+        matches!(assess_in(&[requirement], &assemble(f), access), CheckEvidence::Available)
+    };
+    let waits = Requirement::Observed(Observation::SyncStatsWaits, &[]);
+    assert!(is_enough(waits, &|_| {}));
+    assert!(!is_enough(waits, &|f| f.waits[0].wait_ms = None));
+
+    assert!(is_enough(Requirement::Statistics, &|_| {}));
+    assert!(!is_enough(Requirement::Statistics, &|f| f.tables[0].rows = None));
+    assert!(!is_enough(Requirement::Statistics, &|f| {
+        f.tables[0].modifications_since_analyze = None;
+        f.statistics = vec![StatisticsInfo {
+            schema: "app".into(),
+            table: "orders".into(),
+            name: "orders".into(),
+            rows: Some(1000.0),
+            rows_sampled: None,
+            modifications: None,
+            last_updated: None,
+            auto_created: false,
+        }];
+    }));
+
+    let row_size = Requirement::Tables(TableMeasure::RowSize);
+    let large_values = |f: &mut SnapshotBaseFields| f.tables[0].lob_bytes = Some(1.0);
+    assert!(is_enough(row_size, &large_values));
+    assert!(!is_enough(row_size, &|f| {
+        large_values(f);
+        f.tables[0].data_bytes = None;
+    }));
+}
+
+/// The dead rows were counted by another read, so a check still runs on them. Bloat comes from the failed read itself.
+#[test]
+fn a_failed_storage_read_leaves_the_counted_dead_rows_to_judge() {
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.tables = vec![TableStat { storage: None, ..table("orders") }];
+    f.sources = vec![outcome(sources::TABLE_STORAGE, SourceState::Unavailable, Some("permission denied"))];
+    let base = assemble(f);
+    let assess = |measure| assess_in(&[Requirement::Tables(measure)], &base, access);
+    assert!(matches!(assess(TableMeasure::DeadRows), CheckEvidence::Insufficient(_)));
+    assert!(matches!(assess(TableMeasure::Bloat), CheckEvidence::Unavailable(_)));
+}
+
+/// Rows read in full are judged by the day, so a count with no usable period measures nothing.
+#[test]
+fn full_scans_need_the_period_their_rows_were_counted_over() {
+    let access = EngineAccess::admitted(profile::engine());
+    let assess = |uptime_hours: Option<f64>| {
+        let mut f = fields();
+        f.tables = vec![table("orders")];
+        f.pressure = Some(Pressure { uptime_hours, ..Default::default() });
+        assess_in(&[Requirement::Tables(TableMeasure::Scans)], &assemble(f), access)
+    };
+    assert!(matches!(assess(Some(1.0)), CheckEvidence::Available));
+    for hours in [None, Some(0.5), Some(f64::NAN)] {
+        assert!(
+            matches!(assess(hours), CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.unmeasured")),
+            "{hours:?}"
+        );
+    }
+}
+
+#[test]
+fn round_trips_need_a_period_and_the_rows_of_every_statement_that_ran() {
+    let access = EngineAccess::admitted(profile::engine());
+    let assess = |window_hours: Option<f64>, second: QueryStat| {
+        let mut f = fields();
+        let mut first = query("q1");
+        first.rows = Some(100.0);
+        f.workload = Some(Workload { window_hours, ..workload(vec![first, second]) });
+        assess_in(&[Requirement::Query(QueryMeasure::RoundTrips)], &assemble(f), access)
+    };
+    let counted = || QueryStat { rows: Some(0.0), ..query("q2") };
+    assert!(matches!(assess(Some(240.0), counted()), CheckEvidence::Available));
+    assert!(matches!(assess(Some(240.0), QueryStat { executions: 0.0, ..query("q2") }), CheckEvidence::Available));
+    assert!(matches!(
+        assess(Some(240.0), query("q2")),
+        CheckEvidence::Queries { assessed, reason: Some(_) } if assessed == ["q1"]
+    ));
+    for hours in [None, Some(0.0)] {
+        assert!(matches!(assess(hours, counted()), CheckEvidence::Insufficient(_)), "{hours:?}");
+    }
+}
+
+#[test]
+fn log_volume_needs_its_period_its_share_and_its_rows() {
+    let measured = |window_hours, log_bytes, log_share, rows| {
+        let costs = QueryCosts { log_bytes: Some(log_bytes), log_share, ..Default::default() };
+        let mut f = fields();
+        f.workload =
+            Some(Workload { window_hours, ..workload(vec![QueryStat { costs: Some(costs), rows, ..query("q1") }]) });
+        let requirement = [Requirement::Query(QueryMeasure::LogBytes)];
+        let assessed = assess_in(&requirement, &assemble(f), EngineAccess::admitted(profile::engine()));
+        matches!(assessed, CheckEvidence::Queries { reason: None, .. })
+    };
+    let rows = Some(100.0);
+    assert!(measured(Some(240.0), 1e9, Some(0.5), rows));
+    assert!(!measured(None, 1e9, Some(0.5), rows));
+    assert!(!measured(Some(240.0), 1e9, None, rows));
+    assert!(!measured(Some(240.0), 1e9, Some(0.5), None));
+    assert!(measured(Some(240.0), 0.0, None, None), "a statement that wrote no log has nothing else to know");
+}
+
+/// The plan cache's totals are a read of their own. Without them nobody knows how full of single-use plans it is, but
+/// the statements were judged.
+#[test]
+fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
+    struct Engine(Option<&'static str>);
+    impl EvidenceContribution<SnapshotBase> for Engine {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { plan_cache_source: self.0, ..Default::default() }
+        }
+    }
+    let judged = |source, state: Option<SourceState>| {
+        let mut f = fields();
+        f.workload = Some(workload(vec![query("q1")]));
+        f.sources.push(outcome(sources::QUERY_FAMILIES, SourceState::Empty, None));
+        f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
+        let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
+        let access = EngineAccess::admitted(profile::engine());
+        match assess_with(&requirement, &assemble(f), access, &Engine(source), None) {
+            CheckEvidence::Queries { reason: None, .. } => true,
+            CheckEvidence::AllBut { findings, .. } => {
+                assert_eq!(findings, ["query-family:plan-cache"]);
+                false
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let cache = Some("cache totals");
+    assert!(judged(cache, Some(SourceState::NotApplicable)));
+    assert!(!judged(cache, Some(SourceState::Unavailable)));
+    assert!(!judged(cache, Some(SourceState::Collected)), "this scan holds no totals");
+    assert!(!judged(cache, None));
+    assert!(judged(None, None), "an engine without a plan cache has nothing else to read");
+}
+
+/// A check that never compares these plans must not say that it looked.
+#[test]
+fn plans_are_compared_only_when_both_ran_often_enough() {
+    let compared = |runs: f64, second: f64| {
+        let plan = |id: &str, executions: f64| -> PlanVariant {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "executions": executions, "total_time_ms": executions, "mean_time_ms": 1.0
+            }))
+            .unwrap()
+        };
+        let mut f = fields();
+        let plans = vec![plan("p1", runs - second), plan("p2", second)];
+        f.workload = Some(workload(vec![QueryStat { executions: runs, plans, ..query("q1") }]));
+        let requirement = [Requirement::Query(QueryMeasure::ParameterSpread)];
+        let access = EngineAccess::admitted(profile::engine());
+        matches!(assess_in(&requirement, &assemble(f), access), CheckEvidence::Queries { .. })
+    };
+    assert!(compared(50.0, 10.0));
+    assert!(!compared(49.0, 10.0));
+    assert!(!compared(50.0, 9.0));
+    assert!(!compared(10_000.0, 99.0));
+}
+
+/// Counters that contradict each other say nothing about any plan of the statement.
+#[test]
+fn plans_with_impossible_counters_are_not_compared() {
+    let compared = |change: &dyn Fn(&mut QueryStat)| {
+        let plan = |id: &str| -> PlanVariant {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "executions": 50.0, "total_time_ms": 500.0, "mean_time_ms": 10.0
+            }))
+            .unwrap()
+        };
+        let mut query = QueryStat { plans: vec![plan("p1"), plan("p2")], ..query("q1") };
+        change(&mut query);
+        comparable_plans(&query).len()
+    };
+    assert_eq!(compared(&|_| {}), 2);
+    assert_eq!(compared(&|q| q.plans[1].executions = 100.0), 2, "one plan can hold every run");
+    type Case = (&'static str, fn(&mut QueryStat));
+    let impossible: [Case; 9] = [
+        ("a plan without an id", |q| q.plans[1].id = "".into()),
+        ("two plans with one id", |q| q.plans[1].id = "p1".into()),
+        ("more runs than the statement", |q| q.plans[1].executions = 101.0),
+        ("negative time of a plan", |q| q.plans[1].total_time_ms = -1.0),
+        ("endless time of a plan", |q| q.plans[1].mean_time_ms = f64::INFINITY),
+        ("negative time", |q| q.total_time_ms = -1.0),
+        ("endless time", |q| q.total_time_ms = f64::INFINITY),
+        ("no number of runs", |q| q.executions = f64::NAN),
+        ("endless runs", |q| q.executions = f64::INFINITY),
+    ];
+    for (what, change) in impossible {
+        assert_eq!(compared(&change), 0, "{what}");
+    }
+}
+
+#[test]
+fn a_spread_needs_both_of_its_values_and_enough_runs() {
+    assert!(variance_is_measured(Some(1.0), Some(2.0), 50.0));
+    assert!(!variance_is_measured(None, Some(2.0), 50.0));
+    assert!(!variance_is_measured(Some(1.0), None, 50.0));
+    assert!(!variance_is_measured(Some(1.0), Some(2.0), 49.0));
+
+    let measured = |samples: u64, change: &dyn Fn(&mut RuntimeDistribution)| {
+        let mut distribution = RuntimeDistribution {
+            source: "fixture".into(),
+            origin: RuntimeDistributionOrigin::CapturedRuns,
+            population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(samples) },
+            p50: Some(RuntimeQuantile::sample(1.0)),
+            p95: None,
+            p99: Some(RuntimeQuantile::sample(10.0)),
+            histogram: Vec::new(),
+            issue: None,
+        };
+        change(&mut distribution);
+        parameter_spread_is_measured(Some(&Spread { distributions: vec![distribution], ..Default::default() }))
+    };
+    assert!(measured(50, &|_| {}));
+    assert!(!measured(49, &|_| {}));
+    assert!(!measured(50, &|d| d.issue = Some(RuntimeDistributionIssue::InconsistentPopulation)));
+    assert!(!measured(50, &|d| d.p50 = None));
+    assert!(!measured(50, &|d| d.p99 = None));
+    assert!(!parameter_spread_is_measured(None));
+}
+
+#[test]
+fn a_timeline_of_kept_runs_shows_no_step() {
+    let timeline = |source, buckets: usize| Timeline {
+        source,
+        starts: (0..buckets).map(|hour| format!("2026-10-07T0{hour}:00:00Z")).collect(),
+        end: "2026-10-08T00:00:00Z".into(),
+        time_ms: vec![Some(1.0); buckets],
+        executions: vec![Some(1.0); buckets],
+        unknown: None,
+    };
+    let problem = |source, buckets| timeline_problem(Some(&timeline(source, buckets)));
+    for source in [TimelineSource::IntervalHistory, TimelineSource::Scans, TimelineSource::NativeIntervals] {
+        assert_eq!(problem(source, 4), None);
+        assert_eq!(problem(source, 3), Some(message!("evidence.timeline_short")));
+    }
+    for source in [TimelineSource::SlowLog, TimelineSource::TerminalQueryLog] {
+        assert_eq!(problem(source, 4), Some(message!("evidence.timeline_of_kept_runs")));
+    }
+    assert_eq!(timeline_problem(None), Some(message!("evidence.timeline_short")));
+}
+
+#[test]
+fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
+    struct Engine {
+        counts_cancelled_runs: bool,
+    }
+    impl EvidenceContribution<SnapshotBase> for Engine {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { counts_cancelled_runs: self.counts_cancelled_runs, ..Default::default() }
+        }
+    }
+    let measured = |counts_cancelled_runs, failed, aborted| {
+        let costs = QueryCosts { failed, aborted, ..Default::default() };
+        let mut f = fields();
+        f.workload = Some(workload(vec![QueryStat { costs: Some(costs), ..query("q1") }]));
+        let requirement = [Requirement::Query(QueryMeasure::Failures)];
+        let access = EngineAccess::admitted(profile::engine());
+        matches!(
+            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, None),
+            CheckEvidence::Queries { reason: None, .. }
+        )
+    };
+    let (none, some) = (None, Some(0.0));
+    assert!(measured(true, some, some));
+    assert!(!measured(true, some, none));
+    assert!(!measured(true, none, some));
+    assert!(measured(false, some, none), "an engine without the second count has nothing else to know");
+}
+
+#[test]
+fn filtered_scans_fail_closed_until_a_composition_reads_the_plan_and_its_table_sizes() {
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.tables = vec![table("orders")];
+    f.workload = Some(workload(vec![QueryStat { plan: Some(portable_plan()), ..query("q1") }]));
+    let base = assemble(f);
+    let assess = |measure| assess_in(&[Requirement::Query(measure)], &base, access);
+    assert!(matches!(assess(QueryMeasure::Plans), CheckEvidence::Queries { reason: None, .. }));
+    assert!(matches!(assess(QueryMeasure::FilteredScans), CheckEvidence::Insufficient(_)));
+}
+
+/// A scan that read more than its base can say.
+struct ScopedSource(SnapshotBase, Option<PostureSnapshot>);
+impl ScanEvidenceSource for ScopedSource {
+    type Plan = PortablePlan;
+    type Costs = QueryCosts;
+    type Variant = PlanVariant;
+    type Wait = WaitStat;
+    fn sources(&self) -> &[SourceOutcome] {
+        self.0.sources()
+    }
+    fn server(&self) -> &ServerInfo {
+        self.0.server()
+    }
+    fn taken_at(&self) -> &str {
+        self.0.taken_at()
+    }
+    fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait>> {
+        self.0.workload()
+    }
+    fn pressure(&self) -> Option<&Pressure> {
+        self.0.pressure()
+    }
+    fn deadlocks(&self) -> Option<&DeadlockReport> {
+        self.0.deadlocks()
+    }
+    fn has_foreign_keys(&self) -> bool {
+        self.0.has_foreign_keys()
+    }
+    fn unindexed_foreign_keys_are_sized(&self) -> bool {
+        self.0.unindexed_foreign_keys_are_sized()
+    }
+    fn has_settings(&self) -> bool {
+        self.0.has_settings()
+    }
+    fn has_histograms(&self) -> bool {
+        self.0.has_histograms()
+    }
+    fn has_waits(&self) -> bool {
+        self.0.has_waits()
+    }
+    fn indexes(&self) -> Vec<&IndexStat> {
+        self.0.indexes()
+    }
+    fn tables_empty(&self) -> bool {
+        self.0.tables_empty()
+    }
+    fn all_tables_measured(&self, m: TableMeasure) -> bool {
+        self.0.all_tables_measured(m)
+    }
+    fn index_usage_scope(&self) -> Option<IndexUsageScope> {
+        Some(IndexUsageScope::ConnectedMember)
+    }
+    fn posture(&self) -> Option<&PostureSnapshot> {
+        self.1.as_ref()
+    }
+}
+
+/// A failed read of the earlier scans makes every index look new. What was reported before isn't gone then.
+#[test]
+fn indexes_that_may_all_be_new_leave_no_history_to_judge() {
+    let judged = |indexes: &[(Option<f64>, Option<&str>)]| {
+        let scan = indexes.iter().fold(ScanFixture::healthy(), |scan, &(reads, created)| {
+            scan.index("orders", "ix_day", &["day"], |index| {
+                (index.reads, index.created_at_latest) = (reads, created.map(str::to_owned));
+            })
+        });
+        let scan = scan.admit();
+        let assessed = assess_in(
+            &[Requirement::IndexHistory],
+            &ScopedSource(scan.base().clone(), None),
+            EngineAccess::admitted(scan.engine()),
+        );
+        match assessed {
+            CheckEvidence::Available => true,
+            CheckEvidence::Insufficient(reason) => {
+                assert_eq!(reason.text(), t!("evidence.index_usage_new"));
+                false
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (new, old) = (Some(ScanFixture::TAKEN_AT), Some("2026-10-04T12:00:00Z"));
+    assert!(!judged(&[(Some(0.0), new), (Some(5.0), new)]));
+    assert!(judged(&[(Some(0.0), new), (Some(5.0), old)]), "a week old");
+    assert!(judged(&[(Some(0.0), new), (Some(5.0), None)]), "nothing says that it is new");
+    assert!(!judged(&[(Some(0.0), new), (None, old)]), "its reads weren't counted");
+    assert!(judged(&[]), "there is nothing to judge");
+}
+
+fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
+    let scan = ScopedSource(assemble(fields()), Some(posture));
+    let access = EngineAccess::admitted(profile::engine());
+    matches!(assess_in(&[Requirement::Posture(measure)], &scan, access), CheckEvidence::Available)
+}
+
+/// The check judges the oldest backup it knows of, whichever of the three facts says so.
+#[test]
+fn any_fact_about_backups_is_enough_to_judge_them() {
+    let judged = |posture| posture_answers(PostureMeasure::BackupRetention, posture);
+    let nothing = PostureSnapshot::default;
+    assert!(judged(PostureSnapshot { backup_retention_days: Some(7), ..nothing() }));
+    assert!(judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
+    assert!(judged(PostureSnapshot { days_without_full_backup: Some(1.0), ..nothing() }));
+    assert!(!judged(PostureSnapshot { last_integrity_check_days: Some(1.0), ..nothing() }));
+}
+
+/// A recorded check has an age. Without one, the age of the database is all there is, and it is enough.
+#[test]
+fn either_fact_about_integrity_checks_is_enough_to_judge_them() {
+    let judged = |posture| posture_answers(PostureMeasure::IntegrityCheck, posture);
+    let nothing = PostureSnapshot::default;
+    assert!(judged(PostureSnapshot { last_integrity_check_days: Some(1.0), ..nothing() }));
+    assert!(judged(PostureSnapshot { days_without_integrity_check: Some(400.0), ..nothing() }));
+    assert!(!judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
 }
 
 #[test]
@@ -655,7 +1082,10 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let base = assemble(fields());
 
     // Sharded engines fail closed when no sharding-verifying contribution is installed.
-    assert_eq!(index_catalog_in(&base, sharded_access), Some(t!("evidence.incomplete_coverage")));
+    assert_eq!(
+        index_catalog_with(&base, sharded_access, &NoEvidenceContribution),
+        Some(message!("evidence.incomplete_coverage").into())
+    );
 
     struct ShardedContribution {
         missing_sharding: bool,
@@ -664,13 +1094,18 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         fn verifies_index_catalog_sharding(&self) -> bool {
             true
         }
-        fn index_catalog_problem(&self, _source: &SnapshotBase, judged: &dyn Fn(&str, &str) -> bool) -> Option<String> {
-            (self.missing_sharding && judged("app", "orders")).then(|| "sharding metadata missing".into())
+        fn index_catalog_problem(
+            &self,
+            _source: &SnapshotBase,
+            judged: &dyn Fn(&str, &str) -> bool,
+        ) -> Option<LocalizedText> {
+            (self.missing_sharding && judged("app", "orders"))
+                .then(|| LocalizedText::engine("sharding metadata missing"))
         }
     }
     assert_eq!(
         index_catalog_with(&base, sharded_access, &ShardedContribution { missing_sharding: true }),
-        Some("sharding metadata missing".into())
+        Some(LocalizedText::engine("sharding metadata missing"))
     );
     assert_eq!(
         index_catalog_for_table_with(
@@ -695,20 +1130,16 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     struct SettingsContribution;
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy {
-                operational_sources: &[],
-                settings_sources: &["engine-extra-settings"],
-                per_node_index_usage_source: None,
-            }
+            EvidencePolicy { settings_sources: &["engine-extra-settings"], ..Default::default() }
         }
-        fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<String> {
-            Some("role qualification missing".into())
+        fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<LocalizedText> {
+            Some(LocalizedText::engine("role qualification missing"))
         }
     }
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution, None),
-        CheckEvidence::Insufficient(reason) if reason == "extra settings denied"
+        CheckEvidence::Insufficient(reason) if reason.text() == "extra settings denied"
     ));
     assert!(matches!(
         assess_in(&[Requirement::ConfigurationApplicability], &settings_base, access),
@@ -716,67 +1147,14 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     ));
     assert!(matches!(
         assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution, None),
-        CheckEvidence::Insufficient(reason) if reason == "role qualification missing"
+        CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
 
-    // IndexHistory fails closed on plain SnapshotBase (no all-read-members proof) and respects per-node reset source.
+    // IndexHistory fails closed on plain SnapshotBase (nobody says whose reads were counted) and respects per-node reset source.
     assert!(matches!(
         assess_in(&[Requirement::IndexHistory], &base, access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.index_usage_scope")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_scope")
     ));
-
-    struct ScopedSource(SnapshotBase);
-    impl ScanEvidenceSource for ScopedSource {
-        type Plan = PortablePlan;
-        type Costs = QueryCosts;
-        type Variant = PlanVariant;
-        type Wait = WaitStat;
-        fn sources(&self) -> &[SourceOutcome] {
-            self.0.sources()
-        }
-        fn server(&self) -> &ServerInfo {
-            self.0.server()
-        }
-        fn taken_at(&self) -> &str {
-            self.0.taken_at()
-        }
-        fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait>> {
-            self.0.workload()
-        }
-        fn pressure(&self) -> Option<&Pressure> {
-            self.0.pressure()
-        }
-        fn deadlocks(&self) -> Option<&DeadlockReport> {
-            self.0.deadlocks()
-        }
-        fn has_foreign_keys(&self) -> bool {
-            self.0.has_foreign_keys()
-        }
-        fn has_settings(&self) -> bool {
-            self.0.has_settings()
-        }
-        fn has_statistics_evidence(&self) -> bool {
-            self.0.has_statistics_evidence()
-        }
-        fn has_histograms(&self) -> bool {
-            self.0.has_histograms()
-        }
-        fn has_waits(&self) -> bool {
-            self.0.has_waits()
-        }
-        fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-            self.0.index_read_counters_since()
-        }
-        fn tables_empty(&self) -> bool {
-            self.0.tables_empty()
-        }
-        fn all_tables_measured(&self, m: TableMeasure) -> bool {
-            self.0.all_tables_measured(m)
-        }
-        fn index_usage_covers_all_read_members(&self) -> bool {
-            true
-        }
-    }
 
     let per_node = profile::per_node_reset_engine();
     let per_node_access = EngineAccess::admitted(per_node);
@@ -792,6 +1170,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         filter: None,
         is_unique: false,
         is_primary_key: false,
+        is_exclusion: false,
         is_clustered: false,
         is_disabled: false,
         state: None,
@@ -811,21 +1190,17 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         filter_facts: None,
         counters_since: Some("2026-10-01T12:00:00Z".into()),
     });
-    let scoped = ScopedSource(assemble(pn));
+    let scoped = ScopedSource(assemble(pn), None);
 
     // Without the engine's per-node reset source ID, per-node reset engines fail closed.
     assert!(matches!(
         assess_in(&[Requirement::IndexHistory], &scoped, per_node_access),
-        CheckEvidence::Insufficient(reason) if reason == t!("evidence.index_usage_week")
+        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_week")
     ));
     struct PerNodeContribution;
     impl EvidenceContribution<ScopedSource> for PerNodeContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy {
-                operational_sources: &[],
-                settings_sources: &[],
-                per_node_index_usage_source: Some("cluster-index-usage"),
-            }
+            EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() }
         }
     }
     assert!(matches!(

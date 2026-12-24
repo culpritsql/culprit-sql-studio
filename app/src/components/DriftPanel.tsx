@@ -1,22 +1,22 @@
 import { ArrowLeft, Check, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Drift } from "../gen/Drift";
 import type { DriftItem } from "../gen/DriftItem";
 import type { DriftKind } from "../gen/DriftKind";
 import type { DriftSide } from "../gen/DriftSide";
 import type { Report } from "../gen/Report";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { ago } from "../lib/format";
-import { t } from "../lib/i18n";
+import { t, useLanguage } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { useStore } from "../lib/store";
+import type { SavedConnectionTarget } from "../lib/saved-target";
+import { shownConnection, useStore } from "../lib/store";
 import { Sql } from "@culpritsql/plan-viewer";
 import { serverName } from "../lib/engines";
 import { copyAndTell } from "../lib/clipboard";
 import { OpenFixInEditor } from "./OpenFixInEditor";
 import { remember, remembered } from "../lib/prefs";
-
-type DriftState = { status: "idle" } | { status: "loading" } | { status: "ready"; drift: Drift } | { status: "error"; error: ApiError };
+import { useResource } from "../lib/use-resource";
 
 /** The kinds of difference, in the order the report lists them, each with its heading. */
 function groups(): { kind: DriftKind; label: string }[] {
@@ -39,28 +39,20 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
   const active = useStore((s) => s.active) ?? report.snapshot.connection;
   const connections = useStore((s) => s.connections);
   const others = connections.filter((c) => c.engine === report.snapshot.server.engine && c.name !== active);
-  const [other, setOther] = useState<string | null>(() => {
+  const [other, setOther] = useState<SavedConnectionTarget | null>(() => {
     const last = remembered(pickKey(active));
-    return others.find((c) => c.name === last)?.name ?? others[0]?.name ?? null;
+    return others.find((c) => c.name === last) ?? others[0] ?? null;
   });
-  const [state, setDrift] = useState<DriftState>({ status: "idle" });
+  const language = useLanguage();
+  const pair = useMemo(() => other && { active, other, language }, [active, other, language]);
+  const state = useResource(pair, async ({ active, other }, signal) => {
+    const target = shownConnection(active);
+    return (await api(signal)).drift(target, other);
+  });
 
-  useEffect(() => {
-    if (!other) return;
-    let cancelled = false;
-    setDrift({ status: "loading" });
-    api()
-      .then((client) => client.drift(active, other))
-      .then((drift) => !cancelled && setDrift({ status: "ready", drift }))
-      .catch((e) => !cancelled && setDrift({ status: "error", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [active, other]);
-
-  const choose = (name: string) => {
-    setOther(name);
-    remember(pickKey(active), name);
+  const choose = (connection: SavedConnectionTarget) => {
+    setOther(connection);
+    remember(pickKey(active), connection.name);
   };
 
   return (
@@ -73,7 +65,7 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
           {tx("ui.drift_panel.compare", {}, { connection: <b>{active}</b> })}
         </span>
         {others.map((c) => (
-          <button type="button" key={c.name} className={`chip ${other === c.name ? "on" : ""}`} onClick={() => choose(c.name)}>
+          <button type="button" key={c.name} className={`chip ${other?.name === c.name ? "on" : ""}`} onClick={() => choose(c)}>
             <span className={`env-dot env-${c.environment}`} style={{ width: 6, height: 6, boxShadow: "none" }} /> {c.name}
           </button>
         ))}
@@ -99,7 +91,7 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
             </div>
           </div>
         )}
-        {state.status === "ready" && <DriftReport drift={state.drift} active={active} />}
+        {state.status === "ready" && <DriftReport drift={state.value} active={active} />}
       </div>
     </div>
   );
@@ -128,14 +120,15 @@ function SideCard({ side, letter }: { side: DriftSide; letter: string }) {
 }
 
 function DriftReport({ drift, active }: { drift: Drift; active: string }) {
+  const same = drift.items.length === 0 && !drift.a.unread?.length && !drift.b.unread?.length;
   return (
     <div className="drift-report">
       <div className="drift-sides">
         <SideCard side={drift.a} letter="A" />
         <SideCard side={drift.b} letter="B" />
       </div>
-      <p className={`drift-summary ${drift.items.length === 0 ? "same" : ""}`}>
-        {drift.items.length === 0 && <Check size={14} />} {drift.summary}
+      <p className={`drift-summary ${same ? "same" : ""}`}>
+        {same && <Check size={14} />} {drift.summary}
       </p>
       {groups().map(({ kind, label }) => {
         const items = drift.items.filter((i) => i.kind === kind);

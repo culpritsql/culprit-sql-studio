@@ -5,7 +5,7 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
-async fn installed_scan_rejects_a_foreign_owner_and_redacts_a_native_original_without_losing_its_counter() {
+async fn installed_scan_rejects_a_foreign_owner_and_shares_the_upstream_host_and_the_exact_counter() {
     let roster = culprit_portable_roster::builtin_roster();
     let options = SnapshotOptions { plans: 0, ..Default::default() };
     let acquisition = || async {
@@ -30,7 +30,7 @@ async fn installed_scan_rejects_a_foreign_owner_and_redacts_a_native_original_wi
     let view = ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = redact::redact_snapshot_in(&view).unwrap();
     let published = serde_json::to_string(&shared.pressure).unwrap();
-    assert!(!published.contains("upstream.example.invalid"));
+    assert!(published.contains("upstream.example.invalid"), "a shared copy hides values, not the names of hosts");
     assert!(published.contains("9007199254740993"));
 }
 

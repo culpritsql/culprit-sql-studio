@@ -4,6 +4,7 @@ use crate::plan_cache::{
     memory::{CacheEntryStatement, CacheKeyAttribute, MssqlCacheEntryMemory},
     runtime::{CachedStatementContext, CachedStatementIdentity},
 };
+use culprit_model::Counter;
 use culprit_model::{
     DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -49,7 +50,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
         query_hash: Some("0x0123456789ABCDEF".into()),
         origin: StatementOrigin::Application,
         monitoring_template_id: None,
-        source_text_bytes: Some("34".into()),
+        source_text_bytes: Some(Counter::new(34)),
         source_text_complete: true,
     };
     let mut second = statement.clone();
@@ -60,11 +61,11 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
         observed_at: context().observed_from,
         plan_handle: plan.into(),
         sql_handle: "0x0304".into(),
-        size_bytes: "9007199254740993".into(),
+        size_bytes: Counter::new(9_007_199_254_740_993),
         cache_object_type: "Compiled Plan".into(),
         object_type: "Proc".into(),
-        lookup_count: "1".into(),
-        reference_count: "2".into(),
+        lookup_count: Counter::new(1),
+        reference_count: Counter::new(2),
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
@@ -123,7 +124,7 @@ fn every_documented_boolean_uses_native_plan_attribute_bits_and_exact_direction(
         (8192, "NUMERIC_ROUNDABORT"),
     ] {
         let (left, mut right) = pair(0, mask);
-        right.entry.size_bytes = "131072".into();
+        right.entry.size_bytes = Counter::new(131_072);
         let (explanation, investigation) = select(&left.entry, &right.entry).unwrap().render();
         assert_eq!(
             explanation,
@@ -187,7 +188,7 @@ fn named_options_keep_pair_links_and_one_exact_whole_footprint_per_multi_stateme
             value: Some("1".into()),
         });
     }
-    right.entry.size_bytes = "131072".into();
+    right.entry.size_bytes = Counter::new(131_072);
     let report = explain_rows(&[&right, &left]).unwrap();
     assert_eq!(report.entries.len(), 2);
     assert_eq!(report.context_differences.len(), 1);
@@ -286,7 +287,7 @@ fn missing_changed_or_ambiguous_original_bodies_never_acquire_named_options() {
                 _ => statement.statement.clone(),
             };
             if case == "native-bytes" {
-                statement.context.source_text_bytes = Some("36".into());
+                statement.context.source_text_bytes = Some(Counter::new(36));
             }
         }
         if case == "ambiguous" {

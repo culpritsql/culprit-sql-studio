@@ -8,6 +8,8 @@ use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod frame;
 
 const SCOPED: &str = r#"c.*, CONVERT(nvarchar(128),c.value) AS value_text,
@@ -224,3 +226,6 @@ fn ordered(mut values: Vec<SettingRow>) -> Result<Vec<SettingRow>> {
     values.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(values)
 }
+
+#[cfg(test)]
+mod tests;

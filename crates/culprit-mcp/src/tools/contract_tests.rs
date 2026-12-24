@@ -17,6 +17,8 @@ mod disclosure_event;
 mod disclosure_probe;
 #[path = "../../../../tests/support/disclosure_snapshot.rs"]
 mod disclosure_snapshot;
+#[path = "../../../../tests/support/foreign_plan.rs"]
+mod foreign_plan;
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
 fn broken_definition() -> Tool {
@@ -57,7 +59,9 @@ fn valid_arguments(tool: &Tool, host: &Host) -> JsonObject {
 
 fn assert_capacity(result: &CallToolResult) {
     assert_eq!(result.is_error, Some(true));
-    assert_eq!(body(result), json!({"error": DeliveryProblem::Capacity.error()}));
+    let error = &body(result)["error"];
+    assert_eq!(error["message"], "The answer is larger than 64.0 KB, so it wasn't sent.");
+    assert_eq!(error["detail"], json!({"delivery": "capacity"}));
     assert!(serde_json::to_vec(result).unwrap().len() <= response::MAX_OUTPUT_BYTES);
 }
 
@@ -73,7 +77,8 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
     );
     fn oversized() -> Result<Value> {
         let value = json!({"value": "\\".repeat(response::MAX_OUTPUT_BYTES / 3)});
-        assert!(response::admits(&value).unwrap(), "only the wire envelope exceeds the limit");
+        assert!(value.to_string().len() < response::MAX_OUTPUT_BYTES, "only the wire envelope exceeds the limit");
+        assert!(!response::admits(&value).unwrap());
         Ok(value)
     }
 
@@ -119,7 +124,7 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
             assert_eq!(body(&result)["error"]["code"], "invalid_input", "{name}: missing {key}");
             assert!(server.ws.audit_log(1).unwrap()[0].connection.is_none(), "{name}: missing {key}");
         }
-        for field in ["connection", "a", "b"].into_iter().filter(|key| minimal.contains_key(*key)) {
+        for field in CONNECTION_FIELDS.into_iter().filter(|key| minimal.contains_key(*key)) {
             let mut invalid_name = minimal.clone();
             invalid_name.insert(field.into(), json!(format!("/{PRIVATE}")));
             assert_private_refusal(&server, name, Value::Object(invalid_name)).await;
@@ -217,7 +222,7 @@ fn an_original_file_failure_obeys_the_same_path_policy_as_the_primary_error() {
 fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_refusals() {
     let large = PRIVATE.repeat(response::MAX_OUTPUT_BYTES / PRIVATE.len() + 1);
     let render = |completed: CompletedTool| completed.publish().0;
-    for result in [Ok(json!({})), Err(Error::internal("replay error"))] {
+    for result in [Ok(Disclosed::without_evidence(json!({}))), Err(Error::internal("replay error"))] {
         assert_capacity(&render(CompletedTool {
             result: result.map_err(AgentReadFailure::Ordinary),
             acquisition: Some(culprit_core::ProviderAcquisitionReport::Unavailable { reason: large.clone() }),
@@ -230,9 +235,8 @@ fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_
         acquisition: None,
         original_failure: Some(Error::internal(large)),
     }));
-    assert_capacity(&render(CompletedTool::plain(response::bounded_tool_result(json!(
-        "x".repeat(response::MAX_OUTPUT_BYTES)
-    )))));
+    let capped = response::bounded(json!("x".repeat(response::MAX_OUTPUT_BYTES)));
+    assert_capacity(&render(CompletedTool::plain(capped.map(Disclosed::without_evidence))));
 }
 
 #[test]
@@ -254,7 +258,11 @@ fn each_finding_selector_has_one_published_spelling() {
         ("export_finding", "finding_id", "id", true),
         ("verify", "finding_ids", "ids", false),
     ] {
-        let schema = native_definitions().into_iter().find(|t| t.name == name).unwrap().input_schema;
+        let schema = native_definitions(&culprit_portable_roster::builtin_roster())
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .input_schema;
         let properties = &schema["properties"];
         assert!(properties[field].is_object());
         assert!(properties.get(alternate).is_none());
@@ -344,7 +352,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
         &mut saved.snapshot,
         Some(culprit_model::waits::ActivityHistory {
             period: culprit_model::waits::ActivityPeriod {
-                source: culprit_model::LocalizedText::raw("Fixture activity"),
+                source: culprit_model::LocalizedText::engine("Fixture activity"),
                 requested_start: "2026-10-24T05:00:00Z".into(),
                 requested_end: "2026-10-24T06:00:00Z".into(),
                 first_sample: None,
@@ -377,17 +385,16 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
     let reply = server.handle("contract", "waits", args.clone()).await;
     let mut expected = body(&reply);
     assert_ne!(reply.is_error, Some(true), "{expected}");
-    assert_eq!(expected["activity"]["period"]["source"]["text"], culprit_model::REDACTED_PLACEHOLDER);
-    assert!(!expected.to_string().contains("Fixture activity"));
-    let recorded = &mut expected["categories"][0]["queries"][0];
+    assert_eq!(expected["waits"]["activity"]["period"]["source"]["text"], "Fixture activity");
+    let recorded = &mut expected["waits"]["categories"][0]["queries"][0];
     assert_eq!(recorded["id"], id);
-    assert_eq!(recorded["recorded_ms"].as_f64(), Some(75.0));
-    assert_eq!(recorded["text"], sql.chars().take(140).collect::<String>());
+    assert_eq!(recorded["wait_ms"].as_f64(), Some(75.0));
+    assert_eq!(recorded["text"], sql.chars().take(160).collect::<String>());
     recorded["text"] = json!("SELECT '?' AS sample");
-    let activity = &mut expected["activity"]["categories"][0]["queries"][0];
+    let activity = &mut expected["waits"]["activity"]["categories"][0]["queries"][0];
     assert_eq!(activity["id"], id);
     assert_eq!(activity["weighted_observations"].as_f64(), Some(2.0));
-    assert_eq!(activity["text"], sql.chars().take(200).collect::<String>());
+    assert_eq!(activity["text"], sql.chars().take(160).collect::<String>());
     activity["text"] = json!("SELECT '?' AS sample");
 
     server.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
@@ -436,10 +443,10 @@ async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     let reply = server.handle("contract", "waits", args.clone()).await;
     let available_waits = body(&reply);
     assert_ne!(reply.is_error, Some(true), "{available_waits}");
-    let wait = &available_waits["categories"][0];
+    let wait = &available_waits["waits"]["categories"][0];
     assert_eq!(wait["top_wait"], "data file reads and writes");
     let original_ms = report.snapshot.waits[0].wait_ms.unwrap();
-    assert_eq!(wait["time"], culprit_model::format::duration(original_ms));
+    assert!((wait["wait_ms"].as_f64().unwrap() - original_ms).abs() < 0.001);
     let jobs = &available_waits["job_section"];
     assert_eq!(jobs["header"]["status"], "unavailable");
     assert_eq!(jobs["header"]["unavailable_reasons"][0]["message"]["text"], culprit_model::t!("view.jobs.invalid"));
@@ -468,7 +475,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
         let connection = args["connection"].as_str().unwrap();
         let visible = server.handle("contract", "waits", args.clone()).await;
         assert_ne!(visible.is_error, Some(true), "{}", body(&visible));
-        assert_eq!(body(&visible)["categories"][0]["top_wait"], "data file reads and writes");
+        assert_eq!(body(&visible)["waits"]["categories"][0]["top_wait"], "data file reads and writes");
 
         let entered = Arc::new(AtomicBool::new(false));
         let observe = entered.clone();
@@ -546,8 +553,15 @@ async fn supplied_event_tool_withholds_native_context_and_statement_values() {
 }
 
 fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> Report {
+    let (snapshot, planted) = disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(engine));
+    assert!(!planted.is_empty(), "{}", engine.as_str());
+    save_scan(server, snapshot)
+}
+
+fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
+    let engine = &snapshot.server.engine.clone();
     let (input, auth) = if engine == &engine_ids::SQLITE {
         ("sqlite:///offline/fixture.sqlite".to_owned(), AuthKind::NONE)
     } else {
@@ -565,7 +579,6 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
         })
         .unwrap();
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    let mut snapshot = disclosure_snapshot::marked_snapshot(engine);
     snapshot.connection = "shop".into();
     let roster = server.roster();
     let owner = roster.require(engine).unwrap();
@@ -574,17 +587,47 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
     report
 }
 
+/// Tools the two tests below can't ask, with the reason. Every other tool must be asked.
+const NOT_FROM_A_SCAN: &[(ToolId, &str)] = &[
+    (ToolId::Mark, "writes a mark"),
+    (ToolId::CloudMetrics, "reads the cloud account"),
+    (ToolId::Explain, "reads the database now"),
+    (ToolId::Live, "reads the database now"),
+    (ToolId::Blocking, "reads the database now"),
+    (ToolId::Deadlocks, "reads the database now"),
+    (ToolId::QueryProgress, "reads the database now"),
+    (ToolId::RunQuery, "reads the database now, and needs a person's approval"),
+    (ToolId::LastActualPlan, "a measured run, not a scan"),
+    (ToolId::Window, "reads the warehouse"),
+    (ToolId::Artifacts, "reads the warehouse"),
+    (ToolId::Incident, "reads the warehouse"),
+    (ToolId::Resources, "reads the warehouse"),
+    (ToolId::FleetAttention, "reads the warehouse"),
+    (ToolId::WarehousePlanInsights, "reads the warehouse"),
+    (ToolId::WarehousePlanCompare, "reads the warehouse"),
+    (ToolId::LocalCapture, "reads a captured file"),
+    (ToolId::NativeEvents, "reads the events it is sent"),
+    (ToolId::NativeEventsXel, "reads the events it is sent"),
+];
+
+/// Tools that open the database's provider, so they are asked with one that returns the marked scan.
+const WITH_A_PROVIDER: [ToolId; 6] =
+    [ToolId::Scan, ToolId::Verify, ToolId::QueryPlan, ToolId::PlanInsights, ToolId::WhatChanged, ToolId::Events];
+
 #[tokio::test]
 async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine() {
     let mut exports = 0;
+    let mut asked = std::collections::BTreeSet::new();
     for engine in disclosure_snapshot::engines() {
         let host = Host::new();
         let server = host.standard_server_with_warehouse();
         let report = save_marked_report(&server, &engine);
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
-        assert_eq!(query.text, disclosure_probe::planted_sql());
+        assert!(query.text.starts_with(&disclosure_probe::planted_sql()));
         let connection = json!({"connection":"shop"});
+        let table = report.snapshot.tables.first().map(|table| table.qualified());
         for (tool, arguments) in [
+            (ToolId::Schema, json!({"connection":"shop", "table":table})),
             (ToolId::ListConnections, json!({})),
             (ToolId::Dashboard, json!({"connection":"shop","live":false})),
             (ToolId::TopQueries, connection.clone()),
@@ -599,8 +642,10 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
             ),
         ] {
             marked_reply(&server, tool, arguments).await;
+            asked.insert(tool.name());
         }
         let findings = marked_reply(&server, ToolId::Findings, connection).await;
+        asked.insert(ToolId::Findings.name());
         if let Some(id) = findings["findings"][0]["id"].as_str() {
             marked_reply(&server, ToolId::Finding, json!({"connection":"shop","id":id})).await;
             let file = marked_reply(
@@ -612,6 +657,7 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
             assert_eq!(file["redacted"], true);
             assert!(file["markdown"].as_str().is_some_and(|body| !body.trim().is_empty()));
             exports += 1;
+            asked.extend([ToolId::Finding.name(), ToolId::ExportFinding.name()]);
         }
         host.assert_source_free();
     }
@@ -619,6 +665,169 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
         exports * 2 >= disclosure_snapshot::engines().len(),
         "too few reports reached the single-finding publisher"
     );
+    let excused = NOT_FROM_A_SCAN.iter().map(|(tool, _)| tool.name()).chain(WITH_A_PROVIDER.map(ToolId::name));
+    for name in excused {
+        assert!(asked.insert(name), "{name} is asked, so it needs no reason");
+    }
+    assert_eq!(asked, ToolId::ALL.iter().map(|tool| tool.name()).collect(), "every tool is asked or says why not");
+}
+
+/// Answers every scan with the marked one, and every estimate with the first plan in it.
+struct MarkedScan {
+    engine: culprit_model::Engine,
+    snapshot: std::sync::Arc<culprit_core::SnapshotDraft>,
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::ProviderReads for MarkedScan {
+    fn engine(&self) -> culprit_model::Engine {
+        self.engine
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
+        unreachable!("a scan does not probe")
+    }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        use culprit_clickhouse_knowledge::evidence::{CapturedWorkload, ClickHouseAcquisition};
+        if self.engine.id() != culprit_portable_roster::engine_ids::CLICKHOUSE {
+            return culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone());
+        }
+        // ClickHouse seals a scan of its own type.
+        let mut fields = self.snapshot.checked_pair()?.base().clone().into_fields();
+        let workload =
+            fields.workload.take().map(|workload| CapturedWorkload { workload, resources: Default::default() });
+        let base = culprit_model::SnapshotBase::assemble(fields, Default::default())?;
+        let input = ClickHouseAcquisition::new(base, workload, Vec::new())?;
+        Ok(culprit_core::SnapshotAcquisition::from_clickhouse(input))
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::Provider for MarkedScan {
+    async fn explain(
+        &self,
+        _: &str,
+        _: culprit_model::interactive::ExplainMode,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        Ok(self.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap())
+    }
+    async fn live(&self) -> Result<culprit_core::LiveState> {
+        unreachable!("a scan does not read live sessions")
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
+        unreachable!("a scan runs no statement of an agent")
+    }
+}
+
+/// A server whose database answers every scan with `snapshot`, which is also its saved report.
+fn server_with_scan(host: &Host, mut snapshot: culprit_core::SnapshotDraft) -> (CulpritMcp, Report) {
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    let engine = snapshot.server.engine.clone();
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    let owner = roster.require(&engine).unwrap();
+    snapshot.connection = "shop".into();
+    let scanned = std::sync::Arc::new(snapshot.clone());
+    let registration = ProviderRegistration::new(
+        engine.clone(),
+        std::sync::Arc::new(move |_, _| Ok(Box::new(MarkedScan { engine: owner, snapshot: scanned.clone() }))),
+        ProviderConstructionPolicy::DeferredNativeWork,
+        Vec::new(),
+    )
+    .unwrap();
+    let ws = host.reopen(roster).with_provider(engine, registration).unwrap();
+    let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
+    let report = save_scan(&server, snapshot);
+    (server, report)
+}
+
+/// `scan` and `verify` publish what the provider just returned, with IDs that the other tools accept.
+#[tokio::test]
+async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
+    let mut asked = std::collections::BTreeSet::new();
+    for engine in disclosure_snapshot::engines() {
+        let host = Host::new();
+        let (server, report) = server_with_scan(
+            &host,
+            disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(&engine)).0,
+        );
+        let abilities = server.roster().require(&engine).unwrap().spec().abilities();
+        let connection = json!({"connection":"shop"});
+        let scan = marked_reply(&server, ToolId::Scan, connection.clone()).await;
+        let findings = scan["findings"].as_array().unwrap();
+        assert!(!findings.is_empty(), "{}", engine.as_str());
+        for finding in findings {
+            marked_reply(&server, ToolId::Finding, json!({"connection":"shop","id":finding["id"]})).await;
+        }
+        let planned = report.snapshot.queries().iter().find(|query| query.plan.is_some());
+        let planned = planned.map(|query| json!({"connection":"shop", "query_id":query.id}));
+        for (tool, arguments) in [
+            (ToolId::Verify, Some(connection.clone())),
+            (ToolId::QueryPlan, planned.clone()),
+            (ToolId::PlanInsights, planned),
+            (ToolId::WhatChanged, abilities.periods.then(|| connection.clone())),
+            (ToolId::Events, Some(connection)),
+        ] {
+            if let Some(arguments) = arguments {
+                marked_reply(&server, tool, arguments).await;
+                asked.insert(tool.name());
+            }
+        }
+        asked.insert(ToolId::Scan.name());
+    }
+    assert_eq!(asked, WITH_A_PROVIDER.iter().map(|tool| tool.name()).collect());
+}
+
+/// Query access to a database covers what its own engine wrote. A plan of another engine in the same scan stays masked,
+/// and so does what the findings say about it.
+#[tokio::test]
+async fn query_access_to_a_scan_withholds_a_plan_of_another_engine() {
+    let mut leaks = Vec::new();
+    for engine in disclosure_snapshot::engines() {
+        let host = Host::new();
+        let (server, report) = server_with_scan(&host, foreign_plan::snapshot_with_a_foreign_plan(&engine));
+        server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+        let query = &report.snapshot.queries()[0];
+        assert_ne!(query.plan.as_ref().unwrap().engine, engine);
+        let connection = json!({"connection":"shop"});
+        let about_the_query = json!({"connection":"shop", "query_id":query.id});
+        let table = report.snapshot.tables.first().map(|table| table.qualified());
+        let mut asked = vec![
+            (ToolId::TopQueries, connection.clone()),
+            (ToolId::Query, about_the_query.clone()),
+            (ToolId::QueryPlan, about_the_query.clone()),
+            (ToolId::PlanInsights, about_the_query),
+            (ToolId::Findings, connection.clone()),
+            (ToolId::Schema, json!({"connection":"shop", "table":table})),
+            (ToolId::IndexAdvice, connection.clone()),
+            (ToolId::Waits, json!({"connection":"shop", "report_id":report.snapshot.id})),
+            (ToolId::Dashboard, json!({"connection":"shop", "live":false})),
+            (ToolId::Drift, json!({"a":"shop", "b":"shop"})),
+            (ToolId::LintSql, json!({"connection":"shop", "sql":"ALTER TABLE orders ADD COLUMN note varchar(80)"})),
+        ];
+        for finding in &report.findings {
+            asked.push((ToolId::Finding, json!({"connection":"shop", "id":finding.id})));
+            asked.push((ToolId::ExportFinding, json!({"connection":"shop", "finding_id":finding.id, "redact":false})));
+        }
+        // A new scan replaces the saved one, so what is asked by ID comes first.
+        asked.extend([ToolId::Scan, ToolId::Verify, ToolId::Events].map(|tool| (tool, connection.clone())));
+        if server.roster().require(&engine).unwrap().spec().abilities().periods {
+            asked.push((ToolId::WhatChanged, connection));
+        }
+        for (tool, arguments) in asked {
+            let name = tool.name();
+            let reply = server.handle("contract", name, arguments.as_object().unwrap().clone()).await;
+            // A plan is only opened by its own engine's connection.
+            let refused = matches!(tool, ToolId::QueryPlan | ToolId::PlanInsights);
+            assert_eq!(reply.is_error == Some(true), refused, "{}: {name}: {}", engine.as_str(), body(&reply));
+            if let Some(leak) = disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()) {
+                leaks.push(format!("{}: {name}: {leak}", engine.as_str()));
+            }
+        }
+    }
+    leaks.dedup();
+    assert!(leaks.is_empty(), "{} leaks:\n{}", leaks.len(), leaks.join("\n"));
 }
 
 #[tokio::test]
@@ -633,7 +842,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
         "SELECT * FROM orders WHERE token = '{CANARY}' AND enabled = TRUE AND tag = '{}'",
         disclosure_probe::VALUE
     );
-    query.parameters = Some(CANARY.into());
+    query.parameters = Some(format!("@p nvarchar(40) = N'{CANARY}'"));
     let query_id = query.id.clone();
     let table = {
         let column = &mut report.snapshot.columns[0];
@@ -644,7 +853,6 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
 
     let saved = server.ws.reports().latest("shop", Default::default()).unwrap().unwrap();
     let finding_id = saved.findings.iter().filter(|f| f.check == "missing-index").nth(1).unwrap().id.clone();
-    let public_id = "missing-index:[redacted]-2";
     let tools = [
         ("findings", json!({"connection":"shop", "limit":100})),
         ("finding", json!({"connection":"shop", "id":finding_id})),
@@ -661,20 +869,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     }
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     for ((name, args), full) in tools.iter().zip(query_grant) {
-        let mut args = args.as_object().unwrap().clone();
-        if let Some(key) = match *name {
-            "finding" => Some("id"),
-            "export_finding" => Some("finding_id"),
-            _ => None,
-        } {
-            for refused in [finding_id.as_str(), "missing-index:[redacted]"] {
-                args[key] = json!(refused);
-                let denial = server.handle("contract", name, args.clone()).await;
-                assert_eq!(body(&denial)["error"]["code"], "not_found");
-            }
-            args[key] = json!(public_id);
-        }
-        let reply = server.handle("contract", name, args).await;
+        let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
         assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()), None, "{name}");
         let limited = body(&reply);
@@ -685,45 +880,37 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 let published = limited["findings"].as_array().unwrap();
                 assert_eq!(originals.len(), saved.findings.len());
                 assert_eq!(published.len(), originals.len());
-                let mut unique = std::collections::BTreeSet::new();
+                let shared = culprit_workspace::presentation::disclosure::report(
+                    &culprit_workspace::resolve_report(&saved, server.roster()).unwrap(),
+                )
+                .unwrap();
+                for (public, shared) in published.iter().zip(&shared.findings) {
+                    assert_eq!(public["title"], shared.title, "an agent reads what a shared report says");
+                }
                 for ((raw, public), finding) in originals.iter().zip(published).zip(&saved.findings) {
                     assert_eq!(raw["id"], finding.id.as_str());
-                    for key in ["severity", "confidence", "category"] {
+                    for key in ["id", "severity", "confidence", "category"] {
                         assert_eq!(public[key], raw[key]);
                     }
-                    let id = public["id"].as_str().unwrap();
-                    assert!(unique.insert(id), "ambiguous public id {id}");
-                    match finding.subject.kind {
-                        culprit_model::finding::SubjectKind::Query | culprit_model::finding::SubjectKind::Setting => {
-                            assert_eq!(public["id"], raw["id"])
-                        }
-                        culprit_model::finding::SubjectKind::Database
-                        | culprit_model::finding::SubjectKind::Table
-                        | culprit_model::finding::SubjectKind::Index => {
-                            assert_ne!(public["id"], raw["id"]);
-                            assert!(id.starts_with(&format!("{}:[redacted]", finding.check)), "{id}");
-                        }
-                    }
-                    if finding.id == finding_id {
-                        assert_eq!(id, public_id);
-                    }
                 }
-                assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
-                assert!(limited["findings"].as_array().unwrap().iter().all(|finding| finding["title"] == "…"));
+                let titles = |reply: &Value| {
+                    let findings = reply["findings"].as_array().unwrap().iter();
+                    findings.map(|finding| finding["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+                };
+                assert_eq!(titles(&full), titles(&limited), "no title of this scan holds a private value");
             }
             "finding" => {
-                assert_ne!(full["title"], "…");
-                assert_eq!(limited["title"], "…");
+                let (full, limited) = (&full["finding"], &limited["finding"]);
+                assert_ne!(limited["title"], "…");
                 assert_eq!(full["id"], finding_id.as_str());
-                assert_eq!(limited["id"], public_id);
-                for key in ["severity", "confidence", "category", "query_ids"] {
+                for key in ["id", "severity", "confidence", "actionability", "category"] {
                     assert_eq!(limited[key], full[key]);
                 }
             }
             "query" => {
                 assert!(full["query"]["text"].as_str().unwrap().contains(CANARY));
                 assert!(!limited["query"]["text"].as_str().unwrap().contains("TRUE"));
-                for key in ["id", "executions", "total_ms", "costs"] {
+                for key in ["id", "executions", "total_time_ms", "costs", "cost"] {
                     assert_eq!(limited["query"][key], full["query"][key]);
                 }
             }
@@ -749,8 +936,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 let markdown = limited["markdown"].as_str().unwrap();
                 let full_markdown = full["markdown"].as_str().unwrap();
                 assert_eq!(unstamped(markdown), unstamped(full_markdown));
-                assert!(markdown.contains(public_id));
-                assert!(!markdown.contains(finding_id.as_str()));
+                assert!(markdown.contains(finding_id.as_str()));
             }
             _ => unreachable!(),
         }
@@ -758,6 +944,11 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     host.assert_source_free();
 }
 
+/// The arguments that name a saved connection.
+const CONNECTION_FIELDS: [&str; 3] = ["connection", "a", "b"];
+
+/// Puts another connection in the place of "shop" right after the tool selected it. The tool must select each connection
+/// it is asked for once, and then answer as if there were none.
 async fn assert_replacement_is_never_opened(
     host: &Host,
     tool: &str,
@@ -770,9 +961,11 @@ async fn assert_replacement_is_never_opened(
     };
 
     let args = arguments.as_object().unwrap().clone();
-    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    let named = CONNECTION_FIELDS.into_iter().filter(|field| args.contains_key(*field)).count();
+    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default())
+        .with_local_captures(local_captures::tests::refused_reader());
     let missing = server.handle("contract", tool, args.clone()).await;
-    assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}));
+    assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}), "{tool}");
     add_shop(&server);
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     let selected = Arc::new(AtomicUsize::new(0));
@@ -780,7 +973,9 @@ async fn assert_replacement_is_never_opened(
     let ws = server.ws.clone();
     let original = ws.connections().get("shop").unwrap();
     server.after_agent_route_selected = Some(Arc::new(move || {
-        assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
+        if calls.fetch_add(1, Ordering::SeqCst) > 0 {
+            return;
+        }
         ws.connections()
             .replace(NewConnection {
                 name: "shop".into(),
@@ -796,7 +991,7 @@ async fn assert_replacement_is_never_opened(
     let stale = server.handle("contract", tool, args).await;
     assert_eq!(body(&stale), body(&missing), "{tool}");
     assert_eq!(stale.is_error, missing.is_error);
-    assert_eq!(selected.load(Ordering::SeqCst), 1);
+    assert_eq!(selected.load(Ordering::SeqCst), named, "{tool}");
     assert_ne!(server.ws.connections().get("shop").unwrap().host, original.host);
     host.assert_source_free();
 }
@@ -818,21 +1013,22 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
     assert_eq!(host.factory_calls(), 1);
 }
 
-#[tokio::test]
-async fn saved_plan_tools_do_not_fetch_from_a_replacement_after_selection() {
-    for tool in ["query_plan", "plan_insights", "last_actual_plan"] {
-        assert_replacement_is_never_opened(
-            &Host::new(),
-            tool,
-            json!({"connection":"shop", "query_id":"7", "plan_id":"15"}),
-            |_| {},
-        )
-        .await;
-    }
-}
+/// Tools that take no saved connection, so nobody can put another one in its place. Every other tool must be asked.
+const WITHOUT_A_CONNECTION: &[(ToolId, &str)] = &[
+    (ToolId::ListConnections, "lists them all"),
+    (ToolId::Window, "reads the warehouse"),
+    (ToolId::Artifacts, "reads the warehouse"),
+    (ToolId::Incident, "reads the warehouse"),
+    (ToolId::Resources, "reads the warehouse"),
+    (ToolId::FleetAttention, "reads the warehouse"),
+    (ToolId::WarehousePlanInsights, "reads the warehouse"),
+    (ToolId::WarehousePlanCompare, "reads the warehouse"),
+    (ToolId::NativeEvents, "reads the events it is sent"),
+    (ToolId::NativeEventsXel, "reads the events it is sent"),
+];
 
 #[tokio::test]
-async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() {
+async fn no_tool_opens_a_connection_that_replaced_the_selected_one() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -858,21 +1054,34 @@ async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() 
         }
     }
 
-    for tool in ["what_changed", "events", "cloud_metrics"] {
-        let cloud = Arc::new(CloudCalls::default());
-        let host = Host::new_with_metrics(Some(cloud.clone()));
-        assert_replacement_is_never_opened(&host, tool, json!({"connection":"shop"}), |_| {}).await;
-        assert_eq!(cloud.0.load(Ordering::SeqCst), 0, "{tool}");
+    let mut asked = std::collections::BTreeSet::new();
+    for tool in definitions(crate::ToolMode::Standard, true, true, &culprit_portable_roster::builtin_roster()) {
+        let name = tool.name.as_ref();
+        let accepts = |field: &str| tool.input_schema.get("properties").is_some_and(|all| all.get(field).is_some());
+        if WITHOUT_A_CONNECTION.iter().any(|(excused, _)| excused.name() == name) {
+            assert!(!CONNECTION_FIELDS.into_iter().any(accepts), "{name} takes a connection, so it must be asked");
+            continue;
+        }
+        let mut arguments = valid_arguments(&tool, &Host::new());
+        for field in CONNECTION_FIELDS {
+            arguments.entry(field).and_modify(|connection| *connection = json!("shop"));
+        }
+        let mut requests = vec![arguments.clone()];
+        if accepts("now") {
+            // Without it the tool answers from a saved scan.
+            arguments.insert("now".into(), json!(true));
+            requests.push(arguments);
+        }
+        for arguments in requests {
+            let cloud = Arc::new(CloudCalls::default());
+            let host = Host::new_with_metrics(Some(cloud.clone()));
+            assert_replacement_is_never_opened(&host, name, Value::Object(arguments), |_| {}).await;
+            assert_eq!(cloud.0.load(Ordering::SeqCst), 0, "{name}");
+        }
+        asked.insert(name.to_owned());
     }
-}
-
-#[tokio::test]
-async fn live_waits_and_deadlocks_do_not_open_the_replacement() {
-    for (tool, args) in
-        [("deadlocks", json!({"connection":"shop"})), ("waits", json!({"connection":"shop", "now":true, "seconds":1}))]
-    {
-        assert_replacement_is_never_opened(&Host::new(), tool, args, |_| {}).await;
-    }
+    asked.extend(WITHOUT_A_CONNECTION.iter().map(|(tool, _)| tool.name().to_owned()));
+    assert_eq!(asked, ToolId::ALL.iter().map(|tool| tool.name().to_owned()).collect());
 }
 
 #[tokio::test]
@@ -1111,11 +1320,7 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
                 input["connection"] = json!(connection);
                 let reply = server.handle("contract", name, input.as_object().unwrap().clone()).await;
                 let visible = access != AgentAccess::Off && connection == "shop";
-                if visible && name == "query_progress" {
-                    assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
-                } else {
-                    assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
-                }
+                assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
                 let row = server.ws.audit_log(1).unwrap().pop().unwrap();
                 assert_eq!(row.connection.as_deref(), Some(connection));
                 assert!(row.sql.is_none() && row.with_indexes.is_none(), "{name}");
@@ -1201,25 +1406,14 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     full.set_agent_access("shop", AgentAccess::Query).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
-    let legacy = validate_argument(
-        full.roster()
-            .require(&culprit_portable_roster::engine_ids::POSTGRES)
-            .unwrap()
-            .spec()
-            .validate_session_id("invalid session"),
-    )
-    .unwrap_err()
-    .into_error();
+    let legacy = arguments::wrong("session", culprit_model::t!("mcp.error.argument.session")).into_error();
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 
-    // Stats accepts only workspace tokens. Native syntax and malformed text have the same refusal.
+    // Less access changes nothing: the engine can't have such a session, so nothing is read to look for it.
     full.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    for session in ["invalid session", "42"] {
-        let input = json!({"connection":"shop","session":session}).as_object().unwrap().clone();
-        let reply = full_server.handle("contract", "query_progress", input).await;
-        assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
-    }
+    let reply = full_server.handle("contract", "query_progress", args.clone()).await;
+    assert_eq!(body(&reply)["error"], json!(legacy));
     host.assert_source_free();
 
     let excluded = Arc::new(host.reopen(Arc::new(
@@ -1243,7 +1437,7 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let denied = server.handle("contract", "query_progress", args).await;
     assert_eq!(body(&denied)["error"], json!(hidden_connection("shop")));
     assert_eq!(
-        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap(),
+        *server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap(),
         json!({"connections":[]})
     );
 }
@@ -1379,7 +1573,7 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
 }
 
 #[tokio::test]
-async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
+async fn a_long_list_of_connections_is_shortened_and_says_how_many_there_are() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
     let mut added = 0u32;
@@ -1403,8 +1597,12 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
         assert!(added < 4_000, "redacted connection rows stayed under the output cap");
     }
     let result = server.handle("contract", "list_connections", JsonObject::new()).await;
-    assert_capacity(&result);
-    assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
+    assert_ne!(result.is_error, Some(true));
+    assert!(serde_json::to_vec(&result).unwrap().len() <= response::MAX_OUTPUT_BYTES);
+    let listed = body(&result);
+    let shown = listed["connections"].as_array().unwrap().len();
+    assert!(shown > added as usize / 2 && shown < added as usize, "{shown} of {added}");
+    assert_eq!(listed["connections_total"], added);
 }
 
 #[tokio::test]
@@ -1420,7 +1618,7 @@ async fn audit_io_failure_preserves_the_tool_response() {
 async fn non_null_selectors_and_windows_match_the_advertised_alternatives() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
-    for tool in native_definitions() {
+    for tool in native_definitions(&culprit_portable_roster::builtin_roster()) {
         let Some(properties) = tool.input_schema.get("properties") else { continue };
         if properties.get("window_days").is_some() {
             assert_eq!(
@@ -1647,7 +1845,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
                 engine: culprit_portable_roster::engine_ids::MSSQL,
                 taken_at: "2026-01-01T00:00:00Z".into(),
                 seconds: 1.0,
-                method: "native sample marker".into(),
+                method: culprit_model::i18n::ReportText::display_only("native sample marker"),
                 total_ms: 0.0,
                 categories: vec![],
                 signals: vec![],
@@ -1921,10 +2119,9 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             add_shop(&server);
             let dir = server.ws.reports().directory("shop").unwrap();
             std::fs::create_dir_all(&dir).unwrap();
-            let lock = culprit_admission::durable_fs::create_file(&dir.join("marks.json.lock")).unwrap();
-            if !committed {
-                lock.lock().unwrap();
-            }
+            let path = dir.join("marks.json.lock");
+            culprit_admission::durable_fs::create_file(&path).unwrap();
+            let lock = (!committed).then(|| culprit_admission::durable_fs::own_file(&path).ok().unwrap());
             let started = std::sync::Arc::new(tokio::sync::Notify::new());
             let finished = std::sync::Arc::new(tokio::sync::Notify::new());
             let (release, wait) = std::sync::mpsc::channel::<()>();
@@ -1973,7 +2170,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             } else {
                 let reply = request.await.unwrap();
                 if committed {
-                    assert_eq!(body(&reply)["marked"]["text"], "deploy");
+                    assert_eq!(body(&reply)["text"], "deploy");
                 } else {
                     assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled");
                 }
@@ -1999,6 +2196,9 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
     let mut args = valid_arguments(tool, host);
     if args.contains_key(key) {
         return args;
+    }
+    if tool.name == "waits" && key == "seconds" {
+        args.insert("now".into(), json!(true));
     }
     let time = "2020-01-02T00:00:00Z";
     let digest = "a".repeat(64);
@@ -2308,7 +2508,7 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
 }
 
 #[tokio::test]
-async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_downgraded() {
+async fn lint_sql_preserves_decisions_and_names_the_column_when_query_access_is_downgraded() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -2353,7 +2553,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
         body(&on_query)
     );
 
-    // The private identifier is necessary to decide whether the migration breaks the workload.
+    // The column decides whether the migration breaks the workload, and its name is shown at every access level.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
     let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
@@ -2362,19 +2562,18 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     assert_eq!(clean_stats_body["total"], body(&on_query)["total"]);
     assert_eq!(clean_stats_findings.len(), query_findings.len());
     assert!(body(&on_query).to_string().contains(hex_canary));
-    assert!(!clean_stats_body.to_string().contains(hex_canary));
+    assert!(clean_stats_body.to_string().contains(hex_canary));
     for (index, (original, projected)) in query_findings.iter().zip(clean_stats_findings).enumerate() {
         for field in ["category", "severity", "confidence"] {
             assert_eq!(original[field], projected[field], "{field} at {index}");
         }
         assert_eq!(original["fix"].is_object(), projected["fix"].is_object());
         assert_eq!(original["verify"].as_array().unwrap().len(), projected["verify"].as_array().unwrap().len());
-        assert_eq!(projected["id"], format!("lint:sql-lint:{}", index + 1));
-        assert!(projected["fix_sql"].is_null());
+        assert_eq!(projected["id"], original["id"]);
         assert!(projected["fix"]["sql"].is_null());
-        for field in ["title", "summary", "impact"] {
+        for field in ["title", "summary"] {
             if original[field].as_str().is_some_and(|text| !text.is_empty()) {
-                assert_eq!(projected[field], "…");
+                assert_ne!(projected[field], "…", "{field} at {index}");
             }
         }
     }
@@ -2406,7 +2605,6 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     let replaced = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(replaced.is_error, Some(true), "{}", body(&replaced));
     let fresh_body = body(&replaced);
-    assert!(!fresh_body.to_string().contains(hex_canary));
     assert!(!fresh_body["findings"].as_array().unwrap().iter().any(|row| row["category"] == "queries"));
     assert!(fresh_body["total"].as_u64().unwrap() < clean_stats_body["total"].as_u64().unwrap());
     host.assert_source_free();

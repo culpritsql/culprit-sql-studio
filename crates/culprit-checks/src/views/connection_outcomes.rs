@@ -214,3 +214,6 @@ fn meaning(kind: ConnectionOutcomeMetricKind) -> String {
         ThreadsConnected | ThreadsRunning => t!("view.connection_outcomes.meaning.thread_gauges"),
     }
 }
+
+#[cfg(test)]
+mod tests;

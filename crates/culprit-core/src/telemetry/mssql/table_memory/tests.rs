@@ -6,6 +6,7 @@ use crate::telemetry::{
     RecordedOperationalRead, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
+use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
@@ -26,10 +27,10 @@ fn point() -> MssqlTableMemory {
     MssqlTableMemory {
         table: target(),
         observed_at: "2020-01-01T00:00:00.5Z".into(),
-        allocated_table_kibibytes: Some("9007199254740993".into()),
-        used_table_kibibytes: Some("0".into()),
+        allocated_table_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        used_table_kibibytes: Some(Counter::new(0)),
         allocated_indexes_kibibytes: None,
-        used_indexes_kibibytes: Some("4".into()),
+        used_indexes_kibibytes: Some(Counter::new(4)),
     }
 }
 fn source() -> CollectionDescription {
@@ -108,12 +109,12 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     )
     .unwrap();
     assert_ne!(original.record_id, later.record_id);
-    assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.used_table_kibibytes.as_deref(), Some("0"));
+    assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(point.used_table_kibibytes, Some(Counter::new(0)));
     assert_eq!(point.allocated_indexes_kibibytes, None);
     // Independent gauges do not manufacture an atomic allocated/used relationship.
     let mut independently_sampled = point;
-    independently_sampled.allocated_indexes_kibibytes = Some("1".into());
+    independently_sampled.allocated_indexes_kibibytes = Some(Counter::new(1));
     assert!(independently_sampled.is_valid());
 }
 #[test]
@@ -138,12 +139,9 @@ fn required_nullable_measurements_and_native_feature_facts_cannot_be_defaulted()
         json.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<MssqlTableMemoryMetadata>(json).is_err(), "{field}");
     }
-    for value in ["-1", "01", "1.5", "9223372036854775808"] {
-        let mut point = point();
-        point.used_table_kibibytes = Some(value.into());
-        assert!(!point.is_valid(), "{value}");
-        assert!(point.key().is_err());
-    }
+    let mut point = point();
+    point.used_table_kibibytes = Some(Counter::new(i64::MAX as u64 + 1));
+    assert!(!point.is_valid() && point.key().is_err());
 }
 #[test]
 fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
@@ -346,19 +344,18 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
     }
     assert_eq!(originals.len(), 5);
     let mut different = point();
-    different.used_table_kibibytes = Some("1".into());
+    different.used_table_kibibytes = Some(Counter::new(1));
     let contradiction = captured(source(), different, "a");
     assert_eq!(
         RecordedOperationalRead::append(&mut originals, Box::new(contradiction)).unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
     );
     assert_eq!(originals.len(), 5);
-    let mut full = vec![
-        RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.table_memory.sharing_withheld")
-        };
-        MAX_RECORDED_OPERATIONAL_READS
-    ];
+    let mut full =
+        vec![
+            RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
+            MAX_RECORDED_OPERATIONAL_READS
+        ];
     let before = full.clone();
     assert_eq!(
         CollectionStop::from_error(&RecordedOperationalRead::append(&mut full, Box::new(first)).unwrap_err()),
@@ -367,8 +364,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
     assert_eq!(full, before);
 }
 #[test]
-fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_every_table_memory_read() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -379,27 +375,8 @@ fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_
             RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "c")) },
         ],
     );
-    let before = serde_json::to_value(crate::facts::mssql::TABLE_MEMORY.copies(&snapshot)).unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert_eq!(crate::facts::mssql::TABLE_MEMORY.iter(&shared).count(), 2);
-    assert!(
-        crate::facts::mssql::TABLE_MEMORY
-            .copies(&shared)
-            .iter()
-            .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
-    );
-    let text = serde_json::to_string(&crate::facts::mssql::TABLE_MEMORY.copies(&shared)).unwrap();
-    for private in
-        ["9007199254740993", "original-process-and-database", "member", "created_without_offset", "manifest_sha256"]
-    {
-        assert!(!text.contains(private), "{private}");
-    }
-    assert_eq!(
-        crate::facts::mssql::TABLE_MEMORY
-            .copies(&crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()),
-        crate::facts::mssql::TABLE_MEMORY.copies(&shared)
-    );
-    assert_eq!(serde_json::to_value(crate::facts::mssql::TABLE_MEMORY.copies(&snapshot)).unwrap(), before);
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::TABLE_MEMORY.copies(&shared), crate::facts::mssql::TABLE_MEMORY.copies(&snapshot));
 }
 
 #[test]

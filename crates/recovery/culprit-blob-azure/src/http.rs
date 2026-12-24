@@ -1,5 +1,5 @@
 #[cfg(feature = "write")]
-use super::{Condition, Upload};
+use super::{Condition, Upload, etag};
 use super::{Endpoint, RequestSigner, STORAGE_VERSION, agent, response_metadata, storage_date, transport_error};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectWrite, WriteCondition};
@@ -49,7 +49,9 @@ impl BlobRequest {
             .header("Accept-Encoding", "identity")
             .call()
             .map_err(|_| transport_error())?;
-        if response.status().as_u16() == 404 {
+        // Without the container nothing can be said about one of its objects.
+        let no_container = response.headers().get("x-ms-error-code").is_some_and(|code| code == "ContainerNotFound");
+        if response.status().as_u16() == 404 && !no_container {
             return Ok(None);
         }
         if response.status().as_u16() != 200 {
@@ -78,7 +80,7 @@ impl Upload {
 fn write_result(response: &ureq::http::Response<ureq::Body>, condition: &Condition) -> Result<ObjectWrite> {
     let code = response.headers().get("x-ms-error-code");
     match response.status().as_u16() {
-        201 => Ok(ObjectWrite::Written),
+        201 => Ok(ObjectWrite::Written(etag(response.headers()))),
         412 if code.is_some_and(|code| code == "ConditionNotMet") => Ok(ObjectWrite::ConditionNotMet),
         409 if matches!(condition, Condition::Absent) && code.is_some_and(|code| code == "BlobAlreadyExists") => {
             Ok(ObjectWrite::ConditionNotMet)

@@ -28,11 +28,11 @@ fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>
 }
 
 impl culprit_postgres_knowledge::redact::SharedSchedulerRow for crate::Observation {
-    fn redact_scheduler_row(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+    fn redact_scheduler_row(&mut self) -> Result<()> {
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(fact)) = &mut self.body else {
             return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
         };
-        self.key = fact.redact_scheduler_point(lookup)?;
+        self.key = fact.redact_scheduler_point()?;
         Ok(())
     }
 }

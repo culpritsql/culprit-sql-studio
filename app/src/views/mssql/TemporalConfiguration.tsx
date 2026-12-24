@@ -4,6 +4,7 @@ import type { TableStat } from "../../gen/TableStat";
 import type { TableTemporalReport } from "../../gen/TableTemporalReport";
 import { contextPreview } from "../../lib/context-preview";
 import { t } from "../../lib/i18n";
+import { tableFacts } from "./facts";
 import { MssqlTableCatalog } from "./MssqlTableCatalog";
 
 const MAX_FIELD_CHARACTERS = 160;
@@ -18,7 +19,7 @@ function temporalLabel(type: number | null | undefined): string | null {
 export function TemporalConfiguration({ engine, sourceState, table, report }: {
   engine: Engine; sourceState: SourceState | null; table: TableStat; report: TableTemporalReport | null | undefined;
 }) {
-  const label = temporalLabel(table.mssql?.temporal_configuration?.temporal_type);
+  const label = temporalLabel(tableFacts(table)?.temporal_configuration?.temporal_type);
   if (!report || !label || report.source_state !== sourceState) return null;
   const entries = report.entries.filter((entry) => entry.schema === table.schema && entry.table === table.name);
   const entry = entries.length === 1 ? entries[0] : null;

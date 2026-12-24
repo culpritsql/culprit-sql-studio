@@ -18,6 +18,8 @@ pub mod sql;
 pub use sql::focused_observation;
 pub mod task_waits;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod writers;
 
 use super::{ActivityContext, ActivityFrame, ActivityReader};
@@ -46,7 +48,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, Nativ
 use rows::{HeaderRecord, PageAddress};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_PAGES: usize = 8;
+pub(crate) const MAX_PAGES: usize = 8;
 const MAX_SQL_BYTES: u32 = 16 * 1024;
 
 pub struct PageWaitCapture {
@@ -57,7 +59,7 @@ pub struct PageWaitCapture {
 }
 pub struct PageWaitGuard(context::LookupContext);
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 impl PageWaitGuard {
     pub fn from_fixture(initial: context::LookupContext) -> Self {
         Self(initial)
@@ -667,8 +669,8 @@ fn finish(
 }
 
 pub fn chronological(instants: &[&str]) -> bool {
-    // All values came through canonical_time, so lexical order preserves their exact native UTC instants.
-    instants.windows(2).all(|pair| pair[0] <= pair[1])
+    let moments: Result<Vec<_>> = instants.iter().map(|at| culprit_model::parse_utc_instant(at)).collect();
+    moments.is_ok_and(|moments| moments.is_sorted())
 }
 
 pub fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) -> Result<MappedPageTarget> {
@@ -753,3 +755,6 @@ fn target_kind(header: &PageHeaderFacts, index_type: Option<i32>) -> PageWaitTar
         kind => kind,
     }
 }
+
+#[cfg(test)]
+mod tests;

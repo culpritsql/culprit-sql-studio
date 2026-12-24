@@ -1,10 +1,16 @@
-use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, summary};
-use crate::{
-    LocalSnapshotAnalysis,
-    presentation::{mask::IdentityMasker, waits::wire},
+use super::{
+    ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, snapshots::SavedRead, summary,
 };
-use culprit_model::disclosure::SqlDisclosure;
+use crate::{
+    LocalCaptureAnalysisKind, LocalSnapshotAnalysis,
+    presentation::{
+        sections::{brief_json, projected},
+        waits::wire,
+    },
+};
+use culprit_core::analysis::labelled::{AgentView, labelled};
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
+use culprit_model::{GenericSection, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
@@ -13,35 +19,27 @@ mod backup_history;
 mod change_capture;
 mod columnstore_rowgroups;
 mod full_text_populations;
-mod hyperscale_log_components;
-mod memory_clerks;
 mod table_full_text;
 mod table_memory;
 mod table_temporal;
-mod tempdb_metadata_memory;
 
 use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 
 pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
     match kind {
+        MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
         MssqlCaptureAnalysis::PageServerReads
         | MssqlCaptureAnalysis::ManagedInstanceResources
-        | MssqlCaptureAnalysis::PoolSettings
-        | MssqlCaptureAnalysis::SuspectPages
         | MssqlCaptureAnalysis::IndexConfiguration
         | MssqlCaptureAnalysis::IndexedViews
         | MssqlCaptureAnalysis::InstanceResources
         | MssqlCaptureAnalysis::TableMemory => true,
-        MssqlCaptureAnalysis::MemoryClerks
-        | MssqlCaptureAnalysis::HyperscaleLogComponents
-        | MssqlCaptureAnalysis::WaitCounters
-        | MssqlCaptureAnalysis::TempdbMetadataMemory
+        MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::PerformanceCounters
         | MssqlCaptureAnalysis::DatabaseProperties
         | MssqlCaptureAnalysis::TableFullText
         | MssqlCaptureAnalysis::TableTemporal
         | MssqlCaptureAnalysis::Compilation
-        | MssqlCaptureAnalysis::ConfiguredLogRates
         | MssqlCaptureAnalysis::Cdc
         | MssqlCaptureAnalysis::ChangeFeed
         | MssqlCaptureAnalysis::ColumnstoreRowgroups
@@ -57,9 +55,14 @@ pub(super) fn snapshot_with(
     analysis: &LocalSnapshotAnalysis,
     report: &MssqlSnapshotReport,
     policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     Ok(match report {
+        MssqlSnapshotReport::Section { section, report } => {
+            if !allows_analysis(MssqlCaptureAnalysis::Section(*section)) {
+                super::requires_query_grant(policy)?;
+            }
+            shown_section(report, policy)
+        }
         MssqlSnapshotReport::PerformanceCounters(report) => {
             super::requires_query_grant(policy)?;
             wire::performance_counters::value(report)
@@ -74,7 +77,7 @@ pub(super) fn snapshot_with(
             super::requires_query_grant(policy)?;
             change_capture::value(analysis, report.as_ref().into())
         }
-        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy, masker)?,
+        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy)?,
         MssqlSnapshotReport::ColumnstoreRowgroups(report) => {
             super::requires_query_grant(policy)?;
             columnstore_rowgroups::value(analysis, report)
@@ -87,35 +90,24 @@ pub(super) fn snapshot_with(
             super::requires_query_grant(policy)?;
             backup_history::value(analysis, report)
         }
-        MssqlSnapshotReport::TempdbMetadataMemory(report) => {
-            super::requires_query_grant(policy)?;
-            tempdb_metadata_memory::value(analysis, report)
-        }
         MssqlSnapshotReport::InstanceResources(report) => match policy {
-            Some(policy) => wire::instance_resources::value_with(report, policy, masker),
+            Some(policy) => wire::instance_resources::value_with(report, policy),
             None => wire::instance_resources::local_operator_value(report),
         },
         MssqlSnapshotReport::DatabaseProperties(report) => {
             super::requires_query_grant(policy)?;
             database_properties(report)
         }
-        MssqlSnapshotReport::SuspectPages(report) => {
-            let mut section = culprit_model::presentation::section::public_generic(report);
-            if let Some(policy) = policy {
-                crate::presentation::mask::project_generic_section(&mut section, policy, masker);
-            }
-            json!(section)
-        }
         MssqlSnapshotReport::TableFullText(report) => {
             super::requires_query_grant(policy)?;
             table_full_text::value(report)
         }
         MssqlSnapshotReport::IndexedViews(report) => match policy {
-            Some(policy) => wire::indexed_views::value_with(report, policy, masker),
+            Some(policy) => wire::indexed_views::value_with(report, policy),
             None => wire::indexed_views::local_operator_value(report),
         },
         MssqlSnapshotReport::IndexConfiguration(report) => match policy {
-            Some(policy) => wire::index_configuration::value_with(report, policy, masker),
+            Some(policy) => wire::index_configuration::value_with(report, policy),
             None => wire::index_configuration::local_operator_value(report),
         },
         MssqlSnapshotReport::TableTemporal(report) => {
@@ -125,10 +117,6 @@ pub(super) fn snapshot_with(
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)
-        }
-        MssqlSnapshotReport::ConfiguredLogRates(report) => {
-            super::requires_query_grant(policy)?;
-            wire::configured_log_rates::value(report)
         }
         MssqlSnapshotReport::RequestMemory(report) => {
             super::requires_query_grant(policy)?;
@@ -353,31 +341,31 @@ fn qualified_grant_request<'a>(
     }
 }
 
-pub(super) fn captured_with(
-    analysis: crate::MssqlCapturedAnalysis,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
+pub(super) fn captured_with(analysis: crate::MssqlCapturedAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     use crate::MssqlCapturedAnalysis;
+    let kind = LocalCaptureAnalysisKind::Mssql(analysis.kind());
     Ok(match analysis {
         MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => {
             wire::managed_instance_resources::captured_with(&analysis, policy)
         }
         MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,
-        MssqlCapturedAnalysis::MemoryClerks(analysis) => {
-            super::requires_query_grant(policy)?;
-            memory_clerks::captured(&analysis)?
+        MssqlCapturedAnalysis::PoolSettings(analysis) => SavedRead {
+            read: analysis.read(),
+            collected_from: analysis.collected_from(),
+            collected_until: analysis.collected_until(),
+            bytes_read: analysis.bytes_read(),
         }
-        MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => {
-            super::requires_query_grant(policy)?;
-            hyperscale_log_components::captured(&analysis)?
-        }
-        MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured_with(&analysis, policy, masker)?,
+        .with_report(kind, shown_section(analysis.report(), policy))?,
         MssqlCapturedAnalysis::WaitCounters(analysis) => {
             super::requires_query_grant(policy)?;
             wire::wait_counters::captured(&analysis)?
         }
     })
+}
+
+/// A report of labels and values, with only its first entries and only what this reader may see.
+fn shown_section(section: &GenericSection, policy: Option<SqlDisclosure>) -> Value {
+    brief_json(&projected(section, policy))
 }
 
 #[cfg(test)]

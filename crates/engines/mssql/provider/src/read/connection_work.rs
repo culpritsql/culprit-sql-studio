@@ -55,7 +55,7 @@ fn native_error_code(error: &tiberius::error::Error) -> culprit_model::ErrorCode
 pub(crate) fn outcome<T>(result: &ReadResult<T>) -> ReadConnectionOutcome {
     match result {
         Ok(_) => ReadConnectionOutcome::Completed,
-        Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)) => ReadConnectionOutcome::Unconfirmed,
+        Err(error) if error.is_unconfirmed() => ReadConnectionOutcome::Unconfirmed,
         Err(ReadError::Stopped(reason)) => ReadConnectionOutcome::Stopped { reason: *reason },
         Err(ReadError::Source(error)) => ReadConnectionOutcome::Failed { code: error.code, native_code: None },
     }

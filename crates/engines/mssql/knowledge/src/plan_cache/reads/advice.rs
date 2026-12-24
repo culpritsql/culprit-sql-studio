@@ -1,8 +1,9 @@
 //! Read-only index advisor inputs: statements that differ only in literals and Query Store tuning state.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use culprit_model::workload::QueryFamily;
+use culprit_check_kit::workload_family::{FAMILIES_READ, families_left_out};
+use culprit_model::{QueryFamilyGrouping, i18n::Message, workload::QueryFamily};
 
 use crate::plan_cache::reads::cached_statements::{bind_hashes, hash_placeholders, valid_hash};
 use crate::row::NativeRow;
@@ -50,7 +51,7 @@ WITH native_statements AS (
   ELSE NULL END AS owned_cache_bytes
  FROM native_statements
 )
-SELECT TOP 15 CONVERT(varchar(20), st.query_hash, 1) AS query_hash,
+SELECT TOP ({FAMILIES_READ}) CONVERT(varchar(20), st.query_hash, 1) AS query_hash,
   COUNT(DISTINCT HASHBYTES('SHA2_256', LEFT({body}, 4000))) AS variants, SUM(st.execution_count) AS executions,
   SUM(st.total_elapsed_time) / 1000.0 AS total_ms,
   CASE WHEN COUNT_BIG(owned_cache_bytes)=COUNT_BIG(*) THEN SUM(owned_cache_bytes) END AS cached_bytes,
@@ -68,8 +69,12 @@ ORDER BY variants DESC OPTION(MAXDOP 1)
     )
 }
 
+/// More than the read can return, so that the reader never cuts it.
+pub const MOST_ROWS: usize = FAMILIES_READ + 1;
+
 pub struct QueryFamilies {
     pub families: Vec<QueryFamily>,
+    pub left_out: Option<Message>,
     pub cache_failure: Option<culprit_model::Error>,
 }
 
@@ -83,16 +88,22 @@ pub async fn query_families<R: SqlServerSession>(
     // Families whose heaviest member reads the catalog (a monitoring tool's): no application literals to fix.
     let mut monitoring: HashSet<String> = HashSet::new();
     let has_query_store = query_store.is_some();
+    // The copies of each family that was read, also of those that a monitoring tool sent.
+    let mut copies: HashMap<String, f64> = HashMap::new();
+    let left_out = |copies: &HashMap<String, f64>| {
+        families_left_out(QueryFamilyGrouping::CachedStatements, copies.values().copied())
+    };
     if let Some(reader) = query_store {
         let rows = crate::session::bounded_rows(
             reader,
             &crate::query_store::reads::families::sql(),
             vec![crate::sql_parameter::SqlParameter::Integer(i64::from(window_minutes))],
-            75,
+            crate::query_store::reads::families::MOST_ROWS,
         )
         .await?;
         for row in rows {
             let family = decode_family(&row, FamilySource::QueryStore)?;
+            copies.insert(family.key.clone(), family.variants);
             if culprit_mssql_portable::PLAN_POLICY.is_monitoring_text(&family.sample) {
                 monitoring.insert(family.key);
                 continue;
@@ -110,21 +121,24 @@ pub async fn query_families<R: SqlServerSession>(
     // The plan cache adds memory per family, and stands in for Query Store when it is off.
     families.retain(|family| !monitoring.contains(&family.key));
     if has_query_store && families.is_empty() {
-        return Ok(QueryFamilies { families, cache_failure: None });
+        return Ok(QueryFamilies { families, left_out: left_out(&copies), cache_failure: None });
     }
     let mut parameters = Vec::new();
     bind_hashes(&mut parameters, families.iter().map(|family| family.key.as_str()))?;
     let sql = cache_families_sql(parameters.len());
-    let cached = client.query(&sql, parameters, 16).await.map_err(ReadError::into_error).and_then(|rows| {
+    let cached = client.query(&sql, parameters, MOST_ROWS).await.map_err(ReadError::into_error).and_then(|rows| {
         rows.iter().map(|row| decode_family(row, FamilySource::PlanCache)).collect::<culprit_model::Result<Vec<_>>>()
     });
     let cached = match cached {
         Ok(rows) => rows,
         Err(error) if has_query_store && !stops_remaining_reads(&error) => {
-            return Ok(QueryFamilies { families, cache_failure: Some(error) });
+            return Ok(QueryFamilies { families, left_out: left_out(&copies), cache_failure: Some(error) });
         }
         Err(error) => return Err(error),
     };
+    if !has_query_store {
+        copies.extend(cached.iter().map(|family| (family.key.clone(), family.variants)));
+    }
     for family in cached {
         if monitoring.contains(&family.key) || culprit_mssql_portable::PLAN_POLICY.is_monitoring_text(&family.sample) {
             continue;
@@ -135,7 +149,7 @@ pub async fn query_families<R: SqlServerSession>(
             None => {}
         }
     }
-    Ok(QueryFamilies { families, cache_failure: None })
+    Ok(QueryFamilies { families, left_out: left_out(&copies), cache_failure: None })
 }
 
 #[derive(Clone, Copy)]
@@ -171,3 +185,6 @@ pub fn decode_family(row: &NativeRow, source: FamilySource) -> culprit_model::Re
         query_ids,
     })
 }
+
+#[cfg(test)]
+mod tests;

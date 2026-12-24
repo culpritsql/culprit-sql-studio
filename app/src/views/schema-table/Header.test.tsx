@@ -21,8 +21,9 @@ const series = partial<TableStat>({
   kind: "hypertable",
   has_primary_key: true,
   rows: 35,
-  storage: {
-    hypertable: {
+  native: {
+    engine: "postgres",
+    facts: {
       chunks: 21,
       compressed_chunks: 0,
       dimensions: ["created_at"],
@@ -30,7 +31,6 @@ const series = partial<TableStat>({
         schema: "internal", name: `part_${index}`, compressed: false, rows: 0, total_bytes: 0,
       })),
     },
-    docdb: { tablets: 0, hash_key_columns: null, colocated: true },
   },
 });
 
@@ -46,7 +46,9 @@ test("the admitted table owner selects the badge, row counts and native storage 
   expect(postgres).toContain("Show 20 more (1 remaining)");
   expect(postgres).not.toContain("DocDB tablets");
 
-  const yugabyte = header("yugabyte", series);
+  const yugabyte = header("yugabyte", partial<TableStat>({
+    ...series, native: { engine: "yugabyte", facts: { tablets: 0, hash_key_columns: null, colocated: true } },
+  }));
   expect(yugabyte).toContain("DocDB tablets");
   expect(yugabyte).not.toContain("Hypertable");
   expect(yugabyte).not.toContain("Chunks");
@@ -57,13 +59,13 @@ test("the admitted table owner selects the badge, row counts and native storage 
 test("a hypertable may have a measured zero and no chunk detail, or a label alone", () => {
   const unread = partial<TableStat>({
     ...series,
-    storage: { hypertable: { chunks: 0, compressed_chunks: null, dimensions: [], chunk_details: null } },
+    native: { engine: "postgres", facts: { chunks: 0, compressed_chunks: null, dimensions: [], chunk_details: null } },
   });
   const result = header("postgres", unread);
   expect(result).toContain('<div class="l">Chunks</div><div class="v">0</div>');
   expect(result).toContain("Chunk details could not be read");
   expect(result).not.toContain("in columnstore");
-  const labelOnly = header("postgres", { ...series, storage: null });
+  const labelOnly = header("postgres", { ...series, native: undefined });
   expect(labelOnly).toContain("Hypertable");
   expect(labelOnly).not.toContain("Chunks");
   expect(labelOnly).not.toContain("td-chunks");

@@ -52,6 +52,16 @@ pub trait AnalyticalReadStore: Send + Sync {
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
+    /// One row with one number: the query-history intervals in the window of which no published analysis has a read as
+    /// its input. A hint that an answer can be incomplete, never evidence.
+    async fn unanalyzed_intervals(
+        &self,
+        _contract: &Contract,
+        _request: &PublishedResourceQuery,
+        _byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
     /// Optional discovery capability. Rows are hints until the existing capture proof reader authenticates them.
     async fn incident_candidates(
         &self,
@@ -115,6 +125,14 @@ impl<T: BoundReadback> AnalyticalReadStore for T {
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         self.readback().resource_candidates(contract, request, byte_limit).await
+    }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().unanalyzed_intervals(contract, request, byte_limit).await
     }
     async fn incident_candidates(
         &self,

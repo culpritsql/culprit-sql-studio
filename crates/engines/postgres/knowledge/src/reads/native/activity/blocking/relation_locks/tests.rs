@@ -180,7 +180,7 @@ async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlie
         .unwrap();
     let context = point.blockers[0].output_context.as_ref().unwrap();
     assert_eq!(context.native_wait.as_deref(), Some("Client: ClientWrite"));
-    assert_eq!(context.current_requests.as_deref(), Some("1"));
+    assert_eq!(context.current_requests, Some(culprit_model::Counter::new(1)));
     assert!(context.wait_ms.is_none());
     assert_eq!(context.actor.as_ref(), frame.records[1].facts.as_ref().map(|facts| &facts.key));
 }

@@ -1,5 +1,6 @@
 //! Native OBJECT lock identity and transaction-owned queue evidence. SQL labels establish no lock or cause.
 use super::{ActivityKey, BTreeSet, Deserialize, MAX_BLOCKING_LOOKUPS, ObservationBounds, Serialize, TS};
+use crate::row::{is_address, is_bigint};
 use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
 use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 mod modes;
@@ -27,7 +28,7 @@ impl MssqlObjectLockResource {
             && self.database_id <= i16::MAX as u32
             && self.subtype.as_deref().is_none_or(|value| text(value, 240, true))
             && self.description.as_deref().is_none_or(|value| text(value, 1024, true))
-            && self.created_without_offset.as_deref().is_none_or(native_datetime)
+            && self.created_without_offset.as_deref().is_none_or(culprit_model::time::valid_local_time)
             && self
                 .associated_entity_id
                 .parse::<i32>()
@@ -47,7 +48,7 @@ pub struct MssqlLockTransaction {
 }
 impl MssqlLockTransaction {
     pub fn is_valid(&self) -> bool {
-        count(&self.id, true) && native_datetime(&self.begun_without_offset)
+        count(&self.id, true) && culprit_model::time::valid_local_time(&self.begun_without_offset)
     }
 }
 /// Original native waiting-task pointer joined to this requested lock owner address.
@@ -64,8 +65,8 @@ pub struct MssqlObjectLockWaitEdge {
 }
 impl MssqlObjectLockWaitEdge {
     fn is_valid(&self) -> bool {
-        address(&self.task_address)
-            && address(&self.owner_address)
+        is_address(&self.task_address)
+            && is_address(&self.owner_address)
             && count(&self.waiter_execution_context_id, false)
             && count(&self.blocking_session_id, true)
             && self.blocker_execution_context_id.as_deref().is_none_or(|id| count(id, false))
@@ -93,7 +94,7 @@ impl MssqlObjectLockBlocker {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.owner_type.as_deref().is_none_or(|owner| text(owner, 60, false))
-            && self.owner_id.as_deref().is_none_or(signed_id)
+            && self.owner_id.as_deref().is_none_or(is_bigint)
             && self.owner_guid.as_deref().is_none_or(|guid| text(guid, 36, false))
             && self.transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
             && self.granted_modes.len() <= MAX_NATIVE_RELATION_LOCK_MODES
@@ -119,7 +120,7 @@ impl MssqlObjectLockBlocker {
             && (self.waiting_status.is_none()
                 || self.waiting_mode.is_some() && self.context.has_single_current_request())
             && self.context.complete_request_population
-            && matches!(self.context.current_requests.as_deref(), Some("0" | "1"))
+            && self.context.current_requests.is_some_and(|count| count.get() <= 1)
             && self.context.actor.as_ref().is_some_and(|actor| {
                 if actor.request.is_none() {
                     actor.transaction.as_deref() == self.owner_id.as_deref() && actor.transaction.is_some()
@@ -150,7 +151,7 @@ pub struct MssqlObjectLockPoint {
     pub waiter: ActivityKey,
     pub waiter_matches: bool,
     pub waiter_settled: bool,
-    pub waiter_current_requests: Option<String>,
+    pub waiter_current_requests: Option<culprit_model::Counter>,
     pub waiter_complete_request_population: bool,
     pub waiter_transaction: Option<MssqlLockTransaction>,
     pub resource: Option<MssqlObjectLockResource>,
@@ -228,17 +229,17 @@ impl MssqlObjectLockPoint {
             && key.is_valid()
             && key.request.is_some()
             && ObservationBounds::new(&self.observed_at, &self.settled_at).is_some()
-            && self.waiter_current_requests.as_deref().is_none_or(|requests| count(requests, false))
+            && self.waiter_current_requests.is_none_or(|requests| requests.as_i64().is_some())
             && (!self.waiter_complete_request_population || self.waiter_current_requests.is_some())
             && self.waiter_transaction.as_ref().is_none_or(MssqlLockTransaction::is_valid)
             && self.resource.as_ref().is_none_or(MssqlObjectLockResource::is_valid)
             && self.requested_mode.as_ref().is_none_or(MssqlObjectLockMode::is_valid)
             && (self.requested_mode.is_none() || self.resource.is_some())
             && self.owner_type.as_deref().is_none_or(|owner| text(owner, 60, false))
-            && self.owner_id.as_deref().is_none_or(signed_id)
+            && self.owner_id.as_deref().is_none_or(is_bigint)
             && self.owner_guid.as_deref().is_none_or(|guid| text(guid, 36, false))
             && self.requested_status.as_deref().is_none_or(|status| text(status, 60, false))
-            && self.lock_owner_address.as_deref().is_none_or(address)
+            && self.lock_owner_address.as_deref().is_none_or(is_address)
             && self.lock_request_id.as_deref().is_none_or(|id| count(id, false))
             && self.lock_execution_context_id.as_deref().is_none_or(|id| count(id, false))
             && self.snapshot_limit > 0
@@ -251,10 +252,10 @@ impl MssqlObjectLockPoint {
             && self.blockers.iter().map(|owner| &owner.context.owner).collect::<BTreeSet<_>>().len()
                 == self.blockers.len()
     }
-    pub fn fits_focus(&self, statement: &culprit_model::NativeIdentity, bounds: &ObservationBounds) -> bool {
-        self.resource
-            .as_ref()
-            .is_none_or(|resource| statement.qualifiers.get("database_id") == Some(&resource.database_id.to_string()))
+    /// Only the statement names the database that the locked object must belong to.
+    pub fn fits_focus(&self, statement: Option<&culprit_model::NativeIdentity>, bounds: &ObservationBounds) -> bool {
+        let database = statement.and_then(|statement| statement.qualifiers.get("database_id"));
+        self.resource.as_ref().is_none_or(|resource| database == Some(&resource.database_id.to_string()))
             && bounds.contains(&self.observed_at)
             && bounds.contains(&self.settled_at)
     }
@@ -268,7 +269,7 @@ impl MssqlObjectLockPoint {
             || self.resource.as_ref().is_none_or(|resource| resource.created_without_offset.is_none())
             || self.requested_status.as_deref() != Some("WAIT")
             || !self.waiter_complete_request_population
-            || self.waiter_current_requests.as_deref() != Some("1")
+            || self.waiter_current_requests != Some(culprit_model::Counter::new(1))
             || self
                 .waiter
                 .request
@@ -316,17 +317,5 @@ fn text(value: &str, max: usize, empty: bool) -> bool {
     (empty || !value.is_empty()) && value.len() <= max && !value.chars().any(char::is_control)
 }
 
-fn native_datetime(value: &str) -> bool {
-    value.len() <= 64 && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-}
-
-fn address(value: &str) -> bool {
-    value.len() == 16 && value.bytes().all(|ch| ch.is_ascii_hexdigit())
-}
-
 #[cfg(test)]
 mod tests;
-
-fn signed_id(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|id| id.to_string() == value)
-}

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { NodeProgress } from "../gen/NodeProgress";
 import type { PlanNode } from "../gen/PlanNode";
 import { useSessionProgress } from "../lib/use-session-progress";
+import { waitWords } from "../lib/query-progress";
 import { count, decimal, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
 import { EngineBoundary } from "./EngineBoundary";
@@ -13,40 +14,18 @@ import { QueryProgressMeters } from "./QueryProgressMeters";
 import { CurrentRequestWork } from "./CurrentRequestWork";
 import { RequestPageServerReads } from "./RequestPageServerReads";
 
-/** Plain-language reading of the waits a running statement most often shows. */
-const WAIT_WORDS: [RegExp, () => string][] = [
-  [/^CXPACKET|^CXCONSUMER|^CXSYNC/i, () => t("ui.query_progress.wait.parallel")],
-  [/^PAGEIOLATCH|^IO:|DataFileRead/i, () => t("ui.query_progress.wait.disk")],
-  [/^LCK_|^Lock:|lock/i, () => t("ui.query_progress.wait.lock")],
-  [/^ASYNC_NETWORK_IO|^Client:/i, () => t("ui.query_progress.wait.client")],
-  [/^RESOURCE_SEMAPHORE/i, () => t("ui.query_progress.wait.memory")],
-  [/^SOS_SCHEDULER_YIELD/i, () => t("ui.query_progress.wait.cpu")],
-  [/^WRITELOG|WALWrite/i, () => t("ui.query_progress.wait.log")],
-];
-
-function waitWords(wait: string): string | null {
-  return WAIT_WORDS.find(([re]) => re.test(wait))?.[1]() ?? null;
-}
-
 function nodesOf(n: PlanNode, out: PlanNode[] = []): PlanNode[] {
   out.push(n);
   n.children.forEach((c) => nodesOf(c, out));
   return out;
 }
 
-function rowRatio({ rows, est_rows: estimate }: NodeProgress): number | null {
-  return rows != null && Number.isFinite(rows) && rows >= 0
-    && estimate != null && Number.isFinite(estimate) && estimate >= 1
-    ? rows / estimate
-    : null;
-}
-
 /** Drawn over a plan card: how far the operator is, done ticks, dimmed waiting steps, a ring on the busiest one. */
-function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: boolean; box: { x: number; y: number; w: number; h: number } }) {
+export function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: boolean; box: { x: number; y: number; w: number; h: number } }) {
   if (!p) return null;
-  const ratio = rowRatio(p);
-  const over = ratio != null && ratio > 1.5;
-  const fraction = p.state === "done" ? 1 : p.state === "pending" ? 0 : ratio == null ? null : Math.min(ratio, 0.99);
+  const over = p.over_estimate != null;
+  // A step that hasn't started has nothing to fill, whatever else is unknown about it.
+  const fraction = p.fraction ?? (p.state === "pending" ? 0 : null);
   const busy = p.state === "running" && (p.rows == null || p.rows === 0);
   return (
     <span className={`po po-${p.state} ${hot ? "po-hot" : ""} ${over ? "po-over" : ""}`} style={{ left: box.x, top: box.y, width: box.w, height: box.h }} aria-hidden>
@@ -57,8 +36,8 @@ function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: bo
           </>
         ) : p.state === "pending" ? (
           t("ui.query_progress.step_waiting")
-        ) : over ? (
-          t("ui.query_progress.step_over", { times: count(ratio) })
+        ) : p.over_estimate != null ? (
+          t("ui.query_progress.step_over", { times: count(p.over_estimate) })
         ) : p.rows == null || p.rows === 0 ? (
           t("ui.query_progress.step_working")
         ) : fraction != null ? (
@@ -205,7 +184,7 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
             </div>
             {progress.wait && (
               <div className="qp-wait" title={progress.wait}>
-                {waitWords(progress.wait) ?? t("ui.query_progress.waiting_on", { wait: progress.wait })}
+                {waitWords(progress.wait, progress.wait_class)}
                 {progress.wait_ms != null && progress.wait_ms >= 1000 ? ` · ${duration(progress.wait_ms)}` : ""}
               </div>
             )}

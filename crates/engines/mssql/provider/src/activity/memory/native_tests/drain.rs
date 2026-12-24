@@ -5,6 +5,7 @@ use super::{
     reservations::{self, HolderRequirement},
 };
 use crate::{read::invalid_data, test_support::save_cost_receipt};
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_knowledge::request_work::memory::{
     ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
@@ -51,9 +52,7 @@ pub(super) async fn prove(fixture: &mut Fixture) -> Result<()> {
         if waiter.state != ExecutionGrantState::Granted {
             continue;
         }
-        if !waiter.granted_kibibytes.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|amount| amount > 0))
-            || waiter.granted_without_offset.is_none()
-        {
+        if !waiter.granted_kibibytes.is_some_and(|amount| amount.get() > 0) || waiter.granted_without_offset.is_none() {
             return Err(invalid_data());
         }
         return save_cost_receipt(
@@ -82,10 +81,8 @@ fn require_original_resource_shortfall(waiter: &NativeExecutionGrant) -> Result<
     let resource = waiter.resource_observation.as_ref().ok_or_else(invalid_data)?;
     let available =
         resource.available_kibibytes.as_deref().ok_or_else(invalid_data)?.parse::<i64>().map_err(|_| invalid_data())?;
-    let required =
-        waiter.required_kibibytes.as_deref().ok_or_else(invalid_data)?.parse::<u64>().map_err(|_| invalid_data())?;
-    let requested =
-        waiter.requested_kibibytes.as_deref().ok_or_else(invalid_data)?.parse::<u64>().map_err(|_| invalid_data())?;
+    let required = waiter.required_kibibytes.ok_or_else(invalid_data)?.get();
+    let requested = waiter.requested_kibibytes.ok_or_else(invalid_data)?.get();
     if waiter.queue.next_candidate != Some(true)
         || required == 0
         || required > requested
@@ -118,7 +115,7 @@ mod tests {
     use super::*;
 
     async fn original() -> NativeExecutionGrant {
-        let mut reader = crate::activity::memory::tests::successful();
+        let mut reader = culprit_mssql_knowledge::activity::reads::held::memory::fixture::successful();
         let captured = reader.capture_memory().await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         captured.observations.into_iter().next().unwrap()
@@ -130,7 +127,7 @@ mod tests {
         let mut waiting = granted.clone();
         waiting.state = ExecutionGrantState::Waiting;
         waiting.granted_without_offset = None;
-        waiting.granted_kibibytes = Some("0".into());
+        waiting.granted_kibibytes = Some(Counter::new(0));
         assert!(waiting.is_valid() && granted.is_valid());
         assert!(same_original_waiter(&waiting, &granted));
         #[derive(Debug)]
@@ -179,11 +176,13 @@ mod tests {
 
     #[tokio::test]
     async fn native_shortfall_rejects_non_shortfall_zero_required_and_non_next_candidate_waiters() {
-        use crate::{activity::memory::tests, resources::test_support::replace, value::Val};
+        use crate::resources::test_support::replace;
+        use crate::value::Val;
         let holder = replace(
-            &tests::row(),
+            &culprit_mssql_knowledge::activity::reads::held::memory::fixture::row(),
             &[
                 ("edition", Val::Int(3)),
+                ("major", Val::Int(16)),
                 ("grant_requested_memory_kb", Val::Int(181_304)),
                 ("grant_required_memory_kb", Val::Int(512)),
                 ("grant_granted_memory_kb", Val::Int(181_304)),
@@ -205,11 +204,11 @@ mod tests {
                 ("grant_is_next_candidate", Val::Int(1)),
             ],
         );
-        let mut reader = tests::reader(vec![
+        let mut reader = culprit_mssql_knowledge::activity::reads::held::memory::fixture::reader(vec![
             Ok(vec![crate::instance::test_support::metadata()]),
             Ok(vec![crate::instance::test_support::epoch(100)]),
-            Ok(vec![crate::activity::database_context::tests::row(3)]),
-            Ok(tests::columns()),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3)]),
+            Ok(culprit_mssql_knowledge::activity::reads::held::memory::fixture::columns()),
             Ok(vec![holder, waiter]),
         ]);
         let frame = reader.observe_memory().await.unwrap();
@@ -217,10 +216,10 @@ mod tests {
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let waiter = observations.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
         require_original_resource_shortfall(waiter).unwrap();
-        for (available, required, next) in [("181304", "512", true), ("76456", "0", true), ("76456", "512", false)] {
+        for (available, required, next) in [("181304", 512, true), ("76456", 0, true), ("76456", 512, false)] {
             let mut changed = waiter.clone();
             changed.resource_observation.as_mut().unwrap().available_kibibytes = Some(available.into());
-            changed.required_kibibytes = Some(required.into());
+            changed.required_kibibytes = Some(Counter::new(required));
             changed.queue.next_candidate = Some(next);
             assert!(require_original_resource_shortfall(&changed).is_err());
         }

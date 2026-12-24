@@ -56,7 +56,9 @@ fn original_request<Request: RequestObservation>(
     row: &ExecutionGrantObservation<Request>,
 ) -> bool {
     row.request.as_ref().is_some_and(|request| {
-        request.key() == origin.actor && request.statement_identity() == Some(origin.statement_identity)
+        request.key() == origin.actor
+            && origin.statement_identity.is_some()
+            && request.statement_identity() == origin.statement_identity
     })
 }
 

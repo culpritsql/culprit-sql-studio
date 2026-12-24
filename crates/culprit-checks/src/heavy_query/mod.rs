@@ -3,26 +3,29 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-    Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
+    SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
-        complete_workload, query_stopped,
+        complete_workload, query_is_history, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
-        QueryImpact, query_impact, rate_per_day_of, scans_sentence, severity_for_statement_share, statement_runs,
+        QueryImpact, is_heavy_share, query_impact, rate_per_day_of, reads_for_nothing, scans_sentence,
+        severity_for_statement_share, statement_runs,
     },
 };
 use culprit_model::{
-    CheckId, CheckPlans, Fix, Metric, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
+    CheckPlans, Fix, MetricKey, PlanPolicy, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::IndexStat,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, FindingFacts, FindingRole, QueryRef, Subject,
         SubjectKind,
     },
-    format, key,
+    format,
+    i18n::Message,
+    key,
     plan::{
         INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanInsight, PlanNode, PortablePlan as Plan,
         PortablePlanRule,
@@ -46,20 +49,17 @@ pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
-pub use shared::{average_metrics, describe_node, reads_table};
+pub use shared::{describe_node, reads_table};
 pub use writes::WriteFacts;
 
 use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};
 use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
-use idle::NOTHING_READS;
 use rewrite::narrowing_above;
 use shape::calls;
 
-pub const ID: &str = "heavy-query";
-const HEAVY_SHARE: f64 = 0.05;
-const HEAVY_QUERIES: usize = 6;
+pub const ID: &str = SharedCheck::HeavyQuery.name();
 
 /// Only an admitted native plan can supply a catalog-qualified lookup.
 pub struct StatementPlan {
@@ -104,7 +104,7 @@ pub struct Context<'a> {
 
 impl Context<'_> {
     pub fn handle(&self, query: &QueryStat) -> culprit_check_kit::statement_handle::Handle {
-        self.support.rules().query_handle_of(query)
+        self.support.rules().query_handle_of(query, self.profile.grammar())
     }
 
     /// Resolve portable observations for one selected row, using only its admitted plan.
@@ -132,8 +132,8 @@ impl Context<'_> {
             }
         }
         proof.kind = Some(statement_kind(&query.text, self.profile, plan));
-        proof.verb = culprit_check_kit::statement_handle::first_verb(culprit_model::sql::main_statement(&query.text))
-            .map(|(_, verb)| verb);
+        proof.verb =
+            culprit_check_kit::statement_handle::first_verb(&query.text, self.profile.grammar()).map(|(_, verb)| verb);
         proof.session_statement = culprit_model::sql::is_session_statement(&query.text);
         proof.material_index_work = plan.is_some()
             && culprit_check_kit::workload_finding::index_work_is_material(
@@ -154,15 +154,13 @@ impl Context<'_> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Work)],
-        || culprit_check_kit::CheckText {
-            title: culprit_model::t!("check.heavy_query.info.title"),
-            description: culprit_model::t!("check.heavy_query.info.description"),
-        },
-    );
+    let mut decl =
+        CheckDecl::new(SharedCheck::HeavyQuery, Category::Queries, &[Requirement::Query(QueryMeasure::Work)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.heavy_query.info.title"),
+                description: culprit_model::t!("check.heavy_query.info.description"),
+            }
+        });
     decl.refine_role = Some(FindingRole::HeavyQuery);
     decl
 });
@@ -207,6 +205,12 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         &DECLARATION
     }
 
+    /// Statements that stopped running don't take the places of those that still run.
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        let history = query_is_history(case.snapshot.workload.as_ref(), case.query, case.complete);
+        Some(WorstCases { most: 6, of: if history { "stopped" } else { "running" } })
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let profile = self.catalog.require_scan(scan)?;
         let base = scan.base().fields();
@@ -215,19 +219,15 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         let mut selected = Vec::new();
         for (position, query) in workload.queries.iter().enumerate() {
             let share = workload.statement_share(query);
-            if share >= HEAVY_SHARE && scan.application_query_profile(position, self.plans).is_some() {
+            if is_heavy_share(share) && scan.application_query_profile(position, self.plans).is_some() {
                 selected.push((position, query, share));
             }
         }
         selected.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let (history, running): (Vec<_>, Vec<_>) = selected
-            .into_iter()
-            .partition(|(_, query, _)| culprit_check_kit::evidence::query_is_history(Some(workload), query, complete));
+        selected.sort_by_key(|(_, query, _)| query_is_history(Some(workload), query, complete));
         let cx = self.context(base, profile, complete);
-        Ok(running
+        Ok(selected
             .into_iter()
-            .take(HEAVY_QUERIES)
-            .chain(history.into_iter().take(HEAVY_QUERIES))
             .map(|(position, query, _)| decision(decide(&cx, base, query, cx.read(position, query))))
             .collect())
     }
@@ -598,7 +598,7 @@ fn title_form<P, C, V, W>(q: &QueryStat<P, C, V, W>, kind: StatementKind, idle: 
     let Some((reads, rows)) = q.reads_per_execution().zip(q.rows_per_execution()) else {
         return TitleForm::Share;
     };
-    if rows < 1.0 && reads >= NOTHING_READS {
+    if reads_for_nothing(reads, rows) {
         let returns = if rows <= 0.0 { Returns::Nothing } else { Returns::LessThanARow };
         return TitleForm::ReadsForNothing { reads, returns };
     }
@@ -608,30 +608,29 @@ fn title_form<P, C, V, W>(q: &QueryStat<P, C, V, W>, kind: StatementKind, idle: 
 
 /// Restate only a share title. A title naming wasted reads is already more specific.
 pub(crate) fn title_with_cost<P, C, V, W: ExaminedWait>(
-    cost: &culprit_model::i18n::Message,
+    cost: &Message,
     query: &QueryStat<P, C, V, W>,
-    handle: &str,
+    handle: Message,
     profile: &Profile,
     input: Option<PlanInput<'_>>,
     source: WaitSource,
     stopped: bool,
-) -> Option<culprit_model::i18n::Message> {
+) -> Option<Message> {
     let kind = statement_kind(&query.text, profile, input);
     let idle = idle_time(source, query, profile.statement_metrics().reads);
     if title_form(query, kind, idle.is_some()) != TitleForm::Share {
         return None;
     }
-    let handle = culprit_check_kit::statement_handle::capitalize(handle);
     let tense = if stopped { "past" } else { "present" };
     Some(match idle {
         Some(idle) => culprit_model::message!(
             "check.heavy_query.title.cost_idle",
-            handle = &handle,
+            handle = handle,
             tense = tense,
             cost = cost,
-            idle = idle.title_tail(profile)
+            idle = culprit_model::i18n::recipe(|| idle.title_tail(profile))
         ),
-        None => culprit_model::message!("check.heavy_query.title.cost", handle = &handle, tense = tense, cost = cost),
+        None => culprit_model::message!("check.heavy_query.title.cost", handle = handle, tense = tense, cost = cost),
     })
 }
 
@@ -970,5 +969,8 @@ fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<
 }
 
 fn query_title(cx: &Context<'_>, query: &QueryStat) -> String {
-    culprit_check_kit::statement_handle::capitalize(&cx.handle(query).words())
+    cx.handle(query).leading_words()
 }
+
+#[cfg(test)]
+mod tests;

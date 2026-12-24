@@ -1,14 +1,16 @@
 //! Interpret native synchronous statistics waits against their selected database and time window.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
 use culprit_model::workload::QueryStat;
-use culprit_model::{CheckId, Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
+use culprit_model::{Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
 
 use crate::activity::waits::SYNC_STATS_WAIT;
 const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
@@ -16,9 +18,8 @@ const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
 const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("sync-stats-refresh").expect("declared check ID");
     super::declaration(
-        id,
+        MssqlCheck::SyncStatsRefresh,
         Category::Configuration,
         &[Requirement::Observed(
             Observation::SyncStatsWaits,
@@ -104,7 +105,6 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
         .collect();
     queries.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
     let query_wait_ms: f64 = queries.iter().map(|(_, ms)| *ms).sum();
-    queries.truncate(5);
 
     let wait_ms = db_wait.0.max(query_wait_ms);
     if wait_ms < MIN_TOTAL_WAIT_MS {
@@ -119,15 +119,20 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
     let async_off = crate::catalog::settings::SettingsCatalog::Database
         .switch(&snapshot.settings, "is_auto_update_stats_async_on")
         == Some(false);
-    let hourly = hours.map(|h| wait_ms / h);
-    let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
-        Severity::High
-    } else if async_off || hourly.is_some_and(|rate| rate >= MIN_HOURLY_WAIT_MS * 10.0) {
-        Severity::Medium
-    } else {
-        Severity::Low
+    let severity = match hours.map(|hours| wait_ms / hours) {
+        Some(hourly) if async_off && hourly >= HIGH_HOURLY_WAIT_MS => Severity::High,
+        Some(hourly) if async_off || hourly >= MIN_HOURLY_WAIT_MS * 10.0 => Severity::Medium,
+        // Over a period nobody knows, any amount could be small.
+        _ => Severity::Low,
     };
-    Some(SyncStatsCase { database: &snapshot.server.database, wait_ms, tasks: db_wait.1, async_off, severity, queries })
+    Some(SyncStatsCase {
+        database: &snapshot.server.database,
+        wait_ms,
+        tasks: db_wait.1,
+        async_off,
+        severity,
+        queries: first_few(5, queries),
+    })
 }
 
 fn verdict(case: &SyncStatsCase<'_>) -> Verdict {

@@ -2,6 +2,7 @@ import type { Actionability } from "../gen/Actionability";
 import type { OperationalCounterKind } from "../gen/OperationalCounterKind";
 import type { Report } from "../gen/Report";
 import { bytes, count } from "../lib/format";
+import { worstFinding } from "../lib/health";
 import { key, t } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { counters, sequences as sequencesOf, spaces as spacesOf } from "../lib/observations";
@@ -55,10 +56,11 @@ export function OperationalHealth({ report, panels }: { report: Report; panels?:
   const counterRows = counters(s);
   const allSequences = sequencesOf(s);
   const issues = (report.findings ?? []).filter((f) => f.facts?.signal_slot === "operational-health");
+  const worst = worstFinding(report, (f) => f.facts?.signal_slot === "operational-health");
   const flagged = new Set(issues.map((f) => f.subject.name));
   const sequences = [...allSequences].sort((a, b) => Number(flagged.has(b.name)) - Number(flagged.has(a.name))).slice(0, 100);
   return <EvidencePanel layout="folded" title={t("ui.operational_health.title")} lede={issues[0]?.title}
-    tag={issues.length > 0 ? <span className="tag medium">{t("ui.operational_health.related_findings", { count: String(issues.length) })}</span> : undefined}>
+    tag={issues.length > 0 ? <span className={worst && worst.severity !== "low" ? `tag ${worst.severity}` : "tag"}>{t("ui.operational_health.related_findings", { count: String(issues.length) })}</span> : undefined}>
     {spaces.length > 0 && <div className="operational-grid">{spaces.map((sp) => {
       const growth = sp.growth_enabled === null ? "unmeasured" : sp.growth_enabled ? "configured" : "unavailable";
       return <div className="operational-card" key={`${sp.scope}:${sp.name}`}>

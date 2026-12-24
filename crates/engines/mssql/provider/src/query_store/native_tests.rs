@@ -5,6 +5,7 @@ use crate::{
     conn::{Pool, SessionKind},
     read::Parameter,
 };
+use culprit_model::Counter;
 use culprit_model::{
     Coverage, MeasurementScope, Result, SourceState,
     plan::DefinitionPayload,
@@ -179,7 +180,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                     .payloads(&[definition.id.parse().unwrap()], definitions::PayloadRead::Inline(256 * 1024), false)
                     .unwrap();
                 let rows = reader.read(&sql, params, 1).await.unwrap();
-                let provenance = crate::statement_origin::read(&rows[0], rows[0].str("payload").as_deref());
+                let provenance = culprit_mssql_knowledge::statement_origin::fixture::read(
+                    &rows[0],
+                    rows[0].str("payload").as_deref(),
+                );
                 assert_eq!(provenance.template_id, Some(crate::statement_origin::template_id(monitoring_sql)));
                 collector_visible = true;
             }
@@ -188,12 +192,15 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             if row.string("query_id") != query_id {
                 continue;
             }
-            let QueryStoreFragment::QueryRuntime(raw) =
-                decode::record(&row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
-            else {
+            let QueryStoreFragment::QueryRuntime(raw) = culprit_mssql_knowledge::query_store::reads::fixture::record(
+                &row,
+                TelemetryStream::QueryRuntime,
+                StatementReferences::default(),
+            )
+            .unwrap() else {
                 unreachable!()
             };
-            let n = raw.executions.parse::<u64>().unwrap();
+            let n = raw.executions.get();
             runtime_count += n;
             duration_us += raw.metric(&RuntimeMetricKey::Duration).unwrap().average.unwrap() * n as f64;
             cpu_us += raw.metric(&RuntimeMetricKey::CpuTime).unwrap().average.unwrap() * n as f64;
@@ -228,7 +235,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let memory = compilations[0].memory.expect("Query Store retains per-query compiler memory");
     assert!(memory.is_valid());
     assert!(memory.average_kb.is_some() && memory.last_kb.is_some() && memory.maximum_kb.is_some());
-    let gateways = crate::compiler_gateways::read(&mut reader, 512).await.unwrap();
+    let gateways = culprit_mssql_knowledge::request_work::compiler::reads::read(&mut reader, 512).await.unwrap();
     assert!(!gateways.is_empty());
     assert!(gateways.iter().all(|gateway| {
         let (key, counters) = gateway.sample().unwrap().into_parts();
@@ -236,8 +243,11 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             && counters.is_valid()
             && culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts::from_counters(&counters).is_ok()
     }));
-    let compile_queue = crate::queues::read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
-    assert_eq!(compile_queue.count, "0");
+    let compile_queue =
+        culprit_mssql_knowledge::operations::reads::queues::read(&mut reader, QueueKind::CompilationRequests)
+            .await
+            .unwrap();
+    assert_eq!(compile_queue.count, Counter::new(0));
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =
@@ -246,7 +256,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );
-    reader.read(&families::sql(), vec![Parameter::Integer(60)], 75).await.unwrap();
+    reader.read(&families::sql(), vec![Parameter::Integer(60)], families::MOST_ROWS).await.unwrap();
     let tuning = tuning::read(&mut reader).await;
     let definitions = reader.definitions(&plans, definitions::Kind::Plan, 2 * 1024 * 1024).await.unwrap();
     assert!(definitions.iter().all(|row| row.payload.text().is_some_and(|text| text.contains("ShowPlanXML"))));
@@ -254,7 +264,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     reader.waits(60, Some(&plans)).await.unwrap();
     let options =
         SnapshotOptions { top_queries: 10, plans: 1, ..SnapshotOptions::default() }.with_window_minutes(60).unwrap();
-    let app = crate::workload::from_query_store(&mut reader, &options).await.unwrap();
+    let app = culprit_mssql_knowledge::query_store::reads::workload::history::fixture::from_query_store(
+        &mut reader,
+        &options,
+    )
+    .await
+    .unwrap();
     assert_eq!(app.query_identities.get(&query_id), Some(&query_identity));
     let query = app.workload.queries.iter().find(|row| row.id == query_id).expect("interactive query");
     assert!(query.text.contains("private-query-store-canary"));
@@ -271,7 +286,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             OperationalRows::Spaces(rows) => {
                 assert!(rows.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid()))
             }
-            OperationalRows::Files { spaces, files } => {
+            OperationalRows::Files { spaces, files, .. } => {
                 assert!(
                     spaces.iter().all(|row| culprit_model::ids::valid_evidence_key(&row.key) && row.space.is_valid())
                 );
@@ -351,13 +366,13 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     );
     assert!(native_counters.sample.counters.iter().all(|row| row.is_valid()));
     assert!(!crate::performance::application(&native_counters.sample.counters).is_empty());
-    for kind in crate::queues::KINDS {
-        let queue = crate::queues::read(&mut operations, kind).await.unwrap();
+    for kind in culprit_mssql_knowledge::operations::reads::queues::KINDS {
+        let queue = culprit_mssql_knowledge::operations::reads::queues::read(&mut operations, kind).await.unwrap();
         assert_eq!(queue.scope, MeasurementScope::Database);
         assert!(queue.is_valid());
     }
-    let store = crate::version_store::read(&mut operations).await.unwrap();
-    assert!(crate::version_store::bytes(&store).is_some());
+    let store = culprit_mssql_knowledge::operations::reads::version_store::read(&mut operations).await.unwrap();
+    assert!(culprit_mssql_knowledge::operations::reads::version_store::bytes(&store).is_some());
     assert!(store.is_valid());
     let (replicas, _) =
         crate::replication::read_selected(&mut operations, 3, 100).await.unwrap().into_records(true, None);
@@ -391,7 +406,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             assert!(values.iter().all(|value| value.value.is_some() && value.value_in_use.is_some()));
         }
     }
-    let topology = crate::processors::read(&mut operations, false).await.unwrap();
+    let topology = culprit_mssql_knowledge::resources::reads::processors::read(&mut operations, false).await.unwrap();
     assert!(topology.application().0.is_some_and(|processors| processors > 0.0));
     assert!(topology.application().1.is_some_and(|nodes| nodes > 0.0));
     let gauges = topology.gauges();
@@ -408,7 +423,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let tuning_layout = crate::query_store::tuning::Layout::read(&mut operations).await.unwrap();
     for kind in crate::query_store::tuning::Kind::ALL {
         let facts = crate::query_store::tuning::read_kind(&mut operations, kind, &tuning_layout, 512).await.unwrap();
-        if let Some(facts) = facts {
+        if let Some(facts) = facts.map(|facts| facts.rows) {
             assert!(facts.iter().all(|row| row.evidence().is_valid()));
             if matches!(kind, crate::query_store::tuning::Kind::Hints) {
                 assert!(facts.iter().any(|fact| matches!(
@@ -422,17 +437,24 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(cache.counters().iter().all(culprit_model::native_counters::NativeCounterSample::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
     let mut wait_reader = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
-    let native_waits = crate::waits::read(&mut wait_reader, crate::waits::Scope::Server, crate::waits::MAX_WAIT_TYPES)
-        .await
-        .map_err(crate::read::ReadError::into_error)
-        .unwrap();
+    let native_waits = culprit_mssql_knowledge::activity::reads::waits::read(
+        &mut wait_reader,
+        culprit_mssql_knowledge::activity::reads::waits::Scope::Server,
+        culprit_mssql_knowledge::activity::reads::waits::MAX_WAIT_TYPES,
+    )
+    .await
+    .map_err(crate::read::ReadError::into_error)
+    .unwrap();
     assert!(!native_waits.is_empty());
     assert!(native_waits.iter().all(|row| {
         culprit_model::ids::valid_evidence_key(&row.name)
             && row.scope == MeasurementScope::Server
             && row.counts() != Default::default()
     }));
-    let sampled = crate::pressure::sample(&mut wait_reader, crate::waits::Scope::Server, 1).await.unwrap();
+    let sampled =
+        crate::pressure::sample(&mut wait_reader, culprit_mssql_knowledge::activity::reads::waits::Scope::Server, 1)
+            .await
+            .unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
     assert_eq!(wait_reader.close().await, SourceShutdown::Quiescent);
@@ -441,7 +463,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         end: (now - chrono::Duration::hours(1)).to_rfc3339(),
     };
     let recent = Period { start: baseline.end.clone(), end: now.to_rfc3339() };
-    crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap();
+    // Query Store was turned on minutes ago: nothing is recorded of the earlier hour, and only a part of this one.
+    let compared = crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
+    assert_eq!(compared.baseline_coverage, 0.0);
+    assert!(compared.recent_coverage.is_some_and(|share| share > 0.0 && share < 1.0), "{:?}", compared.recent_coverage);
     reader.definitions(std::slice::from_ref(&query_id), definitions::Kind::Query, 256 * 1024).await.unwrap();
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
@@ -493,7 +518,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
         .find(|metric| metric.template_id == crate::statement_origin::template_id(sql))
         .unwrap();
     assert_eq!(successful.completed_tasks, 2);
-    assert_eq!(successful.rows_decoded, "2");
+    assert_eq!(successful.rows_decoded, Counter::new(2));
     assert_eq!(successful.failures, 0);
     let timed = metrics.templates.iter().find(|metric| metric.timeouts > 0).unwrap();
     assert_eq!(timed.timeouts, 1);

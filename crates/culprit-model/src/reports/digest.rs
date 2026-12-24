@@ -39,6 +39,12 @@ pub struct Digest {
     /// Every finding about the database as it runs now: what the next digest compares with, so a scheduled job can
     /// keep this digest instead of the report (which holds statement text and parameter values).
     pub findings: Vec<DigestFinding>,
+    /// The IDs of the findings that the report left out of a full list. They are neither new nor fixed next time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<crate::FindingId>,
+    /// Says that `findings` isn't all of them; `None` when no list was full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlisted_note: Option<String>,
     /// The queries that used the most database time over the window, most first (`--top-queries`, 5 by default).
     pub top_queries: Vec<DigestTopQuery>,
     /// What the index advisor suggests creating and dropping, Azure SQL's own recommendations included.
@@ -208,7 +214,7 @@ pub struct DigestChanges {
     /// Active then, gone or stopped now.
     pub fixed: Vec<DigestFinding>,
     /// Active both times, more severe now. Findings that count events since startup (lock escalations) are in `again`
-    /// instead: they turn High when the count grew.
+    /// instead: they turn High when the count grew. Also those that only now have a place on a full list, with a `note`.
     pub worse: Vec<DigestFinding>,
     /// Active both times, and what it counts since startup (lock escalations) happened again in between: each item's
     /// `count_since` says how many times.
@@ -240,6 +246,9 @@ pub struct DigestFinding {
     pub impact: String,
     /// The severity it had in the previous digest, for a finding that got worse.
     pub was: Option<Severity>,
+    /// In `since.worse` only: why its earlier severity isn't known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// In `top` only: the titles of the other active findings about the same query, table or index.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,

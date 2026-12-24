@@ -6,6 +6,8 @@ use crate::native_failures::extended_events::{
 };
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{database_identity, instance, sources};
@@ -13,6 +15,9 @@ use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{Error, ErrorCode, Result, SharedResourceKind, t};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourcePartition};
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 
 const MIN_NATIVE_MAJOR: u32 = 14;
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
@@ -323,18 +328,22 @@ pub struct Capture {
     state: Option<VerifiedOwner>,
 }
 
-impl Capture {
-    pub fn new(subject: &CollectionSubject, maximum_rows: u32, host: String, port: u16) -> Result<Self> {
+/// The failures that the server's own event session kept.
+#[derive(Clone, Copy)]
+pub struct NativeFailuresRequest;
+
+impl FrozenRequest for NativeFailuresRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Capture> {
         subject.validate()?;
-        match subject {
+        match &subject {
             CollectionSubject::Database => {}
             CollectionSubject::Shared { resource }
                 if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance => {}
             _ => return Err(unsupported()),
         }
-
-        let limit = MAX_EVENT_ROWS.min(maximum_rows as usize);
-        Ok(Self { subject: subject.clone(), limit, host, port, state: None })
+        let limit = MAX_EVENT_ROWS.min(budget.max_snapshot_rows as usize);
+        Ok(Capture { subject, limit, host, port, state: None })
     }
 }
 
@@ -671,3 +680,6 @@ WHERE s.name=@P1 AND c.event_session_id=@P2 AND {generation_matches}
  AND t.target_name=N'ring_buffer' OPTION(MAXDOP 1)"#
     )
 }
+
+#[cfg(test)]
+mod tests;

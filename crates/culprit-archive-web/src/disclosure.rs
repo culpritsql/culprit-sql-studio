@@ -8,8 +8,7 @@ use culprit_model::{
     error::{Error, Result},
     error_detail::DeliveryProblem,
 };
-use culprit_plans::PlanDiff;
-use culprit_plans::export::{diff_for_publication, export_published_diff_in, export_published_plan_in};
+use culprit_plans::export::{export_published_diff_in, export_published_plan_in};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 use crate::{ExportDiffBody, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
@@ -33,12 +32,6 @@ pub(crate) fn artifact_plans(
         *stored = plan(stored, roster)?;
     }
     Ok(())
-}
-
-pub(crate) fn diff(diff: PlanDiff, a: &Plan, roster: &Roster) -> Result<PlanDiff> {
-    let scope = plan_scope(roster);
-    let policy = SqlDisclosure::redacted(scope.open(a)?.policy());
-    Ok(diff_for_publication(diff, policy))
 }
 
 pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<culprit_model::plan::export::ExportFile> {
@@ -99,9 +92,8 @@ pub(crate) fn collect_claimed_engines<T: culprit_model::EngineOwners<EngineId>>(
     Ok(engines)
 }
 
-/// Enforce roster admission, destination database consistency, grammar-aware incident SQL/message redaction, and
-/// client/application/session-context withholding before `/api/archive/incident` or `/api/archive/window` publishes
-/// an [`culprit_core::IncidentReadReport`] (`A6`).
+/// Enforce roster admission, destination database consistency, and grammar-aware incident SQL/message redaction
+/// before `/api/archive/incident` or `/api/archive/window` publishes an [`culprit_core::IncidentReadReport`] (`A6`).
 pub(crate) fn incident_report(
     report: &mut culprit_core::IncidentReadReport,
     expected_database: &culprit_protocol::IncidentDatabaseSelector,
@@ -134,15 +126,6 @@ pub(crate) fn incident_report(
         };
         for owner in targets {
             incident.redact_for_grammar(owner.grammar())?;
-        }
-        incident.caller = None;
-        for query in incident
-            .affected_queries
-            .iter_mut()
-            .chain(&mut incident.culprit_queries)
-            .chain(&mut incident.candidate_queries)
-        {
-            query.caller = None;
         }
     }
     Ok(())

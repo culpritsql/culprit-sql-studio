@@ -501,4 +501,22 @@ mod tests {
         assert_eq!(report.summary, t!("view.mssql_agent_jobs.summary.not_applicable"));
         assert_eq!(report.limitations, vec![t!("view.jobs.limit.read")]);
     }
+
+    #[test]
+    fn a_service_that_changed_or_is_missing_during_the_read_leaves_the_window_open() {
+        let meta = metadata(MssqlAgentAvailability::Supported);
+        let before = context(MssqlAgentContextBound::Before, "2026-01-01T10:00:00Z", Some(4));
+        let after = context(MssqlAgentContextBound::After, "2026-01-01T10:00:02Z", Some(4));
+        assert!(qualified_active_bounds(&meta, [&before, &after], true).is_some());
+
+        let mut restarted = after.clone();
+        restarted.services[0].started_with_offset = Some("2026-01-01T10:00:01+00:00".into());
+        let mut cut = after.clone();
+        cut.services_limited = true;
+        for after in [&restarted, &cut] {
+            assert!(qualified_active_bounds(&meta, [&before, after], true).is_none());
+        }
+        let without = |context: &MssqlAgentContext| MssqlAgentContext { services: vec![], ..context.clone() };
+        assert!(qualified_active_bounds(&meta, [&without(&before), &without(&after)], true).is_none());
+    }
 }

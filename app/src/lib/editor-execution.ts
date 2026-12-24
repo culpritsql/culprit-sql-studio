@@ -3,6 +3,7 @@ import type { ExplainMode } from "../gen/ExplainMode";
 import type { Plan } from "../gen/Plan";
 import { type Api, type ApiError, errorMessage, operationError } from "./api";
 import { t } from "./i18n";
+import type { SavedConnectionTarget } from "./saved-target";
 import { type Batch, type PendingRun, type RunApi, type StatementResult, runBatch } from "./run-batch";
 
 /** What a tab's last action left below the editor. */
@@ -72,8 +73,8 @@ export class EditorExecution {
     this.ask(tab, null);
   }
 
-  /** Plan `sql` in `tab`. No consent travels with a plan request: the engine measures only provable reads on production. */
-  async explain(tab: string, connection: string, engine: Engine, sql: string, mode: ExplainMode): Promise<Acted> {
+  /** Plan `sql` in `tab`. A plan needs no yes: the engine measures only provable reads on production. */
+  async explain(tab: string, connection: SavedConnectionTarget, engine: Engine, sql: string, mode: ExplainMode): Promise<Acted> {
     const owner = this.claim(tab);
     if (!owner) return "busy";
     const live = () => this.owners.get(tab) === owner;
@@ -90,7 +91,7 @@ export class EditorExecution {
       }
       this.show(tab, { kind: "busy", label: mode === "analyze" ? t("ui.editor_execution.analyzing") : t("ui.editor_execution.planning") });
       owner.nativePending = true;
-      const plan = await client.explain(connection, statement, mode, false, true);
+      const plan = await client.explain(connection, statement, mode, true);
       if (!live()) return "stopped";
       this.owners.delete(tab);
       this.show(tab, { kind: "plan", plan });

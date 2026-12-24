@@ -1,4 +1,5 @@
 //! Automatic tuning, forced plans and Azure index advice from one admitted SQL Server scan.
+use crate::MssqlCheck;
 use crate::optimizer_requests::observations::{OptimizerInputs, RecordedAdvice};
 use crate::workload_advice::{QueryStorePolicy, handle, native::ScopeManagement};
 use culprit_check_kit::statement_handle::TableTarget;
@@ -16,7 +17,7 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
+use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
     Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
 };
@@ -35,19 +36,16 @@ pub mod report;
 use forced_plans::{FailureHint, Forced, ForcedPlans, ForcedScan, Forcing};
 use index_advice::{CreateIndex, DropIndex};
 
-pub const ID: &str = "tuning-advice";
+pub const ID: &str = MssqlCheck::TuningAdvice.name();
 pub const SOURCE: &str = "tuning";
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    declaration(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        FindingRole::TuningAdvice,
-        &[Requirement::Source(SOURCE)],
-        || culprit_check_kit::CheckText {
+    declaration(MssqlCheck::TuningAdvice, FindingRole::TuningAdvice, &[Requirement::Additional(&[SOURCE])], || {
+        culprit_check_kit::CheckText {
             title: culprit_model::t!("check.tuning_advice.info.title"),
             description: culprit_model::t!("check.tuning_advice.info.description"),
-        },
-    )
+        }
+    })
 });
 
 struct QueryImpact {
@@ -401,10 +399,12 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
             false if p.forcing.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("MANUAL")) => Forcing::Hand,
             false => Forcing::Unknown,
         };
-        match indexed
-            .and_then(|(position, q)| forced_plans::seekable_scan(input, position, q, &p.plan_id).map(|scan| (q, scan)))
-        {
-            Some((q, scan)) => out.push(TuningFinding::ForcedScan(ForcedScan::of(input, p, q, how, forced_at, scan))),
+        let forced_scan = indexed.and_then(|(position, query)| {
+            let scan = forced_plans::seekable_scan(input, position, query, &p.plan_id)?;
+            Some(ForcedScan::of(p, query, how, forced_at, scan, input.impact(query)?))
+        });
+        match forced_scan {
+            Some(scan) => out.push(TuningFinding::ForcedScan(scan)),
             None => kept.push(Forced {
                 plan: p,
                 query: indexed.map(|(_, query)| query),
@@ -474,7 +474,12 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
 
 /// A query's handle, or "query 123" for one that isn't among the window's statements.
 fn statement(query: Option<&QueryStat>, id: &str) -> String {
-    query.map(|query| handle(query).words()).unwrap_or_else(|| t!("check.tuning_advice.query", query = id))
+    query.map(|query| handle(query).words()).unwrap_or_else(|| t!("check.tuning_advice.query", query = number(id)))
+}
+
+/// A Query Store ID, which is a number, so a shared report shows it.
+fn number(id: &str) -> String {
+    format::digits(id.to_owned())
 }
 
 /// The statement isn't in the window and hasn't run for a day: most likely a deploy replaced it, and the advice is
@@ -488,8 +493,8 @@ fn gone_decision(d: &mut Decision<()>, last: &str, score: f64) {
 fn gone_caveat(query_id: &str, (silence, last): (f64, &str)) -> String {
     t!(
         "check.tuning_advice.caveat.not_run_since",
-        query = query_id,
-        last = last.get(..16).unwrap_or(last).replace('T', " "),
+        query = number(query_id),
+        last = format::moment(&last.get(..16).unwrap_or(last).replace('T', " ")),
         silence = format::duration(silence * 1000.0)
     )
 }
@@ -533,7 +538,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<Advi
     let mut f = Words {
         title: t!(
             "check.tuning_advice.force.title",
-            plan = *plan_id,
+            plan = number(plan_id),
             statement = statement(*query, query_id),
             gained = if gain.is_some() { "yes" } else { "no" },
             gain = gain.map(format::percent).unwrap_or_default()
@@ -543,14 +548,14 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<Advi
     f.summary = [
         t!(
             "check.tuning_advice.force.summary",
-            query = *query_id,
-            from = r.regressed_plan_id.as_deref().unwrap_or("?"),
-            plan = *plan_id,
+            query = number(query_id),
+            from = r.regressed_plan_id.as_deref().map_or_else(|| "?".to_owned(), number),
+            plan = number(plan_id),
             dated = if r.valid_since.is_some() { "yes" } else { "no" },
             since = r
                 .valid_since
                 .as_deref()
-                .map(|s| s.replace('T', " ").trim_end_matches('Z').to_string())
+                .map(|s| format::moment(s.replace('T', " ").trim_end_matches('Z')))
                 .unwrap_or_default()
         ),
         if r.error_prone {
@@ -578,7 +583,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<Advi
         sql: sql.map(SuggestedSql::advice),
         cost: None,
     });
-    f.verify = vec![t!("check.tuning_advice.force.verify", query = *query_id, plan = *plan_id)];
+    f.verify = vec![t!("check.tuning_advice.force.verify", query = number(query_id), plan = number(plan_id))];
     if let Some(sql) = undo.and_then(verification_command) {
         f.verify.push(t!("check.tuning_advice.force.verify_undo", sql = sql));
     }
@@ -620,7 +625,6 @@ fn forcing_fails_words(failing: &ForcingFails<'_>, sql: Option<AdviceSql>) -> Wo
         reason = reason_value.clone()
     );
     f.title = title_message.render();
-    // The hint is its own sentence; without one, the summary ends where it did.
     let summary_main = culprit_model::message!(
         "check.tuning_advice.forcing_fails.summary",
         plan = MessageValue::Digits(p.plan_id.clone()),
@@ -629,14 +633,12 @@ fn forcing_fails_words(failing: &ForcingFails<'_>, sql: Option<AdviceSql>) -> Wo
         count = MessageValue::Count(p.failures),
         reason = reason_value.clone()
     );
-    let summary_hint = failing.hint.map(FailureHint::said_message).unwrap_or_else(|| Message::from(""));
-    let summary_message = Message::sequence(vec![summary_main, summary_hint], " ");
+    let hint = failing.hint.map(FailureHint::said_message);
+    let summary_message = Message::paragraph(std::iter::once(summary_main).chain(hint).collect());
     f.summary = summary_message.render();
     f.impact_label = t!("check.tuning_advice.forcing_fails.impact", n = p.failures, count = &count);
     f.metric_texts = vec![None, Some(reason_value.render_text())];
     if matches!(reason_value, MessageValue::EngineError(_)) {
-        f.messages.title = Some(title_message);
-        f.messages.summary = Some(summary_message);
         f.messages.metric_texts.insert(1, reason_value);
     }
     if let Some(gone) = failing.gone.filter(|_| failing.query.is_none()) {
@@ -647,7 +649,7 @@ fn forcing_fails_words(failing: &ForcingFails<'_>, sql: Option<AdviceSql>) -> Wo
         sql: sql.map(SuggestedSql::advice),
         cost: None,
     });
-    f.verify = vec![t!("check.tuning_advice.forcing_fails.verify", plan = &p.plan_id)];
+    f.verify = vec![t!("check.tuning_advice.forcing_fails.verify", plan = number(&p.plan_id))];
     f
 }
 
@@ -677,13 +679,10 @@ fn hint_fails_words(h: &QueryHint, read_write: bool) -> Words {
         reason = reason_value.clone()
     );
     f.title = title_message.render();
-    if matches!(reason_value, MessageValue::EngineError(_)) {
-        f.messages.title = Some(title_message);
-    }
     f.summary = t!(
         "check.tuning_advice.hint_fails.summary",
         hint = h.hint.trim(),
-        query = &h.query_id,
+        query = number(&h.query_id),
         n = h.failures,
         count = &count
     );
@@ -712,10 +711,7 @@ fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
 
 fn database_action(database: &str, action: culprit_model::AdviceFragment) -> SuggestedSql {
     let mut statement = AdviceSql::builder();
-    statement
-        .fragment(sql::ALTER_DATABASE)
-        .sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine)
-        .fragment(action);
+    statement.fragment(sql::ALTER_DATABASE).identifier(database, AdviceIdentifierQuote::Engine).fragment(action);
     SuggestedSql::advice(statement.build())
 }
 
@@ -730,14 +726,11 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
     };
     let summary_message = culprit_model::message!(
         "check.tuning_advice.correction_not_running.summary",
-        actual = &plan.actual,
+        actual = MessageValue::state_word(&plan.actual),
         reasoned = MessageValue::keyword(if plan.reason.is_some() { "yes" } else { "no" }),
         reason = reason_value.clone()
     );
     f.summary = summary_message.render();
-    if matches!(reason_value, MessageValue::EngineError(_)) {
-        f.messages.summary = Some(summary_message);
-    }
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_not_running.fix"),
         sql: authorized.then(|| database_action(database, sql::RESUME_QUERY_STORE)),
@@ -750,7 +743,8 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
 fn correction_off_words(waiting: usize, database: &str, authorized: bool) -> Words {
     let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_off.title");
-    f.summary = t!("check.tuning_advice.correction_off.summary", n = waiting, count = waiting.to_string());
+    f.summary =
+        t!("check.tuning_advice.correction_off.summary", n = waiting, count = format::digits(waiting.to_string()));
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_off.fix"),
         sql: authorized.then(|| database_action(database, sql::AUTO_FORCE_GOOD_PLAN)),
@@ -808,7 +802,7 @@ impl<'a> TuningCase<'a> {
             TuningFinding::DropIndex(drop) => index_advice::drop_index_verdict(drop),
             TuningFinding::ForcePlan(plan) => verdict(Category::Queries, plan.severity, Confidence::High),
             TuningFinding::ForcingFails(plan) => verdict(Category::Queries, plan.severity, Confidence::High),
-            TuningFinding::ForcedScan(plan) => verdict(Category::Queries, plan.severity, Confidence::Medium),
+            TuningFinding::ForcedScan(plan) => verdict(Category::Queries, plan.impact.severity, Confidence::Medium),
             TuningFinding::ForcedPlans(_) => Verdict {
                 actionability: Actionability::Information,
                 ..verdict(Category::Queries, Severity::Low, Confidence::High)

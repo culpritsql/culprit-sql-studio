@@ -100,7 +100,7 @@ fn request(focus: ActivityRequestFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(focus),
-        budget: bounded_budget(&CollectionBudget::default()),
+        budget: Route::Blocking.bounded(&CollectionBudget::default()),
     }
 }
 fn focus() -> ActivityRequestFocus {
@@ -223,7 +223,7 @@ async fn original_native_member_and_request_bind_all_owner_roles_through_one_fro
     let idle_owner = point.blockers.iter().find(|owner| owner.native_pid == "43").unwrap();
     let context = idle_owner.output_context.as_ref().unwrap();
     assert_eq!(context.actor.as_ref(), Some(&observations[1].key));
-    assert_eq!(context.current_requests.as_deref(), Some("0"));
+    assert_eq!(context.current_requests, Some(culprit_model::Counter::new(0)));
     assert!(context.native_wait.is_none(), "a native NULL wait does not become client-output pressure");
     assert!(observations[1].idle && observations[1].statement_identity.is_none());
     assert!(
@@ -401,7 +401,7 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
 #[test]
 fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_connection() {
     for requested in [CollectionBudget::default(), CollectionBudget::upper_limits()] {
-        let profile = bounded_budget(&requested);
+        let profile = Route::Blocking.bounded(&requested);
         profile.validate().expect("source profile preserves coherent page/total byte bounds");
         assert_eq!(profile.total_bytes, 1024 * 1024);
         assert_eq!(profile.page_bytes, 1024 * 1024);
@@ -434,19 +434,22 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
     strict.page_bytes = 1024;
     strict.total_bytes = 1024;
     strict.validate().unwrap();
-    assert_eq!(bounded_budget(&strict), strict);
+    assert_eq!(Route::Blocking.bounded(&strict), strict);
 }
 
 #[cfg(feature = "collector")]
 struct Factory(std::sync::Mutex<Option<NativeReader>>);
 #[cfg(feature = "collector")]
 #[async_trait::async_trait]
-impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+impl culprit_native_collector::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>
+    for Factory
+{
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -457,8 +460,8 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
-    use crate::collector::capture::collect_once;
     use culprit_admission::SourceGate;
+    use culprit_native_collector::collector::capture::collect_once;
     use tokio_util::sync::CancellationToken;
     let requested = request(qualified_focus().await);
     let directory = tempfile::tempdir().unwrap();

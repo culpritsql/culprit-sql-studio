@@ -462,7 +462,7 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                 else {
                     panic!()
                 };
-                result.focus.participant_mut().original.elapsed_ms = Some("2".into());
+                result.focus.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(2));
             }
             _ => changed_intent.episode_id = digest(b"unrelated-episode"),
         }
@@ -534,8 +534,30 @@ fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_rest
 }
 
 #[test]
-fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_replay_changes_nothing() {
+fn a_poll_that_saw_the_request_end_closes_a_shared_question_that_nobody_has_read() {
     let shared = shared_scenario();
+    let intent = shared.intent();
+    let ended = observe(&baseline(2, false, &shared.member), Some(&shared.checkpoint));
+    let [revision] = ended.revisions.as_slice() else { panic!("the poll ends one incident") };
+    let episode = &revision.episode;
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NativeContextGone));
+    assert_eq!(episode.first, shared.scenario.episode.first);
+    assert!(ended.checkpoint.episodes.is_empty());
+    assert!(!intent.matches_admission(
+        episode,
+        &shared.scenario.recipe,
+        &shared.scenario.component,
+        &CollectionBudget::default()
+    ));
+}
+
+#[test]
+fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_replay_changes_nothing() {
+    let mut shared = shared_scenario();
+    // Only a question whose read has begun stays open after its request ended.
+    shared.checkpoint.episodes[0].analysis = DiagnosticAnalysisStatus::Collecting;
     let intent = shared.intent();
     let recovery = observe(&baseline(2, false, &shared.member), Some(&shared.checkpoint));
     assert!(intent.matches_admission(
@@ -672,4 +694,16 @@ fn admitted_and_failed_shared_events_pin_both_authorities_and_replay_without_dup
     tampered.inputs.retain(|reference| reference != &shared.owner);
     tampered.id = tampered.expected_id().unwrap();
     assert!(!tampered.is_valid());
+}
+
+#[test]
+fn a_shared_result_that_cannot_be_used_still_names_the_owner_that_allowed_the_read() {
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (episode, at) = (&shared.scenario.episode, "2020-01-01T01:00:00Z");
+    let revision = episode.leave_unanswered(&intent, &shared.owner.capture_ref(), at).unwrap().unwrap();
+    assert!(revision.is_valid());
+    assert!([intent.focus.parent(), &shared.owner].iter().all(|input| revision.inputs.contains(input)));
+    let lost = episode.lose_history(&intent, at).unwrap().unwrap();
+    assert!(lost.is_valid() && !lost.inputs.contains(&shared.owner), "nobody can show the lost owner");
 }

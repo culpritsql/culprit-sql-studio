@@ -1,29 +1,7 @@
-//! Shared wait category keys, meanings, and live sample presentation.
+//! Shared wait category keys and meanings.
 
 use crate::waits::WaitClass;
 use crate::{Profile, t};
-
-/// A live category's label and measured share. An untimed row retains its native wait name.
-pub struct WaitSampleCategory<'a> {
-    pub label: String,
-    pub duration_ms: Option<f64>,
-    pub share: Option<f64>,
-    pub top_wait: Option<&'a str>,
-}
-
-impl crate::waits::WaitSample<crate::waits::NamedWait> {
-    pub fn categories_in<'a>(&'a self, profile: &'a Profile) -> impl Iterator<Item = WaitSampleCategory<'a>> {
-        self.categories.iter().map(move |category| {
-            let duration_ms = category.measured_wait_ms();
-            WaitSampleCategory {
-                label: category_info_in(WaitClass::classify(&category.category), profile).0,
-                duration_ms,
-                share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
-                top_wait: category.wait_type.as_deref(),
-            }
-        })
-    }
-}
 
 pub fn category_info_in(class: WaitClass, profile: &Profile) -> (String, String) {
     let name = profile.label();
@@ -79,32 +57,5 @@ pub fn category_gist_in(class: WaitClass, profile: &Profile) -> String {
         WaitClass::Compilation => t!("core.waits.category.compilation.gist"),
         // Its meaning is one sentence already.
         WaitClass::Other => category_info_in(class, profile).1,
-    }
-}
-
-/// Fold an engine category name into the shared wait classes.
-pub fn category_class(category: &str) -> WaitClass {
-    WaitClass::classify(category)
-}
-
-/// Known analytical wait classes, without treating an unrecognized native label as a proven Other measurement.
-pub fn known_category_class(category: &str) -> Option<WaitClass> {
-    WaitClass::from_label(category)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::category_class;
-    use crate::waits::WaitClass;
-
-    #[test]
-    fn category_names_share_keys() {
-        assert_eq!(category_class("Network"), WaitClass::Network);
-        assert_eq!(category_class("Tran Log IO"), WaitClass::Log);
-        assert_eq!(category_class("Log Rate Governor"), WaitClass::LogGovernance);
-        assert_eq!(category_class("Log Governance"), WaitClass::LogGovernance);
-        assert_eq!(category_class("LWLock"), WaitClass::Latch);
-        assert_eq!(category_class("Table IO"), WaitClass::Rows);
-        assert_eq!(category_class("Idle"), WaitClass::Other);
     }
 }

@@ -1,14 +1,23 @@
-use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
+use crate::outbox_cmd::{
+    capture_quarantine_line, discarded_line, omitted_quarantine_line, quarantine_counts_lines, rule_text,
+};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_model::error::{Error, Result};
-use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
-    MonitoringGap, MonitoringGapReason, QuarantineCounts, RecoveredQuarantine,
+use culprit_evidence::delivery::sign_in::SignIn;
+use culprit_model::error::{Error, ErrorDetail, Result};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_native_collector::collector::service::{
+    ArchiveOutage, DatabaseChange, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord,
+    WaitReason, name_text,
 };
-use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
-use culprit_workspace::collector_service::config::CollectorConfig;
-use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
+use culprit_native_collector::collector_service::SourceMode;
+use culprit_native_collector::collector_service::config::CollectorConfig;
+use culprit_protocol::{
+    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
+    FleetSummary, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
+    RecoveredQuarantine,
+};
+use culprit_workspace::CollectorRuntime;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -25,6 +34,11 @@ pub(crate) enum ServiceCommand {
     },
     #[command(about=culprit_model::t!("service.cli.init"))]
     Init {
+        #[arg(long,help=culprit_model::t!("service.cli.config"))]
+        config: PathBuf,
+    },
+    #[command(about=culprit_model::t!("service.cli.send_again"))]
+    SendAgain {
         #[arg(long,help=culprit_model::t!("service.cli.config"))]
         config: PathBuf,
     },
@@ -61,6 +75,22 @@ pub(crate) async fn run(
         ServiceCommand::Init { config } => {
             runtime.initialize(&CollectorConfig::from_file(&config)?).await?;
             out.done(&culprit_model::t!("service.cli.initialized"));
+            Ok(0)
+        }
+        ServiceCommand::SendAgain { config } => {
+            let ranges = match runtime.send_again(&CollectorConfig::from_file(&config)?).await {
+                Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Fenced)) => {
+                    return Err(error.with_message(culprit_model::t!("service.cli.still_running")));
+                }
+                ranges => ranges?,
+            };
+            let count = culprit_model::format::count(f64::from(ranges));
+            let message = culprit_model::t!("service.cli.sent_again", count = count);
+            if out.format() == Format::Json {
+                out.json(&serde_json::json!({"ok": true, "message": message, "ranges": ranges}));
+            } else {
+                out.done(&message);
+            }
             Ok(0)
         }
         ServiceCommand::Run { config, max_work, delivery_only, .. } => {
@@ -164,7 +194,106 @@ impl DeliveryChanges {
     }
 }
 
+fn unconfirmed_text(captures: u32) -> String {
+    culprit_model::t!("outbox.unconfirmed", count = culprit_model::format::count(f64::from(captures)))
+}
+
+pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
+    match notice {
+        SourceNotice::Wait(wait) => print_wait(wait, out),
+        SourceNotice::Unreadable(record) => print_unreadable(record, out),
+        SourceNotice::Changed(change) if out.format() == Format::Json => {
+            print_database("database-changed", change, out)
+        }
+        SourceNotice::Changed(change) => {
+            out.warning(&change.text());
+            Ok(())
+        }
+        SourceNotice::Accepted(change) if out.format() == Format::Json => {
+            print_database("database-accepted", change, out)
+        }
+        SourceNotice::Accepted(change) => {
+            let connection = &change.database.connection;
+            out.done(&culprit_model::t!("collector.source.database_accepted", connection = connection));
+            Ok(())
+        }
+    }
+}
+
+fn print_database(kind: &str, DatabaseChange { database, state }: &DatabaseChange, out: &Out) -> Result<()> {
+    out.event(serde_json::json!({
+        "kind": kind, "target": database.target, "connection": database.connection,
+        "expected": database.expected, "found": database.found, "state": state,
+    }))
+}
+
+/// Which connection is refused, and what to do about its record.
+fn print_unreadable(UnreadableRecord { connection, file }: &UnreadableRecord, out: &Out) -> Result<()> {
+    if out.format() == Format::Json {
+        return out.event(serde_json::json!({
+            "kind": "source-record-unreadable", "connection": connection, "record": file,
+        }));
+    }
+    let file = file.display().to_string();
+    out.warning(&match connection {
+        Some(connection) => culprit_model::t!("collector.source.unreadable", connection = connection, file = file),
+        None => culprit_model::t!("collector.source.unreadable_unknown", file = file),
+    });
+    Ok(())
+}
+
+/// Which group waits, why and since when, and how to end the wait by hand.
+fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
+    let WaitReason::MayStillRun { observation_id, answer, unreadable } = &wait.reason;
+    let (group, connection) = (&wait.group, &wait.connection);
+    if out.format() == Format::Json {
+        return out.event(serde_json::json!({
+            "kind": if wait.next.is_some() { "source-held" } else { "source-released" },
+            "group": group, "connection": connection,
+            "observation_id": observation_id, "held_seconds": wait.waited.as_secs(),
+            "next_check_seconds": wait.next.map(|next| next.as_secs()), "answer": answer,
+            "unreadable_record": unreadable, "needs_operator": wait.needs_operator(),
+        }));
+    }
+    let Some(next) = wait.next else {
+        out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection));
+        return Ok(());
+    };
+    let held = culprit_model::format::duration(wait.waited.as_millis() as f64);
+    let next_check = culprit_model::format::duration(next.as_secs() as f64 * 1000.0);
+    out.warning(&match unreadable {
+        Some(file) => culprit_model::t!(
+            "collector.source.held_unreadable",
+            group = group,
+            connection = connection,
+            held = held,
+            next_check = next_check,
+            file = file.display().to_string()
+        ),
+        None => culprit_model::t!(
+            "collector.source.held",
+            group = group,
+            connection = connection,
+            held = held,
+            next_check = next_check,
+            reason = wait.reason(),
+            observation = observation_id
+        ),
+    });
+    Ok(())
+}
+
 impl ServiceReporter for Reporter<'_> {
+    fn discarded_quarantines(&self, discarded: &[DiscardedQuarantine]) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({"kind":"outbox-discarded","entries":discarded}));
+        }
+        for capture in discarded {
+            self.out.warning(&discarded_line(capture));
+        }
+        Ok(())
+    }
+
     fn saved_outbox_quarantines(
         &self,
         entries: &[RecoveredQuarantine],
@@ -226,8 +355,8 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
-    fn synthesis(&self, turn: &culprit_workspace::collector::synthesis::SynthesisTurn) -> Result<()> {
-        use culprit_workspace::collector::synthesis::SynthesisTurn;
+    fn synthesis(&self, turn: &culprit_native_collector::collector::synthesis::SynthesisTurn) -> Result<()> {
+        use culprit_native_collector::collector::synthesis::SynthesisTurn;
         match turn {
             SynthesisTurn::Committed { primary, output, queue_retired } if self.out.format() == Format::Json => {
                 self.out.event(serde_json::json!({
@@ -246,14 +375,83 @@ impl ServiceReporter for Reporter<'_> {
             _ => Ok(()),
         }
     }
-    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
+    fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        print_notice(notice, self.out)
+    }
+    fn outbox_full(&self, error: &culprit_model::error::Error, held: HeldCaptures) -> Result<()> {
         if self.out.format() == Format::Json {
             self.out.event(error_fields(
-                serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}),
+                serde_json::json!({"kind":"outbox-full","code":error.code,"detail":error.detail,"unconfirmed":held.unconfirmed,"quarantined":held.quarantined}),
                 error,
             ))
         } else {
-            self.out.error(error);
+            self.out.warning(&error.message);
+            if held.unconfirmed > 0 {
+                self.out.warning(&unconfirmed_text(held.unconfirmed));
+            }
+            if held.quarantined > 0 {
+                let count = culprit_model::format::count(f64::from(held.quarantined));
+                self.out.warning(&culprit_model::t!("outbox.quarantined", count = count));
+            }
+            Ok(())
+        }
+    }
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({
+                "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
+            }));
+        }
+        // The name of the database itself, when only the archive knows this sample.
+        let connection = name_text(connection);
+        self.out.warning(&match refusal {
+            DiagnosisRefusal::ClockWentBack => {
+                culprit_model::t!("outbox.diagnosis_refused_clock", connection = connection)
+            }
+            DiagnosisRefusal::Content { .. } => {
+                culprit_model::t!("outbox.diagnosis_refused_content", connection = connection, rule = refusal.reason())
+            }
+            DiagnosisRefusal::HistoryMissing => {
+                culprit_model::t!("outbox.diagnosis_refused_history", connection = connection)
+            }
+        });
+        Ok(())
+    }
+    fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({
+                "kind":"capture-quarantined","observation_id":observation,"rule":rule
+            }));
+        }
+        self.out.warning(&culprit_model::t!("outbox.only_copy", observation = observation, rule = rule_text(rule)));
+        Ok(())
+    }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(match outage {
+                Some(ArchiveOutage { lasted, collecting, sign_in }) => {
+                    let mut event = serde_json::json!({
+                        "kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":collecting
+                    });
+                    if let Some(reason) = sign_in {
+                        event["sign_in"] = reason.into();
+                    }
+                    event
+                }
+                None => serde_json::json!({"kind":"archive-reachable"}),
+            });
+        }
+        match outage {
+            Some(outage) => self.out.warning(&archive_outage(&outage)),
+            None => self.out.done(&culprit_model::t!("outbox.archive_answers")),
+        }
+        Ok(())
+    }
+    fn outbox_unconfirmed(&self, captures: u32) -> Result<()> {
+        if self.out.format() == Format::Json {
+            self.out.event(serde_json::json!({"kind":"outbox-unconfirmed","captures":captures}))
+        } else {
+            self.out.warning(&unconfirmed_text(captures));
             Ok(())
         }
     }
@@ -367,11 +565,24 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
     }
 }
 
+fn archive_outage(outage: &ArchiveOutage) -> String {
+    match (&outage.sign_in, outage.collecting) {
+        (Some(reason), true) => culprit_model::t!("collector.ready.archive_sign_in", reason = reason.as_str()),
+        (Some(reason), false) => culprit_model::t!("collector.ready.archive_sign_in_awaited", reason = reason.as_str()),
+        (None, true) => culprit_model::t!("outbox.archive_unreachable"),
+        (None, false) => culprit_model::t!("outbox.archive_awaited"),
+    }
+}
+
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
-    error_fields(
-        serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail}),
-        error,
-    )
+    let mut fields =
+        serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail});
+    let names_columns = error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
+    if names_columns || SignIn::of(error).is_some() {
+        // Only the text names the tables and columns that somebody has to add, or why nobody could sign in.
+        fields["message"] = serde_json::json!(error.message);
+    }
+    error_fields(fields, error)
 }
 
 fn output_failed() -> culprit_model::error::Error {
@@ -387,7 +598,6 @@ mod tests {
     }
 
     use clap::Parser;
-    use culprit_model::error_detail::DeliveryProblem;
 
     #[test]
     fn service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence() {
@@ -400,7 +610,7 @@ mod tests {
         let path = executable.join(MARKER);
         let native = std::fs::symlink_metadata(path.join("owner.lock")).unwrap_err();
         if env::var_os(CHILD).is_some() {
-            let error = culprit_workspace::collector::outbox::Outbox::open(
+            let error = culprit_native_collector::collector::outbox::Outbox::open(
                 std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
                 &path,
             )
@@ -439,6 +649,11 @@ mod tests {
             crate::Cli::try_parse_from(["culprit", "collect", "service", "validate", "--config", "collector.json"])
                 .is_ok()
         );
+        // The text of `/ready` tells people to run this one.
+        assert!(
+            crate::Cli::try_parse_from(["culprit", "collect", "service", "send-again", "--config", "collector.json"])
+                .is_ok()
+        );
     }
     #[test]
     fn daemon_logs_keep_phase_changes_errors_and_recovery_without_repeating_deferred_or_identical_retry_events() {
@@ -451,6 +666,7 @@ mod tests {
             retry_at_ms: "0".into(),
             problem: None,
             quarantine_rule: None,
+            times: Default::default(),
         };
         let mut deferred = previous.clone();
         deferred.retry_at_ms = "5000".into();
@@ -513,10 +729,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_log_names_the_columns_that_the_warehouse_lacks() {
+        use super::*;
+        let lacks = DeliveryProblem::UnsupportedSchema.error();
+        assert_eq!(delivery_error(None, &lacks)["message"], lacks.message);
+        assert!(delivery_error(None, &DeliveryProblem::Transport.error()).get("message").is_none());
+        let signed_out = SignIn::Warehouse.failed(Error::new(culprit_model::error::ErrorCode::AuthFailed, "no token"));
+        let record = delivery_error(None, &signed_out);
+        assert_eq!(
+            (&record["message"], &record["locator"]),
+            (&"no token".into(), &"delivery.warehouse.sign_in".into())
+        );
+    }
+
     #[tokio::test]
     async fn production_reporter_forwards_the_collectors_rejected_capture() {
         use super::*;
-        let (_, event) = culprit_workspace::collector::fleet::test_support::rejected_pool_capture().await;
+        let (_, event) = culprit_native_collector::collector::fleet::test_support::rejected_pool_capture().await;
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
         let reporter = Reporter::new(&out);
@@ -527,6 +757,161 @@ mod tests {
         let rule = event.diagnostic.unwrap().code_rule().expect("a stable source refusal rule");
         assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
         assert_eq!(records[0]["event"]["diagnostic"]["locator"], rule.as_str());
+    }
+
+    #[test]
+    fn a_full_outbox_names_its_limit_and_the_captures_that_need_an_operator() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
+        let full = culprit_model::error_detail::OutboxProblem::CapturesFull.error();
+        reporter.outbox_full(&full, HeldCaptures { unconfirmed: 2, quarantined: 3 }).unwrap();
+        reporter.outbox_unconfirmed(2).unwrap();
+        let lasted = std::time::Duration::from_secs(600);
+        reporter.archive(Some(ArchiveOutage { lasted, collecting: true, sign_in: None })).unwrap();
+        reporter.archive(None).unwrap();
+        let signed_out = ArchiveOutage { lasted, collecting: false, sign_in: Some("no token".into()) };
+        reporter.archive(Some(signed_out.clone())).unwrap();
+        let records = read_events(output);
+        assert_eq!(records.len(), 5);
+        assert_eq!((&records[4]["collecting"], &records[4]["sign_in"]), (&false.into(), &"no token".into()));
+        assert!(archive_outage(&signed_out).contains("can't sign in to the archive"));
+        assert!(archive_outage(&signed_out).ends_with("no token"));
+        assert_eq!(records[2], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));
+        assert_eq!(records[3], serde_json::json!({"kind":"archive-reachable"}));
+        assert_eq!(records[0]["kind"], "outbox-full");
+        assert_eq!((&records[0]["unconfirmed"], &records[0]["quarantined"]), (&2.into(), &3.into()));
+        assert_eq!(records[0]["detail"], serde_json::json!(full.detail));
+        assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
+        let text = unconfirmed_text(2);
+        assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
+    }
+
+    #[test]
+    fn a_connection_that_leads_to_another_database_is_named_with_both_and_with_the_command() {
+        use super::*;
+        let database = |incarnation: &str| culprit_model::DatabaseIdentity {
+            incarnation: Some(incarnation.into()),
+            ..culprit_model::DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("mssql"),
+                "shop",
+                "db.invalid",
+                1433,
+                None,
+            )
+        };
+        let change = DatabaseChange {
+            database: culprit_protocol::ChangedDatabase {
+                target: "one".into(),
+                connection: "saved".into(),
+                expected: database("old"),
+                found: database("new"),
+            },
+            state: "/var/lib/collector state/fleet".into(),
+        };
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        print_notice(&SourceNotice::Changed(change.clone()), &out).unwrap();
+        print_notice(&SourceNotice::Accepted(change.clone()), &out).unwrap();
+        let records = read_events(output);
+        assert_eq!(records.len(), 2);
+        for (record, kind) in records.iter().zip(["database-changed", "database-accepted"]) {
+            assert_eq!((&record["kind"], &record["connection"]), (&kind.into(), &"saved".into()));
+            assert_eq!(record["expected"]["incarnation"], "old");
+            assert_eq!(record["found"]["incarnation"], "new");
+            assert_eq!(record["state"], "/var/lib/collector state/fleet");
+        }
+        let text = change.text();
+        for part in [
+            "shop (db.invalid:1433, old)",
+            "shop (db.invalid:1433, new)",
+            "culprit collect admission accept-database saved --state \"/var/lib/collector state/fleet\"",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+
+    /// A line break, an escape sequence and a mark that turns the direction of the text.
+    const HOSTILE: &str = "shop\nready\u{1b}[31m\u{202e}";
+
+    #[test]
+    fn a_name_from_a_server_stays_inside_its_line_and_exact_in_json() {
+        use super::*;
+        let database = culprit_model::DatabaseIdentity {
+            incarnation: Some(HOSTILE.into()),
+            ..culprit_model::DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("mssql"),
+                HOSTILE,
+                HOSTILE,
+                1433,
+                Some(HOSTILE.into()),
+            )
+        };
+        let change = DatabaseChange {
+            database: culprit_protocol::ChangedDatabase {
+                target: "one".into(),
+                connection: "saved".into(),
+                expected: database.clone(),
+                found: database.clone(),
+            },
+            state: "/state".into(),
+        };
+        let shown = "shop\\nready\\u{1b}[31m\\u{202e}";
+        let text = change.text();
+        assert_eq!(text.matches(shown).count(), 8, "{text}");
+        assert!(!text.contains(|ch: char| ch.is_control() || ch == '\u{202e}'), "{text}");
+        assert_eq!(name_text("orders – année 2026"), "orders – année 2026");
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        print_notice(&SourceNotice::Changed(change), &out).unwrap();
+        Reporter::new(&out).diagnosis_refused(HOSTILE, &DiagnosisRefusal::ClockWentBack, 1).unwrap();
+        let records = read_events(output);
+        assert_eq!(records.len(), 2, "each event is one line");
+        assert_eq!(records[0]["found"]["database"], HOSTILE);
+        assert_eq!(records[1]["connection"], HOSTILE);
+    }
+
+    #[test]
+    fn a_capture_that_only_the_queue_has_is_named_with_what_to_do() {
+        use super::*;
+        let rule = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy");
+        let rule = rule.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).capture_quarantined("sample", rule.as_ref()).unwrap();
+        let expected = serde_json::json!({
+            "kind":"capture-quarantined","observation_id":"sample","rule":"delivery.archive.only_copy"
+        });
+        assert_eq!(read_events(output), [expected]);
+
+        let mut discarded = DiscardedQuarantine {
+            observation_id: "sample".into(),
+            quarantine_rule: rule,
+            quarantined_at: Some("2026-01-01T00:00:00Z".into()),
+        };
+        let refused = crate::outbox_cmd::discard_refusal(&discarded);
+        assert!(refused.contains("--quarantined") && refused.contains("copy `captures/sample`"), "{refused}");
+        discarded.quarantine_rule = None;
+        assert!(!crate::outbox_cmd::discard_refusal(&discarded).contains("captures/sample"));
+    }
+
+    #[test]
+    fn a_refused_diagnosis_names_its_database_and_the_reason() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reasons = [
+            (DiagnosisRefusal::ClockWentBack, "clock-went-back"),
+            (DiagnosisRefusal::HistoryMissing, "history-missing"),
+        ];
+        for (refusal, _) in &reasons {
+            Reporter::new(&out).diagnosis_refused("orders", refusal, 1).unwrap();
+        }
+        let expected = reasons.map(|(_, reason)| {
+            serde_json::json!({"kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":1})
+        });
+        assert_eq!(read_events(output), expected);
     }
 
     #[test]
@@ -546,6 +931,7 @@ mod tests {
             retry_at_ms: "0".into(),
             problem: Some(DeliveryProblem::Integrity),
             quarantine_rule: None,
+            times: Default::default(),
         };
         reporter.saved_outbox_quarantines(&captures, &counts, 2).unwrap();
         reporter
@@ -574,7 +960,7 @@ mod tests {
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
         let reporter = Reporter::new(&out);
-        let events = culprit_workspace::collector::fleet::test_support::incomplete_capture_events().await;
+        let events = culprit_native_collector::collector::fleet::test_support::incomplete_capture_events().await;
         for (event, _) in &events {
             reporter.collection(event).unwrap();
         }

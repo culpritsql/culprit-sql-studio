@@ -451,7 +451,7 @@ pub(crate) fn scenarios(
                 t!(
                     "core.plan_compare.parallelism.title_threads",
                     plan = yes.initial,
-                    threads = dop.to_string(),
+                    threads = format::digits(dop.to_string()),
                     other = no
                 )
             } else {

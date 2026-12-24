@@ -12,7 +12,7 @@ use culprit_protocol::DatasetFields;
 use crate::{
     catalog::{self, ForeignKeyRow, IndexOrigin, ObjectKind, SchemaRow},
     invalid,
-    reads::{FileDataset, FileRecipe},
+    reads::{FileDataset, Read},
     scan,
     selected::accepts_catalog_kind,
     session::NativeRow,
@@ -149,7 +149,7 @@ pub fn project<'a, Native: PartialEq>(
     dataset: &DatasetFields<Native>,
     rows: impl IntoIterator<Item = Option<RecordedRow<'a>>>,
 ) -> Result<Option<Projection>> {
-    let dataset = FileRecipe::from_snapshot(dataset).ok_or_else(invalid)?.read.dataset;
+    let dataset = Read::from_snapshot(dataset).ok_or_else(invalid)?.dataset;
     if !matches!(dataset, FileDataset::Tables | FileDataset::Indexes | FileDataset::Columns | FileDataset::ForeignKeys)
     {
         return Ok(None);

@@ -1,5 +1,6 @@
 //! Select and explain observed statement recompilation policy without attributing current pressure.
 
+use crate::MssqlCheck;
 use crate::query_store::compilation::{
     MssqlQueryCompilation,
     report::BoundCompilationCase,
@@ -10,21 +11,18 @@ use crate::query_store::compilation::{
 };
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::requirements::Requirement,
+    Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind, VerificationBasis,
     WorkloadDependency,
 };
-use culprit_model::{CheckId, EngineOwners, Fix, MetricKey, Result, SectionProvenance, Severity, key, t};
+use culprit_model::{EngineOwners, Fix, MetricKey, Result, SectionProvenance, Severity, key, t};
 use std::sync::LazyLock;
-
-pub const ID: &str = "compilation-policy";
-const MAX_POLICY_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse(ID).expect("declared check ID"),
+        MssqlCheck::CompilationPolicy,
         Category::Queries,
         &[
             Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),
@@ -49,7 +47,6 @@ impl<'a> CompilationPolicyDiagnosis<'a> {
                 .total_cmp(&left.recompile.total_milliseconds)
                 .then_with(|| left.key.cmp(right.key))
         });
-        cases.truncate(MAX_POLICY_FINDINGS);
         Self(Contributed::new(origin, cases))
     }
 }
@@ -93,6 +90,10 @@ impl<'a> Diagnosis for CompilationPolicyDiagnosis<'a> {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -144,12 +145,7 @@ fn decision<'a>(case: RecordedRecompilation<'a>, database: &str) -> Decision<Rec
 fn words(case: &RecordedRecompilation<'_>) -> Words {
     let caveats = case.coverage.limitations(true).iter().map(ToString::to_string).collect();
     let row = case.native;
-    let explanation = compilation_summary(
-        case.count,
-        &row.compilations,
-        Some(case.recompile.total_milliseconds),
-        row.memory.is_none(),
-    );
+    let explanation = compilation_summary(case.count, Some(case.recompile.total_milliseconds), row.memory.is_none());
     let (metric_labels, metric_texts) = metrics(row, &case.first_compile_at, Some(case.recompile))
         .into_iter()
         .map(|(key, value)| (culprit_model::i18n::t(key, &[]), value.word()))

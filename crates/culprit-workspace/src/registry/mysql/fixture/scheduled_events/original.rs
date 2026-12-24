@@ -3,8 +3,8 @@
 use culprit_mysql_knowledge::jobs::MysqlEventCatalogLayout;
 
 use super::*;
-use crate::collector::capture::collect;
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_native_collector::collector::capture::collect;
 use culprit_protocol::{CollectionStatus, SourceShutdown};
 use std::{
     io::Read,

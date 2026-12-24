@@ -1,11 +1,11 @@
 import { FileUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import type { IncidentHistoryReport } from "../gen/IncidentHistoryReport";
 import type { IncidentHistoryEntry } from "../gen/IncidentHistoryEntry";
-import { api, errorMessage } from "../lib/api";
+import { api } from "../lib/api";
 import { contextPreview } from "../lib/context-preview";
 import { digits } from "../lib/format";
 import { t, useLanguage } from "../lib/i18n";
+import { useArtifact } from "../lib/use-artifact";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 import "./incident-import.css";
@@ -21,30 +21,7 @@ export function IncidentHistoryImport({ open = openArtifact }: { open?: OpenArti
 }
 
 function IncidentHistorySelection({ open }: { open: OpenArtifact }) {
-  const pending = useRef<AbortController | null>(null);
-  const [report, setReport] = useState<IncidentHistoryReport | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
-  async function select() {
-    pending.current?.abort();
-    const owner = new AbortController();
-    pending.current = owner;
-    setBusy(true);
-    setError(null);
-    setReport(null);
-    try {
-      const selected = await open(owner.signal);
-      if (!owner.signal.aborted && pending.current === owner) setReport(selected);
-    } catch (failure) {
-      if (!owner.signal.aborted && pending.current === owner) setError(errorMessage(failure).message);
-    } finally {
-      if (pending.current === owner) {
-        pending.current = null;
-        setBusy(false);
-      }
-    }
-  }
+  const { artifact: report, busy, error, select } = useArtifact(open);
   // Out of the way at the foot of Health: a quiet action, its explanation on hover, and the artifact once chosen.
   return (
     <section className="incident-import" aria-label={t("view.incident_history.import.section")}>

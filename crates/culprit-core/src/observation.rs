@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::facts::EngineFact;
 use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
-use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
+use crate::{ProviderAcquisitionSummary, RecordedSourceAcquisition};
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
@@ -30,7 +30,6 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     workload::StatementRuntimeDistribution,
 };
-use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementCounterSample, TelemetryStream};
 
 use culprit_model::ObservationWindow;
@@ -233,6 +232,7 @@ impl Observation {
         match &self.body {
             ObservationBody::Engine(fact) if fact.engine() != *engine => false,
             ObservationBody::OperationalSpace(_) if !samples.accepts_space() => false,
+            // Every other body is checked by its own rule, which names them all.
             _ => self.is_valid_sample(),
         }
     }
@@ -253,10 +253,10 @@ pub enum ObservationBody {
     Posture(Box<PostureSnapshot>),
     StatementWork(Box<StatementCounterSnapshot>),
     SourceAcquisition(RecordedSourceAcquisition),
-    ProviderAcquisition(Box<RecordedProviderAcquisition>),
+    ProviderAcquisition(Box<ProviderAcquisitionSummary>),
 
     // Portable captured operational sample rows
-    OperationalSpace(OperationalSpace),
+    OperationalSpace(culprit_mssql::resources::space::OperationalSpace),
     CounterSample(NativeCounterSample),
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
@@ -345,7 +345,17 @@ impl ObservationBody {
             Self::CatalogCounters(point) => point.counters.scope,
             Self::RuntimeDistribution(point) => point.scope,
             Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
-            _ => MeasurementScope::Database,
+            Self::Sequence(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(_)
+            | Self::Space(_)
+            | Self::Counter(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_) => MeasurementScope::Database,
         }
     }
 
@@ -382,8 +392,25 @@ impl ObservationBody {
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
-            Self::Engine(fact) => fact.redact_sample(profile),
-            _ => {}
+            Self::Engine(fact) => fact.redact_sample(profile.grammar()),
+            // The archive refuses these. They belong to a scan (`accepts_portable_sample`).
+            Self::Space(_)
+            | Self::Counter(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_) => {}
+            // Names, IDs, states, clocks and counts.
+            Self::Sequence(_)
+            | Self::OperationalSpace(_)
+            | Self::CounterSample(_)
+            | Self::CounterSet(_)
+            | Self::StatementCounters(_)
+            | Self::RuntimeDistribution(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
         }
     }
 
@@ -405,7 +432,23 @@ impl ObservationBody {
             .flatten()
             .collect(),
             Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
-            _ => Vec::new(),
+            // They name no definition. A new kind of row has to be judged here.
+            Self::Space(_)
+            | Self::Counter(_)
+            | Self::Sequence(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_)
+            | Self::OperationalSpace(_)
+            | Self::CounterSample(_)
+            | Self::CounterSet(_)
+            | Self::StatementCounters(_)
+            | Self::RuntimeDistribution(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(_) => Vec::new(),
         }
     }
 }
@@ -501,13 +544,6 @@ impl crate::SnapshotDraft {
         self.observations.iter().filter_map(|obs| obs.body.log_failure())
     }
 
-    pub fn log_failures_mut(&mut self) -> impl Iterator<Item = &mut LoggedFailure> {
-        self.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-            ObservationBody::LogFailure(v) => Some(v),
-            _ => None,
-        })
-    }
-
     pub fn push_log_failure(&mut self, failure: LoggedFailure) {
         self.observations
             .push(Observation::database(crate::source_id::QUERY_LOG, ObservationBody::LogFailure(failure)));
@@ -529,10 +565,6 @@ impl crate::SnapshotDraft {
             ObservationBody::SourceAcquisition(v) => Some(v),
             _ => None,
         })
-    }
-
-    pub fn source_acquisitions_vec(&self) -> Vec<RecordedSourceAcquisition> {
-        self.source_acquisitions().cloned().collect()
     }
 
     pub fn push_source_acquisition(&mut self, value: RecordedSourceAcquisition) {

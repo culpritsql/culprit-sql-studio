@@ -16,6 +16,6 @@ pub trait Check: Send + Sync {
     }
     /// Embedders can declare positive evidence too. Existing plugins still run, without claiming a negative result.
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
-        CheckEvidence::Insufficient(culprit_model::t!("evidence.undeclared"))
+        CheckEvidence::Insufficient(culprit_model::message!("evidence.undeclared").into())
     }
 }

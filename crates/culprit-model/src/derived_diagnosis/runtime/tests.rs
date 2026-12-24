@@ -34,7 +34,7 @@ fn fragment(native: &str, executions: u64, mean_ms: f64) -> RuntimeMeasurement<I
             },
             cohort: None,
         },
-        executions: executions.to_string(),
+        executions: crate::Counter::new(executions),
         metrics: vec![duration],
         page_server_reads: None,
         first_execution_at: None,

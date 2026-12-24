@@ -27,7 +27,8 @@ pub struct OutputBlockingReport<Relation> {
 #[engine_owners(api = culprit_model)]
 pub struct MetadataQueueReport<Resource, Candidate> {
     pub evidence: crate::blocking::queue::MetadataQueueEvidence<Resource, Candidate>,
-    pub summary: String,
+    #[ts(as = "String")]
+    pub summary: ReportText,
     pub explanations: Vec<BlockingExplanation>,
     pub limitations: Vec<ReportText>,
 }
@@ -38,7 +39,7 @@ pub struct BlockingReport<Lock, Progress, Queue, Output> {
     pub source: String,
     pub context: NativeReadContext,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<ReportText>,
     pub read_complete: bool,
     pub native_rows: u32,
     pub observed_rows: u32,
@@ -56,7 +57,8 @@ pub struct BlockingReport<Lock, Progress, Queue, Output> {
     pub maintenance_progress: Option<Box<Progress>>,
     pub metadata_queue: Queue,
     pub output_retention: Output,
-    pub title: String,
+    #[ts(as = "String")]
+    pub title: ReportText,
     pub summary: ReportText,
     pub limitations: Vec<ReportText>,
     pub investigation: ReportText,

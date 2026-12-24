@@ -1,6 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.cancellation_unconfirmed": "e1238875001b3e315dbe2bba1ad99a27ecd5695316e0ccef480663e3954ddb44",
+      "collection.catalog_part.end": "746422c62a271b38dcef2ff91cb188fef1131f6a9f6ee370884ae94c367712ab",
+      "collection.catalog_part.middle": "6dfef10ace5d71ee9454572e28c1b5c77abfadc4f9c619d78320471fc253ff83",
+      "collection.catalog_part.start": "679b14feae87c429159bfe93dccbd6e442aead21da3829460068397c2d7c56ad",
+      "collection.rows_left_out": "45359875ee819aeba36af202d981acd2e0b9ce658fd9aade2a5974f22657a22b",
+      "collection.unread_count": "08d1ca0741d6816eb465e8ba73349002f4219a04a5fc30e918039aa9aefe7556",
       "common.bytes.b": "c4978d3d6812a025cdcc2650c0cd67979a3ed1389c458bfaffdd97dae5b89ef2",
       "common.bytes.gb": "a9fbfbe138b6eaf7aab43a37141b29fd61c22f183b5aede431ca8c21649fd6bb",
       "common.bytes.kb": "eb23672580f49a86fda65396a22c21656df806bca7115a68d0fa11efaccedf5f",
@@ -84,6 +90,7 @@
       "core.sql.lex.unclosed_dollar_quote": "91c6623f2518c7ad8952ed46a846821d1214eadb80f7c396b88c9582b4aa19bd",
       "core.sql.lex.unclosed_quote": "7e9667a75d8ccffe5a7d62370fa2815da6c179e4481d8e2537e341fc22f0ade3",
       "core.sql.lex.unusual_whitespace": "eb7b7fe8089b1e95a46b256279bb8bea8b5d1dc427ce4ab7a893a8fa837a59d9",
+      "model.findings.unlisted": "07457be9cab68aab6d0b8689dbc45490cd6a18c7aed5dc0f8ca9e2cec9440ac2",
       "model.platform.settings.amazon_aurora": "353b57302ce517a2b81160f9087f7577496c640bf54da3e76afc3d76173b7c2e",
       "model.platform.settings.amazon_rds": "4f5b4c546121085baa1e538e11458af4b9a9527ce0ecb433c7f386723e13598c",
       "model.platform.settings.azure_database": "772799be2cca4dc69d2d419d8acce3e8219641c2a4926da0a7ba02b5cebe776b",
@@ -103,7 +110,6 @@
       "model.when.between": "953cf18cd4b27324e799fbeea3c266357a2b624c9fb208cee56ee6956ffea475",
       "model.when.within_day": "2fbc7713f8c27b8c54a12996c6dd8b1669ab36b9ad1fd52ce37b29d397d2ec41",
       "ui.beyond_time.storage.about": "3b5f91276644f5f3877200f3a0cafdcce8242aac1b9022609392442d20aff192",
-      "ui.beyond_time.storage.untimed": "6656eaa14b21365660020c3b1ad449a3f3fa409e25374e76afb8af33a07b6876",
       "ui.health.empty_hint": "3219b94011fc3a7853fe5cb1ffd279f11335479f66acb45c44d7b200419ef475",
       "ui.schema_model.generated_column_missing": "b7bdfa59e3f09ed1ea51ca2268a80f97609ca00e6f6f4578fa83306f4613fdbd",
       "ui.schema_model.index_definition_missing": "cb50a75c39b4231a3a25a14f6ff16be19ed817c72289414c6017259339c6d7b6",
@@ -124,6 +130,12 @@
       "view.dashboard.unavailable": "ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f"
     }
   },
+  "collection.cancellation_unconfirmed": "O cancelamento do SQL não foi confirmado, então a instrução ainda pode estar em execução no servidor. Esta conexão permanece bloqueada até você verificar que ela parou.",
+  "collection.catalog_part.end": "{source} foi lido apenas a partir do ID de objeto {from}. O catálogo não coube em uma única leitura, por isso é lido em partes.",
+  "collection.catalog_part.middle": "{source} foi lido apenas do ID de objeto {from} ao {to}. O catálogo não coube em uma única leitura, por isso é lido em partes.",
+  "collection.catalog_part.start": "{source} foi lido apenas até o ID de objeto {to}. O catálogo não coube em uma única leitura, por isso a próxima continua a partir dali.",
+  "collection.rows_left_out": "{rows, plural, one {# linha de {source} tinha em {column} um número que não pode ser uma contagem, por isso foi omitida e a fonte está incompleta.} other {# linhas de {source} tinham em {column} um número que não pode ser uma contagem, por isso foram omitidas e a fonte está incompleta.}}",
+  "collection.unread_count": "{rows, plural, one {# linha de {source} tinha em {column} um número que não pode ser uma contagem, por isso é exibida sem ele.} other {# linhas de {source} tinham em {column} um número que não pode ser uma contagem, por isso são exibidas sem ele.}}",
   "common.bytes.b": "{n} B",
   "common.bytes.gb": "{n} GB",
   "common.bytes.kb": "{n} KB",
@@ -207,6 +219,7 @@
   "core.sql.lex.unclosed_dollar_quote": "Uma string delimitada por $$ não foi fechada",
   "core.sql.lex.unclosed_quote": "Uma string ou identificador entre aspas não foi fechado",
   "core.sql.lex.unusual_whitespace": "O texto contém um caractere de controle ou espaço em branco incomum fora de uma string; digite-o novamente com espaços simples",
+  "model.findings.unlisted": "{n, plural, one {Pode haver mais {count} achado que não está listado.} other {Pode haver até {count} achados a mais que não estão listados.}} Uma verificação lista apenas os seus piores casos.",
   "model.platform.settings.amazon_aurora": "o grupo de parâmetros de banco de dados do cluster (ou da instância)",
   "model.platform.settings.amazon_rds": "o grupo de parâmetros de banco de dados da instância",
   "model.platform.settings.azure_database": "os parâmetros do servidor (portal do Azure ou `az … server parameter set`)",
@@ -226,7 +239,6 @@
   "model.when.between": "entre {from} e {to}",
   "model.when.within_day": "em {day}, {from}–{to} UTC",
   "ui.beyond_time.storage.about": "Os tempos vêm das estatísticas de arquivos do próprio mecanismo. Cada linha indica seu escopo e o contexto da réplica.",
-  "ui.beyond_time.storage.untimed": "O servidor conta leituras e gravações, mas não mede a duração delas.",
   "ui.health.empty_hint": "Verifique novamente com um login que possa ler as visões de estatísticas do servidor para ver compilações, concessões de memória, acertos de cache e conexões.",
   "ui.schema_model.generated_column_missing": "Falta a definição de uma coluna gerada. Exporte o esquema original da tabela do banco de dados antes de recriá-la.",
   "ui.schema_model.index_definition_missing": "A definição nativa de {index} não estava disponível; exporte-a antes de recriar este índice.",

@@ -83,7 +83,7 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
             TelemetryRecord::QueryRuntime(row) => {
                 row.key.references.query.as_mut().unwrap().definition_id = Some(query_id.clone());
                 row.key.references.plan.as_mut().unwrap().definition_id = Some(plan_id.clone());
-                row.executions = "9007199254740993".into();
+                row.executions = culprit_model::Counter::new(9_007_199_254_740_993);
                 row.page_server_reads = Some(Box::new(PageServerReadStatistics {
                     availability: PageServerReadAvailability::NotApplicable,
                     ..Default::default()

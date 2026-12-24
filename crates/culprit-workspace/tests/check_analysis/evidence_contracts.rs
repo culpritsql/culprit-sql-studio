@@ -1,6 +1,7 @@
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::evidence::requirements::Requirement;
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+use culprit_model::Counter;
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{
     CollectorNote,
@@ -31,7 +32,7 @@ fn typed_success_is_not_reinterpreted_as_failure_by_informational_notes() {
     crate::check_analysis::record(&mut s, "indexes", SourceState::Collected, None);
     s.notes.push(CollectorNote {
         collector: "indexes".into(),
-        message: culprit_model::LocalizedText::raw("Counters cover only this database."),
+        message: culprit_model::LocalizedText::engine("Counters cover only this database."),
         table: None,
     });
     assert!(matches!(
@@ -63,7 +64,7 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         s.sources = vec![SourceOutcome {
             source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
             state,
-            reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
+            reason: Some(culprit_model::LocalizedText::engine("Source explanation")),
         }];
         let result = {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -78,7 +79,9 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         };
         let actual = match result {
             CheckEvidence::Available => "available",
-            CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } => "insufficient",
+            CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. } => {
+                "insufficient"
+            }
             CheckEvidence::Unavailable(_) => "unavailable",
             CheckEvidence::NotApplicable(_) => "inapplicable",
         };
@@ -187,7 +190,7 @@ fn external_checks_declare_requirements_without_a_central_id_registry() {
             s.sources.push(SourceOutcome {
                 source: culprit_model::SourceId::parse("team.policy").expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_model::LocalizedText::raw("Source explanation")),
+                reason: Some(culprit_model::LocalizedText::engine("Source explanation")),
             });
             let calls = Arc::new(AtomicUsize::new(0));
             let report = {
@@ -317,7 +320,7 @@ fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
         SourceOutcome {
             source: culprit_model::SourceId::parse("query_store").expect("a valid source identifier"),
             state: SourceState::Unavailable,
-            reason: Some(culprit_model::LocalizedText::raw("Query Store unavailable")),
+            reason: Some(culprit_model::LocalizedText::engine("Query Store unavailable")),
         },
         SourceOutcome {
             source: culprit_model::SourceId::parse("plan_cache").expect("a valid source identifier"),
@@ -512,7 +515,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
         },
         CheckEvidence::Available
     ));
-    s.indexes[0].docdb = None;
+    s.indexes[0].native = None;
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;
@@ -906,6 +909,7 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
         query.trend = Some(QueryTrend {
             time_ms: vec![Some(1_000.0), Some(1_000.0), Some(10_000.0), Some(10_000.0)],
             executions: vec![Some(100.0); 4],
+            ..Default::default()
         });
     }
     let affected = workload.queries[0].id.clone();
@@ -987,8 +991,8 @@ fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
         CheckEvidence::Available
     ));
     let mut complete = snapshot();
-    // An overlap assessment also needs a week of usage from every member that serves reads.
-    complete.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
+    // An overlap assessment also needs a week of usage, and whose it is.
+    complete.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ConnectedMember));
     complete.server.started_at = Some("2026-10-01T12:00:00Z".into());
     complete.taken_at = "2026-10-11T12:00:00Z".into();
     complete.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
@@ -1044,8 +1048,6 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
 }
 
 fn snapshot_with_slow_file() -> Snapshot {
-    use culprit_model::{RedactionStamps, SensitiveKind};
-
     let mut s = snapshot();
     s.pressure.get_or_insert_default().files = vec![culprit_model::resources::FileIo {
         context: culprit_model::resources::FileIoContext {
@@ -1053,7 +1055,6 @@ fn snapshot_with_slow_file() -> Snapshot {
             ..culprit_model::resources::FileIoContext::STORAGE
         },
         name: "/private/file-path-canary/data.db".into(),
-        name_token: None,
         kind: culprit_model::FileKind::Data,
         database: Some(s.server.database.to_ascii_uppercase()),
         reads: 5000.0,
@@ -1070,21 +1071,11 @@ fn snapshot_with_slow_file() -> Snapshot {
         maximum_size: None,
         write_operation: None,
     }];
-    // A native scan binds the entire file population to its snapshot, including
-    // the selected database and any native replica/reset labels.
-    let mut entries = std::collections::BTreeMap::new();
-    culprit_core::redact::visit_snapshot_sensitive(&s, &mut |kind, raw| {
-        let token = super::fixture_file_token(&format!("{kind:?}:{raw}"));
-        entries.insert((kind, raw.to_owned()), token);
-    });
-    let file = &mut s.pressure.as_mut().unwrap().files[0];
-    file.name_token = Some(entries[&(SensitiveKind::FilePath, file.name.clone())].clone());
-    s.redaction_stamps = Some(RedactionStamps::from_entries(entries));
     s
 }
 
 #[test]
-fn sharing_file_evidence_keeps_finding_links_without_the_path() {
+fn sharing_file_evidence_keeps_finding_links_and_the_path() {
     let s = snapshot_with_slow_file();
     let original = {
         let snapshot = s.clone();
@@ -1115,10 +1106,10 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         linked.facts.storage_files.contains(&reference),
         "shared finding evidence still refers to its displayed source row"
     );
-    let identities = culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref());
+    let identities = culprit_model::resources::StorageIdentities::new(&s.server.database);
     let original_file = &s.pressure.as_ref().unwrap().files[0];
     let key = identities.key(&original_file.reference()).unwrap();
-    assert_eq!(culprit_model::signals::file_reference_key(&reference).unwrap(), key);
+    assert_eq!(reference.custody_key().unwrap(), key);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let published = culprit_core::redact::redact_finding_in(finding, &source).unwrap();
@@ -1127,12 +1118,9 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
     let row = report.findings.iter().find(|f| f.check == "slow-storage").unwrap();
     assert_eq!(row.facts.storage_files, published.facts.storage_files);
     assert_eq!(published.facts.storage_files, [reference]);
-    let mut forged = original_file.reference();
-    forged.name_token = Some(super::fixture_file_token("another-file"));
-    assert!(identities.key(&forged).is_none());
     let mut unbound = original_file.reference();
     unbound.context.replica_id = Some("unbound-replica".into());
-    assert!(identities.key(&unbound).is_none());
+    assert_ne!(identities.key(&unbound).unwrap(), key, "the same path on another replica is another file");
     let shared_again = {
         let snapshot = {
             let snapshot: &culprit_core::SnapshotDraft = &redacted;
@@ -1153,50 +1141,24 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         serde_json::to_string(&shared_again).unwrap(),
         serde_json::to_string(&published).unwrap(),
     ] {
-        for marker in ["file-path-canary", "file-replica-canary", "file-epoch-canary"] {
-            assert!(!wire.contains(marker), "leaked {marker}");
+        for marker in ["file-path-canary", "file-replica-canary"] {
+            assert!(wire.contains(marker), "hides {marker}");
         }
     }
 }
 
 #[test]
-fn mismatched_file_claim_cannot_become_authoritative_through_shared_replay() {
-    let mut snapshot = snapshot_with_slow_file();
-    let forged = super::fixture_file_token("another-file");
-    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
-    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-    let owner = roster.require(&snapshot.server.engine).unwrap();
-    let source = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(&source).unwrap();
-    let file = &shared.pressure.as_ref().unwrap().files[0];
-    assert_ne!(file.name, forged.as_str());
-    assert!(file.name_token.is_none());
-    let replay: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    for input in [snapshot, replay] {
-        let report = culprit_core::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
-        assert!(report.findings.iter().all(|finding| finding.check != "slow-storage"));
-    }
-}
-
-#[test]
-fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
+fn a_finding_keeps_its_id_in_a_loose_file_and_in_a_saved_report() {
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
 
     let snapshot = snapshot_with_slow_file();
     let roster =
         Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap());
     let engine = roster.require(&snapshot.server.engine).unwrap();
-    let file = &snapshot.pressure.as_ref().unwrap().files[0];
-    let token = file.name_token.clone().unwrap();
-    let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    let finding_id = report.findings.iter().find(|f| f.check == "slow-storage").unwrap().id.clone();
-    let evidence = report.evidence.as_mut().unwrap();
-    let mut collected = evidence.input.clone();
-    collected.pressure.as_mut().unwrap().files[0].name = "/data/different-file.db".into();
-    evidence.collected = Some(collected);
-
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let id = report.findings.iter().find(|f| f.check == "slow-storage").unwrap().id.clone();
     let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("detached.json");
+    let path = home.path().join("loose.json");
     let ws = Workspace::create_in(
         home.path().join("workspace"),
         roster,
@@ -1204,25 +1166,9 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     )
     .unwrap();
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+    let (loose, linked) = ws.reports().select_from_file(&path, |view| Ok(view.finding_index(id.as_str()))).unwrap();
+    assert_eq!(loose.findings[linked.unwrap()].id, id);
 
-    let (selected_report, linked) =
-        ws.reports().select_from_file(&path, |view| Ok(view.finding_index(finding_id.as_str()))).unwrap();
-    assert!(linked.is_none());
-    for detached in [ws.reports().analyze_file(&path).unwrap(), selected_report] {
-        assert!(detached.findings.iter().all(|finding| finding.id != finding_id));
-        assert!(detached.findings.iter().all(|finding| finding.check != "slow-storage"));
-        let evidence = detached.evidence.unwrap();
-        for snapshot in [&detached.snapshot, &*evidence.input, evidence.collected.as_deref().unwrap()] {
-            assert!(snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
-        }
-    }
-
-    // A trusted publication can mint route tokens on the analysis input. It cannot confer
-    // authority on the token carried by the imported file, even when both copies agree.
-    let evidence = report.evidence.as_mut().unwrap();
-    let mut collected = evidence.input.clone();
-    collected.pressure.as_mut().unwrap().files[0].reads += 1.0;
-    evidence.collected = Some(collected);
     let name = "orders";
     ws.connections()
         .add(NewConnection {
@@ -1234,41 +1180,13 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
         .unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
-    let route = ws.agent_read(name).unwrap();
-    let owned = route.report(None, None).unwrap().unwrap();
-    let finding = owned.findings.iter().find(|f| f.check == "slow-storage").unwrap();
-    let masker = route.identity_masker().unwrap();
-    let published_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
-    let path_name = &owned.snapshot.pressure.as_ref().unwrap().files[0].name;
-    let route_token = masker.stamp(culprit_model::SensitiveKind::FilePath, path_name).unwrap();
-    assert_ne!(route_token, token);
-    assert_ne!(finding.id, finding_id);
-    assert!(
-        route
-            .select_report_finding(
-                None,
-                None,
-                finding_id.as_str(),
-                culprit_model::error::Error::not_found("stale finding")
-            )
-            .is_err()
-    );
-    let (selected, index) = route
-        .select_report_finding(None, None, &published_id, culprit_model::error::Error::not_found("fixture finding"))
+    let (saved, index) = ws
+        .agent_read(name)
+        .unwrap()
+        .select_report_finding(None, None, id.as_str(), culprit_model::error::Error::not_found("fixture finding"))
         .unwrap()
         .unwrap();
-    assert_eq!(selected.findings[index].id, finding.id);
-    let active_id = finding.id.clone();
-    for scoped in [owned, selected] {
-        assert!(scoped.findings.iter().any(|finding| finding.id == active_id));
-        let evidence = scoped.evidence.unwrap();
-        for snapshot in [&scoped.snapshot, &*evidence.input] {
-            assert_eq!(snapshot.pressure.as_ref().unwrap().files[0].name_token.as_ref(), Some(&route_token));
-        }
-        let collected = evidence.collected.unwrap();
-        assert!(collected.redaction_stamps.is_none());
-        assert!(collected.pressure.as_ref().unwrap().files[0].name_token.is_none());
-    }
+    assert_eq!(saved.findings[index].id, id);
 }
 
 #[test]
@@ -1512,10 +1430,10 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         culprit_core::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.last_grant_kibibytes = Some("0".into());
-    row.last_used_kibibytes = Some("0".into());
-    row.min_grant_kibibytes = Some("0".into());
-    row.min_used_kibibytes = Some("0".into());
+    row.last_grant_kibibytes = Some(Counter::new(0));
+    row.last_used_kibibytes = Some(Counter::new(0));
+    row.min_grant_kibibytes = Some(Counter::new(0));
+    row.min_used_kibibytes = Some(Counter::new(0));
     assert_eq!(
         verify(&{
             let snapshot = snapshot.clone();
@@ -1528,10 +1446,10 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         "one balanced last execution cannot erase native lifetime imbalance"
     );
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
-    row.total_grant_kibibytes = Some("0".into());
-    row.total_used_kibibytes = Some("0".into());
-    row.max_grant_kibibytes = Some("0".into());
-    row.max_used_kibibytes = Some("0".into());
+    row.total_grant_kibibytes = Some(Counter::new(0));
+    row.total_used_kibibytes = Some(Counter::new(0));
+    row.max_grant_kibibytes = Some(Counter::new(0));
+    row.max_used_kibibytes = Some(Counter::new(0));
     let after = {
         let snapshot = snapshot.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1624,10 +1542,10 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
         CheckEvidence::Insufficient(_)
     ));
     // A payload doesn't say it was read in full, and a note is prose, not a failure.
-    s.tuning = Some(Default::default());
+    s.mssql_mut().unwrap().tuning = Some(Default::default());
     s.notes.push(CollectorNote {
         collector: "tuning".into(),
-        message: culprit_model::LocalizedText::raw("Read 3 recommendations."),
+        message: culprit_model::LocalizedText::engine("Read 3 recommendations."),
         table: None,
     });
     assert!(matches!(
@@ -1647,7 +1565,7 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     let outcome = |state, reason: Option<&str>| SourceOutcome {
         source: culprit_model::SourceId::parse("missing_indexes").expect("a valid source identifier"),
         state,
-        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::raw),
+        reason: (reason.map(str::to_string)).map(culprit_model::LocalizedText::engine),
     };
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Partial, Some("Some requests could not be read")));
@@ -1716,7 +1634,7 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
         s.sources = vec![SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_model::LocalizedText::raw("Statement detail query timed out.")),
+            reason: Some(culprit_model::LocalizedText::engine("Statement detail query timed out.")),
         }];
         assert!(
             matches!(

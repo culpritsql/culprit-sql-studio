@@ -58,11 +58,7 @@ pub struct Omissions {
     pub(super) wide: Option<usize>,
 }
 
-pub(super) fn trim_includes<Storage>(
-    candidate: &mut Candidate,
-    columns: &[ColumnInfo],
-    table: &TableStat<Storage>,
-) -> Omissions {
+pub(super) fn trim_includes(candidate: &mut Candidate, columns: &[ColumnInfo], table: &TableStat) -> Omissions {
     let large = included_columns::assess_for_engine(
         &crate::ID,
         columns,

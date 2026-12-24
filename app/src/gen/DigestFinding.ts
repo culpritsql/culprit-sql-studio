@@ -23,6 +23,10 @@ impact: string,
  */
 was: Severity | null, 
 /**
+ * In `since.worse` only: why its earlier severity isn't known.
+ */
+note?: string | null, 
+/**
  * In `top` only: the titles of the other active findings about the same query, table or index.
  */
 also?: Array<string>, 

@@ -182,9 +182,9 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
             }
             "statement" => {
                 other.intent.focus.activity_participant_mut().unwrap().statement_identity =
-                    NativeIdentity::new("different-statement");
+                    Some(NativeIdentity::new("different-statement"));
                 other.intent.focus.activity_participant_mut().unwrap().original.statement_identity =
-                    Some(other.intent.focus.activity_participant().unwrap().statement_identity.clone());
+                    other.intent.focus.activity_participant().unwrap().statement_identity.clone();
             }
             _ => {
                 other.intent.focus.page_wait_mut().unwrap().resource.native = NativeIdentity::new("5:1:100");
@@ -312,11 +312,14 @@ fn delayed_parent_event_is_an_exact_input_and_missing_or_conflicting_provenance_
 #[test]
 fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
     let scenario = scenario();
+    // Only a question whose read has begun stays open after its request ended.
+    let mut collecting = scenario.episode.clone();
+    collecting.analysis = DiagnosticAnalysisStatus::Collecting;
     let previous = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: scenario.episode.scope.target.clone(),
         input: scenario.episode.first.capture_ref(),
-        episodes: vec![scenario.episode.clone()],
+        episodes: vec![collecting],
     };
     let empty = frame(2, vec![], true);
     let recovered = observe(&empty, Some(&previous)).checkpoint.episodes.remove(0);

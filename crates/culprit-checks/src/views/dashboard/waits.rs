@@ -1,12 +1,12 @@
 //! Portable waits dashboard tile.
 
 use super::evidence::DashboardReadings;
-use culprit_check_kit::wait_policy::DashboardWaitPolicy;
+use culprit_check_kit::{evidence::MEDIUM_MS_A_DAY, wait_policy::DashboardWaitPolicy};
 use culprit_model::{
     Capability, WaitScope, WorkloadKind, catalog_key, format, t,
+    time::RATE_MIN_HOURS,
     wait_categories::category_gist_in,
     waits::{WaitCategory, WaitClass, WaitsReport},
-    workload::RATE_MIN_HOURS,
 };
 
 use super::family_in;
@@ -20,7 +20,7 @@ fn material(workload_hours: Option<f64>, uptime_hours: Option<f64>, scope: WaitS
         WaitScope::SinceStartup => uptime_hours,
         WaitScope::Sampled => return ms >= 1_000.0,
     };
-    hours.filter(|h| *h >= RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= 60_000.0)
+    hours.filter(|h| *h >= RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= MEDIUM_MS_A_DAY)
 }
 
 const MAX_WAIT_ITEMS: usize = 6;
@@ -66,7 +66,7 @@ fn sampled_activity(activity: &culprit_model::waits::ActivityReport) -> Tile {
         .iter()
         .take(MAX_WAIT_ITEMS)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
             item.share = Some(c.share);
             item.value = Some(t!("view.dashboard.waits.of_sample_weight", share = format::percent(c.share)));
             item
@@ -89,7 +89,7 @@ fn lock_duration(r: &WaitsReport, top: &WaitCategory, takeaway: String) -> Tile 
         .iter()
         .take(MAX_WAIT_ITEMS)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
             item.value = Some(format::duration(c.wait_ms));
             item.query_id = c.queries.first().map(|q| q.id.clone());
             item
@@ -245,7 +245,7 @@ impl DashboardReadings<'_> {
             .iter()
             .take(MAX_WAIT_ITEMS)
             .map(|c| {
-                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone()).named("wait");
                 item.value = Some(format::percent(c.share));
                 item.share = Some(c.share);
                 item.query_id = c.queries.first().map(|q| q.id.clone());
@@ -276,3 +276,6 @@ pub fn in_sentence(class: WaitClass) -> String {
         WaitClass::Other => t!("view.dashboard.waits.category.other"),
     }
 }
+
+#[cfg(test)]
+mod tests;

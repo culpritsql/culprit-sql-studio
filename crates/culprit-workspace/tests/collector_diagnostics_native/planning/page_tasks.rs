@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_mssql::request_work::mssql_request_statement_identity;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 fn population_recipe() -> RecipeDescriptor {
@@ -26,7 +27,7 @@ fn frame(second: u32, token: bool) -> Frame {
     let mut records = fixture.activity_rows;
     for (index, row) in records.iter_mut().enumerate() {
         let TelemetryRecord::Activity(row) = row else { panic!() };
-        row.elapsed_ms = Some(if index == 0 { "120000" } else { "1" }.into());
+        row.elapsed_ms = Some(culprit_model::Counter::new(if index == 0 { 120_000 } else { 1 }));
         if index == 0 {
             row.key.session.generation = "2020-01-01T11:58:00.0000000".into();
             row.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:01.0000000".into();
@@ -68,7 +69,7 @@ async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases
             Some(if first_token {
                 DiagnosticAnalysisIssue::CostUnqualified
             } else {
-                DiagnosticAnalysisIssue::MissingNativeIdentity
+                DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }
             })
         );
         harness.capture(frame(10, !first_token)).await;

@@ -1,5 +1,6 @@
 //! Native retention controls for the analysis unit tests.
 
+use culprit_model::Counter;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
     RetentionSourceCoverage,
@@ -42,7 +43,7 @@ pub(crate) fn observation(snapshot: &Snapshot, display: &OpenTransaction) -> Ret
             },
             native_name: if display.catalog_only { "catalog_xmin" } else { "xmin" }.into(),
             native_value: "100".into(),
-            transactions_behind: Some((display.xid_age.unwrap_or(0.0) as u64).to_string()),
+            transactions_behind: Some(Counter::new(display.xid_age.unwrap_or(0.0) as u64)),
         }],
         session: (display.holder == CleanupHolder::Session).then(|| NativeActivityIdentity {
             id: display.session.clone(),

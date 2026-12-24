@@ -1,10 +1,10 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
-use culprit_model::locate_error;
+use culprit_model::{UtcInstant, locate_error};
 
 use super::{
     CacheEntryContextDifference, CacheEntryMemoryReport, CacheEntryPopulation, CacheEntryPopulationComparison,
-    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, canonical_time,
-    entry_words, format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
+    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, entry_words,
+    format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
 };
 
 pub(super) fn compare(
@@ -90,7 +90,7 @@ fn refusal(previous: &CacheEntryPopulation<'_>, current: &CacheEntryPopulation<'
         return Some(Refusal::Scope);
     }
     let ordered = matches!(
-        (canonical_time(&before.observed_until), canonical_time(&after.observed_until)),
+        (UtcInstant::parse(&before.observed_until), UtcInstant::parse(&after.observed_until)),
         (Ok(before), Ok(after)) if before < after
     );
     if !ordered {
@@ -114,22 +114,18 @@ fn retained_entries<'a>(before: &[Entry<'a>], after: &[Entry<'a>]) -> Result<Vec
         if !same_cache_keys_except(previous.1, current.1, None) {
             continue;
         }
-        let before_lookups = native_count(&previous.1.lookup_count)?;
-        let after_lookups = native_count(&current.1.lookup_count)?;
-        let Some(lookup_delta) = after_lookups.checked_sub(before_lookups) else { continue };
+        let Some(lookup_delta) = current.1.lookup_count.get().checked_sub(previous.1.lookup_count.get()) else {
+            continue;
+        };
         entries.push(Retained {
             before: *previous,
             after: *current,
-            before_bytes: native_count(&previous.1.size_bytes)?,
-            after_bytes: native_count(&current.1.size_bytes)?,
+            before_bytes: previous.1.size_bytes.get(),
+            after_bytes: current.1.size_bytes.get(),
             lookup_delta,
         });
     }
     Ok(entries)
-}
-
-fn native_count(value: &str) -> Result<u64> {
-    value.parse().map_err(|_| locate_error!(invalid()))
 }
 
 fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
@@ -151,8 +147,7 @@ fn selected_bytes(entries: &[Entry<'_>]) -> Result<String> {
     entries
         .iter()
         .try_fold(0u128, |sum, (_, entry)| {
-            let bytes = entry.size_bytes.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
-            sum.checked_add(u128::from(bytes)).ok_or_else(|| locate_error!(invalid()))
+            sum.checked_add(u128::from(entry.size_bytes.get())).ok_or_else(|| locate_error!(invalid()))
         })
         .map(|bytes| bytes.to_string())
 }
@@ -209,9 +204,9 @@ fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
         ],
         explanation: t!(
             "view.cache_entry_memory.comparison.retained",
-            handle = &after.1.plan_handle,
-            before_bytes = format::digits(before.1.size_bytes.clone()),
-            after_bytes = format::digits(after.1.size_bytes.clone()),
+            plan_handle = &after.1.plan_handle,
+            before_bytes = format::digits(before.1.size_bytes.into()),
+            after_bytes = format::digits(after.1.size_bytes.into()),
             lookups = format::digits(lookup_delta.to_string())
         ),
         investigation: entry_words(after.1).1,

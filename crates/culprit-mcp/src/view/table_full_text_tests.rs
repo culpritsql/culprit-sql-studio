@@ -23,9 +23,10 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     )))
     .unwrap();
     let table = &mut report.snapshot.tables[0];
-    table.mssql_mut().full_text = serde_json::from_value(full_text_index(false, None)).unwrap();
+    table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+    table.mssql_mut().unwrap().full_text = serde_json::from_value(full_text_index(false, None)).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
-    let retained = table.mssql.clone();
+    let retained = table.native.clone();
     let expected = culprit_core::analysis::table_catalog::full_text_for_tables(
         &report.snapshot,
         std::slice::from_ref(&report.snapshot.tables[0]),
@@ -48,9 +49,9 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     assert_eq!(output["full_text"]["summary"], expected.entries[0].summary);
     assert_eq!(output["full_text"]["qualification"], expected.entries[0].qualification);
     assert!(!output.to_string().contains("STALE_FULL_TEXT_MUST_NOT_RENDER"));
-    report.snapshot.tables[0].mssql = None;
+    report.snapshot.tables[0].native = None;
     assert!(super::table(&report, &name).unwrap().get("full_text").is_none());
-    report.snapshot.tables[0].mssql = retained;
+    report.snapshot.tables[0].native = retained;
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).is_err());
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::MSSQL;
@@ -92,7 +93,8 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         (None, None, None),
     ] {
         let selected = &mut report.snapshot.tables[0];
-        selected.mssql_mut().storage_configuration = serde_json::from_value(json!({
+        selected.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+        selected.mssql_mut().unwrap().storage_configuration = serde_json::from_value(json!({
             "memory_optimized":memory_optimized,
             "durability":durability,
             "durability_desc": description,
@@ -108,7 +110,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
             culprit_model::t!("view.table_storage.qualification")
         );
     }
-    report.snapshot.tables[0].mssql_mut().full_text = None;
+    report.snapshot.tables[0].mssql_mut().unwrap().full_text = None;
     let name = report.snapshot.tables[0].qualified();
     let source = report
         .snapshot
@@ -139,7 +141,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         culprit_model::t!("view.table_catalog.unknown_source")
     );
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
+    assert!(super::table(&report, &name).is_err(), "a catalog of another engine");
 }
 
 #[test]
@@ -151,7 +153,8 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     .unwrap();
     let table = &mut report.snapshot.tables[0];
     let name = table.qualified();
-    table.mssql_mut().storage_configuration = serde_json::from_value(json!({
+    table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+    table.mssql_mut().unwrap().storage_configuration = serde_json::from_value(json!({
         "memory_optimized":true,
         "durability":1,
         "durability_desc":"SCHEMA_ONLY",
@@ -159,12 +162,12 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     .unwrap();
     let mut other = table.clone();
     other.name = "IndependentTable".into();
-    other.mssql = None;
+    other.native = None;
     let other_name = other.qualified();
     report.snapshot.tables.push(other);
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_some());
     assert!(super::table(&report, &other_name).unwrap().get("storage_configuration").is_none());
-    report.snapshot.tables[0].mssql_mut().storage_configuration.as_mut().unwrap().durability_desc =
+    report.snapshot.tables[0].mssql_mut().unwrap().storage_configuration.as_mut().unwrap().durability_desc =
         Some("SCHEMA_AND_DATA".into());
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
 }
@@ -178,7 +181,8 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     .unwrap();
     let name = report.snapshot.tables[0].qualified();
     for tracked in [Some(true), Some(false), None] {
-        report.snapshot.tables[0].mssql_mut().tracked_by_cdc = tracked;
+        report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+        report.snapshot.tables[0].mssql_mut().unwrap().tracked_by_cdc = tracked;
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["change_data_capture"]["tracked_by_cdc"], json!(tracked));
         assert_eq!(output["change_data_capture"]["qualification"], culprit_model::t!("view.table_cdc.qualification"));
@@ -203,7 +207,7 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     report.snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     assert_eq!(super::table(&report, &name).unwrap()["change_data_capture"]["source_state"], Value::Null);
     report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
+    assert!(super::table(&report, &name).is_err(), "a catalog of another engine");
 }
 
 #[test]
@@ -215,7 +219,8 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
     )))
     .unwrap();
     let table = &mut report.snapshot.tables[0];
-    table.mssql_mut().full_text = serde_json::from_value(full_text_index(true, Some("automatic"))).unwrap();
+    table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+    table.mssql_mut().unwrap().full_text = serde_json::from_value(full_text_index(true, Some("automatic"))).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
     let source = report
         .snapshot
@@ -224,18 +229,12 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
         .find(|source| source.source == culprit_model::coverage::sources::TABLES)
         .unwrap();
     source.state = culprit_model::coverage::SourceState::Partial;
-    source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
+    source.reason = Some(culprit_model::LocalizedText::engine(CANARY));
 
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let masker = IdentityMasker::unstamped();
-    let granted =
-        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)
-            .unwrap();
+    let granted = super::table_for(&report, &name, AgentAccess::Query).unwrap();
     assert_eq!(granted["full_text"]["source_reason"], CANARY);
 
-    let stats =
-        super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Stats), &masker)
-            .unwrap();
+    let stats = super::table_for(&report, &name, AgentAccess::Stats).unwrap();
     assert!(stats["full_text"]["source_reason"].is_null(), "Stats leaked source_reason: {stats}");
     assert!(!stats.to_string().contains(CANARY), "Stats leaked full_text engine reason: {stats}");
 }

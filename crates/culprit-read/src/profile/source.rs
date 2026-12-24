@@ -19,6 +19,13 @@ impl Authority {
         }
     }
 
+    fn start(&self) -> Result<()> {
+        match self {
+            Self::Registration(_) => self.active(),
+            Self::Native(guard) => guard.ensure_unbound(),
+        }
+    }
+
     fn ready(&self) -> Result<()> {
         match self {
             Self::Registration(_) => self.active(),
@@ -54,14 +61,11 @@ pub fn bind_profiled_source<D: ProfileDomain>(
 #[async_trait::async_trait]
 impl<D: ProfileDomain> CaptureSource<D> for ProfileSource<D> {
     async fn describe(&mut self) -> Result<D::Description> {
-        self.authority.active()?;
+        self.authority.start()?;
         let description = self.inner.describe().await?;
         match &self.authority {
             Authority::Registration(_) => self.authority.active()?,
-            Authority::Native(guard) => {
-                let context = D::original_execution(&description)?;
-                guard.bind_native(&context, guard.observed_generation())?;
-            }
+            Authority::Native(guard) => guard.bind_described(&D::original_execution(&description)?)?,
         }
         Ok(description)
     }

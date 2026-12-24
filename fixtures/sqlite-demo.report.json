@@ -14,13 +14,27 @@
     },
     {
       "check": "logged-errors",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "SQL errors recorded by the application"
     },
     {
       "check": "repeated-request",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "Repeated statements within logged requests"
     },
@@ -32,7 +46,14 @@
     },
     {
       "check": "plan-insights",
-      "reason": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.captured_plans",
+          "kind": "catalog"
+        },
+        "text": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them."
+      },
       "status": "insufficient-evidence",
       "title": "Plan insights"
     },
@@ -44,19 +65,40 @@
         "4971a2de8aecdcc6"
       ],
       "check": "unstable-query",
-      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.some_unmeasured",
+          "kind": "catalog"
+        },
+        "text": "Some statements lack the measurements this check needs; only measured statements were assessed."
+      },
       "status": "insufficient-evidence",
       "title": "Unstable queries"
     },
     {
       "check": "parameter-sensitive",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Recorded query runtime differences"
     },
     {
       "check": "temp-spill",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Temporary resource work"
     },
@@ -68,25 +110,53 @@
     },
     {
       "check": "network-wait",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with recorded network waits"
     },
     {
       "check": "sqlite-wal",
-      "reason": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
       "status": "insufficient-evidence",
       "title": "SQLite WAL file size and growth"
     },
     {
       "check": "lock-time",
-      "reason": "This scan did not record the measurements this check needs.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
       "status": "insufficient-evidence",
       "title": "Queries with material recorded lock waits"
     },
     {
       "check": "slow-storage",
-      "reason": "The source measurements needed for this assessment were not collected.",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.pressure_missing",
+          "kind": "catalog"
+        },
+        "text": "The source measurements needed for this assessment were not collected."
+      },
       "status": "unavailable",
       "title": "Storage that's slow to read or write"
     }
@@ -140,6 +210,235 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "main.orders"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "orders_fk_0"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "share": {
+                  "kind": "percent",
+                  "value": 0.9887727501019123
+                }
+              },
+              "key": "support.impact.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.caveat.sqlite_key",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "cost": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {
+                        "of": {
+                          "kind": "keyword",
+                          "value": "other"
+                        },
+                        "share": {
+                          "kind": "percent",
+                          "value": 0.9887727501019123
+                        },
+                        "span": {
+                          "kind": "message",
+                          "value": {
+                            "arguments": {
+                              "count": {
+                                "kind": "digits",
+                                "value": "90"
+                              },
+                              "log": {
+                                "kind": "text",
+                                "value": "Rails"
+                              },
+                              "n": {
+                                "kind": "number",
+                                "value": 90.0
+                              }
+                            },
+                            "key": "model.window.log_minutes",
+                            "kind": "catalog"
+                          }
+                        },
+                        "time": {
+                          "kind": "duration",
+                          "value": 43902.40000000001
+                        }
+                      },
+                      "key": "support.cost.time_over",
+                      "kind": "catalog"
+                    }
+                  }
+                },
+                "key": "refine.presentation.cost_of_the_statements",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "main.orders"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "main.customers"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 200000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "customers"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "orders"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "share": {
+                    "kind": "percent",
+                    "value": 0.9887727501019123
+                  }
+                },
+                "key": "check.unindexed_fk.summary.share",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "count": {
+                    "kind": "digits",
+                    "value": "1"
+                  },
+                  "engine": {
+                    "kind": "text",
+                    "value": "SQLite"
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 1.0
+                  }
+                },
+                "key": "refine.indexes.built_on_every_run",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "customer_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "customers"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.orders"
+                },
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_customer_id"
+                },
+                "n": {
+                  "kind": "number",
+                  "value": 3.0
+                },
+                "query": {
+                  "kind": "text",
+                  "value": "c1b0de997fac4faa"
+                }
+              },
+              "key": "check.unindexed_fk.sqlite.verify_explain",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.orders"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "main.customers"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "n": {
+                  "kind": "number",
+                  "value": 3.0
+                }
+              },
+              "key": "check.unindexed_fk.verify.workload",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -158,7 +457,7 @@
               "text": "INDEX IF NOT EXISTS "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "main",
               "quote": "engine"
             },
@@ -167,7 +466,7 @@
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_orders_customer_id",
               "quote": "engine"
             },
@@ -176,7 +475,7 @@
               "text": "\n    ON "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "orders",
               "quote": "engine"
             },
@@ -185,7 +484,7 @@
               "text": " ("
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "customer_id",
               "quote": "engine"
             },
@@ -306,6 +605,127 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "child": {
+                "kind": "text",
+                "value": "main.order_items"
+              },
+              "n": {
+                "kind": "number",
+                "value": 1.0
+              }
+            },
+            "key": "check.unindexed_fk.fix",
+            "kind": "catalog"
+          },
+          "metric_texts": {
+            "1": {
+              "kind": "text",
+              "value": "order_items_fk_0"
+            }
+          },
+          "other": [
+            {
+              "arguments": {
+                "rows": {
+                  "kind": "count",
+                  "value": 200000.0
+                }
+              },
+              "key": "check.unindexed_fk.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.caveat.sqlite_key",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.rows_in_table",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.unindexed_fk.metric.foreign_key",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "child": {
+                    "kind": "text",
+                    "value": "main.order_items"
+                  },
+                  "parent": {
+                    "kind": "text",
+                    "value": "main.products"
+                  },
+                  "rows": {
+                    "kind": "count",
+                    "value": 200000.0
+                  }
+                },
+                "key": "check.unindexed_fk.summary.check",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "parent_table": {
+                    "kind": "text",
+                    "value": "products"
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "order_items"
+                  }
+                },
+                "key": "check.unindexed_fk.summary.joins",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "columns": {
+                "kind": "text",
+                "value": "product_id"
+              },
+              "parent_table": {
+                "kind": "text",
+                "value": "products"
+              },
+              "table": {
+                "kind": "text",
+                "value": "order_items"
+              }
+            },
+            "key": "check.unindexed_fk.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "child": {
+                  "kind": "text",
+                  "value": "main.order_items"
+                },
+                "parent": {
+                  "kind": "text",
+                  "value": "main.products"
+                }
+              },
+              "key": "check.unindexed_fk.verify.rescan",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "unindexed-foreign-key"
@@ -324,7 +744,7 @@
               "text": "INDEX IF NOT EXISTS "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "main",
               "quote": "engine"
             },
@@ -333,7 +753,7 @@
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_order_items_product_id",
               "quote": "engine"
             },
@@ -342,7 +762,7 @@
               "text": "\n    ON "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "order_items",
               "quote": "engine"
             },
@@ -351,7 +771,7 @@
               "text": " ("
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "product_id",
               "quote": "engine"
             },
@@ -448,6 +868,136 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status_again"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              }
+            },
+            "key": "check.duplicate_index.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 3649536.0
+                }
+              },
+              "key": "check.duplicate_index.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "common.metric.size",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 3649536.0
+                }
+              },
+              "key": "check.duplicate_index.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "index": {
+                    "kind": "text",
+                    "value": "ix_orders_status_again"
+                  },
+                  "keeper": {
+                    "kind": "text",
+                    "value": "ix_orders_status"
+                  },
+                  "keeper_keys": {
+                    "kind": "text",
+                    "value": "status"
+                  },
+                  "keys": {
+                    "kind": "text",
+                    "value": "status"
+                  }
+                },
+                "key": "check.duplicate_index.summary.keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.duplicate_index.summary.same_keys",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {
+                  "table": {
+                    "kind": "text",
+                    "value": "main.orders"
+                  }
+                },
+                "key": "check.duplicate_index.summary.upkeep",
+                "kind": "catalog"
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "index": {
+                "kind": "text",
+                "value": "ix_orders_status_again"
+              },
+              "keeper": {
+                "kind": "text",
+                "value": "ix_orders_status"
+              },
+              "table": {
+                "kind": "text",
+                "value": "orders"
+              }
+            },
+            "key": "check.duplicate_index.title.same_keys",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {
+                "index": {
+                  "kind": "text",
+                  "value": "ix_orders_status_again"
+                },
+                "keeper": {
+                  "kind": "text",
+                  "value": "ix_orders_status"
+                }
+              },
+              "key": "check.duplicate_index.verify.gone",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {
+                "table": {
+                  "kind": "text",
+                  "value": "main.orders"
+                }
+              },
+              "key": "check.duplicate_index.verify.timing",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null,
         "table": "main.orders"
@@ -462,7 +1012,7 @@
               "text": "DROP INDEX IF EXISTS "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "main",
               "quote": "engine"
             },
@@ -471,7 +1021,7 @@
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_orders_status_again",
               "quote": "engine"
             },
@@ -537,6 +1087,56 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_statistics.fix",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.metric.secondary",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.fix_cost",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {
+              "count": {
+                "kind": "digits",
+                "value": "3"
+              },
+              "n": {
+                "kind": "number",
+                "value": 3.0
+              }
+            },
+            "key": "check.config.sqlite_statistics.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {},
+            "key": "check.config.sqlite_statistics.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_statistics.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
         "plan_change": null,
         "recommended_plan": null
       },
@@ -590,6 +1190,76 @@
       "caveats": [],
       "check": "config",
       "confidence": "high",
+      "facts": {
+        "bloat": null,
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "messages": {
+          "fix_summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_free_pages.fix.vacuum",
+            "kind": "catalog"
+          },
+          "other": [
+            {
+              "arguments": {
+                "size": {
+                  "kind": "bytes",
+                  "value": 49270784.0
+                }
+              },
+              "key": "check.config.sqlite_free_pages.impact",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.metric.free_pages",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.metric.share",
+              "kind": "catalog"
+            },
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.fix_cost.vacuum",
+              "kind": "catalog"
+            }
+          ],
+          "summary": {
+            "arguments": {},
+            "key": "check.config.sqlite_free_pages.summary",
+            "kind": "catalog"
+          },
+          "title": {
+            "arguments": {
+              "share": {
+                "kind": "percent",
+                "value": 0.7079630392560767
+              },
+              "size": {
+                "kind": "bytes",
+                "value": 49270784.0
+              }
+            },
+            "key": "check.config.sqlite_free_pages.title",
+            "kind": "catalog"
+          },
+          "verify": [
+            {
+              "arguments": {},
+              "key": "check.config.sqlite_free_pages.verify",
+              "kind": "catalog"
+            }
+          ]
+        },
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": "VACUUM holds the write lock for its whole run and can need up to twice the original file's size in free disk space.",
         "sql": {
@@ -647,7 +1317,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.2"
     },
     "baselines": [],
     "collection": null,
@@ -733,6 +1403,7 @@
         "retained observations are worded for this reader",
         "measurement context identifies this database and its clock",
         "observed runtime groups do not establish complete membership",
+        "statement trends name the buckets that don't account for them",
         "index availability and maintenance follow the engine",
         "CTE writes named for their base table",
         "plans checked against captured column types and indexes",
@@ -772,7 +1443,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.0"
+      "version": "0.7.1"
     }
   },
   "refinement": [
@@ -1023,11 +1694,9 @@
     ],
     "connection": "sqlite-demo",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": null,
     "duration_ms": 214.635166,
     "environment": "development",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {
@@ -1070,7 +1739,7 @@
         "table": "orders"
       }
     ],
-    "format": 73,
+    "format": 74,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -1087,7 +1756,6 @@
         "columns": [
           "email"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1119,7 +1787,6 @@
           "order_id",
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1150,7 +1817,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX ix_orders_status_again ON orders (status)",
@@ -1181,7 +1847,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX ix_orders_status ON orders (status)",
@@ -1214,11 +1879,66 @@
       {
         "collector": "query log",
         "message": {
+          "source": {
+            "arguments": {
+              "format": {
+                "kind": "text",
+                "value": "Rails"
+              },
+              "kept": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "log": {
+                "kind": "text",
+                "value": "development.log"
+              },
+              "planned": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "shapes": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "count",
+                      "value": 7.0
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 7.0
+                    }
+                  },
+                  "key": "engine.query_log.shapes",
+                  "kind": "catalog"
+                }
+              },
+              "statements": {
+                "kind": "message",
+                "value": {
+                  "arguments": {
+                    "count": {
+                      "kind": "count",
+                      "value": 3500.0
+                    },
+                    "n": {
+                      "kind": "number",
+                      "value": 3500.0
+                    }
+                  },
+                  "key": "engine.query_log.statements",
+                  "kind": "catalog"
+                }
+              }
+            },
+            "key": "engine.query_log.read",
+            "kind": "catalog"
+          },
           "text": "Read 3.5K statements from development.log (Rails): 7 shapes, the 5 heaviest kept, 5 planned."
         }
       }
     ],
-    "plan_cache": null,
     "pressure": null,
     "query_families": [],
     "resources": [],
@@ -1249,11 +1969,25 @@
       "engine": "sqlite",
       "missing": [
         {
-          "capability": "statistics",
-          "fix": {
-            "text": "ANALYZE;"
+          "action": {
+            "detail": null,
+            "sql": {
+              "parts": [
+                {
+                  "kind": "product",
+                  "text": "ANALYZE;"
+                }
+              ]
+            }
           },
+          "capability": "statistics",
+          "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_statistics",
+              "kind": "catalog"
+            },
             "text": "The file has no planner statistics (sqlite_stat1): the planner guesses how many rows each step reads."
           }
         },
@@ -1261,6 +1995,11 @@
           "capability": "index-usage",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_index_usage",
+              "kind": "catalog"
+            },
             "text": "SQLite keeps no record of which indexes queries use."
           }
         },
@@ -1268,6 +2007,11 @@
           "capability": "wait-stats",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_waits",
+              "kind": "catalog"
+            },
             "text": "SQLite has no server, so nothing records waits."
           }
         },
@@ -1275,6 +2019,11 @@
           "capability": "sessions",
           "fix": null,
           "reason": {
+            "source": {
+              "arguments": {},
+              "key": "provider.sqlite.capability.no_sessions",
+              "kind": "catalog"
+            },
             "text": "SQLite has no server, so no sessions to list."
           }
         }
@@ -1337,6 +2086,11 @@
       },
       {
         "reason": {
+          "source": {
+            "arguments": {},
+            "key": "provider.sqlite.statistics.not_analyzed",
+            "kind": "catalog"
+          },
           "text": "The file has no sqlite_stat1 table; ANALYZE has not recorded planner statistics."
         },
         "source": "statistics",
@@ -1502,7 +2256,6 @@
       }
     ],
     "taken_at": "2026-10-16T21:01:15Z",
-    "tuning": null,
     "waits": [],
     "workload": {
       "hourly_time_ms": null,
@@ -1560,6 +2313,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "table_indexes": [
@@ -1613,6 +2367,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -1642,6 +2397,7 @@
                 "columns_without_statistics": [],
                 "conditions": [],
                 "conversions": [],
+                "estimated_rows_unavailable": true,
                 "expression_cache": false,
                 "possible_index_names": [],
                 "user_functions": []
@@ -1687,8 +2443,8 @@
               "nodes": [
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 0,
@@ -1697,9 +2453,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -1707,8 +2463,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 6,
@@ -1717,9 +2473,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -1727,8 +2483,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 24,
@@ -1737,9 +2493,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -1823,6 +2579,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "index_method": "btree",
                     "possible_index_names": [],
@@ -1864,6 +2621,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -1893,6 +2651,7 @@
                 "columns_without_statistics": [],
                 "conditions": [],
                 "conversions": [],
+                "estimated_rows_unavailable": true,
                 "expression_cache": false,
                 "possible_index_names": [],
                 "user_functions": []
@@ -1938,8 +2697,8 @@
               "nodes": [
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 0,
@@ -1948,9 +2707,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -1958,8 +2717,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 7,
@@ -1968,9 +2727,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -1978,8 +2737,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 30,
@@ -1988,9 +2747,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2063,7 +2822,7 @@
                         "text": "INDEX IF NOT EXISTS "
                       },
                       {
-                        "kind": "schema-object",
+                        "kind": "identifier",
                         "name": "main",
                         "quote": "engine"
                       },
@@ -2072,7 +2831,7 @@
                         "text": "."
                       },
                       {
-                        "kind": "schema-object",
+                        "kind": "identifier",
                         "name": "ix_orders_customer_id",
                         "quote": "engine"
                       },
@@ -2081,7 +2840,7 @@
                         "text": "\n    ON "
                       },
                       {
-                        "kind": "schema-object",
+                        "kind": "identifier",
                         "name": "orders",
                         "quote": "engine"
                       },
@@ -2090,7 +2849,7 @@
                         "text": " ("
                       },
                       {
-                        "kind": "schema-object",
+                        "kind": "identifier",
                         "name": "customer_id",
                         "quote": "engine"
                       },
@@ -2142,6 +2901,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "table_indexes": [
@@ -2189,6 +2949,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -2232,6 +2993,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -2268,6 +3030,7 @@
                 "columns_without_statistics": [],
                 "conditions": [],
                 "conversions": [],
+                "estimated_rows_unavailable": true,
                 "expression_cache": false,
                 "possible_index_names": [],
                 "user_functions": []
@@ -2321,8 +3084,8 @@
               "nodes": [
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 0,
@@ -2331,9 +3094,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2341,8 +3104,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 7,
@@ -2351,9 +3114,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2361,8 +3124,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 13,
@@ -2371,9 +3134,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2381,8 +3144,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 22,
@@ -2391,9 +3154,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2477,6 +3240,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -2510,6 +3274,7 @@
                 "columns_without_statistics": [],
                 "conditions": [],
                 "conversions": [],
+                "estimated_rows_unavailable": true,
                 "expression_cache": false,
                 "possible_index_names": [],
                 "user_functions": []
@@ -2555,8 +3320,8 @@
               "nodes": [
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 0,
@@ -2565,9 +3330,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2575,8 +3340,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 5,
@@ -2585,9 +3350,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2671,6 +3436,7 @@
                     "columns_without_statistics": [],
                     "conditions": [],
                     "conversions": [],
+                    "estimated_rows_unavailable": true,
                     "expression_cache": false,
                     "possible_index_names": [],
                     "user_functions": []
@@ -2704,6 +3470,7 @@
                 "columns_without_statistics": [],
                 "conditions": [],
                 "conversions": [],
+                "estimated_rows_unavailable": true,
                 "expression_cache": false,
                 "possible_index_names": [],
                 "user_functions": []
@@ -2749,8 +3516,8 @@
               "nodes": [
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 0,
@@ -2759,9 +3526,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2769,8 +3536,8 @@
                 },
                 {
                   "cost_share": null,
-                  "estimated_rows": 0.0,
-                  "estimated_rows_for_runs": 0.0,
+                  "estimated_rows": null,
+                  "estimated_rows_for_runs": null,
                   "finding_no_share_reason": null,
                   "guess": null,
                   "id": 33,
@@ -2779,9 +3546,9 @@
                   "misestimate": null,
                   "no_share_reason": null,
                   "own_ms": null,
-                  "rows_out": 0.0,
+                  "rows_out": null,
                   "rows_read": null,
-                  "runs": 1.0,
+                  "runs": null,
                   "subtree_cost_share": null,
                   "subtree_time_share": null,
                   "time_share": null,
@@ -2819,6 +3586,16 @@
       "query_count": 7.0,
       "source": "Rails log",
       "source_label": {
+        "source": {
+          "arguments": {
+            "format": {
+              "kind": "text",
+              "value": "Rails"
+            }
+          },
+          "key": "model.workload.source.query_log",
+          "kind": "catalog"
+        },
         "text": "Rails log"
       },
       "timeline": null,
@@ -2899,7 +3676,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",
@@ -2950,7 +3727,7 @@
         "schema": "main",
         "table": "orders",
         "text": "Same keys as ix_orders_status: one of them is enough",
-        "tone": "medium"
+        "tone": "low"
       }
     ],
     "index_usage": [
@@ -2964,10 +3741,10 @@
         "table": "orders"
       }
     ],
+    "new_plans": [],
     "no_workload": null,
     "opportunities": 5,
-    "over_scans": [],
-    "runs_said": [],
+    "storage": null,
     "table_ddls": [
       {
         "items": [
@@ -2980,7 +3757,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -2989,7 +3766,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -3002,7 +3779,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3011,7 +3788,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3031,7 +3808,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "email",
                   "quote": "strict"
                 },
@@ -3040,7 +3817,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3060,7 +3837,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "region",
                   "quote": "strict"
                 },
@@ -3069,7 +3846,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3089,7 +3866,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "created_at",
                   "quote": "strict"
                 },
@@ -3098,7 +3875,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3136,7 +3913,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3145,7 +3922,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "import_staging",
                   "quote": "strict"
                 },
@@ -3158,7 +3935,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3167,7 +3944,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3187,7 +3964,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "payload",
                   "quote": "strict"
                 },
@@ -3196,7 +3973,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3234,7 +4011,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3243,7 +4020,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_items",
                   "quote": "strict"
                 },
@@ -3256,7 +4033,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_id",
                   "quote": "strict"
                 },
@@ -3265,7 +4042,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3285,7 +4062,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "product_id",
                   "quote": "strict"
                 },
@@ -3294,7 +4071,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3314,7 +4091,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "quantity",
                   "quote": "strict"
                 },
@@ -3323,7 +4100,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3343,7 +4120,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "sqlite_autoindex_order_items_1",
                   "quote": "strict"
                 },
@@ -3352,7 +4129,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_id",
                   "quote": "strict"
                 },
@@ -3361,7 +4138,7 @@
                   "text": ", "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "product_id",
                   "quote": "strict"
                 },
@@ -3378,7 +4155,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_items_fk_0",
                   "quote": "strict"
                 },
@@ -3387,7 +4164,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "product_id",
                   "quote": "strict"
                 },
@@ -3396,7 +4173,7 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3405,7 +4182,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "products",
                   "quote": "strict"
                 },
@@ -3414,7 +4191,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3431,7 +4208,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_items_fk_1",
                   "quote": "strict"
                 },
@@ -3440,7 +4217,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_id",
                   "quote": "strict"
                 },
@@ -3449,7 +4226,7 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3458,7 +4235,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders",
                   "quote": "strict"
                 },
@@ -3467,7 +4244,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3502,7 +4279,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3511,7 +4288,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders",
                   "quote": "strict"
                 },
@@ -3524,7 +4301,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3533,7 +4310,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3553,7 +4330,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -3562,7 +4339,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3582,7 +4359,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "status",
                   "quote": "strict"
                 },
@@ -3591,7 +4368,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3611,7 +4388,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "total",
                   "quote": "strict"
                 },
@@ -3620,7 +4397,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "REAL"
                 },
                 {
@@ -3640,7 +4417,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "created_at",
                   "quote": "strict"
                 },
@@ -3649,7 +4426,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3669,7 +4446,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders_fk_0",
                   "quote": "strict"
                 },
@@ -3678,7 +4455,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -3687,7 +4464,7 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3696,7 +4473,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -3705,7 +4482,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3754,7 +4531,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "main",
                   "quote": "strict"
                 },
@@ -3763,7 +4540,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "products",
                   "quote": "strict"
                 },
@@ -3776,7 +4553,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -3785,7 +4562,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "INTEGER"
                 },
                 {
@@ -3805,7 +4582,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "name",
                   "quote": "strict"
                 },
@@ -3814,7 +4591,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "TEXT"
                 },
                 {
@@ -3834,7 +4611,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "price",
                   "quote": "strict"
                 },
@@ -3843,7 +4620,7 @@
                   "text": " "
                 },
                 {
-                  "kind": "user-expression",
+                  "kind": "column-type",
                   "text": "REAL"
                 },
                 {
@@ -3883,7 +4660,7 @@
                 "arguments": {
                   "of": {
                     "kind": "keyword",
-                    "value": "database"
+                    "value": "other"
                   },
                   "share": {
                     "kind": "percent",
@@ -3931,37 +4708,92 @@
       "per_day": null,
       "statements": [
         {
+          "cost": {
+            "counted": 1116.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 19.897491039426537,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "1.1K runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.5001159886398701,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.5001159886398701,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 558.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 23.949820788530452,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "558 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.3009848899459243,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.3009848899459243,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 90.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 92.5866666666667,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "90 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.18767187151611794,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.18767187151611794,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 1674.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 0.2003584229390671,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "1.7K runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.00755390093444048,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.00755390093444048,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 36.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 0.5722222222222223,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "36 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.00046395455947965015,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.00046395455947965015,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": []
         }

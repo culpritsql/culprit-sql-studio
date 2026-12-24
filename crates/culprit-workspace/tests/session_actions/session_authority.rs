@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::telemetry::*;
 use culprit_model::{ActivityScopeBasis, AuthKind, Environment, NativeActivityIdentity, identity::SessionLifecycle};
 use culprit_protocol::blocking::HeadKind;
-use culprit_protocol::{ActivityWaitOwner, activity::ActivityCounters};
+use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner, activity::ActivityCounters};
 
 fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
     let mut census: ActivityCensusRead = serde_json::from_str(include_str!(concat!(
@@ -35,7 +35,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
         class: None,
         native_type: Some("native-lock".into()),
         identified_resources: vec![],
-        elapsed_ms: Some("40000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(40_000)),
         owners: vec![ActivityWaitOwner::Session {
             id: head.key.session.id.clone(),
             generation: Some(head.key.session.generation.clone()),
@@ -79,7 +79,8 @@ async fn live_blocking_keeps_census_rows_but_cannot_borrow_an_unestablished_sess
         *state.live_override.lock().unwrap() = Some(original.clone());
         let workspace = workspace(directory.path(), &state);
         add(&workspace, Environment::Development, AuthKind::NONE);
-        let live = workspace.execution().live("pilot").await.unwrap().into_live();
+        let live =
+            workspace.execution().live(&workspace.connections().select("pilot").unwrap()).await.unwrap().into_live();
         assert_eq!(live.activity_census, original.activity_census);
         let mut expected_sessions = original.sessions.clone();
         for session in &mut expected_sessions {
@@ -94,4 +95,23 @@ async fn live_blocking_keeps_census_rows_but_cannot_borrow_an_unestablished_sess
         assert_eq!(head.tree.context.is_some(), established);
         assert_eq!(head.head_kind, if established { HeadKind::IdleInTransaction } else { HeadKind::Unknown });
     }
+}
+
+#[tokio::test]
+async fn a_live_session_blocked_by_a_transaction_without_a_session_is_counted_and_not_told_to_end_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let mut original = recorded_live(SessionLifecycle::Idle);
+    let owner = ActivityWaitOwner::Transaction { native_id: "-2".into(), owner: TransactionWaitOwner::Orphaned };
+    original.sessions[1].blocked_by = Some("-2".into());
+    let census = original.activity_census.as_mut().unwrap();
+    census.observations[1].wait.as_mut().unwrap().owners = vec![owner.clone()];
+    *state.live_override.lock().unwrap() = Some(original);
+    let workspace = workspace(directory.path(), &state);
+    add(&workspace, Environment::Development, AuthKind::NONE);
+    let live = workspace.execution().live(&workspace.connections().select("pilot").unwrap()).await.unwrap().into_live();
+    let blocking = live.blocking.unwrap();
+    assert_eq!(blocking.waiting, 1);
+    assert_eq!(blocking.chains[0].tree.owner, Some(owner));
+    assert_eq!(blocking.chains[0].headline, "A transaction is reported as blocking 1 session.");
 }

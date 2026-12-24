@@ -1,7 +1,8 @@
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
-use culprit_model::coverage::SourceState;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
+use culprit_model::SectionStatus;
 use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
@@ -21,16 +22,18 @@ async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) 
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
+                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                    culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+                ),
             ),
             operation: guard.handle(),
         })
         .await?;
     assert_eq!(
         result.kind(),
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory
-        )
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory
+        ))
     );
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("the existing generic snapshot owner") };
     Ok(result)
@@ -52,38 +55,27 @@ async fn metadata_action_retains_one_original_owner_and_canonical_feature_usage_
         assert_eq!(original.read().observations.len(), records.len());
         assert_eq!(original.read().origin.positions.len(), records.len());
         assert_eq!(fixture.manifest.source_queries, 0, "this is retained evidence, not native or cost qualification");
-        let LocalSnapshotReport::Mssql(
-            culprit_core::local_capture_analysis::MssqlSnapshotReport::TempdbMetadataMemory(report),
-        ) = analysis.report()
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
+            section: culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+            report,
+        }) = analysis.report()
         else {
             panic!()
         };
-        let expected_rows = records
-            .iter()
-            .filter_map(|record| match record {
-                TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY => {
-                    Some(row)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::tempdb_metadata_memory::explain(
-            culprit_core::analysis::tempdb_metadata_memory::TempdbMetadataMemoryEvidence {
-                context: &source.snapshot_read_context().unwrap(),
-                coverage: &source.observation.snapshot().unwrap().sources[0],
-                observations: &expected_rows,
-                read_complete: true,
-            },
+        let recorded = records.iter().map(|record| record.operational().unwrap()).collect::<Vec<_>>();
+        let expected = culprit_core::analysis::labelled::explain_recorded(
+            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+            SnapshotEvidence { source: &source, observations: &recorded, read_complete: true },
         )
         .unwrap();
         assert_eq!(report.as_ref(), &expected);
         assert_eq!(original.read().source_coverage("independent-native-counters").unwrap().records, 1);
         if matches!(case, TempdbMetadataMemoryCase::Reserved | TempdbMetadataMemoryCase::NativePartial) {
-            assert_eq!(report.entries[0].allocated_bytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(report.entries[0].used_bytes.as_deref(), Some("9007199254740992"));
+            assert_eq!(report.body.entries[0].value("allocated_bytes").unwrap().shown(), "9007199254740993");
+            assert_eq!(report.body.entries[0].value("used_bytes").unwrap().shown(), "9007199254740992");
         }
         if matches!(case, TempdbMetadataMemoryCase::Unknown | TempdbMetadataMemoryCase::NativePartial) {
-            assert_eq!(report.source_state, SourceState::Partial);
+            assert_eq!(report.header.status, SectionStatus::Partial);
         }
     }
 }

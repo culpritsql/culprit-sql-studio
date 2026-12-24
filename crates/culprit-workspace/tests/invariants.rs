@@ -3,7 +3,10 @@
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
 use culprit_core::{Report, ResolvedSnapshot};
-use culprit_model::{CheckEngines, Counter, workload::StatementTemporaryWork};
+use culprit_model::{
+    CheckEngines, Counter, wait_categories::category_info_in, waits::WaitSampleCategory,
+    workload::StatementTemporaryWork,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
@@ -186,6 +189,16 @@ fn browser_demo_outputs_match_current_analysis() {
         }
     }
     assert!(activity_seen > 0, "exercise the retained activity projection in the browser demo");
+    // The recorded samples hold what the desktop sends, so their words and shares follow from the class and the time.
+    for (name, sample) in waits["samples"].as_object().unwrap() {
+        let engine = serde_json::from_value(sample["engine"].clone()).unwrap();
+        let profile = roster.require(&engine).unwrap().spec();
+        let total = sample["total_ms"].as_f64().unwrap();
+        for row in serde_json::from_value::<Vec<WaitSampleCategory>>(sample["categories"].clone()).unwrap() {
+            assert_eq!(row.label, category_info_in(row.key, profile).0, "{name}");
+            assert!((row.share.unwrap() - row.wait_ms.unwrap() / total).abs() < 1e-12, "{name}: {}", row.label);
+        }
+    }
 }
 
 /// Ignore only floating-point round-trip noise; report the first different field instead of pages of JSON.
@@ -655,7 +668,10 @@ fn verify_on_running_totals_compares_two_scans_with_what_they_show() {
                 && !f.verify.iter().any(|v| v.contains("this finding should be gone"))
             {
                 for redact in [true, false] {
-                    let options = culprit_workspace::export::ExportOptions { redact, ..Default::default() };
+                    let options = match redact {
+                        true => culprit_workspace::export::ExportOptions::default(),
+                        false => culprit_workspace::export::ExportOptions::for_local_reader(),
+                    };
                     let md = culprit_workspace::export::finding_markdown_in(
                         &crate::fixture_admission::admit_report(&report),
                         f,
@@ -801,11 +817,11 @@ fn history_holds(name: &str, report: &Report, problems: &mut Vec<String>) {
             }
             continue;
         }
-        let Some(last) = f.last_seen.as_deref() else {
+        let Some(last) = &f.last_seen else {
             problem("stopped, with no last run".into());
             continue;
         };
-        let silence = epoch(&end).zip(epoch(last)).map(|(e, l)| (e - l) / 3600.0);
+        let silence = epoch(&end).zip(epoch(last.as_str())).map(|(e, l)| (e - l) / 3600.0);
         if !silence.is_some_and(|h| h >= culprit_model::workload::PER_DAY_MIN_HOURS) {
             problem(format!("called stopped after {silence:?} hours of silence"));
         }
@@ -878,9 +894,11 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
         .clone();
     // The real shared demo supplies no database deadlock finding. This controlled word case supplies the scope
     // explicitly; the sample's participant/object labels never establish database membership.
-    let samples: serde_json::Value =
+    let mut samples: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/deadlocks.sample.json")).unwrap();
-    let sample: culprit_model::deadlock::DeadlockReport = serde_json::from_value(samples["mysql"].clone()).unwrap();
+    // The sample has the note as a reader sees it, and a record has the recipe for it.
+    samples["mysql"]["note"].take();
+    let sample: culprit_model::deadlock::DeadlockReport = serde_json::from_value(samples["mysql"].take()).unwrap();
     assert_eq!(sample.scope, Some(culprit_model::MeasurementScope::Server));
     assert!(!sample.deadlocks.is_empty());
     assert!(
@@ -1940,7 +1958,7 @@ fn lock_observations_keep_their_native_query_without_inventing_a_shared_holder()
 fn a_plan_forced_by_hand_says_what_automatic_correction_does() {
     let mut seen = 0;
     for (name, report) in demo_reports() {
-        let on = report.snapshot.tuning.as_ref().is_some_and(|t| {
+        let on = report.snapshot.mssql().and_then(|facts| facts.tuning.as_ref()).is_some_and(|t| {
             t.automatic_tuning
                 .iter()
                 .any(|o| o.name.eq_ignore_ascii_case("FORCE_LAST_GOOD_PLAN") && o.actual.eq_ignore_ascii_case("ON"))
@@ -2339,6 +2357,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         filter: None,
                         is_unique: false,
                         is_primary_key: false,
+                        is_exclusion: false,
                         is_clustered: false,
                         is_disabled: false,
                         state: None,
@@ -2358,14 +2377,8 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         counters_since: None,
                         filter_facts: None,
                     },
-                    mssql: None,
-                    contention: None,
-                    docdb: (after.server.engine == engine_ids::YUGABYTE).then_some(
-                        culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
-                            hash_columns: Vec::new(),
-                            tablets: None,
-                        },
-                    ),
+                    native: (after.server.engine == engine_ids::YUGABYTE)
+                        .then(|| culprit_core::NativeIndexFacts::Yugabyte(Default::default())),
                 });
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();

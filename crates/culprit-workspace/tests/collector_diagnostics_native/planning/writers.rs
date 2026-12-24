@@ -163,7 +163,7 @@ async fn writer_eligibility_uses_the_same_native_page_contract_before_explaining
         (vec![writer_recipe(&input, false)], DiagnosticAnalysisIssue::CostUnqualified),
         (vec![], DiagnosticAnalysisIssue::Unsupported),
         (vec![recipe()], DiagnosticAnalysisIssue::Unsupported),
-        (vec![writer_recipe(&input, true)], DiagnosticAnalysisIssue::EvidenceUnavailable),
+        (vec![writer_recipe(&input, true)], DiagnosticAnalysisIssue::Queued),
     ] {
         let policy = policies(catalog);
         let mut update = analyze(&input, &ActivityPolicy::default(), &clock(3)).unwrap();

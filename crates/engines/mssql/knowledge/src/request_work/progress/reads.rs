@@ -10,9 +10,11 @@ use crate::row::{boolean, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
-use culprit_model::{NativeIdentity, ObservationBounds, Result, t};
+use culprit_model::{NativeIdentity, ObservationBounds, Result, i18n::ReportText, message};
 use culprit_protocol::CollectionStop;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod selected;
 pub mod sql;
 
@@ -189,13 +191,13 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
         Reading::Unknown { at, ambiguous } => {
             let mut progress = MssqlProgress::unobserved(session, at);
             if ambiguous {
-                progress.note = Some(t!("provider.mssql.progress.ambiguous_request"));
+                progress.note = Some(message!("provider.mssql.progress.ambiguous_request").into());
             }
             return Ok(progress);
         }
         Reading::Changed { at } => {
             let mut progress = MssqlProgress::unobserved(session, at);
-            progress.note = Some(t!("provider.mssql.progress.changed_request"));
+            progress.note = Some(message!("provider.mssql.progress.changed_request").into());
             return Ok(progress);
         }
         Reading::Observed { point, profiles, verified } => (point, profiles, verified),
@@ -211,10 +213,10 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
     progress.logical_reads = row.f64("logical_reads");
     progress.statement = row.str("statement_text").map(|sql| sql.trim().to_owned());
     if !verified {
-        progress.note = Some(t!("provider.mssql.progress.unverified_request"));
+        progress.note = Some(message!("provider.mssql.progress.unverified_request").into());
         return Ok(progress);
     }
-    progress.page_server_reads = crate::activity::reads::held::page_server_reads::count(row)?;
+    progress.page_server_reads = crate::activity::reads::held::page_server_reads::count(row)?.map(String::from);
     let hash = point.check.query_hash().map(|hash| format!("0x{hash}"));
     let parse = |field| row.str(field).and_then(|xml| mssql::parse_native_statement(&xml, hash.as_deref()).ok());
     progress.plan = parse("live_plan")
@@ -236,7 +238,7 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
     progress.command_completion = CommandCompletion::from_row(row);
     if progress.nodes.is_empty() {
         progress.note = Some(if progress.plan.is_none() || !profiles.is_empty() {
-            t!("provider.mssql.progress.unverified_request")
+            message!("provider.mssql.progress.unverified_request").into()
         } else {
             no_profiling()
         });
@@ -244,6 +246,18 @@ pub fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
     Ok(progress)
 }
 
-pub fn no_profiling() -> String {
-    t!("provider.mssql.progress.no_profiling")
+pub fn no_profiling() -> ReportText {
+    message!("provider.mssql.progress.no_profiling").into()
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod operator_tests;
+
+#[cfg(test)]
+mod selected_tests;
+
+#[cfg(test)]
+mod read_tests;

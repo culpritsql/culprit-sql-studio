@@ -262,3 +262,6 @@ pub fn unavailable(reason: CpuIntervalUnavailableReason) -> ProcessCpuIntervalRe
         ],
     }
 }
+
+#[cfg(test)]
+mod tests;

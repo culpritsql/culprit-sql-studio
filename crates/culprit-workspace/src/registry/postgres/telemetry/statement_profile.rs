@@ -1,3 +1,3 @@
 use super::*;
-use culprit_postgres_provider::capture::statement_budget as bounded_budget;
+use culprit_postgres_provider::capture::PageRead;
 mod native_tests;

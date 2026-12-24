@@ -10,9 +10,11 @@ use crate::{
     evidence::RateBasis,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexStat, TableStat};
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
+use culprit_model::dialect::{NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
-use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
+use culprit_model::{
+    FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, format::epoch_seconds, i18n::Message,
+};
 use culprit_model::{
     reports::advice::AdviceQuery,
     workload::{QueryStat, Workload},
@@ -118,6 +120,11 @@ impl IndexMetric {
         Self::keyed(key, MetricValue::Text(value))
     }
 
+    /// A metric whose text is the name of an object.
+    pub fn said_name(key: culprit_model::i18n::CatalogKey<'static>, name: String) -> Self {
+        Self::keyed(key, MetricValue::Name(name))
+    }
+
     fn keyed(key: culprit_model::i18n::CatalogKey<'static>, value: MetricValue) -> Self {
         Self {
             evidence: MetricEvidence {
@@ -131,6 +138,28 @@ impl IndexMetric {
     pub fn unkeyed(label: Message, value: f64, unit: Unit) -> Self {
         Self { evidence: MetricEvidence { key: None, value: MetricValue::Number { value, unit } }, label }
     }
+}
+
+/// Whether only its reads justify the index. A key, constraint or storage index stays without any, an index the
+/// optimizer can't use has none, and a partition's copy is judged at its parent.
+pub fn justified_by_reads(index: &IndexStat) -> bool {
+    !(index.is_primary_key
+        || index.is_unique
+        || index.is_exclusion
+        || index.is_clustered
+        || index.is_disabled
+        || index.partition_of.is_some())
+}
+
+/// The most days the index can have been there, as far as the scans can tell.
+pub fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
+    let created = epoch_seconds(index.created_at_latest.as_deref()?)?;
+    Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
+}
+
+/// Nothing counted an index's reads before it existed.
+pub fn too_new(index: &IndexStat, taken_at: &str) -> bool {
+    age_days(index, taken_at).is_some_and(|age| !crate::evidence::absence_is_supported(Some(age)))
 }
 
 pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
@@ -191,10 +220,6 @@ pub fn lower_set(items: &[impl AsRef<str>]) -> Vec<String> {
     v
 }
 
-pub fn qualified_in(dialect: &dyn Dialect, schema: &str, name: &str) -> String {
-    dialect.qualified(&[schema, name]).unwrap_or_else(|_| "…".to_owned())
-}
-
 pub fn index_name(table: &str, columns: &[String]) -> String {
     const MAX_GENERATED_NAME_CHARS: usize = 60;
     let mut name = format!("IX_{table}");
@@ -219,16 +244,8 @@ pub fn create_statement_index_sql_in(
     // A validated statement rewrite preserves the user's original table token and key spelling.
     let dialect = profile.table_dialect(table_kind);
     let name = generated_name(profile, table_name, columns);
-    let index = NewIndex {
-        target: token,
-        unique: false,
-        name: &name,
-        keys: columns,
-        include: &[],
-        filter: None,
-        online: online_mode(server, profile),
-    };
-    dialect.create_index_with_keys(&index, IndexKeys::Statement { keys, table_schema })
+    let online = online_mode(server, profile);
+    dialect.create_index_with_keys(&NewIndex { target: token, table_schema, name: &name, keys, online })
 }
 
 fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
@@ -314,14 +331,14 @@ pub fn drop_index_for_table_in(
 }
 
 /// Inserts establish the row counter. Some sources report only that value.
-pub fn table_row_writes<Storage>(table: &TableStat<Storage>) -> Option<f64> {
+pub fn table_row_writes(table: &TableStat) -> Option<f64> {
     Some(table.inserts? + table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
 /// Prefer the first primary or clustered counter over the table's row totals.
-pub fn measured_table_writes<'a, Storage>(
-    table: Option<&TableStat<Storage>>,
+pub fn measured_table_writes<'a>(
+    table: Option<&TableStat>,
     indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
 ) -> Option<(f64, f64)> {
@@ -329,10 +346,7 @@ pub fn measured_table_writes<'a, Storage>(
     Some((table_write_total(table, indexes)?, days))
 }
 
-fn table_write_total<'a, Storage>(
-    table: Option<&TableStat<Storage>>,
-    mut indexes: impl Iterator<Item = &'a IndexStat>,
-) -> Option<f64> {
+fn table_write_total<'a>(table: Option<&TableStat>, mut indexes: impl Iterator<Item = &'a IndexStat>) -> Option<f64> {
     indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
@@ -368,7 +382,9 @@ pub fn enforced_foreign_keys<'a>(
 /// FROM order_items)` uses no key. Utility statements (DDL, EXPLAIN, maintenance) never count, even when they mention
 /// them.
 pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, text: &str, fk: &ForeignKey) -> bool {
-    let lower = text.to_lowercase();
+    // A name in a comment or in a literal uses nothing.
+    let code = culprit_model::sql::code_for_grammar(text, grammar);
+    let lower = code.text.to_lowercase();
     let first = lower.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
     if matches!(first, "create" | "alter" | "drop" | "explain" | "vacuum" | "analyze" | "copy" | "truncate" | "reindex")
     {
@@ -376,9 +392,10 @@ pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, tex
     }
     // A read that only returns the key column doesn't search by it: look from FROM on (joins, filters, subqueries).
     let searched = match first {
-        "select" | "with" => lower.find(" from ").map_or(lower.as_str(), |at| &lower[at..]),
-        _ => lower.as_str(),
+        "select" | "with" => code.after_from().map(str::to_lowercase),
+        _ => None,
     };
+    let searched = searched.as_deref().unwrap_or(&lower);
     if fk.columns.iter().any(|c| has_word(searched, &c.to_lowercase())) {
         return true;
     }
@@ -386,7 +403,7 @@ pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, tex
     let (parent, child) = (fk.ref_table.to_lowercase(), fk.table.to_lowercase());
     let tables = culprit_model::sql::tables_in_for_grammar(text, grammar);
     // A delete or an update whose target is the parent.
-    let main = culprit_model::sql::main_statement(text).trim_start().to_lowercase();
+    let main = culprit_model::sql::main_statement(text, grammar).trim_start().to_lowercase();
     if (main.starts_with("delete") || main.starts_with("update") || main.starts_with("merge"))
         && tables.first().is_some_and(|t| leaf(t) == parent)
     {
@@ -434,6 +451,25 @@ fn has_word(text: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_index_with_another_job_isnt_justified_by_its_reads() {
+        let justified = |change: fn(&mut IndexStat)| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            change(&mut index);
+            justified_by_reads(&index)
+        };
+        assert!(justified(|_| {}));
+        let jobs: [fn(&mut IndexStat); 6] = [
+            |index| index.is_primary_key = true,
+            |index| index.is_unique = true,
+            |index| index.is_exclusion = true,
+            |index| index.is_clustered = true,
+            |index| index.is_disabled = true,
+            |index| index.partition_of = Some("dbo.invoice".into()),
+        ];
+        assert_eq!(jobs.map(justified), [false; 6]);
+    }
 
     #[test]
     fn enforced_keys_preserve_order_and_distinguish_disabled_from_unvalidated() {

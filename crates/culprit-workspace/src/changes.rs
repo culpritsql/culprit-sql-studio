@@ -3,7 +3,7 @@
 //! differences between Culprit's earlier scans, snapped to the scans it has.
 
 use culprit_core::Changes;
-pub use culprit_model::changes::{ChangeRequest, iso, resolve};
+pub use culprit_model::changes::{ChangeRequest, resolve};
 use culprit_model::{Engine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_portable_roster::PlanView;
 
@@ -56,8 +56,7 @@ pub(crate) async fn describe_switches(
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;
-        change.headline =
-            culprit_model::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
+        change.describe(culprit_core::native_spec(engine).history_wording(), changes.source, changes.min_executions);
     }
     Ok(())
 }
@@ -68,12 +67,7 @@ mod tests {
     use culprit_portable_roster::engine_ids;
 
     use super::*;
-    use culprit_checks::history::{
-        periods::{default_scan_periods, from_scans},
-        trends::{Counters, QueryMeta},
-    };
-    use culprit_model::changes::ChangeStatus;
-    use culprit_model::changes::{CompareOptions, Period, PeriodData, epoch};
+    use culprit_model::changes::{CompareOptions, Period, epoch};
 
     #[test]
     fn periods_default_to_the_last_half_and_its_neighbour() {
@@ -88,106 +82,6 @@ mod tests {
         assert!(resolve(&nonsense, (0.0, now)).is_err());
     }
 
-    fn counters(at: &str, total: [f64; 2], queries: &[(&str, f64, f64, Option<&str>)]) -> Counters {
-        Counters {
-            reference: None,
-            // What an identified scan of shop's pg_stat_statements at `at` records, counting since Oct 1.
-            measurement: Some(culprit_model::time::MeasurementContext {
-                population: None,
-                database: culprit_model::identity::DatabaseIdentity::server(
-                    engine_ids::POSTGRES,
-                    "shop",
-                    "127.0.0.1",
-                    5432,
-                    None,
-                ),
-                source: culprit_model::time::MeasurementSource::Workload(culprit_model::WorkloadKind::StatementStats),
-                scope: culprit_model::MeasurementScope::Database,
-                period: culprit_model::time::MeasurementPeriod::Cumulative { observed_at: at.into(), hours: None },
-                reset: culprit_model::time::ResetMarker::At("2026-10-01T00:00:00Z".into()),
-            }),
-            taken_at: at.into(),
-            database: "shop".into(),
-            total_time_ms: total[0],
-            total_executions: total[1],
-            queries: queries.iter().map(|(id, t, r, _)| (id.to_string(), [*t, *r])).collect(),
-            meta: queries
-                .iter()
-                .map(|(id, _, _, shape)| {
-                    let meta = QueryMeta {
-                        text: format!("SELECT {id}"),
-                        shape: shape.map(str::to_string),
-                        hot: shape.map(|operator| culprit_checks::history::trends::PlanHotspot {
-                            operator: operator.into(),
-                            object: None,
-                        }),
-                        ..Default::default()
-                    };
-                    (id.to_string(), meta)
-                })
-                .collect(),
-            evictions: None,
-        }
-    }
-
-    #[test]
-    fn totals_that_shrink_without_a_reset_are_a_lower_bound_not_a_restart() {
-        // Weeks of totals, then entries evicted between the second and third scans: the totals shrink, the reset time
-        // doesn't move. The recent period is what the statements still there grew by, not everything since the reset.
-        let history = vec![
-            counters("2026-10-11T00:00:00Z", [900_000.0, 50_000.0], &[("a", 100.0, 10.0, None)]),
-            counters("2026-10-11T06:00:00Z", [900_300.0, 50_030.0], &[("a", 400.0, 40.0, None)]),
-            counters("2026-10-11T12:00:00Z", [5_000.0, 500.0], &[("a", 700.0, 70.0, None)]),
-        ];
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        assert_eq!(data.recent_total.mean_ms, Some(10.0));
-        assert!(data.recent_total.executions.is_some_and(|runs| runs < 100.0), "{:?}", data.recent_total);
-        assert!(data.notes.iter().any(|n| n.contains("lower bound")), "{:?}", data.notes);
-    }
-
-    #[test]
-    fn scans_give_the_same_judgement_as_query_store() {
-        let history = vec![
-            counters(
-                "2026-10-11T00:00:00Z",
-                [1000.0, 200.0],
-                &[("a", 100.0, 100.0, Some("Index Scan on orders")), ("b", 50.0, 50.0, None)],
-            ),
-            counters(
-                "2026-10-11T06:00:00Z",
-                [1300.0, 400.0],
-                &[("a", 300.0, 200.0, Some("Index Scan on orders")), ("b", 100.0, 100.0, None)],
-            ),
-            counters(
-                "2026-10-11T12:00:00Z",
-                [3500.0, 560.0],
-                &[("a", 2300.0, 300.0, Some("Seq Scan on orders")), ("c", 40.0, 20.0, None)],
-            ),
-        ];
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        assert!((data.baseline_coverage - 1.0).abs() < 1e-9);
-        let changes: Changes = culprit_model::changes::compare_queries(
-            "shop",
-            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
-            None,
-            data,
-            &CompareOptions::default(),
-        );
-        let a = changes.queries.iter().find(|q| q.query_id == "a").unwrap();
-        assert_eq!(a.status, ChangeStatus::Regressed, "2 ms → 20 ms per run");
-        let switch = a.plan_switch.as_ref().expect("the captured plan changed");
-        assert_eq!(switch.what.as_deref(), Some("Index Scan on orders → Seq Scan on orders"));
-        assert_eq!((switch.from.as_str(), switch.to.as_str()), ("1", "2"));
-        assert!(a.headline.contains("when the plan Culprit captured for it changed"), "{}", a.headline);
-        // b vanished from the heaviest queries: can't tell it stopped. c appeared without a first-seen time, so how much
-        // of it ran recently is unknown: it isn't listed rather than guessed.
-        let status = |id: &str| changes.queries.iter().find(|q| q.query_id == id).map(|q| q.status);
-        assert_eq!(status("b"), Some(ChangeStatus::NotComparable));
-        assert_eq!(status("c"), None);
-    }
-
     #[test]
     fn generated_key_names_read_as_primary_key() {
         let roster = culprit_portable_roster::builtin_roster();
@@ -200,187 +94,6 @@ mod tests {
             "events: Key Lookup (primary key) → Clustered Index Scan (primary key)"
         );
         assert_eq!(humanize("orders: Index Seek (ix_orders_status)"), "orders: Index Seek (ix_orders_status)");
-    }
-
-    #[test]
-    fn a_statement_the_source_says_started_after_the_baseline_is_new() {
-        let mut later = counters(
-            "2026-10-11T12:00:00Z",
-            [3_000.0, 600.0],
-            &[("a", 300.0, 300.0, None), ("n", 2_640.0, 200.0, None)],
-        );
-        later.meta.get_mut("n").unwrap().first_seen = Some("2026-10-11T09:30:00Z".into());
-        let history = vec![
-            counters("2026-10-11T00:00:00Z", [100.0, 100.0], &[("a", 100.0, 100.0, None)]),
-            counters("2026-10-11T06:00:00Z", [200.0, 200.0], &[("a", 200.0, 200.0, None)]),
-            later,
-        ];
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        let n = data.queries.iter().find(|q| q.query_id == "n").expect("n ran recently");
-        assert_eq!(n.untracked, None, "first seen after the baseline: new, not untracked");
-        let changes: Changes = culprit_model::changes::compare_queries(
-            "shop",
-            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
-            None,
-            data,
-            &CompareOptions::default(),
-        );
-        let status = changes.queries.iter().find(|q| q.query_id == "n").map(|q| q.status);
-        assert_eq!(status, Some(ChangeStatus::New));
-    }
-
-    #[test]
-    fn empty_earlier_scans_are_not_called_untracked() {
-        // Statistics were reset before the first scans: they saw nothing, then a query appeared.
-        let mut later = counters("2026-10-11T12:00:00Z", [500.0, 50.0], &[("a", 500.0, 50.0, None)]);
-        later.measurement.as_mut().unwrap().reset = culprit_model::time::ResetMarker::At("2026-10-11T07:00:00Z".into());
-        let history = vec![
-            counters("2026-10-11T00:00:00Z", [0.0, 0.0], &[]),
-            counters("2026-10-11T06:00:00Z", [0.0, 0.0], &[]),
-            later,
-        ];
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        let a = data.queries.iter().find(|q| q.query_id == "a").expect("a ran recently");
-        let why = a.untracked.as_deref().unwrap_or_default();
-        assert!(why.contains("recorded no queries at all"), "{why}");
-        assert!(!why.contains("heaviest"), "{why}");
-    }
-
-    // What the periods and their notes say, word for word, as they said it before their words moved into the catalog.
-    #[test]
-    fn periods_and_their_notes_say_what_they_said() {
-        let now = epoch("2026-10-11T12:00:00Z").unwrap();
-        let error = |request: ChangeRequest| {
-            let e = resolve(&request, (now - 86_400.0, now)).unwrap_err();
-            format!("{} | {}", e.message, e.hint.unwrap_or_default())
-        };
-        assert_eq!(
-            error(ChangeRequest { since: Some("yesterday".into()), ..Default::default() }),
-            "`since` isn't a timestamp: yesterday | Use ISO 8601 with a time zone, e.g. 2026-10-11T14:05:00Z"
-        );
-        assert_eq!(
-            error(ChangeRequest { since: Some("2026-10-11T13:00:00Z".into()), ..Default::default() }),
-            "The recent period is empty: its start must come before its end | "
-        );
-        assert_eq!(
-            error(ChangeRequest {
-                baseline_start: Some("2026-10-11T02:00:00Z".into()),
-                baseline_end: Some("2026-10-11T01:00:00Z".into()),
-                ..Default::default()
-            }),
-            "The baseline period is empty: its start must come before its end | "
-        );
-        let p = Period { start: "2026-10-11T00:00:00Z".into(), end: "2026-10-11T06:00:00Z".into() };
-        let few = from_scans(&[counters("2026-10-11T00:00:00Z", [1.0, 1.0], &[])], &p, &p);
-        assert_eq!(
-            few.notes,
-            [
-                "Comparing two periods needs at least three scans of this database; Culprit has 1. Scan again later (each \
-              scan marks a point in time)."
-            ]
-        );
-        assert_eq!(few.unavailable.as_deref(), Some(few.notes[0].as_str()));
-        let history = vec![
-            counters("2026-10-11T00:00:00Z", [900_000.0, 50_000.0], &[("a", 100.0, 10.0, None), ("b", 5.0, 5.0, None)]),
-            counters("2026-10-11T06:00:00Z", [900_300.0, 50_030.0], &[("a", 400.0, 40.0, None), ("b", 9.0, 9.0, None)]),
-            counters("2026-10-11T12:00:00Z", [5_000.0, 500.0], &[("a", 700.0, 70.0, None), ("c", 40.0, 20.0, None)]),
-        ];
-        let before = Period { start: "2026-10-10T18:00:00Z".into(), end: "2026-10-11T00:00:00Z".into() };
-        let outside = from_scans(&history, &before, &before);
-        assert_eq!(outside.notes, ["The scans Culprit has don't fall inside both periods; pick a longer range."]);
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        assert_eq!(
-            data.periods_from_scans.iter().chain(&data.notes).collect::<Vec<_>>(),
-            [
-                "Periods follow Culprit's scans: 3 scans between Sun 00:00 UTC and Sun 12:00 UTC.",
-                "Between some of these scans the source's totals shrank without a reset (entries evicted or plans \
-                 dropped), so those stretches count only what the statements still tracked grew by: totals there are a \
-                 lower bound."
-            ]
-        );
-        let untracked = |data: &PeriodData, id: &str| {
-            data.queries.iter().find(|q| q.query_id == id).and_then(|q| q.untracked.clone()).unwrap_or_default()
-        };
-        assert_eq!(
-            untracked(&data, "b"),
-            "it's no longer among the heaviest queries Culprit tracks, and the source doesn't say when it last ran"
-        );
-        let late = vec![
-            counters("2026-10-11T00:00:00Z", [100.0, 100.0], &[("a", 100.0, 100.0, None)]),
-            counters("2026-10-11T06:00:00Z", [200.0, 200.0], &[("a", 150.0, 150.0, None), ("c", 10.0, 5.0, None)]),
-            counters("2026-10-11T12:00:00Z", [300.0, 300.0], &[("a", 200.0, 200.0, None), ("c", 50.0, 25.0, None)]),
-        ];
-        let (baseline, recent) = default_scan_periods(&late).unwrap();
-        assert_eq!(
-            untracked(&from_scans(&late, &baseline, &recent), "c"),
-            "Culprit's earlier scans didn't track it (it wasn't among the heaviest queries then)"
-        );
-        let mut reset = counters("2026-10-11T12:00:00Z", [500.0, 50.0], &[("a", 500.0, 50.0, None)]);
-        reset.measurement.as_mut().unwrap().reset = culprit_model::time::ResetMarker::At("2026-10-11T07:00:00Z".into());
-        let empty = vec![
-            counters("2026-10-11T00:00:00Z", [0.0, 0.0], &[]),
-            counters("2026-10-11T06:00:00Z", [0.0, 0.0], &[]),
-            reset,
-        ];
-        let (baseline, recent) = default_scan_periods(&empty).unwrap();
-        assert_eq!(
-            untracked(&from_scans(&empty, &baseline, &recent), "a"),
-            "Culprit's scans before then recorded no queries at all (the statistics were empty, for example just \
-             reset), so there is nothing to compare it with"
-        );
-    }
-
-    #[test]
-    fn too_few_scans_say_so() {
-        let history = vec![counters("2026-10-11T00:00:00Z", [1.0, 1.0], &[])];
-        let p = Period { start: "2026-10-11T00:00:00Z".into(), end: "2026-10-11T06:00:00Z".into() };
-        let data = from_scans(&history, &p, &p);
-        assert!(data.unavailable.as_deref().is_some_and(|w| w.contains("at least three scans")));
-        let changes: Changes = culprit_model::changes::compare_queries(
-            "shop",
-            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
-            None,
-            data,
-            &CompareOptions::default(),
-        );
-        assert!(changes.summary.starts_with("Can't compare yet."), "{}", changes.summary);
-        assert!(!changes.summary.contains("No queries ran"));
-    }
-
-    #[test]
-    fn period_history_retains_one_native_population_without_borrowing_neighbor_counters() {
-        use culprit_model::identity::NativeIdentity;
-        let mut history = Vec::new();
-        for (group, hours, values) in
-            [("1", [0, 6, 12], [10_000.0, 50_000.0, 100_000.0]), ("7", [1, 7, 13], [100.0, 250.0, 650.0])]
-        {
-            for (hour, value) in hours.into_iter().zip(values) {
-                let mut point = counters(
-                    &format!("2026-10-11T{hour:02}:00:00Z"),
-                    [value, value],
-                    &[("same-query-id", value, value, None)],
-                );
-                point.measurement.as_mut().unwrap().population = Some(NativeIdentity::new(group));
-                history.push(point);
-            }
-        }
-        let (baseline, recent) = default_scan_periods(&history).unwrap();
-        let data = from_scans(&history, &baseline, &recent);
-        assert_eq!(data.population, Some(NativeIdentity::new("7")));
-        assert_eq!(data.baseline_total.executions, Some(150.0));
-        assert_eq!(data.recent_total.executions, Some(400.0));
-        let changes: Changes = culprit_model::changes::compare_queries(
-            "shop",
-            crate::fixture_admission::fixture_engine(engine_ids::POSTGRES),
-            None,
-            data,
-            &CompareOptions::default(),
-        );
-        assert_eq!(changes.population, Some(NativeIdentity::new("7")));
-        assert_eq!(changes.queries.len(), 1);
     }
 
     #[test]
@@ -402,6 +115,8 @@ mod tests {
             baseline_total: PeriodStats::measured(0.0, 0.0),
             recent_total: PeriodStats::measured(100.0, 300.0),
             baseline_coverage: 0.4,
+            recent_coverage: None,
+            recorded_until: None,
             queries: vec![query],
             notes: vec![],
             unavailable: None,
@@ -410,7 +125,7 @@ mod tests {
         let comparison: Changes = compare_queries(
             "shop",
             engine,
-            culprit_core::native_spec(engine).terminal_history_wording(),
+            culprit_core::native_spec(engine).history_wording(),
             input,
             &CompareOptions::default(),
         );
@@ -430,7 +145,7 @@ pub(crate) fn compare_in(
     culprit_model::changes::compare_queries(
         connection,
         engine,
-        culprit_core::native_spec(engine).terminal_history_wording(),
+        culprit_core::native_spec(engine).history_wording(),
         data,
         options,
     )
@@ -441,10 +156,10 @@ mod comparison_tests {
     use super::compare_in;
     use culprit_model::changes::{
         ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, PlanSwitch, QueryChange,
-        QueryPeriods, dated_time, headline_in, run_time, short_time, times,
+        QueryPeriods, dated_time, headline, run_time, short_time, times,
     };
     use culprit_model::workload::TimelineSource;
-    use culprit_model::{format, t};
+    use culprit_model::{format, i18n::ReportText, t};
 
     #[test]
     fn unknown_periods_are_not_read_as_no_executions() {
@@ -491,6 +206,8 @@ mod comparison_tests {
             baseline_total,
             recent_total,
             baseline_coverage: coverage,
+            recent_coverage: Some(1.0),
+            recorded_until: None,
             queries,
             notes: vec![],
             unavailable: None,
@@ -520,12 +237,12 @@ mod comparison_tests {
     fn scoped_comparison_and_headline_match_saved_for_each_engine() {
         let answers = [
             r#""Got 40× slower (2.0 ms → 80 ms per run).""#,
-            r#"Changes { connection: "shop", engine: EngineId("mssql"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-            r#"Changes { connection: "shop", engine: EngineId("postgres"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-            r#"Changes { connection: "shop", engine: EngineId("yugabyte"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-            r#"Changes { connection: "shop", engine: EngineId("mysql"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-            r#"Changes { connection: "shop", engine: EngineId("sqlite"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-            r#"Changes { connection: "shop", engine: EngineId("clickhouse"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("mssql"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("postgres"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("yugabyte"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("mysql"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("sqlite"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+            r#"Changes { connection: "shop", engine: EngineId("clickhouse"), source: IntervalHistory, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, workload: Some(WorkloadChange { ratio: 40.0, direction: Rose }), baseline_coverage: 1.0, recent_recorded: true, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
         ];
         let mut expected = [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6].into_iter().map(|index| answers[index]);
         let periods = data(vec![query("orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))], 1.0);
@@ -533,7 +250,15 @@ mod comparison_tests {
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let scoped = compare_in("shop", owner, periods.clone(), &options);
             assert_eq!(
-                format!("{:?}", headline_in(&scoped.queries[0], owner.spec(), scoped.source, scoped.min_executions)),
+                format!(
+                    "{:?}",
+                    headline(
+                        &scoped.queries[0],
+                        culprit_core::native_spec(owner).history_wording(),
+                        scoped.source,
+                        scoped.min_executions
+                    )
+                ),
                 expected.next().unwrap()
             );
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap(), "{:?}", owner.id());
@@ -591,11 +316,54 @@ mod comparison_tests {
         assert!(changes.notes[0].contains("20%"), "{:?}", changes.notes);
     }
 
+    /// A recording that ended looks like a query that stopped. Only a recorded period can tell them apart.
+    #[test]
+    fn a_query_stopped_only_when_the_recent_period_was_recorded() {
+        use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+        let roster = culprit_portable_roster::builtin_subset(&[MSSQL, MYSQL]).unwrap();
+        let compare = |engine: &culprit_model::EngineId, source, recent_coverage, recorded_until: Option<&str>| {
+            let input = PeriodData {
+                source,
+                recent_coverage,
+                recorded_until: recorded_until.map(Into::into),
+                ..data(vec![query("gone", Some(stats(50.0, 3.0)), None)], 1.0)
+            };
+            let changes = compare_in("shop", roster.require(engine).unwrap(), input, &CompareOptions::default());
+            let gone = &changes.queries[0];
+            format!("{:?}: {} | {} | {}", gone.status, gone.headline, changes.summary, changes.notes.join(" "))
+        };
+        let intervals = TimelineSource::IntervalHistory;
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(1.0), None),
+            "Stopped: Stopped running: it ran 50 times before, averaging 3.0 ms. | No queries ran in the recent \
+             period. No query changed by more than the threshold. | "
+        );
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(0.5), None),
+            "Stopped: Stopped running: it ran 50 times before, averaging 3.0 ms. | No queries ran in the recent \
+             period. No query changed by more than the threshold. | There is data for 50% of the recent period; a \
+             query missing from it may still run."
+        );
+        assert_eq!(
+            compare(&MSSQL, intervals, Some(0.25), Some("2026-10-11T11:00:00Z")),
+            "NotComparable: Ran 50 times before; can't tell whether it still runs: there isn't enough data for the \
+             recent period. | There isn't enough data to compare the whole workload. No query changed by more than \
+             the threshold. | There is data for 25% of the recent period and none after Sun Oct 11 11:00 UTC: \
+             nothing ran since then, or it wasn't recorded."
+        );
+        assert_eq!(
+            compare(&MYSQL, TimelineSource::SlowLog, None, None),
+            "NotComparable: Ran 50 times before; can't tell whether it still runs: the slow query log has no recent \
+             run of it, and a run faster than its threshold isn't logged. | There isn't enough data to compare the \
+             whole workload. No query changed by more than the threshold. | "
+        );
+    }
+
     #[test]
     fn untracked_queries_are_not_comparable() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let mut q = query("seen-late", None, Some(stats(80.0, 3.0)));
-        q.untracked = Some("Culprit's earlier scans didn't track it".into());
+        q.untracked = Some(ReportText::display_only("Culprit's earlier scans didn't track it"));
         let changes = compare_in(
             "shop",
             roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
@@ -651,7 +419,7 @@ mod comparison_tests {
             recent_share: 0.123,
             plan_switch: None,
             same_plan: false,
-            headline: String::new(),
+            headline: ReportText::display_only(""),
             reason: None,
             context: vec![],
         };
@@ -680,7 +448,7 @@ mod comparison_tests {
             change(ChangeStatus::NotComparable, Some(stats(30.0, 2.0)), None, None),
             change(ChangeStatus::NotComparable, None, r.clone(), None),
             QueryChange {
-                reason: Some("Query Store has no data for the baseline period".into()),
+                reason: Some(ReportText::display_only("Query Store has no data for the baseline period")),
                 ..change(ChangeStatus::NotComparable, None, Some(stats(1.0, 2.0)), None)
             },
             change(ChangeStatus::Unchanged, b.clone(), Some(stats(100.0, 2_500.0)), Some(1.0)),
@@ -704,7 +472,12 @@ mod comparison_tests {
                 out.push(format!(
                     "{engine:?} {source:?} {:?}: {}",
                     c.status,
-                    culprit_model::changes::headline_in(c, roster.require(&engine).unwrap().spec(), source, 10.0)
+                    headline(
+                        c,
+                        culprit_core::native_spec(roster.require(&engine).unwrap()).history_wording(),
+                        source,
+                        10.0
+                    )
                 ));
             }
         }
@@ -720,29 +493,33 @@ mod comparison_tests {
             out.push(format!("{source:?}: {} | {}", c.summary, c.notes.join(" | ")));
         }
         let mut d = data(vec![], 1.0);
-        d.unavailable = Some("Culprit has one scan in the baseline period; it needs two.".into());
-        out.push(compare_in("shop", postgres, d, &CompareOptions::default()).summary);
-        out.push(compare_in("shop", postgres, data(vec![], 1.0), &CompareOptions::default()).summary);
+        d.unavailable = Some(ReportText::display_only("Culprit has one scan in the baseline period; it needs two."));
+        out.push(compare_in("shop", postgres, d, &CompareOptions::default()).summary.to_string());
+        out.push(compare_in("shop", postgres, data(vec![], 1.0), &CompareOptions::default()).summary.to_string());
         let only_recent = vec![query("n", None, Some(stats(100.0, 3.0)))];
-        out.push(compare_in("shop", postgres, data(only_recent, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(only_recent, 1.0), &CompareOptions::default()).summary.to_string());
         let mut queries = vec![
             query("s1", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.0))),
             query("s2", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0))),
             query("f1", Some(stats(100.0, 40.0)), Some(stats(100.0, 10.0))),
             query("n1", None, Some(stats(100.0, 3.0))),
         ];
-        out.push(compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+        out.push(
+            compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary.to_string(),
+        );
         queries.push(query("n2", None, Some(stats(100.0, 3.0))));
         queries.remove(1);
-        out.push(compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+        out.push(
+            compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary.to_string(),
+        );
         let falls = vec![query("f", Some(stats(100.0, 40.0)), Some(stats(100.0, 4.0)))];
-        out.push(compare_in("shop", postgres, data(falls, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(falls, 1.0), &CompareOptions::default()).summary.to_string());
         let steady = vec![query("u", Some(stats(100.0, 4.0)), Some(stats(100.0, 4.2)))];
-        out.push(compare_in("shop", postgres, data(steady, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(steady, 1.0), &CompareOptions::default()).summary.to_string());
         let mut short = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
         short.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
         short.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:40:05Z".into() };
-        out.push(compare_in("shop", postgres, short, &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, short, &CompareOptions::default()).summary.to_string());
         for ms in [0.004, 0.5, 5.0, 50.0, 5_000.0] {
             out.push(format!("{ms}: {}", run_time(ms)));
         }
@@ -903,5 +680,60 @@ not a time: not a time | not a time
         assert!(
             !changes.notes.iter().any(|note| note == &t!("core.changes.coverage.scans", share = format::percent(0.4)))
         );
+    }
+
+    /// Only a title that Culprit didn't write can hold a value, so its sentence stays hidden.
+    #[test]
+    fn a_shared_comparison_says_what_changed() {
+        use culprit_model::disclosure::SqlDisclosure;
+        use culprit_model::events::{EventAction, EventKind, EventSource, EventTable, correlate_in};
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let reads = |id: &str, b: Option<f64>, r: Option<f64>| QueryPeriods {
+            text: "SELECT id FROM shop.orders WHERE id = 4217".into(),
+            untracked: r.is_none().then(|| culprit_model::message!("engine.changes.untracked.dropped_out").into()),
+            ..query(id, b.map(|mean| stats(100.0, mean)), r.map(|mean| stats(100.0, mean)))
+        };
+        let dropped = |title: culprit_model::i18n::Message| {
+            let mut event = culprit_core::ChangeEvent::new(
+                EventKind::Index,
+                EventSource::Scans,
+                "ix",
+                "2026-10-11T10:30:00Z",
+                title,
+            );
+            event.table = Some(EventTable::new("shop", "orders"));
+            event.action = Some(EventAction::Dropped);
+            event.after = Some("2026-10-11T10:00:00Z".into());
+            event
+        };
+        let copies = |title| {
+            let queries = vec![reads("slower", Some(2.0), Some(80.0)), reads("gone", Some(2.0), None)];
+            let mut measured = data(queries, 0.8);
+            measured.periods_from_scans = Some(culprit_model::message!("engine.changes.lower_bound").into());
+            let mut whole = compare_in("shop", owner, measured, &CompareOptions::default());
+            correlate_in(&mut whole, vec![dropped(title)], owner).unwrap();
+            let mut shared = whole.clone();
+            let policy = SqlDisclosure::redacted(owner);
+            crate::presentation::disclosure::changes(&mut shared, policy, &roster).unwrap();
+            (whole, shared)
+        };
+
+        let title = culprit_model::message!("engine.history.index.dropped", index = "ix", table = "shop.orders");
+        let (whole, shared) = copies(title);
+        assert!(whole.queries[0].headline.contains("Around then: Index ix was dropped from shop.orders between"));
+        assert_eq!((&shared.summary, &shared.notes), (&whole.summary, &whole.notes));
+        assert_eq!(shared.periods_from_scans, whole.periods_from_scans);
+        assert_eq!(shared.queries.len(), 2);
+        for (shared, whole) in shared.queries.iter().zip(&whole.queries) {
+            assert_eq!((&shared.headline, &shared.reason), (&whole.headline, &whole.reason));
+            assert_eq!(shared.context, whole.context);
+        }
+
+        let (whole, shared) = copies(culprit_model::i18n::Message::from("tenant 4217 moved"));
+        assert!(whole.queries[0].headline.contains("tenant 4217 moved"));
+        let headline = &shared.queries[0].headline;
+        assert!(headline.starts_with("Got 40× slower (2.0 ms → 80 ms per run)."), "{headline}");
+        assert!(!serde_json::to_string(&shared).unwrap().contains("4217"));
     }
 }

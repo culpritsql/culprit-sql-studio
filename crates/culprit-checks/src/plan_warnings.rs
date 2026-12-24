@@ -6,17 +6,16 @@ use std::sync::Arc;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     plan_warnings::{NativeNotice, NativeWarnings, WarningAuthority},
-    statement_handle::capitalize,
     workload_finding::{QueryImpact, number, query_impact, severity_for_statement_share},
 };
 use culprit_model::{
-    Capability, CheckId, EngineOwners, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, WorkloadKind,
+    Capability, EngineOwners, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, WorkloadKind,
     engine_owners::SharedEvidence,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts,
@@ -122,7 +121,7 @@ impl WarningEvidence {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("plan-warnings").expect("declared check ID"),
+        SharedCheck::PlanWarnings,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::CapturedPlans)],
         || culprit_check_kit::CheckText {
@@ -130,7 +129,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_warnings.info.description"),
         },
     );
-    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().plan_warnings);
+    decl.applicability = Applicability::OptIn;
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
     decl
@@ -312,7 +311,7 @@ fn metrics(case: &WarningCase<'_>) -> Vec<MetricEvidence> {
             key: Some(
                 MetricKey::parse(key!("check.plan_warnings.metric.memory_feedback")).expect("declared metric key"),
             ),
-            value: MetricValue::Text(feedback.title.clone()),
+            value: MetricValue::Text(feedback.title.to_string()),
         })),
         _ => {}
     }
@@ -363,7 +362,8 @@ fn decision(case: WarningCase<'_>) -> Decision<WarningCase<'_>> {
 }
 
 fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
-    let query = wording.query_handle_of(case.query).words();
+    let handle = wording.query_handle_of(case.query);
+    let (query, leading) = (handle.words(), handle.leading_words());
     let tense = if case.past { "past" } else { "present" };
     let mut f = Words::default();
     match &case.warned {
@@ -372,14 +372,14 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
             let fix = if let Some(insight) = &notice.0.insight {
                 f.title = t!(
                     "check.plan_warnings.title.spill_native",
-                    query = capitalize(&query),
-                    observation = &insight.title
+                    query = &leading,
+                    observation = insight.title.to_string()
                 );
                 f.summary = insight.detail.to_string();
                 f.verify = vec![insight.verify.to_string()];
                 insight.fix.to_string()
             } else {
-                f.title = t!("check.plan_warnings.title.spill", query = capitalize(&query), tense = tense);
+                f.title = t!("check.plan_warnings.title.spill", query = &leading, tense = tense);
                 f.summary = t!("check.plan_warnings.summary.spill");
                 f.verify = vec![t!("check.plan_warnings.verify.spill")];
                 t!("check.plan_warnings.fix.spill")
@@ -398,12 +398,12 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
         Warning::Join(join) => {
             let (title, summary, fix) = match join {
                 JoinCondition::Missing => (
-                    t!("check.plan_warnings.title.join_missing", query = capitalize(&query), tense = tense),
+                    t!("check.plan_warnings.title.join_missing", query = &leading, tense = tense),
                     t!("check.plan_warnings.summary.join_missing"),
                     t!("check.plan_warnings.fix.join_missing"),
                 ),
                 JoinCondition::Present => (
-                    t!("check.plan_warnings.title.join_dropped", query = capitalize(&query), tense = tense),
+                    t!("check.plan_warnings.title.join_dropped", query = &leading, tense = tense),
                     t!(
                         "check.plan_warnings.summary.join_dropped",
                         engine = wording.profile().server_name(wording.server())
@@ -411,7 +411,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
                     t!("check.plan_warnings.fix.join_dropped"),
                 ),
                 JoinCondition::CrossJoin => (
-                    t!("check.plan_warnings.title.cross_join", query = capitalize(&query), tense = tense),
+                    t!("check.plan_warnings.title.cross_join", query = &leading, tense = tense),
                     t!("check.plan_warnings.summary.cross_join"),
                     t!("check.plan_warnings.fix.cross_join"),
                 ),
@@ -444,7 +444,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
             t!(
                 "check.plan_warnings.title.shared_stops_seek",
                 column = column,
-                count = shared.queries.to_string(),
+                count = format::digits(shared.queries.to_string()),
                 tense = tense
             )
         } else {
@@ -456,7 +456,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
                 t!(
                     "check.plan_warnings.title.shared",
                     column = column,
-                    count = shared.queries.to_string(),
+                    count = format::digits(shared.queries.to_string()),
                     tense = tense
                 )
             })
@@ -465,7 +465,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
             f.summary,
             t!(
                 "check.plan_warnings.summary.shared",
-                count = shared.queries.to_string(),
+                count = format::digits(shared.queries.to_string()),
                 share = format::percent(shared.impact.share)
             ),
         ]
@@ -556,3 +556,6 @@ fn squeeze(text: &str) -> String {
     let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.replace(" (", "(").replace("( ", "(").replace(" )", ")").replace(" . ", ".")
 }
+
+#[cfg(test)]
+mod tests;

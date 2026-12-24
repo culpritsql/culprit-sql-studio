@@ -1,6 +1,7 @@
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::original_projection::state::CapturedRows;
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
@@ -133,6 +134,7 @@ async fn history_revision(revision: DiagnosticRevision, sequence: u64) -> Eviden
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(b"incident-context-original-step"),
@@ -463,7 +465,7 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
             assert_native_caller(query);
             assert!(matches!(query.identity, Some(DerivedQueryIdentity::Activity { statement: Some(_), .. })));
         }
-        assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Unresolved);
+        assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Recorded);
         let missing = project(&[&revisions, &basis], vec![DerivedContextIssue::MissingOriginal]).unwrap();
         assert!(missing.incidents[0].candidate_queries.is_empty());
         assert_eq!(missing.incidents[0].attribution_status, DerivedAttributionStatus::Unestablished);
@@ -728,7 +730,6 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
             &read,
             owner,
             &roster,
-            &Default::default(),
         )
         .unwrap()
     else {
@@ -760,7 +761,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     };
     let MysqlStageObservation::Observed { event } = &mut point.work.stage else { panic!() };
     event.event_name = "stage/sql/Converting HEAP to Aria".into();
-    event.timer_wait_ps = Some("250000000000".into());
+    event.timer_wait_ps = Some(Counter::new(250_000_000_000));
     row.key = point.key().unwrap();
     let captured = retained(source, records, 910_002).await;
     let original = captured.verified_original().unwrap();

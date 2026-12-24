@@ -1,12 +1,8 @@
 use super::{LiveState, PlanHistory, QueryStat, SNAPSHOT_FORMAT, SnapshotDraft, Workload};
-use culprit_model::{
-    Ability, Capability, MissingCapability, WorkloadKind,
-    format::span_when,
-    session_number,
-    span::span_words,
-    version_at_least, wire_name,
-    workload::{Cadence, PlanHistoryKind, QueryTrend, Spread, Timeline, TimelineSource},
-};
+use culprit_model::format::span_when;
+use culprit_model::span::span_words;
+use culprit_model::workload::{Cadence, PlanHistoryKind, QueryTrend, Timeline, TimelineSource};
+use culprit_model::{Ability, Capability, MissingCapability, WorkloadKind, session_number, wire_name};
 
 #[test]
 fn blocking_completeness_uses_the_native_wait_fact() {
@@ -23,6 +19,32 @@ fn blocking_completeness_uses_the_native_wait_fact() {
     live.sessions[0].waiting_on_lock = Some(true);
     live.sessions[0].blocked_by = Some("8".into());
     assert!(!live.blocking_incomplete());
+    live.sessions[0].blocked_by = Some("7".into());
+    assert!(live.blocking_incomplete(), "a session that waits for itself has no chain");
+}
+
+#[test]
+fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
+    let profile = culprit_portable_roster::builtin_roster()
+        .require(&culprit_portable_roster::engine_ids::POSTGRES)
+        .unwrap()
+        .spec();
+    let mut live: LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-10-11T12:00:00Z", "notes": ["Locks weren't read"], "waits": [], "session_actions": [],
+        "session_actions_note": null, "blocking": null, "sessions": []
+    }))
+    .unwrap();
+    let published = |live: &mut LiveState| {
+        live.finish_read(profile);
+        serde_json::to_value(live).unwrap()["blocking_incomplete"].clone()
+    };
+    assert_eq!(published(&mut live), true);
+    // SQL Server says that some statement texts are missing.
+    live.finished = super::FinishedRead::notes_beside_blocking();
+    assert_eq!(published(&mut live), false, "the note is about something else");
+    let session = serde_json::json!({"id": "7", "state": "active", "waiting_on_lock": true});
+    live.sessions = vec![serde_json::from_value(session).unwrap()];
+    assert_eq!(published(&mut live), true, "nobody is named for this wait");
 }
 
 #[test]
@@ -36,34 +58,10 @@ fn a_scan_without_query_history_says_why() {
     snapshot.server.missing.push(MissingCapability {
         action: None,
         capability: Capability::IntervalHistory,
-        reason: culprit_model::LocalizedText::raw("Query Store is OFF on this database."),
+        reason: culprit_model::LocalizedText::engine("Query Store is OFF on this database."),
         fix: None,
     });
     assert_eq!(snapshot.no_workload_reason().as_deref(), Some("Query Store is OFF on this database."));
-}
-
-#[test]
-fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
-    use culprit_model::workload::{
-        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeQuantile,
-    };
-    let observed = RuntimeDistribution {
-        source: "native-summary".into(),
-        origin: RuntimeDistributionOrigin::StatementSummary,
-        population: DistributionPopulation::NativeCounters { sample_count: None },
-        p50: None,
-        p95: None,
-        p99: Some(RuntimeQuantile::HistogramUpperBound {
-            lower: None,
-            upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(43700000000) },
-        }),
-        histogram: Vec::new(),
-        issue: None,
-    };
-    let spread = Spread { min_ms: Some(1.0), distributions: vec![observed.clone()], lock_ms: None };
-    assert!(spread.distributions[0].is_usable());
-    assert_eq!(spread.distributions[0], observed);
-    assert_eq!(spread.distributions[0].p99.as_ref().unwrap().upper_ms(), Some(43.7));
 }
 
 /// The app reads each engine's facts (abilities, session actions, the reasons it refuses) from the engine files
@@ -111,73 +109,31 @@ fn export_source_catalog() {
 fn export_composed_reply_types() {
     use ts_rs::{Config, TS};
 
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "PublishedDatabaseResource")]
-    struct Resource(crate::published_resources::PublishedDatabaseResource);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "PublishedResources")]
-    struct Resources(crate::published_resources::PublishedResources);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseArtifactReport")]
-    struct Artifacts(crate::WarehouseArtifactReport);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseWindowReport")]
-    struct Window(crate::WarehouseWindowReport);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetInventory")]
-    struct Inventory(crate::telemetry::FleetInventory);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetTarget")]
-    struct Target(crate::telemetry::FleetTarget);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "FleetSchedule")]
-    struct Schedule(crate::telemetry::FleetSchedule);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "ScheduledCollection")]
-    struct Collection(crate::telemetry::ScheduledCollection);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "WarehouseIncidentView")]
-    struct IncidentView(crate::WarehouseIncidentView);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "RecipeQualificationSummary")]
-    struct QualificationSummary(crate::RecipeQualificationSummary);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "CollectionResource")]
-    struct ResourceDescription(crate::telemetry::CollectionResource);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "OutboxEntry")]
-    struct OutboxRow(crate::telemetry::OutboxEntry);
-    #[derive(TS)]
-    #[allow(dead_code)]
-    #[ts(rename = "OutboxStatus")]
-    struct OutboxState(crate::telemetry::OutboxStatus);
-
     let config = Config::from_env();
-    Resource::export(&config).unwrap();
-    Resources::export(&config).unwrap();
-    Artifacts::export(&config).unwrap();
-    Window::export(&config).unwrap();
-    Inventory::export(&config).unwrap();
-    Target::export(&config).unwrap();
-    Schedule::export(&config).unwrap();
-    Collection::export(&config).unwrap();
-    IncidentView::export(&config).unwrap();
-    QualificationSummary::export(&config).unwrap();
-    ResourceDescription::export(&config).unwrap();
-    OutboxRow::export(&config).unwrap();
-    OutboxState::export(&config).unwrap();
+    macro_rules! export {
+        ($($name:literal: $reply:ty,)+) => {$({
+            #[derive(TS)]
+            #[allow(dead_code, reason = "Only its TypeScript declaration is used")]
+            #[ts(rename = $name)]
+            struct Reply($reply);
+            Reply::export(&config).unwrap();
+        })+};
+    }
+    export! {
+        "PublishedDatabaseResource": crate::published_resources::PublishedDatabaseResource,
+        "PublishedResources": crate::published_resources::PublishedResources,
+        "WarehouseArtifactReport": crate::WarehouseArtifactReport,
+        "WarehouseWindowReport": crate::WarehouseWindowReport,
+        "FleetInventory": crate::telemetry::FleetInventory,
+        "FleetTarget": crate::telemetry::FleetTarget,
+        "FleetSchedule": crate::telemetry::FleetSchedule,
+        "ScheduledCollection": crate::telemetry::ScheduledCollection,
+        "WarehouseIncidentView": crate::WarehouseIncidentView,
+        "RecipeQualificationSummary": crate::RecipeQualificationSummary,
+        "CollectionResource": crate::telemetry::CollectionResource,
+        "OutboxEntry": crate::telemetry::OutboxEntry,
+        "OutboxStatus": crate::telemetry::OutboxStatus,
+    }
 }
 
 #[test]
@@ -417,7 +373,7 @@ fn in_buckets(ran: &[(usize, f64)], first: &str, last: &str) -> QueryStat {
     for &(i, r) in ran {
         executions[i] = Some(r);
     }
-    q.trend = Some(QueryTrend { time_ms: executions.clone(), executions });
+    q.trend = Some(QueryTrend { time_ms: executions.clone(), executions, ..Default::default() });
     q
 }
 
@@ -490,7 +446,8 @@ fn running_totals(runs: f64, time_ms: f64) -> (Workload, QueryStat) {
     // 283.5 days at 388 runs a day, a third of all the time.
     let mut q = statement(110_000.0, None, None);
     q.total_time_ms = 333_333.0;
-    q.trend = Some(QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    q.trend =
+        Some(QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3], ..Default::default() });
     (w, q)
 }
 
@@ -585,18 +542,18 @@ fn evictions_keep_recent_observed_calls_separate_from_complete_shares() {
 }
 
 #[test]
-fn server_versions_compare_by_number() {
-    assert!(!version_at_least("5.7.44", [8, 0, 18]));
-    assert!(!version_at_least("8.0.17-log", [8, 0, 18]));
-    assert!(version_at_least("8.0.18", [8, 0, 18]));
-    assert!(version_at_least("8.4.3", [8, 0, 18]));
-    assert!(version_at_least("10.5.29-MariaDB-ubu2004", [10, 5, 0]));
-    assert!(!version_at_least("10.5.29-MariaDB-ubu2004", [10, 6, 0]));
-    assert!(version_at_least("8.0", [8, 0, 0]));
-    // Unknown builds are never refused for their age.
-    assert!(version_at_least("", [8, 0, 18]));
-    assert!(version_at_least("unknown", [8, 0, 18]));
+fn a_run_costs_only_what_the_source_measured() {
+    let (w, mut q) = running_totals(800.0, 3000.0);
+    let each = |q: &QueryStat| {
+        let cost = w.cost_of(q);
+        [cost.cpu_ms_per_run, cost.rows_per_run, cost.reads_per_run]
+    };
+    (q.executions, q.cpu_time_ms, q.rows, q.logical_reads) = (4.0, Some(10.0), Some(0.0), None);
+    assert_eq!(each(&q), [Some(2.5), Some(0.0), None], "a zero was measured, a missing counter was not");
+    q.executions = 0.0;
+    assert_eq!(each(&q), [None; 3], "no runs to divide by");
 }
+
 #[test]
 fn cached_plan_statistics_never_substitute_for_workload_variants() {
     let mut s: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -605,9 +562,9 @@ fn cached_plan_statistics_never_substitute_for_workload_variants() {
     assert!(q.captured_plan_variant().is_some());
     assert!(!q.workload_plans().is_empty());
     q.plan_history = Some(PlanHistory {
-        source: culprit_model::LocalizedText::raw("native plan cache"),
+        source: culprit_model::LocalizedText::engine("native plan cache"),
         kind: PlanHistoryKind::Cache,
-        note: culprit_model::LocalizedText::raw("Independent cache periods"),
+        note: culprit_model::LocalizedText::engine("Independent cache periods"),
         captured_plan_id: None,
         captured_plan: None,
     });
@@ -843,7 +800,7 @@ fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unq
     }))
     .unwrap();
     let original = LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: None,
         session_census: None,
         notes: vec![],

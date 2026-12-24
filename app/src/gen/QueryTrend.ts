@@ -4,4 +4,9 @@
  * One query's database time and executions in each bucket of the workload timeline. `None` marks a bucket the
  * source can't account for (an earlier scan didn't track this query, or its counters were reset).
  */
-export type QueryTrend = { time_ms: Array<number | null>, executions: Array<number | null>, };
+export type QueryTrend = { time_ms: Array<number | null>, executions: Array<number | null>, 
+/**
+ * Buckets that don't account for the statement, by index ([`Timeline::statement_bucket`]). Set while a report is
+ * prepared. `None` when every bucket does.
+ */
+unknown?: Array<boolean>, };

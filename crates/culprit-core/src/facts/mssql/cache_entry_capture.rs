@@ -1,14 +1,11 @@
 //! Bind a whole-cache-entry point to the exact statement selection that the installed reader observed.
 
+use super::capture_binding::CaptureBinding;
 use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{EngineFact, MssqlFact};
-use crate::{
-    Observation, ObservationBody,
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use crate::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{
@@ -16,7 +13,7 @@ use culprit_mssql::{
     read_sources::query_store::CACHE_ENTRY_MEMORY,
 };
 
-pub fn cache_entry_focus(request: &CollectionRequest) -> Result<&CacheEntryMemoryFocus> {
+fn cache_entry_focus(request: &CollectionRequest) -> Result<&CacheEntryMemoryFocus> {
     let super::MssqlFact::CacheEntryMemorySelection(focus) =
         super::selected_snapshot::selected_target(request, MssqlDataset::CacheEntryMemory)?
     else {
@@ -65,8 +62,15 @@ fn bind_frame(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<Fro
         },
     })
 }
-pub fn prepare_cache_entry_capture(request: &CollectionRequest) -> Result<FrozenBinding<CacheEntryFrame>> {
-    request.validate()?;
-    cache_entry_focus(request)?;
-    Ok(FrozenBinding::new(request.clone(), bind_frame))
+impl CaptureBinding for CacheEntryMemoryFocus {
+    type Frame = CacheEntryFrame;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        cache_entry_focus(request).cloned()
+    }
+
+    fn bind(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame, request)
+    }
 }

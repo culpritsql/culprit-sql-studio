@@ -1,7 +1,7 @@
 //! Owned-fixture instrumentation around the real reader. Observer and preparation work are separate from source work.
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-use culprit_model::{Error, NativeActivityIdentity};
+use culprit_model::{Counter, Error, NativeActivityIdentity};
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::observation::{
@@ -275,11 +275,11 @@ impl MeasuredRead {
             },
             MssqlSessionReadPoint {
                 query_ordinal: ordinal,
-                cpu_ms: Some(sample.counters.cpu_ms.to_string()),
-                reads: Some(sample.counters.reads.to_string()),
-                logical_reads: Some(sample.counters.logical_reads.to_string()),
-                dirty_marks: Some(sample.counters.dirty_marks.to_string()),
-                memory_pages: sample.memory_pages.map(|value| value.to_string()),
+                cpu_ms: Some(Counter::new(sample.counters.cpu_ms)),
+                reads: Some(Counter::new(sample.counters.reads)),
+                logical_reads: Some(Counter::new(sample.counters.logical_reads)),
+                dirty_marks: Some(Counter::new(sample.counters.dirty_marks)),
+                memory_pages: sample.memory_pages.map(Counter::new),
             },
             self.owner.connection_generation,
         );
@@ -552,10 +552,7 @@ impl Observer {
         self.queries += 1;
         let started = Instant::now();
         let before_bytes = self.connection.owner.source_metrics().map(|work| work.client).and_then(|metrics| {
-            metrics
-                .templates
-                .iter()
-                .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
+            metrics.templates.iter().try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.get()))
         });
         let attempted = observed_session::sample(&mut self.connection.owner, &self.identity).await;
         self.elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
@@ -567,13 +564,7 @@ impl Observer {
                     .owner
                     .source_metrics()
                     .map(|work| work.client)
-                    .map(|metrics| {
-                        metrics
-                            .templates
-                            .iter()
-                            .filter_map(|template| template.charged_value_bytes.parse::<u64>().ok())
-                            .sum()
-                    })
+                    .map(|metrics| metrics.templates.iter().map(|template| template.charged_value_bytes.get()).sum())
                     .unwrap_or(self.charged_bytes);
                 if let Some(bytes) = before_bytes.and_then(|before| after_bytes.checked_sub(before)) {
                     self.charged_bytes += bytes;

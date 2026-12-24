@@ -17,3 +17,6 @@ culprit-sqlite-portable = { path = "../portable", default-features = false, feat
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
+
+[dev-dependencies]
+culprit-check-kit = { workspace = true, features = ["test-support"] }

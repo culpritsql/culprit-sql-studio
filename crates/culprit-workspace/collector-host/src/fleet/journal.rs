@@ -9,16 +9,20 @@ use culprit_protocol::{FleetGap, FleetGapPage, FleetHealthInventory};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+mod changes;
 mod definitions;
+mod gaps;
 mod investigations;
 mod scheduler;
+pub use changes::accept_database;
+pub use gaps::recorded_gaps;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 // One scheduling limit and one native retention boundary can affect the same window.
 const MAX_GAPS_PER_CHECKPOINT: usize = 2;
-const JOURNAL_VERSION: i64 = 26;
+const JOURNAL_VERSION: i64 = 29;
 
 /// The native composition owns intent admission. Host persists the original payload, its
 /// authenticated identity and the independent scheduling state in one journal.
@@ -32,11 +36,12 @@ pub trait ScheduleDomain: Send + Sync + 'static {
 pub struct ScheduleJournal<D: ScheduleDomain> {
     files: BlockingState<Files<D>>,
     assignment: String,
+    directory: PathBuf,
 }
 struct Files<D: ScheduleDomain> {
     _domain: PhantomData<fn() -> D>,
     connection: Connection,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
 }
 impl<D: ScheduleDomain> ScheduleJournal<D> {
     pub async fn open(
@@ -46,14 +51,16 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     ) -> Result<Self> {
         inventory.visit_health_schedules(shard, true, &mut |_| Ok(()))?;
         let assignment = assignment_key(inventory, shard)?;
-        let directory = directory.to_owned();
-        let stored_assignment = assignment.clone();
+        let (owned, stored_assignment) = (directory.to_owned(), assignment.clone());
         let language = culprit_model::i18n::LanguageContext::current();
-        let files =
-            tokio::task::spawn_blocking(move || language.run(|| Files::<D>::open(&directory, &stored_assignment)))
-                .await
-                .map_err(|_| locate_error!(state_failed()))??;
-        Ok(Self { files: BlockingState::new(files, state_failed), assignment })
+        let files = tokio::task::spawn_blocking(move || language.run(|| Files::<D>::open(&owned, &stored_assignment)))
+            .await
+            .map_err(|_| locate_error!(state_failed()))??;
+        Ok(Self { files: BlockingState::new(files, state_failed), assignment, directory: directory.to_owned() })
+    }
+    /// Where a command finds this journal.
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
     pub fn validate_assignment(&self, inventory: &impl Serialize, shard: &str) -> Result<()> {
         let wanted = assignment_key(inventory, shard)?;
@@ -94,14 +101,12 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     }
     /// Unresolved coverage gaps remain durable independently of stdout and destination availability.
     pub async fn gaps(&self, after: Option<&str>, limit: u32) -> Result<FleetGapPage> {
-        if !(1..=500).contains(&limit) {
-            return Err(locate_error!(state_failed()));
-        }
-        let after = after.unwrap_or("0").parse::<i64>().map_err(|_| locate_error!(state_failed()))?;
-        if after < 0 {
-            return Err(locate_error!(state_failed()));
-        }
-        self.files.run(|| move |files| files.gaps(after, limit)).await
+        self.files
+            .run(|| {
+                let after = after.map(str::to_owned);
+                move |files| gaps::page(&files.connection, after.as_deref(), limit)
+            })
+            .await
     }
 }
 
@@ -188,6 +193,7 @@ impl<D: ScheduleDomain> Files<D> {
                 CREATE TABLE investigation_receipts(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,receipt_json TEXT NOT NULL CHECK(length(receipt_json)<=4096));")
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             definitions::install(&transaction)?;
+            changes::install(&transaction)?;
             transaction
                 .execute("INSERT INTO assignment VALUES(?1)", [assignment])
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -242,32 +248,6 @@ impl<D: ScheduleDomain> Files<D> {
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))
-    }
-    fn gaps(&self, after: i64, limit: u32) -> Result<FleetGapPage> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT ordinal,event_json FROM gaps WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let rows = statement
-            .query_map(params![after, limit + 1], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let mut page = FleetGapPage { gaps: Vec::new(), cursor: after.to_string(), more: false };
-        let mut bytes = 0usize;
-        for row in rows {
-            let (ordinal, json) =
-                row.map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-            if json.len() > MAX_CHECKPOINT_BYTES {
-                return Err(locate_error!(state_failed()));
-            }
-            if page.gaps.len() == limit as usize || bytes + json.len() > 4 * 1024 * 1024 {
-                page.more = true;
-                break;
-            }
-            bytes += json.len();
-            page.gaps.push(serde_json::from_str(&json).map_err(|_| locate_error!(state_failed()))?);
-            page.cursor = ordinal.to_string();
-        }
-        Ok(page)
     }
 }
 

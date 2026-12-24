@@ -480,7 +480,7 @@ pub fn write_cost(cx: &Context<'_>, q: &QueryStat, proof: &QueryProof) -> String
 pub(super) fn rows_a_run(rows: f64) -> String {
     if rows > 0.0 && rows < 1.0 {
         let text = format!("{rows:.2}");
-        text.trim_end_matches('0').trim_end_matches('.').to_string()
+        format::digits(text.trim_end_matches('0').trim_end_matches('.').to_owned())
     } else {
         format::count(rows)
     }

@@ -1,7 +1,7 @@
 //! Bound all inputs before constructing row projections or selecting a revision.
 //! The caller owns receipt authentication and the source-specific test for native history.
 use super::{OriginalProjection, invalid};
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
 };
@@ -45,8 +45,8 @@ type Population<P, C, R, W> = PreparedPopulation<MeasuredWorkload<P, C, R, W>>;
 type NativeQuery<F, C, R, W> = Query<culprit_model::plan::PlanWire<F>, C, R, W>;
 type Query<P, C, R, W> = QueryStat<P, C, PlanVariant<R>, W>;
 
-fn time(value: &str) -> Result<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
+fn time(value: &str) -> Result<DateTime<Utc>> {
+    culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(invalid()))
 }
 
 pub fn hours(from: &str, until: &str) -> Result<f64> {
@@ -61,7 +61,7 @@ pub fn hours(from: &str, until: &str) -> Result<f64> {
 
 pub struct WindowRequest<'a> {
     requested: &'a PublishedResourceWindow,
-    bounds: Range<DateTime<FixedOffset>>,
+    bounds: Range<DateTime<Utc>>,
     inputs: usize,
 }
 

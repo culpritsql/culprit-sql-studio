@@ -75,7 +75,7 @@ async fn local_history_rejects_foreign_connection_small_budget_and_changed_origi
     assert!(analyze(&reader, "local-evidence", id).await.is_err());
 }
 #[tokio::test]
-async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_withdrawn_when_shared() {
+async fn saved_history_is_independent_idempotent_conflict_checked_and_kept_when_shared() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
@@ -110,13 +110,11 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     assert!(MANAGED_INSTANCE_RESOURCES.admit(owner, conflict).is_err());
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
-    assert!(matches!(
-        culprit_core::facts::mssql::managed_instance_resources(&shared),
-        Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
-    ));
-    let shared_report = culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap();
-    let history = shared_report.sections.managed_instance_resources().unwrap();
-    assert!(history.intervals.is_empty());
-    assert!(history.observed_at.is_none());
-    assert_eq!(history.source_state, culprit_model::coverage::SourceState::Unavailable);
+    let read = culprit_core::facts::mssql::managed_instance_resources;
+    assert_eq!(read(&shared), read(&snapshot));
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    assert_eq!(
+        serde_json::to_value(shared.sections.managed_instance_resources()).unwrap(),
+        serde_json::to_value(analyzed.sections.managed_instance_resources()).unwrap()
+    );
 }

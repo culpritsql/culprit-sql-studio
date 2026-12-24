@@ -8,6 +8,7 @@ import type { Api } from "../api";
 import { demoRows, demoTableRows } from "../demo-rows";
 import { engineFacts } from "../engines";
 import { lazyResource } from "../requests";
+import type { SavedConnectionTarget } from "../saved-target";
 
 /** The demo needs only the public offline editor operations. No parser or policy lives here. */
 interface EditorModule {
@@ -27,7 +28,7 @@ function browserEditor() {
 type DemoEditor = Pick<Api, "prepareEditorSql" | "prepareCapturedQuery" | "previewSql" | "previewTable" | "run">;
 
 export function demoEditor(
-  reportFor: (name: string) => Report | null,
+  reportFor: (connection: SavedConnectionTarget) => Report | null,
   unsupported: () => Promise<never>,
   unsupportedFilter: () => Promise<never>,
   load: () => Promise<EditorModule> | null = browserEditor,
@@ -43,9 +44,9 @@ export function demoEditor(
     prepareCapturedQuery: async (engine, text, parameters, compiled) =>
       (await editor()).prepareCapturedQuery(engine, text, parameters, compiled),
     previewSql: async (engine, options) => (await editor()).editorPreview(engine, options)?.sql ?? null,
-    previewTable: async (name, options) => {
+    previewTable: async (connection, options) => {
       if (options.filter?.trim()) return unsupportedFilter();
-      const report = reportFor(name);
+      const report = reportFor(connection);
       if (!report) return unsupported();
       const preview = (await editor()).editorPreview(report.snapshot.server.engine, options);
       if (!preview) return unsupported();
@@ -63,6 +64,6 @@ export function demoEditor(
       }
       return { sql, result };
     },
-    run: async (name, sql) => demoRows(reportFor(name), sql) ?? unsupported(),
+    run: async (connection, sql) => demoRows(reportFor(connection), sql) ?? unsupported(),
   };
 }

@@ -17,7 +17,7 @@ const SKIPPED_COLUMNS: [&str; 4] = [
     "pvs_off_row_page_skipped_oldest_aborted_xdesid",
 ];
 
-fn set_skipped(store: &mut MssqlPersistentVersionStore, position: usize, value: Option<String>) {
+fn set_skipped(store: &mut MssqlPersistentVersionStore, position: usize, value: Option<Counter>) {
     match position {
         0 => store.pages_skipped_for_oldest_active_transaction = value,
         1 => store.pages_skipped_for_long_snapshot_scan = value,
@@ -36,10 +36,8 @@ fn cleanup_counts_preserve_exact_zero_and_unknown_without_inventing_column_avail
     assert!(present_null.is_valid());
     assert_ne!(present_null, absent, "native NULL and an unavailable native column remain distinct");
 
-    for (position, value) in
-        ["0", "9007199254740993", "9223372036854775807", "18446744073709551615"].into_iter().enumerate()
-    {
-        set_skipped(&mut present_null, position, Some(value.into()));
+    for (position, value) in [0, 9_007_199_254_740_993, i64::MAX as u64, u64::MAX].into_iter().enumerate() {
+        set_skipped(&mut present_null, position, Some(Counter::new(value)));
     }
     assert!(present_null.is_valid());
     let restored: MssqlPersistentVersionStore =
@@ -48,17 +46,13 @@ fn cleanup_counts_preserve_exact_zero_and_unknown_without_inventing_column_avail
 }
 
 #[test]
-fn unavailable_columns_and_invalid_counts_cannot_authorize_cleanup_mechanisms() {
+fn unavailable_columns_cannot_authorize_cleanup_mechanisms() {
     for (position, column) in SKIPPED_COLUMNS.into_iter().enumerate() {
         let mut value = store();
-        set_skipped(&mut value, position, Some("0".into()));
+        set_skipped(&mut value, position, Some(Counter::new(0)));
         assert!(!value.is_valid(), "a value must name an available native column: {column}");
         value.available_columns.push(column.into());
         assert!(value.is_valid());
-        for invalid in ["-1", "1.5", "18446744073709551616", "unknown"] {
-            set_skipped(&mut value, position, Some(invalid.into()));
-            assert!(!value.is_valid(), "{column}: {invalid}");
-        }
     }
 
     let mut missing_sweep_column = store();

@@ -70,6 +70,8 @@ pub struct CatalogHeader {
     pub partition: SourcePartition,
     pub observed_from: String,
 }
+#[derive(serde::Serialize)]
+#[serde(untagged)]
 pub enum CatalogRow {
     Table(Box<tables::MssqlTableSnapshot>),
     Index(Box<indexes::MssqlIndexSnapshot>),

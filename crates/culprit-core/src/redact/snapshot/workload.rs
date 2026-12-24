@@ -1,10 +1,15 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
-use crate::{QueryStat, Workload};
-use culprit_model::redact::{redact_baseline_with, redact_native_identity, redact_scope, redact_scoped_message};
-use culprit_model::{SensitiveKind, workload::RuntimePopulationCatalog};
+use crate::model::PlanVariant;
+use crate::{NativeQueryCosts, PlanHistory, QueryCosts, QueryStat, Workload};
+use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
+use culprit_model::sql::redact_sql_for_grammar;
+use culprit_model::{
+    hide_secrets, without_secrets,
+    workload::{CounterSet, RuntimePopulationCatalog},
+};
 
-impl SnapshotShare<'_, '_> {
-    pub(super) fn workload<E>(
+impl SnapshotShare<'_> {
+    pub(super) fn workload<E: From<culprit_model::Error>>(
         &self,
         shared: &mut Snapshot,
         redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -16,14 +21,7 @@ impl SnapshotShare<'_, '_> {
         for query in &mut workload.queries {
             self.query_details(query, redact_nested_plan)?;
             for variant in &mut query.plans {
-                variant.native_identity = None;
-                variant.compiled = None;
-                if let Some(summary) = &mut variant.page_server_reads
-                    && self.redaction.page_server_reads(summary).is_err()
-                {
-                    variant.page_server_reads = None;
-                    rejected_summary = true;
-                }
+                rejected_summary |= !self.plan_variant(variant);
             }
         }
         if rejected_summary {
@@ -36,59 +34,210 @@ impl SnapshotShare<'_, '_> {
     }
 
     fn workload_metadata(&self, workload: &mut Workload) {
-        if let Some(population) = &mut workload.population {
-            redact_native_identity(population, self.lookup);
+        let Workload {
+            population,
+            population_catalog,
+            source,
+            kind,
+            windowed,
+            log,
+            window_start,
+            window_end,
+            window_hours,
+            total_time_ms,
+            total_cpu_ms,
+            total_executions,
+            query_count,
+            queries,
+            timeline,
+            untracked_time_ms,
+            hourly_time_ms,
+            min_logged_ms,
+            history_inputs,
+            counter_set,
+            eviction_rounds,
+            source_label,
+        } = workload;
+        // `workload` masks each statement.
+        let _: &Vec<QueryStat> = queries;
+        public((kind, windowed, log, window_start, window_end, window_hours, total_time_ms, total_cpu_ms));
+        public((total_executions, query_count, timeline, untracked_time_ms, hourly_time_ms, min_logged_ms));
+        public(eviction_rounds);
+        if let Some(population) = population {
+            redact_native_identity(population);
         }
-
-        retain_public_population(&mut workload.population_catalog);
-        workload.source = redact_scope(&workload.source, self.lookup);
-        workload.source_label = None;
-        if let Some(counters) = &mut workload.counter_set {
-            counters.members = std::mem::take(&mut counters.members)
+        retain_public_population(population_catalog);
+        hide_secrets([source]);
+        *source_label = source_label.take().and_then(|mut label| label.share(self.profile.grammar()).then_some(label));
+        if let Some(CounterSet { scope, members, complete }) = counter_set {
+            public((scope, complete));
+            *members = std::mem::take(members)
                 .into_iter()
-                .map(|(node, epoch)| (self.lookup.mask(SensitiveKind::Node, &node), epoch))
+                .map(|(node, epoch)| (without_secrets(&node).into_owned(), epoch))
                 .collect();
         }
-        for reference in &mut workload.history_inputs {
-            redact_baseline_with(reference, self.lookup);
+        for reference in history_inputs {
+            redact_baseline(reference);
         }
     }
 
-    fn query_details<E>(
+    /// Whether the variant's page server reads were valid evidence.
+    fn plan_variant(&self, variant: &mut PlanVariant) -> bool {
+        let PlanVariant {
+            native_identity,
+            id,
+            executions,
+            total_time_ms,
+            mean_time_ms,
+            first_seen,
+            last_seen,
+            is_forced,
+            min_time_ms,
+            max_time_ms,
+            stddev_time_ms,
+            compiled,
+            cpu_time_ms,
+            logical_reads,
+            page_server_reads,
+        } = variant;
+        public((id, executions, total_time_ms, mean_time_ms, is_forced));
+        only_real_times([first_seen, last_seen]);
+        public((min_time_ms, max_time_ms, stddev_time_ms, cpu_time_ms, logical_reads));
+        *native_identity = None;
+        *compiled = None;
+        let valid = page_server_reads.as_mut().is_none_or(|reads| self.redaction.page_server_reads(reads).is_ok());
+        if !valid {
+            *page_server_reads = None;
+        }
+        valid
+    }
+
+    fn query_details<E: From<culprit_model::Error>>(
         &self,
         query: &mut QueryStat,
         redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
     ) -> Result<(), E> {
-        let profile = self.profile;
-        let grammar = self.profile.grammar();
-        for wait in &mut query.waits {
-            self.waits.redact_stat(wait);
+        let QueryStat {
+            native_identity,
+            native_plan_identity,
+            requests,
+            resolved_write_target,
+            id,
+            query_hash,
+            text,
+            recompile_on_execution,
+            parameters,
+            object_name,
+            executions,
+            total_time_ms,
+            mean_time_ms,
+            max_time_ms,
+            stddev_time_ms,
+            cpu_time_ms,
+            rows,
+            logical_reads,
+            physical_reads,
+            temporary_work,
+            first_seen,
+            last_seen,
+            plans,
+            variant_family,
+            plan,
+            waits,
+            waits_coverage,
+            trend,
+            spread,
+            costs,
+            rows_affected,
+            plan_id,
+            plan_history,
+        } = query;
+        // `workload` masks each variant.
+        let _: &Vec<PlanVariant> = plans;
+        public((requests, id, query_hash, recompile_on_execution, executions, total_time_ms, mean_time_ms));
+        public((max_time_ms, stddev_time_ms, cpu_time_ms, rows, logical_reads, physical_reads, temporary_work));
+        only_real_times([first_seen, last_seen]);
+        public((variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
+        if let Some(costs) = costs {
+            self.query_costs(costs);
         }
         // Shared query labels and metrics are not authority for a current native lookup.
-        if let Some(costs) = query.costs.as_mut() {
-            if let Some(resources) = costs.clickhouse.as_mut() {
-                resources.redact_examples(self.lookup);
-            }
-            if let Some(error) = &mut costs.top_error
-                && !error.is_empty()
-            {
-                *error = self.labels.statement_error(profile, error);
-            }
-        }
-        query.native_identity = None;
-        query.native_plan_identity = None;
-        query.text = self.statement(&query.text);
+        *native_identity = None;
+        *native_plan_identity = None;
+        *text = self.statement(text);
+        let grammar = self.profile.grammar();
         let redact_object = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar);
-        query.object_name = query.object_name.as_deref().and_then(redact_object);
-        query.resolved_write_target = query.resolved_write_target.as_deref().and_then(redact_object);
-        query.parameters = query.parameters.as_ref().map(|_| "?".into());
-        query.plan = query.plan.as_ref().map(redact_nested_plan).transpose()?;
-        if let Some(history) = &mut query.plan_history {
-            history.source.redact(|message| redact_scoped_message(message, self.lookup));
-            history.note.redact(|message| redact_scoped_message(message, self.lookup));
-            history.captured_plan = history.captured_plan.as_ref().map(redact_nested_plan).transpose()?;
+        *object_name = object_name.as_deref().and_then(redact_object);
+        *resolved_write_target = resolved_write_target.as_deref().and_then(redact_object);
+        *parameters =
+            parameters.as_deref().map(|declared| grammar.shown_parameters(declared).unwrap_or("?").to_owned());
+        *plan = plan.as_ref().map(|plan| self.plan(plan, redact_nested_plan)).transpose()?;
+        if let Some(PlanHistory { source, kind, note, captured_plan_id, captured_plan }) = plan_history {
+            public((kind, captured_plan_id));
+            source.share(grammar);
+            note.share(grammar);
+            *captured_plan = captured_plan.as_ref().map(|plan| self.plan(plan, redact_nested_plan)).transpose()?;
         }
         Ok(())
+    }
+
+    /// A plan's statement is masked with the names of the scan too.
+    fn plan<E: From<culprit_model::Error>>(
+        &self,
+        plan: &BuiltinPlan,
+        redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
+    ) -> Result<BuiltinPlan, E> {
+        let mut shared = redact_nested_plan(plan)?;
+        if let Some(statement) = plan.statement.as_deref()
+            && plan.engine == *self.profile.id
+            && shared.statement.as_deref() == Some(&redact_sql_for_grammar(statement, self.profile.grammar()))
+        {
+            shared.edit_portable(|plan| {
+                plan.statement = Some(self.statement(statement));
+                Ok(())
+            })?;
+        }
+        Ok(shared)
+    }
+
+    fn query_costs(&self, costs: &mut QueryCosts) {
+        let QueryCosts { base, native } = costs;
+        let culprit_model::workload::QueryCosts {
+            preceding_work,
+            parallel_workers,
+            failed,
+            aborted,
+            aborted_mean_ms,
+            warnings,
+            top_error,
+            plan_ms,
+            plans,
+            jit_ms,
+            jit_functions,
+            log_bytes,
+            log_share,
+            log_full_pages,
+            row_bytes,
+        } = base;
+        public((preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
+        public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
+        match native {
+            // Counts, times and sizes. A new engine has to be judged here.
+            None | Some(NativeQueryCosts::Mssql(_) | NativeQueryCosts::Yugabyte(_)) => {}
+            Some(NativeQueryCosts::Clickhouse(resources)) => resources.redact_examples(),
+        }
+        if let Some(error) = top_error
+            && !error.is_empty()
+        {
+            *error = self.labels.statement_error(error);
+        }
+    }
+}
+
+/// These times are the source's own text, so anything else it holds stays out.
+fn only_real_times(times: [&mut Option<String>; 2]) {
+    for time in times {
+        time.take_if(|text| !is_valid_timestamp(text));
     }
 }
 

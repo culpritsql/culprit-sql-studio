@@ -2,8 +2,6 @@
   "_meta": {
     "source_hashes": {
       "check.chatty_query.sequence.sqlite": "ad2476d1105c4ea68bfba3a3dd3b7c35a35dc0bf2c2e1d7b7e474513dafedbd3",
-      "check.connection_churn.detail.sqlite": "72980449fc4af1a69c0faccbbb91598415e37b6de59d270f2afdee0f9bca992c",
-      "check.connection_churn.fix.sqlite": "6835712f7d825005085ab2dca3d898c68a21675e01f3d0895c67900c39956d6c",
       "core.blocking.advice.prevent.sqlite": "d21f052c266e9e7bd2469201cc28c4c9d621d7a445e265959f69ea91decf7899",
       "core.engines.estimated_plans.explain_query_plan": "24f913565f1f46bbbedb8512bdd06ec9222e226a8b26d906bcb6ba2c68536852",
       "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
@@ -67,8 +65,6 @@
     }
   },
   "check.chatty_query.sequence.sqlite": "une INTEGER PRIMARY KEY",
-  "check.connection_churn.detail.sqlite": "SQLite n’a pas de connexions à mettre en pool : chacune ouvre le fichier.",
-  "check.connection_churn.fix.sqlite": "Gardez une connexion ouverte par worker au lieu d’ouvrir le fichier à chaque requête HTTP.",
   "core.blocking.advice.prevent.sqlite": "Gardez les transactions d’écriture courtes : SQLite n’autorise qu’un écrivain à la fois, et les autres attendent busy_timeout, puis échouent avec SQLITE_BUSY.",
   "core.engines.estimated_plans.explain_query_plan": "Plans estimés (EXPLAIN QUERY PLAN)",
   "core.engines.sqlite.accepts": "Le fichier de base de données. Culprit l’ouvre en lecture seule et n’a besoin de rien de votre application.",

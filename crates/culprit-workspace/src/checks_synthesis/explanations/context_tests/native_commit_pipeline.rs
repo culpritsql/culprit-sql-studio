@@ -4,12 +4,6 @@
 //! charging server-wide WAL counters to a selected query.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
-};
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::NativeProjection;
@@ -24,6 +18,12 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, limits::OperationGuard};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    capture::SourceFactory,
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
+};
 use culprit_postgres_provider::native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
 use culprit_protocol::reports::commit_pipeline::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
@@ -41,8 +41,9 @@ struct Factory(PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -242,8 +243,8 @@ async fn evaluate_arm(
     let after_orig = after.verified_original().unwrap();
     let epoch = probe_source.observation.activity().unwrap().epoch.clone().unwrap();
     let pid = "4242";
-    let backend_gen = "2026-01-01T00:00:01Z";
-    let query_gen = "2026-01-01T00:00:02Z";
+    let backend_gen = "2026-01-01T00:00:01.000000Z";
+    let query_gen = "2026-01-01T00:00:02.000000Z";
     let mut actor = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
         "INSERT INTO events(id, payload) VALUES (1, 'redacted')",
         crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::POSTGRES).grammar(),
@@ -261,7 +262,7 @@ async fn evaluate_arm(
     actor.command = None;
     actor.blocking_status = ActivityBlockingStatus::Unknown;
     actor.waiting_on_lock = None;
-    actor.elapsed_ms = Some("65000".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(65_000));
     actor.session_counters = ActivityCounters::default();
     actor.request_counters = Some(ActivityCounters::default());
     actor.wait = Some(ActivityWait {

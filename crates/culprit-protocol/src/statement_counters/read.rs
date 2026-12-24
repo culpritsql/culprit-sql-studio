@@ -137,7 +137,7 @@ fn qualified_points<'a>(
         let point = point.ok_or_else(invalid_page)?;
         if point.source.as_str() != coverage.source
             || !keys.insert(point.key)
-            || !bounds.contains(&point.sample.observed_at)
+            || !bounds.contains(point.sample.observed_at.as_str())
             || !point.sample.matches_population(context)
         {
             return Err(invalid_page());

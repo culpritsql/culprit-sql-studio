@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::mssql_request_work_observation;
+use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
 use culprit_mssql::{
@@ -69,10 +70,10 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
             checked_until: "2020-01-01T12:00:00.9Z".into(),
             elapsed_ms: Some(-1),
             cpu_ms: Some(3),
-            reads: Some("9007199254740993".into()),
-            writes: Some("0".into()),
+            reads: Some(Counter::new(9_007_199_254_740_993)),
+            writes: Some(Counter::new(0)),
             logical_reads: None,
-            rows_returned: Some("42".into()),
+            rows_returned: Some(Counter::new(42)),
             request_plan: None,
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
@@ -111,7 +112,7 @@ fn malformed_or_foreign_mssql_statement_and_request_identity_cannot_fit_a_curren
             "request" => edit_mssql_row(&mut input, |row| row.actor.request.as_mut().unwrap().generation = "0".into()),
             "clock" => edit_mssql_row(&mut input, |row| row.work.checked_until = "2020-01-01T12:00:02Z".into()),
             "counter-width" => {
-                edit_mssql_row(&mut input, |row| row.work.reads = Some("9223372036854775808".into()));
+                edit_mssql_row(&mut input, |row| row.work.reads = Some(Counter::new(9_223_372_036_854_775_808)));
             }
             _ => input.profile = CurrentRequestWorkProfile::MysqlStatementEvent,
         }

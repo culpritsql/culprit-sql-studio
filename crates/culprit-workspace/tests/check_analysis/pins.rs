@@ -51,6 +51,7 @@ pub fn info(check: &str) -> String {
 
 /// Every part of a finding a reader sees, one a line.
 fn words(engine: &culprit_model::EngineId, f: &Finding) -> String {
+    super::assert_sorted(f);
     let mut out = vec![
         format!(
             "id: {} · {:?} · {:?} · score {} · share {:?}{}",

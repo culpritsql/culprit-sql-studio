@@ -1,16 +1,16 @@
 //! Scripted boxed/Managed Instance replies exercise the same reader, decoder, cursor and completion owner.
 //! These are adapter controls, not native Managed Instance compatibility or cost acceptance.
 use super::*;
-use crate::{
-    query_store::catalog_sql as sql,
-    read::{ReadError, ReadResult},
-    resources::test_support::instance_pressure_row,
-};
+use crate::query_store::catalog_sql as sql;
+use crate::read::{ReadError, ReadResult};
 use culprit_model::{
     ErrorCode,
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
     workload::RuntimePopulationMembership,
 };
+use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
+use culprit_mssql_knowledge::query_store::reads::history::fixture::{authority, native_platform};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
 mod versions;
 
@@ -43,11 +43,11 @@ fn closing(edition: i64, partitioned: bool) -> Vec<ReadResult<Vec<Rec>>> {
     ]);
     closing
 }
-fn query_definition() -> Rec {
-    crate::query_store::tests::definition_row("SELECT retained_value FROM dbo.owned_table")
+pub(super) fn query_definition() -> Rec {
+    culprit_mssql_knowledge::query_store::reads::fixture::definition_row("SELECT retained_value FROM dbo.owned_table")
 }
-fn plan_definition() -> Rec {
-    let row = crate::query_store::tests::summary_row();
+pub(super) fn plan_definition() -> Rec {
+    let row = culprit_mssql_knowledge::query_store::reads::fixture::summary_row();
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("id", Val::Int(4)),
@@ -60,7 +60,7 @@ fn plan_definition() -> Rec {
     ]);
     Rec::of(&fields)
 }
-fn lengths(row: &Rec) -> Rec {
+pub(super) fn lengths(row: &Rec) -> Rec {
     Rec::of(
         &row.columns()
             .filter(|(name, _)| matches!(*name, "id" | "source_bytes"))
@@ -121,7 +121,7 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
         let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(runtime), .. } = &records[0] else {
             panic!()
         };
-        assert_eq!(runtime.executions, "9007199254740993");
+        assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993));
         let completed = reader.recheck().await.unwrap().complete_membership().unwrap().unwrap();
         assert_eq!(
             reader.query_count(),

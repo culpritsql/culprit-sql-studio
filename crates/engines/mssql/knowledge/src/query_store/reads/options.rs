@@ -2,6 +2,9 @@
 use crate::query_store::options;
 pub use options::fields;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn query(context_columns: &str, execution_parameters: &str) -> String {
     options::query(
         context_columns,
@@ -10,3 +13,6 @@ pub fn query(context_columns: &str, execution_parameters: &str) -> String {
         crate::statement_origin::monitoring_batch,
     )
 }
+
+#[cfg(test)]
+mod tests;

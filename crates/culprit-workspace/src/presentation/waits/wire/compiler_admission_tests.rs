@@ -93,7 +93,7 @@ fn data() -> Report {
 #[test]
 fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_native_owner_context() {
     let data = data();
-    let value = render_redacted_fixture_report(&data).unwrap();
+    let value = redacted_sections(&data);
     let admission = &value["compiler_admission"];
     assert_eq!(admission["waiters_retained"], COMPILER_ADMISSION_ENTRIES + 3);
     assert_eq!(admission["gateways_retained"], COMPILER_ADMISSION_ENTRIES + 2);
@@ -114,7 +114,6 @@ fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_
     ] {
         assert!(!body.contains(private), "{private}");
     }
-    assert!(value["operations"].get("compiler_admission").is_none());
     assert!(body.len() < 20_000);
 }
 
@@ -127,7 +126,7 @@ fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_
         original.waiters.clear();
         original.gateways.clear();
         data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(original)));
-        let value = render_redacted_fixture_report(&data).unwrap();
+        let value = render_granted_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);
         assert_eq!(value["compiler_admission"]["gateways_retained"], 0);

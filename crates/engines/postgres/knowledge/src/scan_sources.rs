@@ -3,7 +3,7 @@
 //! detail some checks use (a table's HOT updates, a replica's lag); without it those checks say less, never something
 //! wrong.
 
-use crate::{PostgresRead, family::FamilyRead};
+use crate::{PostgresRead, family::FamilyRead, retention::read::Kind};
 use culprit_model::{Capability, Source};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 pub const MULTIXACTS: Source = PostgresRead::Freeze.source();
@@ -50,6 +50,27 @@ pub const DATABASE_STATS: Source = Source {
 };
 /// pg_stat_checkpointer (17+) or pg_stat_bgwriter: checkpoints timed and requested.
 pub const CHECKPOINTS: Source = PostgresRead::Checkpoints.source();
+/// pg_stat_activity and max_connections: how much of the connection limit is used.
+pub const CONNECTIONS: Source = Source {
+    name: "connection-use",
+    reads: culprit_model::key!("provider.postgres.source.connections"),
+    delivers: &[],
+};
+/// pg_stat_wal: how often the WAL buffers were full (14+).
+pub const WAL_BUFFERS: Source =
+    Source { name: "wal-buffers", reads: culprit_model::key!("provider.postgres.source.wal_buffers"), delivers: &[] };
+/// pg_stat_statements_info: when the statement statistics began, and how often statements were dropped (14+).
+pub const STATEMENT_RESET: Source = Source {
+    name: "statement-reset",
+    reads: culprit_model::key!("provider.postgres.source.statement_reset"),
+    delivers: &[],
+};
+/// pg_stat_ssl and pg_stat_gssapi: the sessions of this database that nothing encrypts.
+pub const UNENCRYPTED_SESSIONS: Source = Source {
+    name: "unencrypted-sessions",
+    reads: culprit_model::key!("provider.postgres.source.unencrypted_sessions"),
+    delivers: &[],
+};
 /// pg_stat_activity: the oldest transaction holding cleanup back.
 pub const OPEN_TRANSACTIONS: Source = PostgresRead::Autovacuum.source();
 pub const CLEANUP_SLOTS: Source = Source {
@@ -68,8 +89,20 @@ pub const QUERY_COSTS: Source = Source {
     reads: culprit_model::key!("provider.postgres.source.query_costs"),
     delivers: &[],
 };
-/// HOT and new-page updates, fillfactor and the bloat estimate per table.
+/// Statements that differ only in the length of their value lists.
+pub const QUERY_FAMILIES: Source = Source {
+    name: culprit_model::coverage::sources::QUERY_FAMILIES,
+    reads: culprit_model::key!("provider.postgres.source.query_families"),
+    delivers: &[],
+};
+/// HOT and new-page updates and fillfactor per table.
 pub const TABLE_STORAGE: Source = PostgresRead::HeapStorage.source();
+/// pg_stats: the estimated bloat per table.
+pub const BLOAT_ESTIMATE: Source = Source {
+    name: "bloat-estimate",
+    reads: culprit_model::key!("provider.postgres.source.bloat_estimate"),
+    delivers: &[],
+};
 /// CHECK constraints added NOT VALID.
 pub const CONSTRAINTS: Source = FamilyRead::Constraints.source();
 /// The settings advice depends on (wal_compression, constraint_exclusion, max_slot_wal_keep_size).
@@ -97,9 +130,21 @@ pub const HYPERTABLES: Source = PostgresRead::Hypertables.source();
 pub const CHUNKS: Source = PostgresRead::Chunks.source();
 pub const HYPERTABLE_INDEXES: Source = PostgresRead::HypertableIndexes.source();
 
+/// What the settings check reads besides the settings: without them it can't say that these two are fine.
+pub const CONFIGURATION: &[&str] = &[WAL_BUFFERS.name, STATEMENT_RESET.name];
+
 /// Sources sharing the auxiliary connection. A session failure accounts for all of them.
-pub const MISC: &[Source] =
-    &[SETTINGS, DATABASE_STATS, CHECKPOINTS, OPEN_TRANSACTIONS, CLEANUP_SLOTS, CLEANUP_PREPARED];
+pub const MISC: &[Source] = &[
+    SETTINGS,
+    DATABASE_STATS,
+    CHECKPOINTS,
+    CONNECTIONS,
+    WAL_BUFFERS,
+    UNENCRYPTED_SESSIONS,
+    OPEN_TRANSACTIONS,
+    CLEANUP_SLOTS,
+    CLEANUP_PREPARED,
+];
 
 /// Every source above, for listings (`culprit sources`).
 pub const ALL: &[Source] = &[
@@ -123,11 +168,17 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     DATABASE_STATS,
     CHECKPOINTS,
+    CONNECTIONS,
+    WAL_BUFFERS,
+    UNENCRYPTED_SESSIONS,
     OPEN_TRANSACTIONS,
     CLEANUP_SLOTS,
     CLEANUP_PREPARED,
+    STATEMENT_RESET,
     QUERY_COSTS,
+    QUERY_FAMILIES,
     TABLE_STORAGE,
+    BLOAT_ESTIMATE,
     CONSTRAINTS,
     ADVICE_SETTINGS,
     FILE_LATENCY,
@@ -136,12 +187,23 @@ pub const ALL: &[Source] = &[
     REPLICATION,
 ];
 
-pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
-    archive: ArchiveSources {
-        scan: ALL,
-        independent: &[],
-        additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
-    },
+const ARCHIVE: ArchiveSources =
+    ArchiveSources { scan: ALL, independent: &[], additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE] };
+
+pub const SCAN_SOURCES: ScanSources = ScanSources {
+    described: ALL,
+    archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
+    others: &[
+        crate::paged_capture::POSTGRES_CLEANUP_SOURCE,
+        crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
+        crate::replication::SOURCE,
+        crate::replication::PRIMARY,
+        crate::replication::STANDBY,
+        crate::retention::RetentionCoverage::SOURCE,
+        Kind::Session.source(),
+        Kind::Slot.source(),
+        Kind::Prepared.source(),
+    ],
     retained_plans: None,
     optional: OptionalSources {
         request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],

@@ -31,7 +31,7 @@ impl PortableCheck for FamilyChecks<'_> {
         self.portable.declaration()
     }
 
-    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<culprit_check_kit::Findings> {
         if !std::ptr::eq(scan.base(), self.base) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
@@ -53,7 +53,6 @@ mod tests {
         let shrinks = "Re-scan after a deploy: this family shrinks to one or a few statements.";
         for (engine, expected) in [
             (culprit_portable_roster::engine_ids::POSTGRES, retained),
-            (culprit_portable_roster::engine_ids::YUGABYTE, retained),
             (culprit_portable_roster::engine_ids::MSSQL, shrinks),
         ] {
             let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
@@ -119,7 +118,7 @@ mod tests {
         use culprit_model::finding::FindingCause;
 
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-        snapshot.plan_cache = Some(culprit_mssql::plan_cache::PlanCacheUse {
+        snapshot.mssql_mut().unwrap().plan_cache = Some(culprit_mssql::plan_cache::PlanCacheUse {
             single_use_plans: 10_000.0,
             total_plans: 12_000.0,
             single_use_bytes: 512.0 * 1024.0 * 1024.0,

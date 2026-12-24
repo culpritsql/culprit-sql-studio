@@ -34,6 +34,7 @@ python3 dev/catalog.py stale it               # translations whose reviewed Engl
 python3 dev/catalog.py stale --check           # fail if any translation needs source review
 python3 dev/catalog.py bundle --write          # refresh the assembled native and UI projections
 python3 -B dev/catalog.py ownership --check   # check fragments, projections and browser key ownership
+python3 dev/catalog.py ownership --write      # after giving a key a new owner in the map, move its messages there
 ```
 
 A language's terminology (how it says "index", "wait", "scan", "finding"; formal or informal address) is kept in

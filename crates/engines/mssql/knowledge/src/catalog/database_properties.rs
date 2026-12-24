@@ -18,19 +18,29 @@ const MAX_NATIVE_TEXT_BYTES: usize = 512;
 mod integrity;
 mod replica_role;
 mod report;
+pub use integrity::IntegrityCheck;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
 pub use report::{DatabasePropertiesReport, DatabasePropertyField, explain, missing_original};
 
 /// Independent observations from the database property and session encryption reads.
 pub struct DatabasePosture {
     pub unencrypted_sessions: Option<u64>,
-    pub last_integrity_check_days: Option<f64>,
+    pub integrity_check: Option<IntegrityCheck>,
 }
 
 impl DatabasePosture {
-    pub fn observed(unencrypted_sessions: Option<u64>, last_integrity_check_days: Option<f64>) -> Option<Self> {
-        (unencrypted_sessions.is_some() || last_integrity_check_days.is_some())
-            .then_some(Self { unencrypted_sessions, last_integrity_check_days })
+    pub fn observed(unencrypted_sessions: Option<u64>, integrity_check: Option<IntegrityCheck>) -> Option<Self> {
+        (unencrypted_sessions.is_some() || integrity_check.is_some())
+            .then_some(Self { unencrypted_sessions, integrity_check })
+    }
+
+    pub fn snapshot(&self) -> culprit_model::PostureSnapshot {
+        let mut posture =
+            culprit_model::PostureSnapshot { unencrypted_sessions: self.unencrypted_sessions, ..Default::default() };
+        if let Some(check) = self.integrity_check {
+            check.record(&mut posture);
+        }
+        posture
     }
 }
 
@@ -166,7 +176,7 @@ pub struct DatabasePropertiesObservation {
 impl CurrentPoint for DatabasePropertiesObservation {
     const SOURCE: &'static str = DATABASE_PROPERTIES_SOURCE;
 
-    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+    fn select<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&Self> {
         let MssqlFact::DatabaseProperties(point) = fact else { return None };
         Some(point)
     }
@@ -331,14 +341,14 @@ pub struct DatabasePropertiesRead {
     pub read_complete: bool,
 }
 impl DatabasePropertiesRead {
-    pub fn from_rows<'row, Request: 'row, Source, Row, Session: 'row>(
+    pub fn from_rows<'row, Request: 'row, Source, Row>(
         source: &Source,
         rows: impl IntoIterator<Item = &'row Row>,
         read_complete: bool,
     ) -> Result<Self>
     where
         Source: CollectionSource + OperationalSource<Row> + 'row,
-        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row, Session>> + 'row,
+        Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let (coverage, observation) = DatabasePropertiesObservation::recorded(source, rows)?;
         let context = ObservationReadContext::Native { context: Box::new(source.operational_context()?) };
@@ -388,3 +398,6 @@ pub const UNENCRYPTED_SESSION_COUNT_SQL: &str = "SELECT /* culprit */ COUNT_BIG(
                     AND c.session_id <> @@SPID \
                     AND c.encrypt_option = N'FALSE' \
                  OPTION (MAXDOP 1)";
+
+#[cfg(test)]
+mod tests;

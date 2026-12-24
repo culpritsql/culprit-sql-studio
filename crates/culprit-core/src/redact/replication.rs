@@ -1,45 +1,40 @@
-//! Sharing retains native measurements without publishing replication endpoints or current lookup identities.
+//! Shared copies keep every replication row and its receipt. Only passwords in names are cut.
 
-use super::{SourceLabels, redact_read_context};
+use super::redact_read_context;
 use crate::telemetry::*;
-use culprit_model::StampLookup;
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::hide_secrets;
+use culprit_model::redact::{public, redact_native_replication_sample};
 use culprit_protocol::ObservationReadContext;
 
 pub(super) fn redact(
     mut read: Box<ReplicationSnapshot>,
-    lookup: &StampLookup<'_>,
-    sources: &mut SourceLabels<'_, '_>,
+    known_property: impl Fn(&str) -> bool,
 ) -> Result<Box<ReplicationSnapshot>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    // The private original selected DB/member proof is indivisible; sharing cannot recreate it from labels.
-    let mut observation = read.context.into_observation();
-    read.observations.retain(|row| match &row.fact {
-        ReplicationFact::Engine(fact) => !fact.is_withheld_replication_fact(),
-        ReplicationFact::Native(_) => true,
-    });
     for source in &mut read.sources {
-        if sources.withholds_replication_topology_source(&source.source) {
-            *source = StateSourceCoverage::unavailable(
-                source.source.clone(),
-                culprit_model::error::ErrorCode::Unsupported,
-                None,
-            );
+        hide_secrets([&mut source.source]);
+    }
+    match &mut read.context {
+        ReplicationReadContext::Observation { context: ObservationReadContext::Native { context } } => {
+            redact_read_context(context);
         }
-        source.source = sources.name(&source.source);
+        ReplicationReadContext::Observation {
+            context: ObservationReadContext::Collector { observed_from, observed_until },
+        } => public((observed_from, observed_until)),
+        ReplicationReadContext::Hyperscale { context, scope } => {
+            redact_read_context(context);
+            public(scope);
+        }
     }
-    if let ObservationReadContext::Native { context } = &mut observation {
-        redact_read_context(context, lookup);
-    }
-    read.context = observation.into();
     for row in &mut read.observations {
-        row.source = sources.name(&row.source);
+        hide_secrets([&mut row.source]);
         match &mut row.fact {
-            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing(lookup)?,
-            ReplicationFact::Native(sample) => sources.project_replication(sample)?,
+            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,
+            ReplicationFact::Native(sample) => redact_native_replication_sample(sample, &known_property)?,
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())

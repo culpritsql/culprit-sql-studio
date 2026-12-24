@@ -140,6 +140,20 @@ test("a completed or different short-lived wait does not rewrite the original re
   expect(html).not.toContain("Request/statement changed");
 });
 
+test("a request that waited between two statements is never described as the same statement", () => {
+  const row = pageWait();
+  row.statement_identity = undefined;
+  row.plan_identity = undefined;
+  row.request.command = "AWAITING COMMAND";
+  row.request.statement = { state: "unavailable", reason: "missing" };
+  const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={pageReport([row])} />);
+  expect(html).toContain(t("ui.page_waits.recheck.request.same_without_statement"));
+  expect(html).not.toContain(t("ui.page_waits.recheck.request.same") + "<");
+  expect(html).toContain("orders_id");
+  expect(renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence()} report={pageReport()} />))
+    .toContain(t("ui.page_waits.recheck.request.same") + "<");
+});
+
 test("changed, missing or unverified request checks preserve historical wait and independent mapping but never expose unqualified handles", () => {
   for (const state of ["changed", "missing", "unverified"] as const) {
     const row = pageWait();

@@ -6,7 +6,11 @@ use culprit_model::Result;
 
 use culprit_mssql::workload_advice::tuning::TuningCheck;
 
-check!(TuningAdviceCheck: culprit_mssql::workload_advice::tuning::DECLARATION, kit = run);
+check!(TuningAdviceCheck: culprit_mssql::workload_advice::tuning::DECLARATION, kit = run, observes = has_tuning);
+
+fn has_tuning(snapshot: &crate::SnapshotDraft) -> bool {
+    snapshot.mssql().is_some_and(|facts| facts.tuning.is_some())
+}
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
     context.evaluate(&TuningCheck::bind(context.optimizer()?))

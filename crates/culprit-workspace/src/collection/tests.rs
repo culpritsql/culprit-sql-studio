@@ -28,6 +28,7 @@ use std::sync::{
 mod admission;
 mod fleet_diagnostic;
 mod shared;
+mod unsettled_fleet;
 
 #[derive(Clone)]
 struct Baseline {
@@ -43,8 +44,9 @@ struct Reader {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Baseline {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -85,7 +87,7 @@ async fn retained_parent(path: &Path) -> (Outbox, ActivityWaitFocus, Arc<AtomicU
 async fn retained_parent_for_route(
     path: &Path,
     member: Option<SharedResourceIdentity>,
-    binding: Option<crate::collector::outbox::CaptureRoute<'_>>,
+    binding: Option<culprit_native_collector::collector::outbox::CaptureRoute<'_>>,
 ) -> (Outbox, ActivityWaitFocus, Arc<AtomicU32>) {
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
@@ -105,7 +107,7 @@ async fn retained_parent_for_route(
     observation.wait = Some(ActivityWait {
         class: None,
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         identified_resources: vec![resource.clone()],
         owners: vec![],
         resources: None,
@@ -157,7 +159,7 @@ async fn retained_parent_for_route(
             epoch: snapshot.epoch.clone().unwrap(),
             original_observed_at: snapshot.at.clone(),
             original: original.as_ref().clone(),
-            statement_identity: original.statement_identity.clone().unwrap(),
+            statement_identity: original.statement_identity.clone(),
         },
         resource,
     };
@@ -202,20 +204,23 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
-    let binding = crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+    let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+        id: &route.stored.id,
+        generation: &route.stored.generation,
+    };
     let (mut outbox, focus, native_calls) =
         retained_parent_for_route(&root.path().join("outbox"), None, Some(binding)).await;
     for changed in ["original", "native-clock", "receipt"] {
         let mut forged = focus.clone();
         match changed {
-            "original" => forged.participant_mut().original.elapsed_ms = Some("123".into()),
+            "original" => forged.participant_mut().original.elapsed_ms = Some(culprit_model::Counter::new(123)),
             "native-clock" => forged.participant_mut().original_observed_at = "2020-01-01T12:00:00.000100001Z".into(),
             "receipt" => forged.participant_mut().parent.payload_sha256 = digest(b"a different native payload"),
             _ => unreachable!(),
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");
         let error = workspace
-            .collect_into_outbox(&route.name, request(forged), &mut outbox, &CancellationToken::new())
+            .collect_into_outbox(route.name.as_str(), request(forged), &mut outbox, &CancellationToken::new())
             .await
             .unwrap_err();
         assert!(

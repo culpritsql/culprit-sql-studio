@@ -59,13 +59,6 @@ pub enum NativeLogFormat {
     MssqlExtendedEventsXel,
 }
 
-impl NativeLogFormat {
-    /// Typed refusal when an embedding host disables or refuses a native log format.
-    pub fn unsupported_error(self) -> Error {
-        Error::new(ErrorCode::Unsupported, t!("native_logs.unsupported_format"))
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct NativeLogArtifact {
     pub format: NativeLogFormat,

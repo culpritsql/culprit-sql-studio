@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_protocol::Session;
+use culprit_protocol::{ActivityWaitOwner, Session};
 mod activity;
 mod metadata_queue;
 mod native_lock;
@@ -28,15 +28,14 @@ pub fn analyze_in(
     profile: &culprit_model::Profile,
     sessions: &[Session],
     locks: &[LockWait],
-    unqualified_owner_ids: &[String],
+    unresolved: &[ActivityWaitOwner],
 ) -> Option<Blocking> {
-    culprit_protocol::blocking::analyze_graph_in(profile, sessions, locks, unqualified_owner_ids)
+    culprit_checks::blocking::analyze_graph_in(profile, sessions, locks, unresolved)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{LockWait, Session, analyze_in};
-    use culprit_protocol::blocking::HeadKind;
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {
@@ -80,11 +79,11 @@ mod tests {
     #[test]
     fn scoped_live_blocking_matches_saved_for_each_engine() {
         let answers = [
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a row lock on shop.orders)."), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("Lock: transactionid"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "session": String("42"), "waits_for": String("a row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("Lock: transactionid"), "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default)."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an exclusive row lock on shop.orders)."), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("updating"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "session": String("42"), "waits_for": String("an exclusive row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Inspect the recorded query ID and its terminal exception on the reporting node."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "status": String("bad"), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a row lock on shop.orders)."), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "status": String("bad"), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("Lock: transactionid"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "session": String("42"), "waits_for": String("a row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("Lock: transactionid"), "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default)."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an exclusive row lock on shop.orders)."), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "status": String("bad"), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("updating"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "session": String("42"), "waits_for": String("an exclusive row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "status": String("bad"), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Inspect the recorded query ID and its terminal exception on the reporting node."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "status": String("bad"), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
         ];
         let mut expected = [0, 1, 1, 2, 3, 4].into_iter().map(|index| answers[index]);
         for owner in culprit_portable_roster::builtin_roster().engines() {
@@ -136,279 +135,19 @@ mod tests {
         assert!(expected.next().is_none());
     }
 
-    #[test]
-    fn a_running_head_is_named_by_its_statement() {
-        let roster = culprit_portable_roster::builtin_roster();
-        // MySQL's process list says "Query" for every statement; the statement's first keyword says what it is.
-        let mut head = session("114", "running", None);
-        head.command = Some("Query".into());
-        head.sql = Some("select sleep(40)".into());
-        let waiter = session("115", "suspended", Some("114"));
-        let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).spec(),
-            &[head.clone(), waiter.clone()],
-            &[lock("115")],
-            &[],
-        )
-        .unwrap();
-        assert!(b.chains[0].headline.contains("running a SELECT statement"), "{}", b.chains[0].headline);
-        // SQL Server's command is already the verb.
-        head.command = Some("UPDATE".into());
-        head.sql = None;
-        let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
-            &[head, waiter],
-            &[lock("115")],
-            &[],
-        )
-        .unwrap();
-        assert!(b.chains[0].headline.contains("running an UPDATE statement"), "{}", b.chains[0].headline);
-    }
-
-    #[test]
-    fn nobody_waiting_is_no_blocking() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-        assert!(
-            crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
-                &[session("51", "running", None)],
-                &[],
-                &[]
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn an_idle_head_with_a_tree_of_waiters() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-        let sessions = [
-            session("57", "sleeping", None),
-            session("61", "suspended", Some("57")),
-            session("64", "suspended", Some("61")),
-            session("70", "suspended", Some("57")),
-            session("80", "running", None),
-        ];
-        let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
-            &sessions,
-            &[lock("61"), lock("70")],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(b.chains.len(), 1);
-        let c = &b.chains[0];
-        assert_eq!((c.head.as_str(), c.head_kind, c.waiters), ("57", HeadKind::IdleInTransaction, 3));
-        assert_eq!(b.waiting, 3);
-        assert_eq!(c.tree.children.len(), 2);
-        assert_eq!(
-            c.headline,
-            "Session 57 has been idle in an open transaction for 48.0 s; 3 sessions wait behind it (an update lock on shop.orders)."
-        );
-        assert!(c.advice.contains("XACT_ABORT"));
-    }
-
-    #[test]
-    fn a_blocker_this_login_cannot_see() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
-            &[session("61", "active", Some("99"))],
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(b.chains[0].head_kind, HeadKind::Unknown);
-        assert!(b.chains[0].tree.context.is_none());
-        assert_eq!(b.chains[0].tree.children[0].context.as_ref().unwrap().id, "61");
-    }
-
-    #[test]
-    fn a_cycle_still_gets_a_head() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-        let b = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
-            &[session("61", "suspended", Some("62")), session("62", "suspended", Some("61"))],
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(b.chains.len(), 1);
-        assert_eq!(b.chains[0].waiters, 1);
-    }
-
-    #[test]
-    fn an_unqualified_owner_who_is_also_waiting_keeps_every_topology_edge() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let postgres_profile =
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
-        let mut intermediate = session("20", "active", Some("30"));
-        intermediate.command = Some("DELETE".into());
-        intermediate.sql = Some("DELETE FROM private_old_request".into());
-        intermediate.application = Some("old-owner-program".into());
-        intermediate.wait_ms = Some(900_000.0);
-        let sessions = [session("10", "active", Some("20")), intermediate, session("30", "idle", None)];
-        let locks = [lock("10"), lock("20")];
-        let known = crate::blocking::analyze_in(postgres_profile, &sessions, &locks, &[]).unwrap();
-        let qualified = crate::blocking::analyze_in(postgres_profile, &sessions, &locks, &["20".into()]).unwrap();
-        assert_eq!(qualified.waiting, 2);
-        assert_eq!(qualified.chains.len(), 1);
-        let chain = &qualified.chains[0];
-        let middle = &chain.tree.children[0];
-        assert_eq!(chain.tree.context.as_ref(), Some(&sessions[2]));
-        assert_eq!(middle.session, "20");
-        assert!(middle.context.is_none());
-        assert_eq!(middle.lock, known.chains[0].tree.children[0].lock, "keep the independently observed lock");
-        assert_eq!(middle.children[0].session, "10");
-        assert_eq!(middle.children[0].context.as_ref(), Some(&sessions[0]));
-        assert_eq!(known.chains[0].longest_wait_ms, Some(900_000.0));
-        assert_eq!(
-            chain.longest_wait_ms,
-            Some(30_000.0),
-            "an unqualified owner's old duration cannot explain this chain"
-        );
-        assert!(chain.wait_type.is_none());
-        assert_eq!(
-            sessions[1].sql.as_deref(),
-            Some("DELETE FROM private_old_request"),
-            "retain the independent original row"
-        );
-    }
-
-    #[test]
-    fn an_unqualified_cycle_head_keeps_topology_but_cannot_supply_old_sql_or_timing_context() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let postgres_profile =
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec();
-        let mut old = session("10", "active", Some("20"));
-        old.command = Some("DELETE".into());
-        old.sql = Some("DELETE FROM private_old_request".into());
-        let sessions = [old, session("20", "active", Some("10"))];
-        let locks = [lock("10"), lock("20")];
-        let known = crate::blocking::analyze_in(postgres_profile, &sessions, &locks, &[]).unwrap();
-        let qualified = crate::blocking::analyze_in(postgres_profile, &sessions, &locks, &["10".into()]).unwrap();
-        assert_eq!(qualified.waiting, known.waiting);
-        assert_eq!(qualified.chains.len(), known.chains.len());
-        let chain = &qualified.chains[0];
-        assert_eq!(chain.tree.session, known.chains[0].tree.session);
-        assert_eq!(chain.tree.children[0], known.chains[0].tree.children[0]);
-        assert!(chain.tree.context.is_none());
-        assert_eq!(chain.longest_wait_ms, known.chains[0].longest_wait_ms, "waiter observations survive");
-        assert_eq!(chain.head_kind, HeadKind::Unknown);
-        assert!(chain.head_ms.is_none() && chain.transaction_ms.is_none());
-        assert!(!chain.headline.contains("DELETE") && !chain.headline.contains("private_old_request"));
-        assert_ne!(chain.headline, known.chains[0].headline);
-    }
-
-    #[test]
-    fn qualified_nodes_carry_the_exact_original_session_without_a_later_lookup() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let mut head = session("20", "active", None);
-        head.sql = Some("SELECT qualified_original".into());
-        head.application = Some("qualified-program".into());
-        head.host = Some("qualified-host".into());
-        let waiter = session("10", "active", Some("20"));
-        let mut sessions = [head.clone(), waiter.clone()];
-        let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
-            &sessions,
-            &[lock("10")],
-            &[],
-        )
-        .unwrap();
-        sessions[0].sql = Some("DELETE FROM replacement_request".into());
-        let tree = &blocking.chains[0].tree;
-        assert_eq!(tree.context.as_ref(), Some(&head));
-        assert_eq!(tree.children[0].context.as_ref(), Some(&waiter));
-        assert_eq!(tree.context.as_ref().unwrap().id, tree.session);
-        assert_eq!(tree.children[0].context.as_ref().unwrap().id, tree.children[0].session);
-    }
-
-    #[test]
-    fn repeated_session_ids_never_choose_a_context_or_double_count_a_waiter() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let mut head = session("20", "active", None);
-        head.sql = Some("SELECT first_request".into());
-        let mut replacement = head.clone();
-        replacement.sql = Some("DELETE FROM replacement_request".into());
-        let waiter = session("10", "active", Some("20"));
-        for repeated in [head.clone(), replacement] {
-            let sessions = [head.clone(), repeated, waiter.clone(), waiter.clone()];
-            let blocking = crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
-                &sessions,
-                &[],
-                &[],
-            )
-            .unwrap();
-            let chain = &blocking.chains[0];
-            assert_eq!(blocking.waiting, 1);
-            assert_eq!(chain.head_kind, HeadKind::Unknown);
-            assert!(chain.tree.context.is_none());
-            assert_eq!(chain.tree.children.len(), 1);
-            assert!(chain.tree.children[0].context.is_none());
-            assert!(chain.longest_wait_ms.is_none());
-        }
-    }
-
-    #[test]
-    fn conflicting_parent_rows_preserve_each_edge_without_counting_one_waiter_twice() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let sessions = [
-            session("30", "active", None),
-            session("10", "active", Some("30")),
-            session("20", "active", Some("10")),
-            session("20", "active", Some("30")),
-        ];
-        let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
-            &sessions,
-            &[],
-            &[],
-        )
-        .unwrap();
-        let chain = &blocking.chains[0];
-        assert_eq!(blocking.waiting, 2);
-        assert_eq!(chain.waiters, 2);
-        let children = &chain.tree.children;
-        assert_eq!(children[0].session, "10");
-        assert_eq!(children[0].children[0].session, "20");
-        assert!(children[0].children[0].context.is_none());
-        assert_eq!(children[1].session, "20");
-        assert!(children[1].context.is_none());
-        assert!(children[1].children.is_empty(), "a repeated identity cannot expand the graph again");
-    }
-
-    #[test]
-    fn a_repeated_waiter_under_separate_heads_is_counted_once_across_chains() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let sessions = [
-            session("30", "active", None),
-            session("40", "active", None),
-            session("20", "active", Some("30")),
-            session("20", "active", Some("40")),
-        ];
-        let blocking = crate::blocking::analyze_in(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec(),
-            &sessions,
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(blocking.chains.len(), 2);
-        assert_eq!(blocking.waiting, 1);
-        for chain in &blocking.chains {
-            assert_eq!(chain.waiters, 1);
-            assert_eq!(chain.tree.children[0].session, "20");
-            assert!(chain.tree.children[0].context.is_none());
-        }
-    }
-
     // Every kind of head, word for word, on each engine using that engine's own native states and waits.
     #[test]
     fn chains_say_who_blocks_in_english() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
+        // Both sentences hold names and counts only, so a shared copy says the same.
+        let shared = |engine: &culprit_model::EngineId, chain: &super::BlockingChain| {
+            let policy =
+                culprit_model::disclosure::SqlDisclosure::redacted(crate::test_support::engine(&roster, engine));
+            for words in [&chain.headline, &chain.advice] {
+                assert_eq!(policy.report_text(words), words.as_str(), "{engine}");
+            }
+        };
         let pg_lock = |sid: &str| LockWait {
             session: sid.into(),
             mode: Some("ShareLock".into()),
@@ -454,11 +193,13 @@ mod tests {
                 }
                 let locks = if wait == "PAGELATCH" { vec![] } else { vec![lock("60")] };
                 let c = &crate::blocking::analyze_in(mssql, &sessions, &locks, &[]).unwrap().chains[0];
+                shared(&culprit_portable_roster::engine_ids::MSSQL, c);
                 out.push(format!("\nmssql {state} {elapsed:?} {waiters} {wait}\n{}\n{}", c.headline, c.advice));
             }
         }
         let c =
             &crate::blocking::analyze_in(mssql, &[session("61", "active", Some("99"))], &[], &[]).unwrap().chains[0];
+        shared(&culprit_portable_roster::engine_ids::MSSQL, c);
         out.push(format!("\nmssql unseen\n{}\n{}", c.headline, c.advice));
 
         // PostgreSQL & YugabyteDB: idle in transaction, active, idle (without tx); Lock: transactionid & IO wait.
@@ -483,6 +224,7 @@ mod tests {
                 }
                 let locks = if with_lock { vec![pg_lock("60")] } else { vec![] };
                 let c = &crate::blocking::analyze_in(spec, &sessions, &locks, &[]).unwrap().chains[0];
+                shared(&engine, c);
                 out.push(format!("\n{engine} {state} {wait}\n{}\n{}", c.headline, c.advice));
             }
         }
@@ -508,6 +250,7 @@ mod tests {
             }
             let locks = if with_lock { vec![mysql_lock("60")] } else { vec![] };
             let c = &crate::blocking::analyze_in(mysql, &sessions, &locks, &[]).unwrap().chains[0];
+            shared(&culprit_portable_roster::engine_ids::MYSQL, c);
             out.push(format!("\nmysql {state} {with_lock}\n{}\n{}", c.headline, c.advice));
         }
 
@@ -518,6 +261,7 @@ mod tests {
         let mut waiter = session("60", "active", Some("57"));
         waiter.wait = None;
         let c = &crate::blocking::analyze_in(sqlite, &[head, waiter], &[object_lock("60")], &[]).unwrap().chains[0];
+        shared(&culprit_portable_roster::engine_ids::SQLITE, c);
         out.push(format!("\nsqlite idle in transaction\n{}\n{}", c.headline, c.advice));
 
         let got = out.join("\n");

@@ -1,7 +1,4 @@
-use culprit_model::{
-    Engine, Environment, ServerInfo, SettingChange, UtcInstant,
-    sql::scanner::{RawSpan, ScanOptions, scan_spans},
-};
+use culprit_model::{Engine, Environment, ServerInfo, SettingChange, UtcInstant};
 
 use crate::{Scan, Tense, evidence::RateBasis};
 
@@ -77,33 +74,15 @@ impl<'s> Wording<'s> {
         &self,
         query: &culprit_model::workload::QueryStat<P, C, V, W>,
     ) -> crate::statement_handle::Handle {
-        self.plan_rules.query_handle_of(query)
+        self.plan_rules.query_handle_of(query, self.engine.grammar())
     }
 
     pub fn statement_handle_of(&self, text: &str) -> crate::statement_handle::Handle {
-        self.plan_rules.statement_handle_of(text)
-    }
-
-    pub fn quote_identifier(&self, name: &str) -> String {
-        self.engine.dialect().quote(name).unwrap_or_else(|_| "…".to_owned())
+        self.plan_rules.statement_handle_of(text, self.engine.grammar())
     }
 
     pub fn qualified_name(&self, parts: &[&str]) -> String {
         self.engine.dialect().qualified(parts).unwrap_or_else(|_| "…".to_owned())
-    }
-
-    /// The first unquoted word after leading trivia, using the admitted SQL grammar.
-    pub fn first_statement_word<'a>(&self, sql: &'a str) -> Option<&'a str> {
-        let mut word = None;
-        scan_spans(sql, ScanOptions::for_fingerprint(self.engine.grammar()), |span| match span {
-            RawSpan::Whitespace(_) | RawSpan::LineComment { .. } | RawSpan::BlockComment { closed: true, .. } => true,
-            RawSpan::Word(raw) => {
-                word = Some(raw);
-                false
-            }
-            _ => false,
-        });
-        word
     }
 
     pub fn create_index(

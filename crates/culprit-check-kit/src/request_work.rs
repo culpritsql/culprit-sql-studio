@@ -31,11 +31,9 @@ impl RequestWorkGuidance {
     }
 }
 
-pub fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {
+pub fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, Option<impl Into<String>>)>) -> Vec<Metric> {
     fields
         .into_iter()
-        .filter_map(|(label, value)| {
-            value.as_ref().map(|value| Metric::said_text(label, format::digits(value.clone())))
-        })
+        .filter_map(|(label, value)| value.map(|value| Metric::said_text(label, format::digits(value.into()))))
         .collect()
 }

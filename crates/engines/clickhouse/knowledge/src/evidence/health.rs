@@ -95,7 +95,7 @@ impl ClickHousePartsMinute {
 }
 
 pub(crate) fn minute_precedes_capture(minute: i64, observed_from: &str) -> bool {
-    let Ok(start) = DateTime::parse_from_rfc3339(observed_from) else { return false };
+    let Ok(start) = culprit_model::parse_utc_instant(observed_from) else { return false };
     let closed = start.timestamp().div_euclid(60) * 60;
     (closed - 3600..closed).contains(&minute)
 }

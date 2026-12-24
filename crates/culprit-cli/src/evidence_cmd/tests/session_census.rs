@@ -27,3 +27,21 @@ async fn unrelated_population_options_are_rejected_before_archive_configuration_
     assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::i18n::t("evidence.cli.population_queries_only", &[]));
 }
+
+#[test]
+fn a_record_that_is_printed_as_it_was_stored_hides_the_password_in_a_clients_name() {
+    use crate::test_support::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
+
+    let mut read: culprit_core::telemetry::ActivityCensusRead =
+        serde_json::from_str(include_str!("../../../../../fixtures/session-census.native.json")).unwrap();
+    read.observations[0].client.as_mut().unwrap().application = Some(stored_client());
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut printed = Vec::new();
+    EvidenceOutput { format: Format::Json, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut printed }
+        .for_source(&roster, &read.source)
+        .emit(&read.observations, String::new)
+        .unwrap();
+    let printed = String::from_utf8(printed).unwrap();
+    assert!(printed.contains(SHOWN_CLIENT) && !printed.contains(PASSWORD), "{printed}");
+    assert!(serde_json::to_string(&read.observations).unwrap().contains(PASSWORD), "its digest covers the name");
+}

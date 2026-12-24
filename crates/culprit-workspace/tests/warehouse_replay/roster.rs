@@ -78,6 +78,14 @@ impl AnalyticalReadStore for PublishedFixture {
             response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
         })
     }
+    async fn unanalyzed_intervals(
+        &self,
+        _: &Contract,
+        _: &PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Ok(AnalyticalReadPage { rows: vec![vec![0.into()]], response_bytes: 5 })
+    }
     async fn incident_candidates(
         &self,
         _: &Contract,
@@ -593,32 +601,32 @@ async fn query_history_only_admits_the_measured_window_and_excludes_adjacent_hou
 }
 
 #[tokio::test]
-async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_interpretation() {
+async fn the_archive_reads_a_plan_and_a_window_as_the_direct_functions_do() {
     let (service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;
     window.validate().unwrap();
     let cancellation = CancellationToken::new();
     let report =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
-    let mut legacy = report.clone();
-    let field = &mut legacy.records[0].artifacts[0];
+    let mut direct = report.clone();
+    let field = &mut direct.records[0].artifacts[0];
     let WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } = &field.payload else {
         panic!("expected complete plan")
     };
-    let mut old_plan = fixture_native_plan(text, culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-    old_plan
+    let mut direct_plan = fixture_native_plan(text, culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    direct_plan
         .edit_portable(|plan_fields| {
             plan_fields.raw = None;
             Ok(())
         })
         .unwrap();
-    old_plan.facts_mut().constants_redacted = true;
-    field.plan = Some(Box::new(old_plan));
-    assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());
+    direct_plan.facts_mut().constants_redacted = true;
+    field.plan = Some(Box::new(direct_plan));
+    assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&direct).unwrap());
 
     let report = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap();
-    let mut legacy = report.clone();
-    let old_analysis = culprit_core::retained_synthesis::collected_evidence::analyze_window_with_in(
+    let mut direct = report.clone();
+    let direct_analysis = culprit_core::retained_synthesis::collected_evidence::analyze_window_with_in(
         &[&capture],
         &window.window,
         service.pipeline(),
@@ -626,9 +634,9 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
         &|| Ok(()),
     )
     .unwrap();
-    assert!(!old_analysis.sections.is_empty());
-    legacy.workload = WindowWorkload::Evaluated { analysis: Box::new(old_analysis) };
-    assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&legacy).unwrap());
+    assert!(!direct_analysis.sections.is_empty());
+    direct.workload = WindowWorkload::Evaluated { analysis: Box::new(direct_analysis) };
+    assert_eq!(serde_json::to_vec(&report).unwrap(), serde_json::to_vec(&direct).unwrap());
 }
 
 fn fixture_native_plan(

@@ -1,5 +1,5 @@
 //! Rendered saved wording and its authoritative catalog source have one mutation owner.
-use super::{LanguageContext, Message};
+use super::Message;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -15,21 +15,18 @@ pub struct LocalizedText {
     source: Option<Message>,
 }
 impl LocalizedText {
-    /// Native identifiers and user-authored text remain raw even when they resemble a catalog key.
-    pub fn raw(text: impl Into<String>) -> Self {
+    /// Words that aren't ours: an engine's message, or a name on its own. They stay as they are even when they look like
+    /// a catalog key, and a shared copy hides them. A plain string doesn't convert, so whoever saves one says whose
+    /// words it holds.
+    pub fn engine(text: impl Into<String>) -> Self {
         Self { text: text.into(), source: None }
     }
-    pub fn new(message: impl Into<Message>) -> Self {
-        let message = message.into();
+    pub fn new(message: Message) -> Self {
         let text = message.render();
         Self::from_render(text, message)
     }
-    pub fn new_in(context: &LanguageContext, message: impl Into<Message>) -> Self {
-        let message = message.into();
-        let text = message.render_in(context);
-        Self::from_render(text, message)
-    }
-    fn from_render(text: String, message: Message) -> Self {
+    /// Words that are saved already, with the recipe they were written from.
+    pub(crate) fn from_render(text: String, message: Message) -> Self {
         Self { text, source: message.is_translatable().then_some(message) }
     }
     pub fn text(&self) -> &str {
@@ -47,7 +44,7 @@ impl LocalizedText {
     pub fn message(&self) -> Message {
         self.source.clone().unwrap_or_else(|| Message::from(self.text.clone()))
     }
-    pub fn set(&mut self, message: impl Into<Message>) {
+    pub fn set(&mut self, message: Message) {
         *self = Self::new(message);
     }
     /// Explicitly rerender for this reader; deserialization itself preserves the saved bytes and wording.
@@ -77,18 +74,20 @@ impl From<Message> for LocalizedText {
         Self::new(message)
     }
 }
-impl From<String> for LocalizedText {
-    fn from(text: String) -> Self {
-        Self::raw(text)
-    }
-}
-impl From<&str> for LocalizedText {
-    fn from(text: &str) -> Self {
-        Self::raw(text)
+impl std::ops::Deref for LocalizedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
     }
 }
 impl std::fmt::Display for LocalizedText {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(source) = &self.source
+            && let Some(token) = super::recording::recipe_token(source)
+        {
+            return token.fmt(formatter);
+        }
         self.text.fmt(formatter)
     }
 }

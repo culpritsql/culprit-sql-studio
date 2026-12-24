@@ -4,13 +4,7 @@
 use clap::Args;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileAction, TileKey, TileStatus};
 use culprit_model::{disclosure::SqlDisclosure, error::Result, snapshot_options::SnapshotOptions};
-use culprit_workspace::{
-    Workspace,
-    presentation::{
-        dashboard::{self, DashboardIdentities},
-        mask::IdentityMasker,
-    },
-};
+use culprit_workspace::{Workspace, presentation::dashboard};
 
 use crate::{
     ReportSource,
@@ -64,9 +58,7 @@ fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     let engine = admitted.snapshot().engine();
     let policy = SqlDisclosure::redacted(engine);
-    // Detached input cannot select a workspace key by claiming a connection name.
-    let identities = DashboardIdentities::from_report(&report);
-    dashboard::project(&mut dashboard, engine, policy, &IdentityMasker::unstamped(), &identities)?;
+    dashboard::project(&mut dashboard, engine, policy)?;
     Ok(dashboard)
 }
 
@@ -104,7 +96,7 @@ async fn from_connection(
     }
     let selected = source.dashboard(window, !args.no_live).await?;
     let policy = SqlDisclosure::redacted(selected.engine());
-    let dashboard = selected.present(policy, || source.identity_masker())?;
+    let dashboard = selected.present(policy)?;
     source.require_current()?;
     Ok(dashboard)
 }
@@ -201,17 +193,21 @@ fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDi
     }
     let indent = " ".repeat(PAD + 2);
     for tile in &d.tiles {
+        // A longer title still keeps a space after it.
+        let width = PAD.max(tile.title.chars().count() + 1);
         out.line("");
         out.line(format_args!(
             "{} {}{}",
             mark(out, tile.status),
-            out.bold(&format!("{:<PAD$}", tile.title)),
+            out.bold(&format!("{:<width$}", tile.title)),
             tile.takeaway
         ));
-        // A public takeaway already contains the numbers. Keep the existing query handles
-        // for drill-down without printing a row of placeholders for the withheld subjects.
-        for id in tile.items.iter().take(3).filter_map(|item| item.query_id.as_deref()) {
-            out.line(format_args!("{indent}· {}", out.dim(&culprit_model::t!("cli.dashboard.id", id = id))));
+        for item in tile.items.iter().take(3) {
+            let Some(id) = &item.query_id else { continue };
+            let id = out.dim(&culprit_model::t!("cli.dashboard.id", id = id));
+            // A label that is hidden whole says less than the ID alone.
+            let label = Some(item.label.as_str()).filter(|label| !matches!(*label, "" | "…"));
+            out.line(format_args!("{indent}· {}{id}", label.map(|label| format!("{label}  ")).unwrap_or_default()));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;
@@ -393,7 +389,7 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_uses_saved_finding_links_only_for_the_selected_owner() {
-        use culprit_model::{AuthKind, REDACTED_PLACEHOLDER, SensitiveKind};
+        use culprit_model::AuthKind;
         use culprit_workspace::{NewConnection, reports, secrets::Memory};
         use std::{path::Path, sync::Arc};
 
@@ -417,8 +413,7 @@ mod tests {
         let out = Out::new(Format::Json);
         let mut source = ws.require_local_saved_report(name).unwrap();
         let saved = from_connection(&ws, &args, &out, &mut source).await.unwrap();
-        let masker = source.identity_masker().unwrap();
-        assert_eq!(saved.database, masker.mask(SensitiveKind::DatabaseName, &report.snapshot.server.database));
+        assert_eq!(saved.database, report.snapshot.server.database);
         let current = source.report().unwrap().unwrap();
         let admitted = culprit_workspace::resolve_report(&current, ws.roster()).unwrap();
         let published = culprit_workspace::presentation::disclosure::report(&admitted).unwrap();
@@ -428,12 +423,7 @@ mod tests {
             assert!(published.findings.iter().any(|finding| finding.id == link), "{link}");
         }
 
-        // Neither the file's connection name nor a copy placed in the saved directory proves ownership.
-        let detached = from_file(&ws, fixture).unwrap();
-        assert_eq!(detached.database, REDACTED_PLACEHOLDER);
-        reports::save(&ws.reports().directory(name).unwrap(), &report).unwrap();
-        let unowned = from_connection(&ws, &args, &out, &mut source).await.unwrap();
-        assert_eq!(unowned.database, REDACTED_PLACEHOLDER);
+        assert_eq!(from_file(&ws, fixture).unwrap().database, report.snapshot.server.database);
     }
 
     #[test]

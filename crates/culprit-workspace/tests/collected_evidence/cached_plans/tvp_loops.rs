@@ -81,7 +81,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         assert!(capture.is_read_complete(), "{case:?}");
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.metrics().recovery_objects, 1);
-        assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
+        assert_eq!(native.statement_executions, Some(Counter::new(9_007_199_254_740_993)));
         if case == TvpLoopCase::WrongBinding {
             let error =
                 collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap_err();

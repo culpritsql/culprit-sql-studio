@@ -18,7 +18,6 @@ native-profile = [
 ]
 
 [dependencies]
-chrono.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-postgres-family-portable = { path = "../../postgres-family/portable", default-features = false }
 serde.workspace = true

@@ -1,3 +1,4 @@
+use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
 use crate::reports::fixtures::ReportFixture;
 use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport};
 use culprit_core::Report;
@@ -69,7 +70,7 @@ fn compact(report: &Report) -> Value {
 }
 
 fn compact_redacted(report: &Report) -> Value {
-    crate::presentation::waits::wire::render_redacted_fixture_report(report).unwrap()["page_waits"].clone()
+    crate::presentation::waits::wire::redacted_sections(report)["page_waits"].clone()
 }
 
 fn task_report(sql: DefinitionPayload) -> Report {
@@ -98,7 +99,7 @@ fn task_report(sql: DefinitionPayload) -> Report {
                     sql: original.sql,
                     client: original.client,
                 }),
-                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
+                blocking: culprit_mssql_portable::reports::page_waits::PageWaitBlockingParticipation::unavailable(),
                 title: "Observed task wait".into(),
                 explanation: ReportText::display_only("The later task waited on its recorded resource."),
                 investigation: ReportText::display_only("Keep current state separate from earlier context."),
@@ -259,7 +260,7 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
 }
 
 #[test]
-fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
+fn shared_page_waits_name_the_client_and_its_requests_and_withhold_reasons_and_values() {
     let original = incident(DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer=N'private-literal-canary'",
         culprit_portable_roster::builtin_roster()
@@ -271,19 +272,13 @@ fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
     let redacted_incident = compact_redacted(&incident_report);
     assert_eq!(redacted_incident["source_state"], "partial");
     assert!(redacted_incident["source_reason"].is_null());
-    assert!(redacted_incident["recorded_incident"]["client"].is_null());
+    assert_eq!(redacted_incident["recorded_incident"]["client"], json!(original.client));
     assert_eq!(redacted_incident["recorded_incident"]["observed_at"], original.observed_at);
     let incident_encoded = serde_json::to_string(&redacted_incident).unwrap();
-    for secret in [
-        "observed-app",
-        "observed-user",
-        "observed-host",
-        "original-login-generation",
-        "original-request-generation",
-        "5:1:42",
-        "Current page visibility is partial.",
-        "private-literal-canary",
-    ] {
+    for name in ["original-login-generation", "original-request-generation", "5:1:42"] {
+        assert!(incident_encoded.contains(name), "redacted recorded_incident hides `{name}`");
+    }
+    for secret in ["Current page visibility is partial.", "private-literal-canary"] {
         assert!(!incident_encoded.contains(secret), "redacted recorded_incident leaked `{secret}`");
     }
 
@@ -295,22 +290,16 @@ fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
             .grammar(),
     ));
     let redacted_task = compact_redacted(&task);
-    assert!(redacted_task["entries"][0]["recorded_request"]["client"].is_null());
+    let shown = &redacted_task["entries"][0]["recorded_request"]["client"];
+    assert_eq!(shown["application"], "observed-app");
+    assert_eq!(shown["user"], "observed-user");
+    assert_eq!(shown["host"], "observed-host");
     assert_eq!(redacted_task["entries"][0]["task"]["execution_context_id"], 1);
     let task_encoded = serde_json::to_string(&redacted_task).unwrap();
-    for secret in [
-        "observed-app",
-        "observed-user",
-        "observed-host",
-        "original-login-generation",
-        "original-request-generation",
-        "later-task-reference",
-        "0000000000000001",
-        "5:1:84",
-        "top-secret",
-    ] {
-        assert!(!task_encoded.contains(secret), "redacted task page_wait leaked `{secret}`");
+    for name in ["original-login-generation", "original-request-generation", "0000000000000001", "5:1:84"] {
+        assert!(task_encoded.contains(name), "redacted task page_wait hides `{name}`");
     }
+    assert!(!task_encoded.contains("top-secret"), "{task_encoded}");
 }
 
 #[test]
@@ -358,4 +347,14 @@ fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the
     assert_eq!(value["entries"][0]["resource"]["native"]["id"], "5:1:84");
     assert_eq!(value["entries"][0]["task"]["execution_context_id"], 1);
     assert!(!serde_json::to_string(&value).unwrap().contains("earlier_marker"));
+}
+
+#[test]
+fn nobody_sees_the_password_in_a_stored_clients_name() {
+    let mut original = incident(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    original.client.as_mut().unwrap().application = Some(stored_client());
+    let report = report(Some(original));
+    for waits in [compact(&report), compact_redacted(&report)] {
+        assert_eq!(waits["recorded_incident"]["client"]["application"], SHOWN_CLIENT);
+    }
 }

@@ -5,11 +5,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
-use culprit_model::{
-    coverage::SourceState,
-    error::{Error, ErrorCode},
-    error_detail::CollectionStop,
-};
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
@@ -28,7 +24,7 @@ fn request() -> CollectionRequest {
 }
 
 fn platform(edition: i64, at: &str) -> NativeRow {
-    replace(&instance_metadata(), &[("edition", Val::Int(edition)), ("observed_at", Val::Text(at.into()))])
+    replace(&scripted::metadata_of(edition), &[("observed_at", Val::Text(at.into()))])
 }
 
 fn local(edition: i64, at: &str) -> NativeRow {
@@ -70,7 +66,7 @@ fn metadata_row(edition: i64, at: &str) -> NativeRow {
         ("database_id", Val::Int(7)),
         ("database_name", Val::Text("shop".into())),
         ("engine_edition", Val::Int(edition)),
-        ("major", Val::Text("16".into())),
+        ("major", Val::Text(if edition == 5 { "12" } else { "16" }.into())),
         ("database_edition", Val::Text("General Purpose".into())),
         ("replica_id", Val::Null),
         ("updateability", Val::Text("READ_WRITE".into())),
@@ -233,7 +229,7 @@ async fn empty_is_qualified_retained_history_and_permission_denial_is_unavailabl
     for denied in [false, true] {
         let mut rows = replies(3, vec![]);
         if denied {
-            rows[6] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "denied")));
+            rows[6] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
         }
         let (mut source, trace) = source(rows, &request(), Some(1));
         let description = source.describe().await.unwrap();
@@ -290,148 +286,4 @@ async fn hyperscale_and_unknown_deployment_never_query_a_false_empty_population(
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("FROM sys.dm_database_backups b")));
     }
-}
-
-#[tokio::test]
-async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_lookahead() {
-    let second = replace(
-        &msdb_row(),
-        &[
-            ("backup_set_id", Val::Int(2)),
-            ("backup_set_uuid", Val::Text("60000000-0000-0000-0000-000000000006".into())),
-        ],
-    );
-    let mut limited = request();
-    limited.budget.max_snapshot_rows = 1;
-    let (mut source, _) = source(replies(3, vec![msdb_row(), second.clone()]), &limited, Some(1));
-    let description = source.describe().await.unwrap();
-    let coverage = &description.observation.snapshot().unwrap().sources[0];
-    assert_eq!(coverage.records, 1);
-    assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 1);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    let _ = source.close().await;
-    let foreign = replace(&second, &[("database_guid", Val::Text(PHYSICAL.into()))]);
-    let (mut source, _) = self::source(replies(3, vec![msdb_row(), foreign]), &limited, Some(1));
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
-async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_authority() {
-    for (field, value) in [
-        ("selected_database_id", Val::Int(8)),
-        ("selected_database_guid", Val::Text(PHYSICAL.into())),
-        ("selected_recovery_fork_guid", Val::Text(PHYSICAL.into())),
-        ("updateability", Val::Text("READ_ONLY".into())),
-        ("updateability", Val::Null),
-    ] {
-        let mut rows = replies(3, vec![]);
-        rows[6] = Ok(vec![replace(&msdb_row(), &[(field, value)])]);
-        let (mut source, trace) = source(rows, &request(), Some(1));
-        assert!(source.describe().await.is_err(), "{field}");
-        assert_eq!(source.query_count(), 7);
-        assert_eq!(trace.calls().len(), 7);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verified_completion() {
-    for change in ["guid", "fork", "file", "role", "process", "metadata", "clock", "socket"] {
-        let mut rows = replies(3, vec![msdb_row()]);
-        match change {
-            "process" => rows[9] = Ok(vec![instance_epoch(101)]),
-            "metadata" => {
-                rows[11] =
-                    Ok(vec![replace(&metadata_row(3, "2020-01-01T06:00:02Z"), &[("layout_available", Val::Int(0))])]);
-            }
-            "clock" => rows[10] = Ok(vec![local(3, "2019-01-01T06:00:02Z")]),
-            "socket" => {}
-            _ => {
-                let field = match change {
-                    "guid" => "database_guid",
-                    "fork" => "recovery_fork_guid",
-                    "file" => "database_file_guid",
-                    _ => "updateability",
-                };
-                rows[10] = Ok(vec![replace(
-                    &local(3, "2020-01-01T06:00:02Z"),
-                    &[(field, Val::Text(if change == "role" { "READ_ONLY" } else { PHYSICAL }.into()))],
-                )]);
-            }
-        }
-        let (mut source, _) = stream_source(
-            StreamScript {
-                replies: rows,
-                batches: vec![],
-                pause_batches: false,
-                unconfirmed_shutdown: false,
-                generation: Some(1),
-                change_generation_at: (change == "socket").then_some(9),
-            },
-            &request(),
-        );
-        source.describe().await.unwrap();
-        drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-        assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
-}
-
-#[tokio::test]
-async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_followup_history_work() {
-    for stopped in [
-        CollectionStop::Cancelled,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::TimedOut,
-        CollectionStop::Pressure,
-        CollectionStop::ByteLimit,
-    ] {
-        let mut rows = replies(3, vec![]);
-        rows[5] = Err(ScriptError::Stopped(stopped));
-        let shutdown = if stopped == CollectionStop::CancellationUnconfirmed {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        };
-        let (mut source, trace) = stream_source(
-            StreamScript {
-                replies: rows,
-                batches: vec![],
-                pause_batches: false,
-                unconfirmed_shutdown: stopped == CollectionStop::CancellationUnconfirmed,
-                generation: Some(1),
-                change_generation_at: None,
-            },
-            &request(),
-        );
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stopped);
-        assert_eq!(source.query_count(), 6);
-        assert_eq!(trace.calls().len(), 6);
-        assert_eq!(source.close().await, shutdown);
-    }
-    for generation in [None, Some(0)] {
-        let (mut source, _) = source(replies(3, vec![]), &request(), generation);
-        assert_eq!(
-            CollectionStop::from_error(&source.describe().await.unwrap_err()),
-            CollectionStop::SourceUnavailable
-        );
-        assert_eq!(source.query_count(), 1);
-        let _ = source.close().await;
-    }
-    let (mut paused, trace) = source(replies(3, vec![]), &request(), Some(1));
-    trace.pause_on_query(7);
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), paused.describe()).await.is_err());
-    assert_eq!(paused.query_count(), 7);
-    assert_eq!(paused.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.close_count(), 1);
-    let mut limited = request();
-    limited.budget.max_queries = 11;
-    let (mut source, _) = source(replies(3, vec![]), &limited, Some(1));
-    source.describe().await.unwrap();
-    drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

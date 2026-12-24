@@ -8,21 +8,17 @@ use culprit_core::Report;
 use culprit_model::PresentedJson;
 use culprit_model::reports::verification::Verification;
 use culprit_model::{
-    Roster,
     error::{Error, Result},
     snapshot_options::SnapshotOptions,
 };
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::presentation::disclosed::Disclosed;
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
 fn for_ui(report: Report) -> Result<Report> {
     culprit_workspace::report_for_ui(report)
 }
 
-fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
-    let display = for_ui(report)?;
-    presentation::for_report(roster, &display, &display)
-}
 /// The workload window the app asked for, in minutes, rejecting zero or above 90 days.
 fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {
     culprit_workspace::window::validate_optional_minutes(window_minutes)
@@ -34,9 +30,7 @@ impl SavedConnectionTarget {
         ws: &culprit_workspace::Workspace,
         selection: culprit_workspace::ReportTarget<'_>,
     ) -> Result<Option<PresentedJson>> {
-        ws.report_for_target(&self.name, &self.preference_scope, selection)?
-            .map(|report| present_report(ws.roster(), report))
-            .transpose()
+        ws.report_for_app(&self.name, &self.preference_scope, selection)
     }
 }
 
@@ -145,13 +139,7 @@ pub(crate) async fn acknowledge_scan_quiescence(
 #[tauri::command]
 pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
     blocking_workspace(ws.inner().clone(), culprit_model::i18n::LanguageContext::english(), move |ws| {
-        let (report, index) = ws.reports().select_at(&name, &report_id, |report| {
-            report
-                .finding_index(&finding_id)
-                .ok_or_else(|| Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id)))
-        })?;
-        let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-        culprit_core::analysis::agent_brief_in(&admitted, &report.findings[index])
+        ws.reports().finding_brief(&name, &report_id, &finding_id)
     })
     .await
 }
@@ -164,7 +152,7 @@ pub(crate) async fn export_finding(
     finding_id: String,
     format: ExportFormat,
     options: ExportOptions,
-) -> Result<ExportFile> {
+) -> Result<Disclosed<ExportFile>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         ws.reports().export_finding(
             &name,
@@ -195,9 +183,16 @@ pub(crate) async fn verify_findings(
         .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
-pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<PresentedJson> {
+pub(crate) async fn drift(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    a: SavedConnectionTarget,
+    b: SavedConnectionTarget,
+) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.reports().drift(&a, &b)?)
+        let connections = ws.connections();
+        let drift = ws.drift(&a.select(&connections)?, &b.select(&connections)?)?;
+        presentation::granted(ws.roster(), &drift)
     })
     .await
 }
@@ -396,8 +391,8 @@ mod report_projection_tests {
             assert!(serde_json::to_value(sql).unwrap().is_object());
 
             let denied = culprit_portable_roster::builtin_subset(&[]).unwrap();
-            assert!(present_report(&denied, report.clone()).is_err());
-            let displayed = present_report(&roster, report).unwrap().0;
+            assert!(culprit_workspace::present_report_for_app(&denied, report.clone()).is_err());
+            let displayed = culprit_workspace::present_report_for_app(&roster, report).unwrap().0;
             assert_eq!(displayed["findings"][index]["fix"]["sql"], expected);
             assert!(displayed.get("evidence").is_none());
         }
@@ -433,7 +428,7 @@ mod report_projection_tests {
         let direct_view = serde_json::to_value(&direct.view).unwrap();
         let provenance = serde_json::to_value(&report.provenance).unwrap();
 
-        let displayed = present_report(&roster, report).unwrap().0;
+        let displayed = culprit_workspace::present_report_for_app(&roster, report).unwrap().0;
         assert_eq!(displayed["provenance"], provenance);
         let query = &displayed["snapshot"]["workload"]["queries"][0];
         assert_eq!(query["plan"]["view"], direct_view);

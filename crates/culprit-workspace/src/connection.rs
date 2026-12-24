@@ -64,7 +64,10 @@ pub enum ConnectionEdit<'a> {
 #[cfg(any(feature = "collector", test))]
 const MAX_CACHED_PROVIDERS: usize = 256;
 
-#[cfg_attr(not(any(feature = "collector", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "collector", test)),
+    allow(dead_code, reason = "Only the collector takes a provider out of the cache again")
+)]
 pub(crate) struct CachedProvider {
     route_revision: String,
     spec_digest: String,
@@ -134,6 +137,7 @@ enum SavedProbe<'a> {
     Ssh(Option<culprit_protocol::connection::SshConfig>),
 }
 
+#[derive(Clone, Copy)]
 pub struct Connections<'a> {
     pub(crate) paths: &'a Paths,
     pub(crate) roster: &'a Roster,
@@ -332,7 +336,7 @@ impl Connections<'_> {
     }
 
     pub fn telemetry_recipes(&self, name: &str) -> Result<Vec<culprit_core::telemetry::RecipeDescriptor>> {
-        Ok(self.connection_registration(name)?.telemetry_recipes().to_vec())
+        self.select(name)?.telemetry_recipes()
     }
 
     pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_model::ComponentVersion>> {
@@ -424,10 +428,6 @@ impl Connections<'_> {
     pub fn get(&self, name: &str) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
         self.info(name, &stored)
-    }
-
-    pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
-        self.store.find_by_id(id)?.map(|(name, stored)| self.info(&name, &stored)).transpose()
     }
 
     pub(crate) fn connection_at_route_in(
@@ -730,7 +730,7 @@ impl Connections<'_> {
     /// Intentionally cleans up the keychain even when the connection's engine is no longer admitted by the roster
     /// or has no driver installed, so removing an orphaned connection never leaves stale secrets behind.
     pub fn remove(&self, name: &str) -> Result<ConnectionRemoval> {
-        self.named(name)?.remove()
+        self.select(name)?.remove()
     }
 
     /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock
@@ -850,7 +850,7 @@ impl Connections<'_> {
         name: &str,
         edits: impl IntoIterator<Item = ConnectionEdit<'a>>,
     ) -> Result<ConnectionInfo> {
-        self.named(name)?.apply_edits(edits)
+        self.select(name)?.apply_edits(edits)
     }
 
     fn stage_edit(&self, stored: &mut StoredConnection, edit: ConnectionEdit<'_>) -> Result<()> {
@@ -900,7 +900,7 @@ impl Connections<'_> {
     /// Rename (re-alias) a connection. Keychain secrets and report folders are keyed by the connection's immutable
     /// internal ID, so renaming is an atomic metadata update in `connections.toml` with no secret or directory moves.
     pub fn rename(&self, old: &str, new: &str) -> Result<ConnectionInfo> {
-        self.named(old)?.rename(new)
+        self.select(old)?.rename(new)
     }
 
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
@@ -1130,6 +1130,12 @@ impl Connections<'_> {
         self.store.get_optional(name)?.map(|stored| self.capture_saved_route(name, stored)).transpose()
     }
 
+    /// The connection that did an earlier read, whatever its name is now.
+    #[cfg(feature = "collector")]
+    pub(crate) fn route_by_id(&self, id: &str) -> Result<Option<SavedRoute>> {
+        self.store.find_by_id(id)?.map(|(name, stored)| self.saved_route_from(&name, stored)).transpose()
+    }
+
     fn capture_saved_route(&self, name: &str, stored: StoredConnection) -> Result<SavedRoute> {
         #[cfg(test)]
         route_change_test::after_snapshot();
@@ -1153,6 +1159,14 @@ impl Connections<'_> {
             self.store.find_route_owner(&route.name, &route.stored.id)?
         };
         self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| route.changed_error())
+    }
+
+    /// Read what is saved for a connection. Refused if the connection changed before or during the read.
+    pub(crate) fn while_current<T>(&self, route: &SavedRoute, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.require_current_route(route)?;
+        let result = read();
+        self.require_current_route(route)?;
+        result
     }
 
     pub(crate) fn current_route_row_locked(&self, route: &SavedRoute) -> Result<Option<StoredConnection>> {
@@ -1237,18 +1251,26 @@ impl Connections<'_> {
     pub(crate) async fn provider_admitted(
         &self,
         name: &str,
-        admission: &crate::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
         let route = self.saved_route(name)?.for_collection();
         self.provider_admitted_on(&route, admission, &culprit_portable_roster::builtin_roster()).await
     }
 
+    /// The open sessions that the next read of this connection may use again.
+    #[cfg(feature = "collector")]
+    pub(crate) fn idle_sessions(&self, route: &SavedRoute) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        let Ok(pool) = self.provider_pool.lock() else { return Vec::new() };
+        let cached = pool.get(&route.name).filter(|cached| cached.route_revision == route.revision);
+        cached.and_then(|cached| Some(cached.provider.telemetry().ok()?.idle_sessions())).unwrap_or_default()
+    }
+
     #[cfg(feature = "collector")]
     pub(crate) async fn provider_admitted_on(
         &self,
         route: &SavedRoute,
-        admission: &crate::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
@@ -1442,9 +1464,7 @@ impl Connections<'_> {
         operation.native_started();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, provider.probe()).await;
         let result = match &route {
-            crate::source_operation::OperationRoute::Saved { route, .. } => {
-                self.forget_rejected_on(&route.name, Some(route), result)
-            }
+            crate::source_operation::OperationRoute::Saved { route, .. } => self.forget_rejected(route, result),
             crate::source_operation::OperationRoute::Draft { .. } => result,
         };
         let call = operation.finish_call(result, provider.source_shutdown()).await;
@@ -1454,25 +1474,13 @@ impl Connections<'_> {
 
     /// A rejected password may have been changed elsewhere since this process read it: forget the copy so the next
     /// attempt reads the keychain again.
-    pub(crate) fn forget_rejected<T>(&self, name: &str, result: Result<T>) -> Result<T> {
-        if matches!(&result, Err(e) if e.code == ErrorCode::AuthFailed) {
-            if let Ok(Some(stored)) = self.store.get_optional(name)
-                && let Some(account) = stored.password_account.as_deref()
-            {
-                self.secrets.forget(account);
-            }
-            self.evict_cached_provider(name);
-        }
-        result
-    }
-
-    pub(crate) fn forget_rejected_on<T>(&self, name: &str, route: Option<&SavedRoute>, result: Result<T>) -> Result<T> {
-        let Some(route) = route else { return self.forget_rejected(name, result) };
+    /// Forget the password that was refused: the one of the connection that was used, not of whatever has its name now.
+    pub(crate) fn forget_rejected<T>(&self, route: &SavedRoute, result: Result<T>) -> Result<T> {
         if matches!(&result, Err(error) if error.code == ErrorCode::AuthFailed) {
             if let Some(account) = route.stored.password_account.as_deref() {
                 self.secrets.forget(account);
             }
-            evict_cached_revision(self.provider_pool, name, &route.revision);
+            evict_cached_revision(self.provider_pool, &route.name, &route.revision);
         }
         result
     }
@@ -2286,7 +2294,7 @@ mod tests {
         let replacement = connection.cached_provider("eus-db").await.unwrap();
         secrets.forgotten.lock().unwrap().clear();
         let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
-        let error = connection.forget_rejected_on("eus-db", Some(&admitted), refusal).unwrap_err();
+        let error = connection.forget_rejected(&admitted, refusal).unwrap_err();
         assert_eq!(error.code, ErrorCode::AuthFailed);
         assert_eq!(
             secrets.forgotten.lock().unwrap().as_slice(),
@@ -2386,25 +2394,18 @@ mod raw_tls_spellings_tests {
     }
 
     #[test]
-    fn blank_modes_use_the_default_and_unknown_modes_fail_in_native_configuration() {
+    fn blank_and_unknown_modes_never_reach_a_native_configuration() {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines().filter(|owner| owner.spec().abilities().sessions) {
             let engine = owner.id();
-            for host in ["db.example", "localhost"] {
-                let mut default = raw_spec(owner, "");
-                default.host = host.into();
-                default.options.clear();
-                let expected = native_tls_mode(&default);
-                for raw in ["", " 	 "] {
-                    let mut spec = raw_spec(owner, raw);
-                    spec.host = host.into();
-                    let connection = ResolvedConnection::open(&spec, owner).unwrap();
-                    connection.validate_security().unwrap();
-                    let info = connection.connection_security().unwrap().unwrap();
-                    assert_eq!(info.settings.mode, None, "{engine:?} {raw:?}");
-                    assert_eq!(info.effective_mode, expected, "{engine:?} {host}");
-                    assert_eq!(native_tls_mode(&spec), expected, "{engine:?} {host}");
-                }
+            // A blank mode is a mistake, not a request for the default: guessing could connect without the intended check.
+            for (host, raw) in [("db.example", ""), ("db.example", " 	 "), ("localhost", ""), ("localhost", " 	 ")] {
+                let mut spec = raw_spec(owner, raw);
+                spec.host = host.into();
+                let error = ResolvedConnection::open(&spec, owner).unwrap().validate_security().unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?} {host} {raw:?}");
+                let error = native_verification(engine.clone(), &spec).unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?} {host} {raw:?}");
             }
             let spec = raw_spec(owner, "private-test-value");
             let error = native_verification(engine.clone(), &spec).unwrap_err();

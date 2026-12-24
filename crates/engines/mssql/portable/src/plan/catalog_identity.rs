@@ -36,3 +36,6 @@ impl MssqlObjectIdentity {
         self.database_id > 0 && self.object_id > 0 && valid_local_time(&self.created_without_offset)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,8 +6,8 @@ use culprit_core::{
     CollectedWindowSection, DerivedChange, DerivedFinding, WarehouseWindowReport, WindowPublishedAnalysis,
     WindowWorkload,
 };
+use culprit_model::error::Result;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::WindowRowPlacement;
 use culprit_protocol::{PublishedResourceCursor, WarehouseWindowQuery};
 use serde::Serialize;
@@ -18,7 +18,7 @@ pub(super) fn value(report: &WarehouseWindowReport, roster: &culprit_model::Rost
     let mut output = Presentation::new(report, roster)?;
     while !super::super::response::admits(&output)? {
         if !output.trim() {
-            return Err(super::super::response::presentation_error(DeliveryProblem::Capacity));
+            return Err(super::super::response::presentation_too_large());
         }
     }
     super::super::response::value(output)
@@ -31,19 +31,15 @@ struct Presentation<'a> {
     qualifications: Vec<String>,
     qualifications_omitted: usize,
     incidents: Incidents<'a>,
-    analyses_available: usize,
-    analyses_omitted: usize,
-    analyses: Vec<Analysis<'a>>,
-    workload_requested: bool,
-    native_sections_available: usize,
-    native_sections_omitted: usize,
-    native_sections: Vec<Value>,
+    published_available: usize,
+    published_omitted: usize,
+    published: Vec<Analysis<'a>>,
+    workload: Workload,
     presentation_complete: bool,
     archive_work: &'a culprit_protocol::CollectedEvidenceMetrics,
 }
 impl<'a> Presentation<'a> {
     fn new(report: &'a WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<Self> {
-        let sections = report.workload.analysis().map(|analysis| analysis.sections.as_slice()).unwrap_or_default();
         let mut output = Self {
             request: &report.request,
             discovery_complete: report.discovery_complete,
@@ -51,18 +47,24 @@ impl<'a> Presentation<'a> {
             qualifications: report.qualifications.iter().take(REASONS).map(|text| preview(text)).collect(),
             qualifications_omitted: report.qualifications.len().saturating_sub(REASONS),
             incidents: Incidents::new(&report.incidents),
-            analyses_available: report.published.len(),
-            analyses_omitted: 0,
-            analyses: report
+            published_available: report.published.len(),
+            published_omitted: 0,
+            published: report
                 .published
                 .iter()
                 .take(ROWS)
                 .map(|analysis| Analysis::new(analysis, roster))
                 .collect::<Result<_>>()?,
-            workload_requested: matches!(report.workload, WindowWorkload::Evaluated { .. }),
-            native_sections_available: sections.len(),
-            native_sections_omitted: 0,
-            native_sections: sections.iter().take(ROWS).map(section).collect(),
+            workload: match &report.workload {
+                WindowWorkload::NotRequested => Workload::NotRequested,
+                WindowWorkload::Evaluated { analysis } => Workload::Evaluated {
+                    analysis: Sections {
+                        sections_available: analysis.sections.len(),
+                        sections_omitted: analysis.sections.len().saturating_sub(ROWS),
+                        sections: analysis.sections.iter().take(ROWS).map(section).collect(),
+                    },
+                },
+            },
             presentation_complete: !report.qualifications.iter().take(REASONS).any(|text| truncated(text)),
             archive_work: &report.archive_work,
         };
@@ -70,14 +72,12 @@ impl<'a> Presentation<'a> {
         Ok(output)
     }
     fn recount(&mut self) {
-        self.analyses_omitted = self.analyses_available - self.analyses.len();
-        self.native_sections_omitted = self.native_sections_available - self.native_sections.len();
+        self.published_omitted = self.published_available - self.published.len();
         self.presentation_complete &= self.qualifications_omitted == 0
-            && self.analyses_omitted == 0
-            && self.native_sections_omitted == 0
-            && self.analyses.iter().all(Analysis::complete)
+            && self.published_omitted == 0
+            && self.published.iter().all(Analysis::complete)
             && self.incidents.is_complete()
-            && self.native_sections.iter().all(|section| section["presentation_complete"] == true);
+            && self.workload.complete();
     }
     fn trim_qualification(&mut self) -> bool {
         if self.qualifications.pop().is_none() {
@@ -88,10 +88,10 @@ impl<'a> Presentation<'a> {
     }
 
     fn trim(&mut self) -> bool {
-        let changed = self.analyses.iter_mut().rev().any(Analysis::trim)
-            || self.native_sections.pop().is_some()
+        let changed = self.published.iter_mut().rev().any(Analysis::trim)
+            || self.workload.trim()
             || self.incidents.trim()
-            || self.analyses.pop().is_some()
+            || self.published.pop().is_some()
             || self.trim_qualification();
         if changed {
             self.presentation_complete = false;
@@ -100,11 +100,49 @@ impl<'a> Presentation<'a> {
         changed
     }
 }
+/// What the requested workload says, under the names of [`WindowWorkload`].
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum Workload {
+    NotRequested,
+    Evaluated { analysis: Sections },
+}
+#[derive(Serialize)]
+struct Sections {
+    sections_available: usize,
+    sections_omitted: usize,
+    sections: Vec<Value>,
+}
+impl Workload {
+    fn complete(&self) -> bool {
+        match self {
+            Self::NotRequested => true,
+            Self::Evaluated { analysis } => {
+                analysis.sections_omitted == 0
+                    && analysis.sections.iter().all(|section| section["presentation_complete"] == true)
+            }
+        }
+    }
+    fn trim(&mut self) -> bool {
+        let Self::Evaluated { analysis } = self else { return false };
+        let changed = analysis.sections.pop().is_some();
+        analysis.sections_omitted = analysis.sections_available - analysis.sections.len();
+        changed
+    }
+}
+#[derive(Serialize)]
+struct Context<'a> {
+    capture: &'a culprit_protocol::DiagnosticCaptureRef,
+    description: Description<'a>,
+}
+#[derive(Serialize)]
+struct Description<'a> {
+    observed_from: &'a str,
+    observed_until: &'a str,
+}
 #[derive(Serialize)]
 struct Analysis<'a> {
-    original: &'a culprit_protocol::DiagnosticCaptureRef,
-    from: &'a str,
-    until: &'a str,
+    context: Context<'a>,
     rules: &'a culprit_protocol::WindowPublishedRules,
     read_complete: bool,
     limitations: Vec<String>,
@@ -136,9 +174,13 @@ impl<'a> Analysis<'a> {
             findings.push(finding(&row.finding, &row.placement, statement.as_deref(), complete));
         }
         let mut output = Self {
-            original: &analysis.context.capture,
-            from: &analysis.context.description.observed_from,
-            until: &analysis.context.description.observed_until,
+            context: Context {
+                capture: &analysis.context.capture,
+                description: Description {
+                    observed_from: &analysis.context.description.observed_from,
+                    observed_until: &analysis.context.description.observed_until,
+                },
+            },
             rules: &analysis.rules,
             read_complete: analysis.read_complete,
             limitations: analysis.limitations.iter().take(REASONS).map(|text| preview(text)).collect(),
@@ -175,15 +217,20 @@ fn sql(payload: &DefinitionPayload) -> Option<String> {
         _ => None,
     }
 }
-fn finding(row: &DerivedFinding, placement: &WindowRowPlacement, statement: Option<&str>, complete: bool) -> Value {
+pub(super) fn finding(
+    row: &DerivedFinding,
+    placement: &WindowRowPlacement,
+    statement: Option<&str>,
+    complete: bool,
+) -> Value {
     let finding = &row.finding;
     json!({"id":finding.id,"check":finding.check,"severity":finding.severity,"confidence":finding.confidence,
         "title":preview(&finding.title),"summary":preview(&finding.summary),
         "fix":finding.fix.as_ref().map(|fix| json!({"summary":preview(&fix.summary),"sql":statement.map(preview)})),
-        "verification":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
-        "verification_omitted":finding.verify.len().saturating_sub(REASONS),
+        "verify":finding.verify.iter().take(REASONS).map(|text| preview(text)).collect::<Vec<_>>(),
+        "verify_omitted":finding.verify.len().saturating_sub(REASONS),
         "query":row.query.as_ref().map(|query| json!({"identity":query.identity,"reference":query.reference,"sql":sql(&query.sql)})),
-        "cause":row.cause.as_ref().map(|cause| preview(&cause.summary)),"guidance":row.guidance,
+        "cause":row.cause.as_ref().map(|cause| json!({"summary":preview(&cause.summary)})),"guidance":row.guidance,
         "placement":placement,"inputs":row.inputs.iter().take(REASONS).collect::<Vec<_>>(),
         "inputs_omitted":row.inputs.len().saturating_sub(REASONS),
         "presentation_complete":complete})
@@ -239,6 +286,6 @@ fn section(section: &CollectedWindowSection) -> Value {
             "recent_total":changes.recent_total,"summary":preview(&changes.summary),
             "queries_available":changes.queries.len(),"queries_omitted":changes.queries.len().saturating_sub(ROWS),
             "queries":changes.queries.iter().take(ROWS).map(|query| json!({"status":query.status,
-                "headline":preview(&query.headline),"query":preview(&query.text),"baseline":query.baseline,
+                "headline":preview(&query.headline),"text":preview(&query.text),"baseline":query.baseline,
                 "recent":query.recent,"reason":query.reason.as_deref().map(preview)})).collect::<Vec<_>>()}))})
 }

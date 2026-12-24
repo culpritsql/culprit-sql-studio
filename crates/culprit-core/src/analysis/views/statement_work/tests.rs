@@ -50,7 +50,7 @@ fn statement_points_preserve_exact_identity_time_and_reset_and_reuse_native_temp
     let entry = &report.entries[0];
     assert_eq!(entry.observation_key, observation.key);
     assert_eq!(entry.identity.query_id, "native-query");
-    assert_eq!(entry.observed_at, "2020-01-01T12:00:00.123456789Z");
+    assert_eq!(entry.observed_at.as_str(), "2020-01-01T12:00:00.123456789Z");
     assert_eq!(entry.reset, ResetMarker::Unknown);
     assert_eq!(entry.work.len(), 1);
     assert!(entry.work[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
@@ -149,7 +149,7 @@ fn unavailable_empty_and_partial_native_reads_stay_explicit_without_manufacturin
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse("arbitrary-native-source").expect("a valid source identifier"),
             state,
-            reason: Some(culprit_model::LocalizedText::raw("native source qualification")),
+            reason: Some(culprit_model::LocalizedText::engine("native source qualification")),
         };
         let report = report_for(&context(), &[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));
@@ -304,6 +304,8 @@ fn report_for(
             complete_scope: matches!(state, SourceState::Collected | SourceState::Empty),
             error_code: None,
             stopped: None,
+            unread_counts: Vec::new(),
+            part: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

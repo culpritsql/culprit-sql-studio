@@ -99,7 +99,7 @@ mod tests {
         let WindowNativeClock::Interval { from, until } = events.native_clock() else {
             panic!("expected a history interval")
         };
-        assert_eq!(from, culprit_model::time::canonical_time(FROM).unwrap());
-        assert_eq!(until, culprit_model::time::canonical_time(UNTIL).unwrap());
+        assert_eq!(from, culprit_model::UtcInstant::parse(FROM).unwrap());
+        assert_eq!(until, culprit_model::UtcInstant::parse(UNTIL).unwrap());
     }
 }

@@ -231,6 +231,41 @@ prefixes = ["provider.example."]
         with self.assertRaisesRegex(ValueError, "fragment differs"):
             self.check(write=False)
 
+    def test_write_moves_a_message_to_its_new_owner_in_every_language(self):
+        ownership = catalog_ownership.Ownership.read(self.map_path)
+        french = {"_meta": {"name": "Français", "source_hashes": {"common.read": "fingerprint"}},
+                  "common.read": "Lire {name}.", "model.explicit": "Terminé."}
+        metadata, fragments = catalog_ownership.project(
+            french, ownership.resolve(self.english, self.map_path), ownership.fragments)
+        catalog_ownership.write_projection(
+            catalog_ownership.projection_files(self.root, ownership, "fr", metadata, fragments))
+        self.check()
+        bundles = [self.root / f"{language}.json" for language in ("en", "fr")]
+        published = [path.read_bytes() for path in bundles]
+
+        self.map_path.write_text(self.rules.replace('prefixes = ["common."]\n', "")
+                                 .replace('prefixes = ["provider.example."]', 'prefixes = ["common.", "provider.example."]')
+                                 .replace("browser_limit = 1", "browser_limit = 2"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"fragment differs .*ownership --write"):
+            self.check(write=False)
+        fragment, english = self.root / "model/locales/fr.json", self.root / "model/locales/en.json"
+        whole, unmoved = fragment.read_bytes(), english.read_bytes()
+        fragment.write_bytes(whole.replace(b"model.explicit", b"model.unknown"))
+        with self.assertRaisesRegex(ValueError, "absent from English"):
+            self.check()
+        self.assertEqual(english.read_bytes(), unmoved)
+        fragment.write_bytes(whole)
+        self.check()
+        self.check(write=False)
+        for language, text in (("en", "Read {name}."), ("fr", "Lire {name}.")):
+            left = json.loads((self.root / f"model/locales/{language}.json").read_bytes())
+            right = json.loads((self.root / f"engines/example/locales/provider/{language}.json").read_bytes())
+            self.assertEqual(left["_meta"], {})
+            self.assertNotIn("common.read", left)
+            self.assertIn("model.explicit", left)
+            self.assertEqual((right["common.read"], right["_meta"]["source_hashes"]), (text, {"common.read": "fingerprint"}))
+        self.assertEqual([path.read_bytes() for path in bundles], published)
+
     def test_namespace_owns_new_keys_without_map_edits(self):
         self.english["common.write"] = "Write {name}."
         self.write_english()

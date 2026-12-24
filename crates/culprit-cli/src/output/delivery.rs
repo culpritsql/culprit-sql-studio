@@ -29,7 +29,7 @@ fn stdout_writer() -> io::Result<Writer> {
     Ok(Box::new(output))
 }
 
-fn output_failed() -> Error {
+pub(super) fn output_failed() -> Error {
     Error::internal(t!("cli.output_failed"))
 }
 

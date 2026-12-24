@@ -3,32 +3,9 @@
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::measurement::CounterReading;
 
-#[cfg(test)]
-mod tests {
-    use culprit_model::resources::SequenceCapacity;
-
-    #[test]
-    fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {
-        let mut s = SequenceCapacity {
-            name: "items.id".into(),
-            table: None,
-            current: "99999999999999999999999999999999999998".into(),
-            increment: "1".into(),
-            minimum: "-99999999999999999999999999999999999999".into(),
-            maximum: "99999999999999999999999999999999999999".into(),
-            cycles: false,
-            allocated: true,
-        };
-        assert_eq!(s.remaining().unwrap().0, 1);
-        s.current = "-99999999999999999999999999999999999997".into();
-        s.increment = "-2".into();
-        assert_eq!(s.remaining().unwrap().0, 1);
-    }
-}
-
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {
-    snapshot.indexes.iter().any(|index| index.contention.is_some())
+    snapshot.indexes.iter().any(|index| index.contention().is_some())
         || snapshot.counters().next().is_some()
         || snapshot
             .observations

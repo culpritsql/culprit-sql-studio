@@ -39,6 +39,7 @@ mod tests {
         CompilationSnapshot, CounterUnit, DefinitionPayload, NativeCounterSample, NativeCounterSet, NativeIdentity,
         NativeQueryIdentity, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
     };
+    use culprit_model::Counter;
     use culprit_mssql::query_store::compilation::{
         MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
     };
@@ -57,7 +58,7 @@ mod tests {
                 .into(),
             },
             last_compile_at: "2020-01-01T06:01:00Z".into(),
-            compilations: "9007199254740993".into(),
+            compilations: Counter::new(9_007_199_254_740_993),
             average_duration_us: 1500.5,
             timings: MssqlCompilationTimings::default(),
             memory: Some(culprit_model::resources::CompilationMemory {
@@ -75,7 +76,7 @@ mod tests {
         let value = observation();
         assert!(value.is_valid());
         let mut changed = value.clone();
-        changed.compilations = "9007199254740994".into();
+        changed.compilations = Counter::new(9_007_199_254_740_994);
         assert_eq!(value.key().unwrap(), changed.key().unwrap());
         changed.memory.as_mut().unwrap().maximum_kb = Some(32768.0);
         assert_eq!(value.key().unwrap(), changed.key().unwrap());
@@ -206,62 +207,53 @@ mod tests {
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
 
-        const PRIVATE: &str = "private_compilation_source_71d";
+        const NATIVE: &str = "native_compilation_source";
         let roster = culprit_portable_roster::builtin_roster();
-        for keyed in [false, true] {
-            let mut original: crate::SnapshotDraft = serde_json::from_str(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../fixtures/mssql-demo.json"
-            )))
-            .unwrap();
-            let mut read = captured();
-            read.source = PRIVATE.to_owned();
-            let key = read.observations[0].key.clone();
-            read.observations[0].source = PRIVATE.into();
-            let coverage = culprit_model::coverage::SourceOutcome {
-                source: culprit_model::SourceId::parse(PRIVATE).unwrap(),
-                state: culprit_model::coverage::SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw(PRIVATE)),
-            };
-            original.sources.push(coverage.clone());
-            read.observations[0].coverage = Some(coverage);
-            assert!(read.is_valid());
-            // Query compilation permits provider labels. Compiler admission has one registered source.
-            let gateway = super::super::compiler_admission::tests::gateway("2", 7);
-            let admission = crate::telemetry::CompilerAdmissionSnapshot {
-                source: gateway.source.to_string(),
-                context: None,
-                observations: vec![gateway],
-            };
-            assert!(admission.is_valid());
-            set_query_compilation(&mut original, Some(read)).unwrap();
-            set_compiler_admission(&mut original, Some(admission)).unwrap();
-            if keyed {
-                crate::redact::stamp_snapshot_for_test(&mut original);
-            }
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let mut read = captured();
+        read.source = NATIVE.to_owned();
+        let key = read.observations[0].key.clone();
+        read.observations[0].source = NATIVE.into();
+        let coverage = culprit_model::coverage::SourceOutcome {
+            source: culprit_model::SourceId::parse(NATIVE).unwrap(),
+            state: culprit_model::coverage::SourceState::Partial,
+            reason: Some(culprit_model::LocalizedText::engine(NATIVE)),
+        };
+        original.sources.push(coverage.clone());
+        read.observations[0].coverage = Some(coverage);
+        assert!(read.is_valid());
+        // Query compilation permits provider labels. Compiler admission has one registered source.
+        let gateway = super::super::compiler_admission::tests::gateway("2", 7);
+        let admission = crate::telemetry::CompilerAdmissionSnapshot {
+            source: gateway.source.to_string(),
+            context: None,
+            observations: vec![gateway],
+        };
+        assert!(admission.is_valid());
+        set_query_compilation(&mut original, Some(read)).unwrap();
+        set_compiler_admission(&mut original, Some(admission)).unwrap();
 
-            let share =
-                |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
-            let public = share(&original);
-            assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE));
-            let read = query_compilation(&public).unwrap();
-            assert!(read.is_valid());
-            let row = &read.observations[0];
-            assert_eq!(row.key, key);
-            assert_eq!(row.source.as_str(), read.source);
-            assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
-            let projected_coverage = public.source_outcome(&read.source).unwrap();
-            assert_eq!(projected_coverage.source.as_str(), read.source);
-            let admission = compiler_admission(&public).unwrap();
-            assert!(admission.is_valid());
-            assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
-            assert_eq!(admission.observations[0].source.as_str(), admission.source);
-            assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
-            let projected = share(&public);
-            assert_eq!(query_compilation(&projected), Some(read));
-            assert_eq!(compiler_admission(&projected), compiler_admission(&public));
-            assert_eq!(query_compilation(&original).unwrap().source, PRIVATE);
-        }
+        let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+        let public = share(&original);
+        let read = query_compilation(&public).unwrap();
+        assert!(read.is_valid());
+        let row = &read.observations[0];
+        assert_eq!(row.key, key);
+        assert_eq!(row.source.as_str(), read.source);
+        assert_eq!(row.coverage.as_ref().unwrap().source.as_str(), row.source.as_str());
+        let projected_coverage = public.source_outcome(&read.source).unwrap();
+        assert_eq!(projected_coverage.source.as_str(), read.source);
+        let admission = compiler_admission(&public).unwrap();
+        assert!(admission.is_valid());
+        assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+        assert_eq!(admission.observations[0].source.as_str(), admission.source);
+        assert_eq!(read.source, NATIVE);
+        let projected = share(&public);
+        assert_eq!(query_compilation(&projected), Some(read));
+        assert_eq!(compiler_admission(&projected), compiler_admission(&public));
+        assert_eq!(query_compilation(&original).unwrap().source, NATIVE);
     }
 
     #[test]
@@ -343,7 +335,7 @@ mod tests {
         else {
             panic!()
         };
-        native.compilations = "9007199254740994".into();
+        native.compilations = Counter::new(9_007_199_254_740_994);
         assert!(later.is_valid());
         changed.observations.push(later);
         assert!(!changed.is_valid(), "changing measurements does not create another native query incarnation");

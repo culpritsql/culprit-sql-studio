@@ -60,7 +60,7 @@ pub fn analyze_diagnostic_page_wait(
                 }
                 _ => Vec::new(),
             };
-            Ok(result.page_analysis(source, row, &before.last_seen_at, contexts))
+            Ok(result.page_analysis(source, row, before.last_seen_at.as_str(), contexts))
         },
     )
 }

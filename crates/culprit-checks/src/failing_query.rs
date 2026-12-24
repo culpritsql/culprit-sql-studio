@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, SharedCheck, Tense, Verdict,
+    Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::{
         complete_workload, lock_advice, query_stopped,
@@ -11,11 +12,10 @@ use culprit_check_kit::{
     },
     lock_advice::CaptureWords,
     query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
-    statement_handle::capitalize,
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::{
-    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit,
+    Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Subject, SubjectKind},
     format, key, t,
     workload::{QueryCosts, QueryStat},
@@ -26,7 +26,7 @@ const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("failing-query").expect("declared check ID"),
+        SharedCheck::FailingQuery,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::Failures)],
         || culprit_check_kit::CheckText {
@@ -34,7 +34,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.failing_query.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
+    declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
@@ -82,10 +82,9 @@ fn material_failures(query: &QueryStat) -> Option<(&QueryCosts, f64, f64)> {
 
 pub(crate) fn diagnoses_lock_timeout(source: Option<FailureSource>, profile: &Profile, query: &QueryStat) -> bool {
     let Some(FailureSource::NativeCodes { classify, .. }) = source else { return false };
-    profile.check_support().failing_query
-        && material_failures(query).is_some_and(|(costs, _, _)| {
-            classify(profile, costs.top_error.as_deref()) == NativeFailure::Error(StatementError::LockWaitTimeout)
-        })
+    material_failures(query).is_some_and(|(costs, _, _)| {
+        classify(profile, costs.top_error.as_deref()) == NativeFailure::Error(StatementError::LockWaitTimeout)
+    })
 }
 
 impl Diagnosis for FailureDiagnosis<'_> {
@@ -93,6 +92,10 @@ impl Diagnosis for FailureDiagnosis<'_> {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -167,7 +170,6 @@ impl Diagnosis for FailureDiagnosis<'_> {
             _ => unreachable!("statement evidence supplies a ranking score"),
         };
         decisions.sort_by(|a, b| score(b).total_cmp(&score(a)));
-        decisions.truncate(5);
         Ok(decisions)
     }
 
@@ -228,12 +230,11 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let FailingRuns { question, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
     let q = question.query;
     let (unfinished, rate, aborted, failed, timeout) = (*unfinished, *rate, *aborted, *failed, *timeout);
-    let handle = capitalize(&wording.query_handle_of(q).words());
+    let handle = wording.query_handle_of(q).leading_words();
     // How often, as the title's select reads it: on every run, or a share of the time.
     let (how_often, share) = (if every_run(rate) { "every" } else { "share" }, format::percent(rate));
     // A statement that stopped running is told in the past.
     let tense = if wording.tense() == Tense::Historical { "past" } else { "present" };
-    let mut title_message = None;
     let title = match (aborted > 0.0, failed > 0.0) {
         (true, true) => t!(
             "check.failing_query.title.fails_or_times_out",
@@ -249,7 +250,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
                 tense = tense,
                 how_often = how_often,
                 share = &share,
-                seconds = format!("{s:.0}")
+                seconds = format::digits(format!("{s:.0}"))
             ),
             None => t!(
                 "check.failing_query.title.cancelled",
@@ -260,19 +261,15 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
             ),
         },
         _ => match &costs.top_error {
-            Some(e) => {
-                let message = culprit_model::message!(
-                    "check.failing_query.title.fails_with",
-                    handle = &handle,
-                    tense = culprit_model::i18n::MessageValue::keyword(tense),
-                    how_often = culprit_model::i18n::MessageValue::keyword(how_often),
-                    share = culprit_model::i18n::MessageValue::Percent(rate),
-                    error = culprit_model::i18n::MessageValue::EngineError(e.clone())
-                );
-                let rendered = message.render();
-                title_message = Some(message);
-                rendered
-            }
+            Some(e) => culprit_model::message!(
+                "check.failing_query.title.fails_with",
+                handle = &handle,
+                tense = culprit_model::i18n::MessageValue::keyword(tense),
+                how_often = culprit_model::i18n::MessageValue::keyword(how_often),
+                share = culprit_model::i18n::MessageValue::Percent(rate),
+                error = culprit_model::i18n::MessageValue::EngineError(e.clone())
+            )
+            .render(),
             None => t!(
                 "check.failing_query.title.fails",
                 handle = &handle,
@@ -331,17 +328,12 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
         });
     }
     parts.push(culprit_model::message!("check.failing_query.summary.cost"));
-    let summary_message = culprit_model::i18n::Message::paragraph(parts);
     let mut f = Words {
         title,
-        summary: summary_message.render(),
+        summary: culprit_model::i18n::Message::paragraph(parts).render(),
         impact_label: t!("check.failing_query.impact", share = &share),
         ..Default::default()
     };
-    f.messages.title = title_message;
-    if failed > 0.0 && costs.top_error.is_some() {
-        f.messages.summary = Some(summary_message);
-    }
     let metrics = metrics(runs);
     if let Some(error) = &costs.top_error
         && let Some(idx) = u32::try_from(metrics.len().saturating_sub(1)).ok()
@@ -355,7 +347,9 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     f.fix = Some(match runs.fix {
         FailingFix::Timeout => Fix {
             summary: match runs.timeout {
-                Some(seconds) => t!("check.failing_query.fix.timeout_seen", seconds = format!("{seconds:.0}")),
+                Some(seconds) => {
+                    t!("check.failing_query.fix.timeout_seen", seconds = format::digits(format!("{seconds:.0}")))
+                }
                 None => t!("check.failing_query.fix.timeout"),
             },
             sql: None,
@@ -388,3 +382,6 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     }
     f
 }
+
+#[cfg(test)]
+mod tests;

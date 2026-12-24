@@ -30,8 +30,9 @@ pub use tasks::MssqlPageTaskWait;
 pub trait PageWaitRequest: RequestObservation {
     fn is_idle(&self) -> bool;
     fn native_wait_type(&self) -> Option<&str>;
-    fn native_wait_elapsed_ms(&self) -> Option<&str>;
+    fn native_wait_elapsed_ms(&self) -> Option<Counter>;
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
+    fn was_between_statements(&self) -> bool;
 }
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> PageWaitRequest
@@ -43,11 +44,14 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
     fn native_wait_type(&self) -> Option<&str> {
         self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
     }
-    fn native_wait_elapsed_ms(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
+    fn native_wait_elapsed_ms(&self) -> Option<Counter> {
+        self.wait.as_ref().and_then(|wait| wait.elapsed_ms)
     }
     fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
         self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
+    }
+    fn was_between_statements(&self) -> bool {
+        self.key.request.is_some() && self.statement_identity.is_none() && !self.statement.is_available()
     }
 }
 
@@ -488,7 +492,7 @@ pub struct PageWaitObservation<Request> {
 /// Borrowed native inputs for explanation and validation, without replacing the original coordinator context.
 pub struct PageWaitObservedWait<'a> {
     pub native_type: Option<&'a str>,
-    pub elapsed_ms: Option<&'a str>,
+    pub elapsed_ms: Option<Counter>,
     pub resource: &'a ObservedWaitResource,
 }
 
@@ -540,11 +544,18 @@ fn page_key(
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// Without a statement in the original row, the page point must have none either. A point that only failed to
+    /// confirm its statement still names one in its request.
+    pub fn matches_statement(&self, original: Option<&NativeIdentity>) -> bool {
+        self.statement_identity.as_ref() == original
+            && (original.is_some() || self.request.statement_identity().is_none())
+    }
+
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {
         match &self.task_wait {
             Some(task) => PageWaitObservedWait {
                 native_type: Some(&task.wait_type),
-                elapsed_ms: task.wait_duration_ms.as_deref(),
+                elapsed_ms: task.wait_duration_ms,
                 resource: &task.resource,
             },
             None => PageWaitObservedWait {
@@ -695,27 +706,4 @@ mod scope_policy_tests {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::{StateSourceCoverage, valid_digest};
-
-    #[test]
-    fn task_population_focus_key_is_deterministic_domain_separated_and_valid_digest() {
-        let first = task_population_focus_key(&"activity-a").unwrap();
-        let repeat = task_population_focus_key(&"activity-a").unwrap();
-        let other = task_population_focus_key(&"activity-b").unwrap();
-        assert!(valid_digest(&first));
-        assert_eq!(first, repeat);
-        assert_ne!(first, other);
-    }
-
-    #[test]
-    fn validates_target_coverage_rejects_any_complete_scope_source() {
-        let partial = StateSourceCoverage::observed("page_wait_targets".into(), 1, false);
-        let complete = StateSourceCoverage::observed("page_wait_targets".into(), 1, true);
-        assert!(validates_target_coverage(&[]));
-        assert!(validates_target_coverage(std::slice::from_ref(&partial)));
-        assert!(!validates_target_coverage(std::slice::from_ref(&complete)));
-        assert!(!validates_target_coverage(&[partial, complete]));
-    }
-}
+mod tests;

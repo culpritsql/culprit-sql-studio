@@ -4,7 +4,7 @@ use crate::database_identity::{GovernanceProjection, profile};
 use crate::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
 use crate::row::invalid_data;
-use crate::session::{MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, source_failure};
+use crate::session::{FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure};
 use crate::subject;
 use crate::subject::observation::HeldSubject;
 use crate::subject::{DatabaseAuthority, Identity};
@@ -24,20 +24,18 @@ pub struct Capture {
     profile: Option<ActivityBinding>,
     observed: Option<Original>,
 }
-impl Capture {
-    pub fn new(
-        point: CounterRead,
-        subject: &CollectionSubject,
-        max_rows: u32,
-        host: String,
-        port: u16,
-        profile: Option<ActivityBinding>,
-    ) -> Result<Self> {
-        if !subject::is_shared(subject)? && point == CounterRead::MemoryFailures {
+impl FrozenRequest for CounterRead {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, approval }: Opening) -> Result<Capture> {
+        if !subject::is_shared(&subject)? && self == CounterRead::MemoryFailures {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
-        Ok(Self { point, subject: subject.clone(), max_rows: max_rows as usize, host, port, profile, observed: None })
+        let max_rows = budget.max_snapshot_rows as usize;
+        Ok(Capture { point: self, subject, max_rows, host, port, profile: approval, observed: None })
     }
+}
+
+impl Capture {
     async fn owner(&self, io: &mut impl SqlServerSession) -> Result<Identity> {
         if self.point == CounterRead::Waits
             && matches!(&self.subject,CollectionSubject::Shared{resource} if resource.kind==SharedResourceKind::Pool)

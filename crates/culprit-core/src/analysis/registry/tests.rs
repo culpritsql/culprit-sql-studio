@@ -1,7 +1,8 @@
+use culprit_check_kit::{Applicability, SharedCheck};
 use culprit_checks::pipeline::detect;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId};
+use culprit_model::{Capability, CheckId, LocalizedText};
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 use std::cell::RefCell;
 
@@ -31,15 +32,18 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         |&id| {
             checked.borrow_mut().push(id);
             match id {
-                "unavailable" => CheckEvidence::Unavailable("not collected".into()),
-                "partial" => CheckEvidence::Queries { assessed: vec!["one".into()], reason: Some("missing".into()) },
-                "excluded" => CheckEvidence::NotApplicable("different source".into()),
+                "unavailable" => CheckEvidence::Unavailable(LocalizedText::engine("not collected")),
+                "partial" => CheckEvidence::Queries {
+                    assessed: vec!["one".into()],
+                    reason: Some(LocalizedText::engine("missing")),
+                },
+                "excluded" => CheckEvidence::NotApplicable(LocalizedText::engine("different source")),
                 _ => CheckEvidence::Available,
             }
         },
         |&id| {
             executed.borrow_mut().push(id);
-            Ok(vec![MSSQL])
+            Ok(vec![MSSQL].into())
         },
     )
     .unwrap();
@@ -74,17 +78,23 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
         |id| Ok(describe(id)),
         |_| CheckEvidence::Available,
         |&id| match id {
-            "first" => Ok(vec![MSSQL]),
-            "foreign" => Ok(vec![POSTGRES]),
+            "first" => Ok(vec![MSSQL].into()),
+            "foreign" => Ok(vec![POSTGRES].into()),
             _ => panic!("a failed owner check cannot permit a later callback"),
         },
     );
     assert!(result.is_err());
 }
 
+culprit_check_kit::check_list! {
+    enum ObservedCheck {
+        Any = "test-observer",
+    }
+}
+
 #[test]
 fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_in_order() {
-    use culprit_check_kit::{Applicability, Check, CheckDecl, Contributions, Scan};
+    use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
     use std::sync::Mutex;
 
     struct Observer<'a> {
@@ -98,10 +108,10 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
             &self.declaration
         }
 
-        fn run(&self, scan: &Scan<'_>) -> culprit_check_kit::Result<Vec<culprit_check_kit::Finding>> {
+        fn run(&self, scan: &Scan<'_>) -> culprit_check_kit::Result<culprit_check_kit::Findings> {
             assert_eq!(scan.engine().id(), MSSQL);
             self.calls.lock().unwrap().push(self.name);
-            Ok(Vec::new())
+            Ok(Default::default())
         }
     }
 
@@ -111,15 +121,18 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
     let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let calls = Mutex::new(Vec::new());
     let observe = |id, name| Observer {
-        declaration: CheckDecl::new(
+        declaration: CheckDecl {
             id,
-            Category::Queries,
-            &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
-            || culprit_check_kit::CheckText {
-                title: "Observer".into(),
-                description: "Records which check was selected.".into(),
-            },
-        ),
+            ..CheckDecl::new(
+                ObservedCheck::Any,
+                Category::Queries,
+                &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
+                || culprit_check_kit::CheckText {
+                    title: "Observer".into(),
+                    description: "Records which check was selected.".into(),
+                },
+            )
+        },
         calls: &calls,
         name,
     };
@@ -156,7 +169,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let access = EngineAccess::admitted(engine);
     let original = snapshot.checked_base().unwrap();
     let contributions = Contributions::default();
-    let measured = Scan::open(&original, engine, &contributions).unwrap();
+    let measured = Scan::open(&original, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Available));
     assert!(CONFIGURATION.can_assess_absence(&measured));
 
@@ -164,7 +177,7 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
     let mut fields = original.into_fields();
     fields.settings.clear();
     let base = SnapshotBase::assemble(fields, Coverage::default()).unwrap();
-    let empty = Scan::open(&base, engine, &contributions).unwrap();
+    let empty = Scan::open(&base, engine, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
     assert!(!CONFIGURATION.can_assess_absence(&empty));
 }
@@ -189,7 +202,7 @@ fn verify_native_observation(mut snapshot: crate::SnapshotDraft, declaration: &'
     let access = EngineAccess::admitted(engine);
     let check = crate::analysis::checks::builtins().find(|c| std::ptr::eq(c.declaration(), declaration)).unwrap();
     let [Requirement::Additional(sources)] = declaration.requires else { panic!("missing native evidence gate") };
-    assert!(declaration.applies(engine));
+    assert!(declaration.applies(engine, &[]));
     snapshot.sources.retain(|row| !sources.contains(&row.source.as_str()));
     snapshot.sources.extend(sources.iter().map(|name| SourceOutcome {
         source: SourceId::parse(name).unwrap(),
@@ -225,7 +238,13 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     let mut cluster = snapshot_with(MYSQL);
     crate::facts::mysql::set_cluster_health(
         &mut cluster,
-        Some(ClusterHealth { ready: Some(true), flow_control_paused: Some(0.0), ..Default::default() }),
+        Some(ClusterHealth {
+            ready: Some(true),
+            connected: Some(true),
+            primary_component: Some(true),
+            flow_control_paused: Some(0.0),
+            ..Default::default()
+        }),
     )
     .unwrap();
     verify_native_observation(cluster, &culprit_mysql_knowledge::checks::CLUSTER_HEALTH);
@@ -296,9 +315,116 @@ fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capabi
         assert_eq!(info.requires, declaration.capabilities);
         for owner in roster.engines() {
             let applicable = owner.id() == POSTGRES || (owner.id() == SQLITE && supports_local_plans);
-            assert_eq!(declaration.applies(owner), applicable, "{id} for {:?}", owner.id());
             assert_eq!(info.engines.contains(&owner.id()), applicable, "{id} for {:?}", owner.id());
         }
+    }
+}
+
+/// Every check in the order it runs, with the engines it runs on.
+const ENGINES_OF_EACH_CHECK: &str = "
+    missing-index              mssql
+    filtered-scan              mssql postgres yugabyte mysql
+    unused-index               mssql postgres yugabyte mysql
+    duplicate-index            mssql postgres yugabyte mysql sqlite
+    unindexed-fk               mssql postgres yugabyte mysql sqlite
+    overlapping-index          mssql postgres yugabyte mysql
+    over-indexed               mssql postgres mysql
+    scan-heavy                 postgres mysql
+    tuning-advice              mssql
+    query-family               mssql postgres
+    logged-errors              sqlite
+    repeated-request           mssql postgres yugabyte mysql sqlite
+    heavy-query                mssql postgres yugabyte mysql sqlite clickhouse
+    internal-retries           yugabyte
+    chatty-query               mssql postgres yugabyte mysql clickhouse
+    plan-warnings              mssql postgres yugabyte mysql
+    plan-insights              mssql postgres yugabyte mysql sqlite
+    plan-regression            mssql
+    regression                 mssql postgres yugabyte mysql
+    unstable-query             mssql postgres yugabyte mysql sqlite clickhouse
+    parameter-sensitive        mssql postgres yugabyte mysql sqlite clickhouse
+    parallel-worker-shortfall  postgres
+    temp-spill                 mssql postgres yugabyte mysql sqlite clickhouse
+    clickhouse-health          clickhouse
+    stale-stats                mssql postgres
+    heap-table                 mssql
+    dead-rows                  postgres
+    xid-age                    postgres
+    multixact-age              postgres
+    config                     mssql postgres mysql sqlite
+    public-endpoint            mssql postgres yugabyte mysql
+    unencrypted-connections    mssql postgres yugabyte mysql
+    password-auth-enabled      mssql postgres mysql
+    audit-disabled             mssql postgres mysql
+    backup-retention-short     mssql postgres yugabyte mysql
+    integrity-check-overdue    mssql postgres mysql
+    deadlocks                  mssql postgres mysql
+    memory-grant               mssql
+    memory-queue               mssql
+    compile-pressure           mssql
+    compile-queue              mssql
+    compilation-policy         mssql
+    sync-stats-refresh         mssql
+    worker-pressure            mssql postgres mysql
+    held-cleanup               mssql postgres mysql
+    network-wait               mssql postgres yugabyte mysql sqlite clickhouse
+    tier-limit                 mssql
+    checkpoint-pressure        postgres
+    row-lock-waits             mysql
+    storage-capacity           mssql
+    log-reuse-blocked          mssql
+    sequence-capacity          mssql postgres mysql
+    operational-errors         mssql postgres mysql
+    cluster-health             mysql
+    sqlite-wal                 sqlite
+    failing-query              mssql mysql
+    planning-time              mssql postgres
+    jit-overhead               postgres
+    log-volume                 mssql postgres
+    lock-time                  mssql postgres yugabyte mysql sqlite clickhouse
+    big-result                 mssql postgres yugabyte mysql
+    hot-rows                   mssql
+    lock-escalations           mssql
+    last-page-insert           mssql
+    untrusted-constraint       mssql postgres yugabyte
+    missing-histogram          mysql
+    hot-updates                postgres
+    table-bloat                postgres
+    large-rows                 mssql postgres
+    slow-storage               mssql postgres yugabyte mysql sqlite clickhouse
+    connection-churn           mssql postgres mysql
+    replica-lag                mssql postgres mysql
+    last-actual-plans          mssql
+";
+
+/// Fails until the table has a row for a new check and says what a new engine runs, so neither goes unanswered.
+#[test]
+fn every_check_runs_on_the_engines_in_the_table() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
+    let row = |info: CheckInfo| {
+        let engines: Vec<_> = info.engines.iter().map(|engine| engine.as_str()).collect();
+        format!("{:<27}{}", info.id.as_str(), engines.join(" "))
+    };
+    let runs: Vec<_> = crate::analysis::all().iter().map(|check| row(check.info_in(engines))).collect();
+    let table: Vec<_> = ENGINES_OF_EACH_CHECK.trim().lines().map(str::trim).collect();
+    let unanswered: Vec<_> = runs.iter().filter(|row| !table.contains(&row.as_str())).collect();
+    assert_eq!(unanswered, [""; 0], "checks that don't run on the engines in the table");
+    assert_eq!(runs, table);
+}
+
+/// Listing a check that runs everywhere anyway would look like a decision of that engine.
+#[test]
+fn a_policy_lists_only_checks_that_wait_for_it() {
+    let waiting: Vec<_> = crate::analysis::checks::builtins()
+        .map(|check| check.declaration())
+        .filter(|declaration| matches!(declaration.applicability, Applicability::OptIn))
+        .collect();
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let listed = crate::engines::builtin_analysis_policies().opt_in_checks(engine);
+        let others: Vec<_> =
+            listed.iter().filter(|check| !waiting.iter().any(|declared| declared.id == check.name())).collect();
+        assert!(others.is_empty(), "{} lists {others:?}", engine.id());
     }
 }
 
@@ -332,5 +458,19 @@ fn registered_check_wording_tracks_the_active_language_without_changing_eligibil
                 assert!(translated.iter().zip(&english).any(|(a, b)| a.title != b.title));
             }
         });
+    }
+}
+
+#[test]
+fn an_engine_that_runs_the_connection_check_says_how_to_judge_connections() {
+    let policies = crate::engines::builtin_analysis_policies();
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let policy = policies.get(engine).unwrap();
+        assert_eq!(
+            policy.opt_in_checks.contains(&SharedCheck::ConnectionChurn),
+            policy.connection_churn.is_some(),
+            "{}",
+            engine.id()
+        );
     }
 }

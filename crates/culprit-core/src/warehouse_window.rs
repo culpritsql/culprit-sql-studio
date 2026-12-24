@@ -3,6 +3,7 @@ use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
     telemetry::TelemetryCollection,
 };
+use culprit_model::UtcInstant;
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
     WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
@@ -10,6 +11,7 @@ use culprit_protocol::{
 use serde::Serialize;
 use ts_rs::TS;
 
+pub use comparison::compare_archived_windows;
 pub use presentation::prepare_window_report_for_reader;
 
 pub type WindowOriginal = culprit_protocol::WindowOriginal<TelemetryCollection>;
@@ -37,6 +39,8 @@ pub struct WindowPublishedAnalysis {
     pub native_window_qualified: bool,
     pub rules: WindowPublishedRules,
     pub findings: Vec<WindowPublishedFinding>,
+    /// The checks whose missing findings weren't there. A finding of any other check may only have gone unseen.
+    pub conclusive_checks: Vec<String>,
     pub changes: Vec<WindowPublishedChange>,
     pub read_complete: bool,
 }
@@ -103,7 +107,7 @@ pub struct WindowMemoryClerkPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: culprit_mssql::resources::memory_clerks::report::MemoryClerkReport,
+    pub report: culprit_model::GenericSection,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -120,7 +124,7 @@ pub struct WindowSpillPoint {
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowSchemaCatalog {
-    pub observed_at: Option<String>,
+    pub observed_at: Option<UtcInstant>,
     pub tables: Vec<crate::TableStat>,
     pub indexes: Vec<crate::IndexStat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -202,4 +206,5 @@ impl WindowTelemetry {
     }
 }
 
+mod comparison;
 mod presentation;

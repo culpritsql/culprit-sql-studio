@@ -5,7 +5,7 @@ use crate::{
         MssqlActivityPoint,
         blocking::{BlockingLookup, BlockingRead},
         profile::ActivityBinding,
-        reads::held::census,
+        reads::{census_scope::CensusScope, held::census},
     },
     row::invalid_data,
 };
@@ -33,7 +33,11 @@ pub fn blocking_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-pub struct Census(pub Option<ActivityBinding>);
+/// Every session of the database or of the instance that the request names.
+pub struct Census {
+    pub scope: CensusScope,
+    pub profile: Option<ActivityBinding>,
+}
 pub struct BlockingRequest {
     pub lookup: BlockingLookup,
     pub profile: Option<ActivityBinding>,
@@ -48,9 +52,13 @@ pub struct ActivityProof {
 impl HeldRequest for Census {
     type Frame = ActivityFrame<MssqlActivityPoint>;
     type Proof = ActivityProof;
+    fn approved(self, approval: &ActivityBinding) -> Self {
+        Self { profile: Some(approval.clone()), ..self }
+    }
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let frame = census::capture(reader, self.0.as_ref()).await?;
-        let proof = ActivityProof { original: frame.context.clone(), profile: self.0.clone() };
+        reader.select_census_scope(self.scope.clone());
+        let frame = census::capture(reader, self.profile.as_ref()).await?;
+        let proof = ActivityProof { original: frame.context.clone(), profile: self.profile.clone() };
         Ok((frame, proof))
     }
 }
@@ -59,6 +67,9 @@ impl HeldRequest for Census {
 impl HeldRequest for BlockingRequest {
     type Frame = BlockingRead;
     type Proof = ActivityProof;
+    fn approved(self, approval: &ActivityBinding) -> Self {
+        Self { profile: Some(approval.clone()), ..self }
+    }
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
         let read = reader.capture_focused_blocking_with_profile(&self.lookup, self.profile.as_ref()).await?;
         let proof = ActivityProof { original: read.frame.context.clone(), profile: self.profile.clone() };

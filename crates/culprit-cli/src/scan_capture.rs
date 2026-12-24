@@ -1,14 +1,15 @@
 //! Explicit local originals enter the existing scan owner; ordinary scans never open an Outbox.
-use clap::Args;
+use clap::{Arg, ArgMatches, Args, Command, FromArgMatches};
 use culprit_core::Report;
 use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
 };
-use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::{
-    LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, OutboxLocalCaptureReader, ScanAttachment, Workspace,
+    LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, LocalSavedReport, OutboxLocalCaptureReader,
+    ScanAttachment, Workspace,
 };
 use std::{future::Future, path::PathBuf, pin::Pin};
 use tokio_util::sync::CancellationToken;
@@ -31,16 +32,45 @@ pub(crate) struct CapturedScanArgs {
     cdc_capture: Option<String>,
     #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.change_capture.history.intake"))]
     change_feed_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("cli.scan.captured_clerks.observation"))]
-    memory_clerks_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.hyperscale_log_components.intake.observation"))]
-    hyperscale_log_components_capture: Option<String>,
-    #[arg(long,group="captured_original", value_name = "OBSERVATION", requires = "evidence_outbox", help = culprit_model::t!("view.tempdb_metadata_memory.intake.observation"))]
-    tempdb_metadata_memory_capture: Option<String>,
-    #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.pool_settings.intake.observation"))]
-    pool_settings_capture: Option<String>,
     #[arg(long,group="captured_original",value_name="OBSERVATION",requires="evidence_outbox",help=culprit_model::t!("view.mi_resources.intake"))]
     managed_instance_resources_capture: Option<String>,
+    #[command(flatten)]
+    section: SectionCapture,
+}
+
+/// Which of the options that an engine's table lists was given. There is one for each saved section a scan can carry.
+#[derive(Default)]
+struct SectionCapture(Option<(String, ScanAttachment)>);
+
+impl Args for SectionCapture {
+    fn augment_args(command: Command) -> Command {
+        ScanAttachment::section_options().fold(command, |command, option| {
+            command.arg(
+                Arg::new(option.name)
+                    .long(option.name)
+                    .group("captured_original")
+                    .value_name("OBSERVATION")
+                    .requires("evidence_outbox")
+                    .help(culprit_model::i18n::t(option.help, &[])),
+            )
+        })
+    }
+
+    fn augment_args_for_update(command: Command) -> Command {
+        Self::augment_args(command)
+    }
+}
+
+impl FromArgMatches for SectionCapture {
+    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, clap::Error> {
+        let given = |name| matches.get_one::<String>(name).cloned();
+        Ok(Self(ScanAttachment::section_options().find_map(|option| Some((given(option.name)?, option.attachment)))))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> std::result::Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -55,13 +85,10 @@ impl CapturedScanArgs {
             (self.numa_nodes_capture.as_deref(), ScanAttachment::NUMA_NODES),
             (self.cdc_capture.as_deref(), ScanAttachment::CHANGE_DATA_CAPTURE),
             (self.change_feed_capture.as_deref(), ScanAttachment::CHANGE_FEED),
-            (self.memory_clerks_capture.as_deref(), ScanAttachment::MEMORY_CLERKS),
-            (self.hyperscale_log_components_capture.as_deref(), ScanAttachment::HYPERSCALE_LOG_COMPONENTS),
-            (self.tempdb_metadata_memory_capture.as_deref(), ScanAttachment::TEMPDB_METADATA_MEMORY),
-            (self.pool_settings_capture.as_deref(), ScanAttachment::POOL_SETTINGS),
             (self.managed_instance_resources_capture.as_deref(), ScanAttachment::MANAGED_INSTANCE_RESOURCES),
         ]
         .into_iter()
+        .chain(self.section.0.as_ref().map(|(id, attachment)| (Some(id.as_str()), *attachment)))
         .filter_map(|(id, attachment)| id.map(|observation_id| CapturedOriginal { observation_id, attachment }));
         let original = selected.next();
         if selected.next().is_some() {
@@ -73,21 +100,22 @@ impl CapturedScanArgs {
 
 pub(crate) fn scan<'a>(
     workspace: &'a Workspace,
+    source: &'a mut LocalSavedReport<'_>,
     args: &'a crate::ScanArgs,
     observation: culprit_workspace::ProviderOperationObservation,
 ) -> ScanTask<'a> {
-    Box::pin(scan_body(workspace, args, observation))
+    Box::pin(scan_body(workspace, source, args, observation))
 }
 async fn scan_body(
     workspace: &Workspace,
+    source: &mut LocalSavedReport<'_>,
     args: &crate::ScanArgs,
     observation: culprit_workspace::ProviderOperationObservation,
 ) -> Result<culprit_workspace::ProviderCall<Box<Report>>> {
     let options = args.try_snapshot_options()?;
     match (&args.captured.evidence_outbox, args.captured.original()?) {
         (None, None) => {
-            boxed_report(workspace.scan(
-                &args.connection,
+            boxed_report(source.scan(
                 culprit_workspace::ScanRequest { options: &options, query_log: args.query_log.as_deref() },
                 observation,
             ))
@@ -100,7 +128,7 @@ async fn scan_body(
                 workspace.shared_roster(),
             )?;
             let cancellation = CancellationToken::new();
-            let action = captured_scan(workspace, args, &reader, original, &cancellation, observation);
+            let action = captured_scan(source, args, &reader, original, &cancellation, observation);
             crate::collection_shutdown::run(&cancellation, action).await
         }
         _ => Err(DeliveryProblem::InvalidContract.error()),
@@ -108,24 +136,24 @@ async fn scan_body(
 }
 
 fn captured_scan<'a>(
-    workspace: &'a Workspace,
+    source: &'a LocalSavedReport<'_>,
     args: &'a crate::ScanArgs,
     reader: &'a dyn LocalCaptureIdReader,
     original: CapturedOriginal<'a>,
     cancellation: &'a CancellationToken,
     observation: culprit_workspace::ProviderOperationObservation,
 ) -> ScanTask<'a> {
-    Box::pin(captured_scan_body(workspace, args, reader, original, cancellation, observation))
+    Box::pin(captured_scan_body(source, args, reader, original, cancellation, observation))
 }
 async fn captured_scan_body(
-    workspace: &Workspace,
+    source: &LocalSavedReport<'_>,
     args: &crate::ScanArgs,
     reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
     cancellation: &CancellationToken,
     observation: culprit_workspace::ProviderOperationObservation,
 ) -> Result<culprit_workspace::ProviderCall<Box<Report>>> {
-    let route = workspace.capture_local_scan(&args.connection, original.attachment)?;
+    let route = source.capture_local_scan(original.attachment);
     let captured = read(&route, reader, original.observation_id, cancellation).await?;
     let options = args.try_snapshot_options()?;
     scan_until_cancelled(cancellation, || route.attach(&options, args.query_log.as_deref(), captured, observation))

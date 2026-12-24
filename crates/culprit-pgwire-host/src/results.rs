@@ -142,7 +142,9 @@ mod tests {
             drop(query);
             assert!(fence.ensure_available().is_ok());
             if finishing {
-                let mut finish = Box::pin(client.finish(Ok(())));
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+                let done = client.within(deadline, async { Ok(()) }).await;
+                let mut finish = Box::pin(client.finish(done));
                 assert!(futures_util::poll!(&mut finish).is_pending());
                 drop(finish);
             } else {

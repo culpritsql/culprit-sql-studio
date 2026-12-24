@@ -6,7 +6,7 @@ use culprit_model::{
     Result,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
-    redact::redact_message_with,
+    redact::{redact_argument_values, redact_message_with},
     sql::{ProseSource, redact_prose_for_grammar},
 };
 use serde::{Deserialize, Serialize};
@@ -69,7 +69,9 @@ impl DerivedIncidentMessages {
 
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         self.visit_mut(|message| {
-            redact_message_with(message, &mut |_, text| redact_prose_for_grammar(text, grammar, ProseSource::User))
+            redact_message_with(message, &mut |role, text| {
+                redact_argument_values(role, text, |text| redact_prose_for_grammar(text, grammar, ProseSource::User))
+            })
         });
     }
 

@@ -15,7 +15,7 @@ native_database_id: string | null, database: string | null, context: Context | n
 /**
  * Source observations are aggregate sets, independently from the native DMV counter rows inside them.
  */
-native_observations: number | null, observed_observations: number, native_counter_rows: number | null, observed_counter_rows: number, presented_counter_rows: number, entries_limited: boolean, fields_withheld: boolean, 
+native_observations: number | null, observed_observations: number, native_counter_rows: number | null, observed_counter_rows: number, presented_counter_rows: number, entries_limited: boolean, 
 /**
  * Requested fields/instances without a retained value, never invented native rows or measured zeroes.
  */

@@ -32,8 +32,8 @@ test("the retained suspect-pages section records zero active rows in a collected
     },
   });
   const counter = (key: string) => section.body.values.find((value) => value.key === key)?.cell;
-  expect(counter("active_rows")).toEqual({ kind: "text", text: { text: "0" } });
-  expect(counter("retained_rows")).toEqual({ kind: "text", text: { text: "3" } });
+  expect(counter("active_rows")).toEqual({ kind: "counter", value: "0" });
+  expect(counter("retained_rows")).toEqual({ kind: "counter", value: "3" });
 });
 
 test("Agent and Event Scheduler rows retain their own source and observation keys in the shared Jobs section", () => {

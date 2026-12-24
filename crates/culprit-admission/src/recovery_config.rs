@@ -147,19 +147,6 @@ impl RecoveryOptions {
         Ok(())
     }
 
-    pub fn insert_optional(
-        &mut self,
-        key: impl Into<String>,
-        value: Option<impl Into<RecoveryOptionValue>>,
-    ) -> Result<()> {
-        let key = key.into();
-        validate_option_key(&key)?;
-        if let Some(value) = value {
-            self.insert(key, value)?;
-        }
-        Ok(())
-    }
-
     pub fn get(&self, key: &str) -> Option<&RecoveryOptionValue> {
         self.0.get(key)
     }
@@ -250,16 +237,6 @@ impl RecoveryConfig {
             if let Some(allowed) = allowed
                 && !allowed.contains(&key.as_str())
             {
-                return Err(locate_error!(invalid()));
-            }
-        }
-        Ok(())
-    }
-
-    pub fn validate_with_allowed_keys(&self, allowed: &[&str]) -> Result<()> {
-        self.validate()?;
-        for key in self.options.0.keys() {
-            if !allowed.contains(&key.as_str()) {
                 return Err(locate_error!(invalid()));
             }
         }

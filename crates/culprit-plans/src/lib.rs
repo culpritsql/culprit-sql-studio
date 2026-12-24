@@ -4,7 +4,7 @@ use culprit_model::plan::{
     Claim, CodecRegistration, ContributionInput, MAX_PLAN_DEPTH, NativePlanFacts, PlanRegistration, PlanViewContext,
     PlanWire, Probe, WireDepth, WireShape,
 };
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, PlanPolicy, Result, message, t};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, PlanPolicy, Result, format, message, t};
 use std::collections::BTreeMap;
 
 pub mod admission;
@@ -23,8 +23,8 @@ pub use culprit_model::plan::{PlanReadError, PlanReadStep, json_parse_message};
 pub use export::{export_diff_in, export_plan_in, format_plan_tree_in};
 pub use plan_compare::{CompareCatalog, CompareCatalogs, Scenario, ScenarioKind};
 pub use plan_diff::{
-    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis,
-    verify_hypothetical_index_in, what_differs_in,
+    ChangeKind, NodeMatch, PlanChange, PlanDiff, PlanDiffOutcome, PlanDiffVerdict, PlanRegion, plan_cost_basis,
+    what_differs_in,
 };
 pub use redact::{plan_for_profile, plan_in};
 
@@ -404,7 +404,7 @@ fn prepare<'a>(input: &'a str, cleaned: &'a str, original_input: bool) -> Result
 }
 
 fn too_large(bytes: usize) -> Error {
-    Error::invalid(t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string()))
+    Error::invalid(t!("engine.plans.too_large", size = format::digits((bytes / (1024 * 1024)).to_string())))
 }
 
 fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) -> Error {
@@ -419,7 +419,7 @@ fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) ->
 fn unrecognized(text: &str, unsupported_format: Option<culprit_model::i18n::CatalogKey<'static>>) -> Error {
     let prefix = text.trim_start();
     let message = if let Some(key) = unsupported_format {
-        insights::render_plan_key(key)
+        insights::plan_key_message(key).render()
     } else if prefix.starts_with('<') {
         t!("engine.plans.unrecognized.xml")
     } else if prefix.contains("|--") {

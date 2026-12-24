@@ -2,6 +2,7 @@
 
 use super::*;
 use culprit_model::{
+    UtcInstant,
     derived_diagnosis::{DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
     events::{EventKind, EventSource},
     time::{SourceContinuity, canonical_time},
@@ -86,8 +87,8 @@ async fn a_finding_selects_only_its_exact_original_clock_from_multiple_authentic
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0].original, first);
     assert!(matches!(&inputs[0].native_clock, WindowNativeClock::Interval { from, until }
-        if from == &canonical_time("2020-01-01T06:00:00Z").unwrap()
-        && until == &canonical_time("2020-01-01T07:00:00Z").unwrap()));
+        if from == &UtcInstant::parse("2020-01-01T06:00:00Z").unwrap()
+        && until == &UtcInstant::parse("2020-01-01T07:00:00Z").unwrap()));
     request.window =
         PublishedResourceWindow { from: "2020-01-01T10:00:00Z".into(), until: "2020-01-01T11:00:00Z".into() };
     let outside =

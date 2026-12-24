@@ -459,6 +459,16 @@ impl CaptureIdentity {
                     && Counter::parse(&revision.sequence).is_ok_and(|value| value.get() > 0)
             })
     }
+
+    /// The collector's own order, which holds even when the server's clock goes back between two captures.
+    pub fn was_taken_after(&self, earlier: &Self) -> bool {
+        let position = |revision: &CaptureRevision| {
+            Some((Counter::parse(&revision.owner_epoch).ok()?.get(), Counter::parse(&revision.sequence).ok()?.get()))
+        };
+        let (Some(later), Some(earlier)) = (&self.revision, &earlier.revision) else { return false };
+        later.outbox_id == earlier.outbox_id
+            && position(later).zip(position(earlier)).is_some_and(|(later, earlier)| later > earlier)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -503,9 +513,14 @@ pub struct BaselineReference {
     pub scan: ScanReference,
     // Only the measurement actually used; index and operational counters never borrow a workload's clock.
     pub measurement: Option<MeasurementContext>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub redaction_stamps: Option<crate::RedactionStamps>,
+}
+
+impl BaselineReference {
+    /// A reading that names no scan keeps its date.
+    pub fn new(purpose: BaselinePurpose, taken_at: &str, scan: Option<&ScanReference>) -> Self {
+        let scan = scan.cloned().unwrap_or_else(|| ScanReference::dated(taken_at));
+        Self { purpose, scan, measurement: None }
+    }
 }
 
 #[cfg(test)]
@@ -544,5 +559,15 @@ mod tests {
         let mut stamped = DatabaseIdentity::server(engine, "orders", &format!("redacted-{}", "a".repeat(64)), 1, None);
         stamped.incarnation = Some(crate::REDACTED_PLACEHOLDER.into());
         assert_eq!(stamped.comparison(&stamped), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
+    }
+
+    #[test]
+    fn native_identity_is_canonical_but_its_qualifiers_are_not_interpreted() {
+        let a = NativeIdentity::new("opaque").qualified("userid", "17").qualified("dbid", "42");
+        let b = NativeIdentity::new("opaque").qualified("dbid", "42").qualified("userid", "17");
+        assert_eq!(serde_json::to_vec(&a).unwrap(), serde_json::to_vec(&b).unwrap());
+        assert!(a.is_valid());
+        assert!(!a.qualified("dbid", "").is_valid());
+        assert!(!NativeIdentity::new("id").qualified("bad\nname", "value").is_valid());
     }
 }

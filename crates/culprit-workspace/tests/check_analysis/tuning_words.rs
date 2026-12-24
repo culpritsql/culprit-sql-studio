@@ -58,7 +58,19 @@ description: The same statement sent many times with different literal values (o
         "query_family_mssql_declarations",
         &s.server.engine,
         &run("query-family", &s),
-        r#"id: query-family:0x8A1F · Low · High · score 17.885557044199842 · share Some(0.1227096640020427)
+        r#"id: query-family:0x8A1F · Medium · Medium · score 33.9824670572079 · share Some(0.1227096640020427)
+title: The app sends 1.5K versions of a read from customers that differ only in how their parameters are declared
+summary: 1.5K variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (this one declares `@email nvarchar(9)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration. Statistics split across the copies too, so none of them looks as heavy as the statement really is.
+impact: 1.5K copies
+metric: Variants: 1500 Count
+metric: Executions: 9000 Count
+fix: In the code that sends this statement (one copy is quoted below, as recorded), declare each string parameter with a fixed size, the column's length, instead of letting the driver size it from the value (in ADO.NET, set SqlParameter.Size or use Add with a SqlDbType and size rather than AddWithValue; other drivers have a similar setting). Then one plan serves every value. Forced parameterization can't help: these statements are already parameterized.
+verify: Re-scan after a deploy: this family shrinks to one or a few statements.
+caveat: Culprit sees one of these statements' text, so what the others differ in is inferred from it.
+caveat: One of them, as recorded:
+(@email nvarchar(9))SELECT [id] FROM [shop].[customers] WHERE [email] = @email
+
+id: query-family:0x8A1F · Low · High · score 17.885557044199842 · share Some(0.1227096640020427)
 title: The app sends 300 versions of a read from customers that differ only in how their parameters are declared
 summary: 300 variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (`@P1 nvarchar(7)` and `@P1 nvarchar(12)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration (3.0 MB of plan cache). Statistics split across the copies too, so none of them looks as heavy as the statement really is.
 impact: 300 copies
@@ -71,18 +83,6 @@ fix: In the code that sends this statement (one copy is quoted below, as recorde
 verify: Re-scan after a deploy: this family shrinks to one or a few statements.
 caveat: One of them, as recorded:
 (@P1 nvarchar(7))SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
-
-id: query-family:0x8A1F · Medium · Medium · score 33.9824670572079 · share Some(0.1227096640020427)
-title: The app sends 1.5K versions of a read from customers that differ only in how their parameters are declared
-summary: 1.5K variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (this one declares `@email nvarchar(9)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration. Statistics split across the copies too, so none of them looks as heavy as the statement really is.
-impact: 1.5K copies
-metric: Variants: 1500 Count
-metric: Executions: 9000 Count
-fix: In the code that sends this statement (one copy is quoted below, as recorded), declare each string parameter with a fixed size, the column's length, instead of letting the driver size it from the value (in ADO.NET, set SqlParameter.Size or use Add with a SqlDbType and size rather than AddWithValue; other drivers have a similar setting). Then one plan serves every value. Forced parameterization can't help: these statements are already parameterized.
-verify: Re-scan after a deploy: this family shrinks to one or a few statements.
-caveat: Culprit sees one of these statements' text, so what the others differ in is inferred from it.
-caveat: One of them, as recorded:
-(@email nvarchar(9))SELECT [id] FROM [shop].[customers] WHERE [email] = @email
 
 id: query-family:0x8A1F · Low · Medium · score 15.260373254024742 · share Some(0.1227096640020427)
 title: The app sends 40 versions of a read from orders that differ only in literal values
@@ -221,7 +221,7 @@ fn plan_cache(platform: Option<Platform>, ad_hoc: &str, single_use_gb: f64) -> S
     let reading = s.settings.iter_mut().find(|row| row.name == option).expect("native setting in the fixture");
     reading.value = ad_hoc.to_owned();
     let gb = 1024.0 * 1024.0 * 1024.0;
-    s.plan_cache = Some(PlanCacheUse {
+    s.mssql_mut().unwrap().plan_cache = Some(PlanCacheUse {
         single_use_plans: 40_000.0,
         single_use_bytes: single_use_gb * gb,
         total_plans: 50_000.0,
@@ -326,7 +326,7 @@ fn force(query: &str, good: &str, bad: Option<&str>) -> TuningRecommendation {
 
 fn tuned(advice: TuningAdvice) -> Snapshot {
     let mut s = fixture("mssql-demo.json");
-    s.tuning = Some(advice);
+    s.mssql_mut().unwrap().tuning = Some(advice);
     s
 }
 
@@ -566,7 +566,7 @@ verify: Re-scan: plan 47's failure count stops growing.
 
 id: tuning-advice:forced-failing:9 · Medium · High · score 24.17609125905568 · share None
 title: A forced plan for a read from order_items stopped applying 150 times (unknown reason)
-summary: Plan 49 is forced for query 9, but SQL Server could not use it 150 times, most recently because of unknown reason. Each time, it compiled a new plan instead, so the forcing gives none of the stability it was meant to. 
+summary: Plan 49 is forced for query 9, but SQL Server could not use it 150 times, most recently because of unknown reason. Each time, it compiled a new plan instead, so the forcing gives none of the stability it was meant to.
 impact: 150 failed forcings
 metric: Forcing failures: 150 Count
 metric: Last reason: unknown reason
@@ -813,7 +813,7 @@ fn a_forced_plan_that_scans_past_an_index_says_so() {
     // Forced by hand, or by no one the view names, past an index that holds every column the query returns.
     s.indexes.last_mut().unwrap().include = vec!["product_id".into(), "quantity".into(), "unit_price".into()];
     for forcing in [Some("MANUAL"), None] {
-        let tuning = s.tuning.as_mut().unwrap();
+        let tuning = s.mssql_mut().unwrap().tuning.as_mut().unwrap();
         tuning.recommendations.clear();
         tuning.forced_plans[0].forcing = forcing.map(str::to_string);
         all.extend(advice(&s).into_iter().filter(|f| f.id == "tuning-advice:forced-scan:9"));
@@ -1020,7 +1020,7 @@ fn azure_index_recommendations_are_weighed_against_the_indexes_there() {
     filtered.columns = vec!["opened_at".into()];
     filtered.filter = Some("([status]='open')".into());
     s.indexes.push(filtered);
-    s.tuning = Some(TuningAdvice {
+    s.mssql_mut().unwrap().tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         recommendations: vec![
             recommend("support_tickets", &["priority", "customer_id"], &["subject"], 2.0),

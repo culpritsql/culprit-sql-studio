@@ -1,5 +1,6 @@
 use super::{FocusedRequestResult, MaintenanceProgressSnapshot, explain, t};
 use crate::facts::{EngineFact, PostgresFact};
+use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
 use culprit_model::format;
@@ -37,7 +38,7 @@ fn pg_point() -> PostgresMaintenanceProgressObservation {
         phase: "building index: scanning table".into(),
         work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
-                blocks_done: Some("9007199254740993".into()),
+                blocks_done: Some(Counter::new(9_007_199_254_740_993)),
                 blocks_total: None,
                 current_locker_pid: Some("91".into()),
                 ..Default::default()
@@ -137,8 +138,7 @@ fn exact_phase_counts_and_unqualified_locker_pid_do_not_become_resource_or_owner
     }
 }
 
-#[test]
-fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
+fn ysql_snapshot() -> MaintenanceProgressSnapshot {
     let mut input = snapshot();
     input.context.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::YUGABYTE, "shop", "fixture.invalid", 5433, None)
@@ -159,13 +159,19 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
         command: base.command,
         phase: "waiting for writers before build".into(),
         progress: Box::new(YsqlIndexBuildProgress {
-            tuples_done: Some("9007199254740993".into()),
-            tuples_total_estimate: Some("42".into()),
+            tuples_done: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
-    let ysql_key = ysql.key().unwrap();
-    assert_ne!(ysql_key, pg_point().key().unwrap());
     input.observations = vec![crate::telemetry::bind_yugabyte_maintenance(ysql, input.source.clone()).unwrap()];
+    input
+}
+
+#[test]
+fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
+    let input = ysql_snapshot();
+    let ysql_key = input.observations[0].key.clone();
+    assert_ne!(ysql_key, pg_point().key().unwrap());
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].observation_key, ysql_key);
     assert!(report.entries[0].wait.is_none());
@@ -174,6 +180,41 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some(format::digits("9007199254740993".into()).as_str()));
     assert!(report.limitations.contains(&t!("view.maintenance_progress.limit.ysql")));
     assert!(report.entries[0].metrics.iter().all(|metric| matches!(metric.unit, culprit_model::Unit::Text)));
+}
+
+#[test]
+fn a_shared_report_checks_a_running_index_build_and_cuts_its_passwords_on_both_engines() {
+    use culprit_yugabyte_knowledge::evidence::YugabyteFact;
+    let secret = "password=hunter2";
+    let grammar = culprit_postgres_portable::PROFILE.grammar;
+    for (engine, mut read) in [
+        (culprit_portable_roster::engine_ids::POSTGRES, snapshot()),
+        (culprit_portable_roster::engine_ids::YUGABYTE, ysql_snapshot()),
+    ] {
+        match &mut read.observations[0].body {
+            crate::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(point))) => {
+                point.statement = Some(NativeIdentity::new(secret));
+            }
+            crate::ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(point))) => {
+                point.statement = Some(NativeIdentity::new(secret));
+            }
+            other => panic!("{other:?}"),
+        }
+        let source = read.source.clone();
+        let mut fact = if engine == culprit_portable_roster::engine_ids::POSTGRES {
+            EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(Box::new(read)))
+        } else {
+            EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(Box::new(read)))
+        };
+        let mut labels = crate::redact::SourceLabels::for_test(&engine);
+        assert!(
+            fact.redact_maintenance_progress_for_sharing("another-read", grammar, &mut labels).is_err(),
+            "{engine}"
+        );
+        assert!(serde_json::to_string(&fact).unwrap().contains(secret), "{engine}");
+        fact.redact_maintenance_progress_for_sharing(&source, grammar, &mut labels).unwrap();
+        assert!(!serde_json::to_string(&fact).unwrap().contains("hunter2"), "{engine}");
+    }
 }
 
 #[test]
@@ -210,7 +251,7 @@ fn native_null_counters_are_omitted_and_zero_remains_a_recorded_value() {
     let mut input = snapshot();
     mutate_pg(&mut input, |obs| {
         let PostgresMaintenanceWork::IndexBuild { progress } = &mut obs.work else { panic!() };
-        **progress = PostgresIndexBuildProgress { blocks_done: Some("0".into()), ..Default::default() };
+        **progress = PostgresIndexBuildProgress { blocks_done: Some(Counter::new(0)), ..Default::default() };
     });
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].metrics.len(), 1);

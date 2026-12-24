@@ -104,7 +104,7 @@ impl ClickHouseNodePressure {
             .collect()
     }
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {
-        DateTime::parse_from_rfc3339(observed_from).is_ok_and(|at| {
+        culprit_model::parse_utc_instant(observed_from).is_ok_and(|at| {
             Some(at.timestamp().div_euclid(60) * 60) == self.first_minute.checked_add(MINUTES as i64 * 60)
         })
     }
@@ -121,17 +121,17 @@ impl ClickHouseNodePressure {
         match self.metric {
             QuotaCpu => culprit_model::message!(
                 "provider.clickhouse.pressure.cpu.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 value = MessageValue::Percent(self.values.iter().copied().fold(f64::INFINITY, f64::min))
             ),
             MemoryHeadroom => culprit_model::message!(
                 "provider.clickhouse.pressure.memory.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 value = MessageValue::Percent(self.values.iter().copied().fold(0., f64::max))
             ),
             ReplicatedMergeQueue => culprit_model::message!(
                 "provider.clickhouse.pressure.merges.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 earlier = MessageValue::Count(self.values[0]),
                 recent = MessageValue::Count(self.values[MINUTES - 1])
             ),

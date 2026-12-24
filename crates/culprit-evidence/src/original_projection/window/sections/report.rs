@@ -133,6 +133,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         }
         let analysis_id = identity.analysis_id(&analysis.provenance, &comparison.rules_version, requested, gaps)?;
         Ok(CollectedWindowSection {
+            engine: source.catalog.engine.id(),
             analysis_id,
             scope_id: identity.scope_id,
             native_scope_qualified,

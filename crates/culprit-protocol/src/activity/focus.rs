@@ -2,7 +2,9 @@
 use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    SourcePartition, StatementPayload, TelemetryStream, capture_digest, invalid_page,
+    SourcePartition, StatementPayload, TelemetryStream, capture_digest,
+    collector_fleet::MissingIdentity,
+    invalid_page,
     request_work::RequestOrigin,
     secondary_recovery::{RecoveryFocus, RecoveryRequest},
     valid_key,
@@ -38,6 +40,9 @@ impl<Row> SnapshotSelectionFocus<Row> {
 /// A heterogeneous activity row needs the profile selected by its capture.
 pub trait RequestSession: NativeSessionDetails {
     fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile>;
+    /// Whether a request can still wait after its last statement has ended. A follow-up may then name the request
+    /// alone. Any other engine must name the statement it asks about.
+    fn waits_between_statements(engine: &EngineId) -> bool;
 }
 
 /// An original snapshot with the scope derived from its capture.
@@ -71,8 +76,11 @@ pub struct ActivityRequestFocus<Row> {
     pub original_observed_at: String,
     /// Original SQL availability, counters and client context remain owned by this exact parent row.
     pub original: Row,
-    /// Required source-owned native statement token; a query hash or display SQL is insufficient.
-    pub statement_identity: NativeIdentity,
+    /// The source's own token of the statement; a query hash or display SQL is insufficient. It is absent when the
+    /// original row recorded a request without an active statement. A later statement never fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement_identity: Option<NativeIdentity>,
 }
 
 impl<Row> ActivityRequestFocus<Row> {
@@ -82,13 +90,13 @@ impl<Row> ActivityRequestFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
-    /// The caller authenticates the row and its receipt. A later lookup cannot provide
-    /// a missing epoch, native generation or original statement token.
+    /// The caller authenticates the row and its receipt. A later lookup cannot provide a missing part, so the
+    /// inner error names the first one, from the server down to the statement.
     pub fn from_original(
         source: &impl ActivityFocusSource,
         original: &RequestPoint<N, L>,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<Self>>
+    ) -> Result<std::result::Result<Self, MissingIdentity>>
     where
         RequestPoint<N, L>: Clone,
     {
@@ -98,13 +106,21 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         if !native.is_valid() || parent.scope_id != reference.source_scope_id {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
+        let Some(epoch) = &native.epoch else { return Ok(Err(MissingIdentity::Epoch)) };
+        if !partition.is_qualified() {
+            return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+        }
         if !N::profile_for_engine(&target.engine())
             .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
-            || !partition.is_qualified()
-            || !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
         {
-            return Ok(None);
+            return Ok(Err(MissingIdentity::Session));
+        }
+        if !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) {
+            return Ok(Err(MissingIdentity::Database));
+        }
+        let between_statements = original.key.request.is_some() && N::waits_between_statements(&target.engine());
+        if original.statement_identity.is_none() && !between_statements {
+            return Ok(Err(MissingIdentity::Statement));
         }
         let focus = Self {
             parent: reference.clone(),
@@ -115,12 +131,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             epoch: epoch.clone(),
             original_observed_at: native.at.clone(),
             original: original.clone(),
-            statement_identity: statement.clone(),
+            statement_identity: original.statement_identity.clone(),
         };
         if !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Some(focus))
+        Ok(Ok(focus))
     }
 
     pub fn request_origin(&self) -> RequestOrigin<'_> {
@@ -130,7 +146,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             database_writable: self.database_writable,
             observed_at: &self.original_observed_at,
             actor: &self.original.key,
-            statement_identity: &self.statement_identity,
+            statement_identity: self.statement_identity.as_ref(),
         }
     }
 
@@ -250,16 +266,18 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             && self.original_observed_at.len() <= 64
             && canonical_time(&self.original_observed_at).is_ok()
             && self.original.is_valid()
-            && N::profile_for_engine(&self.target.engine())
-                .is_some_and(|profile| self.original.has_session_generation_authority_for_profile(profile))
+            && N::profile_for_engine(&self.target.engine()).is_some_and(|profile| {
+                self.original.has_session_generation_authority_for_profile(profile)
+                    && (self.statement_identity.is_some() || N::waits_between_statements(&self.target.engine()))
+            })
             && self.original.key.request.is_some()
             && matches!(self.original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
             && self
                 .target
                 .database()
                 .is_some_and(|database| self.original.database_context_is_consistent(&database.database))
-            && self.statement_identity.is_valid()
-            && self.original.statement_identity.as_ref() == Some(&self.statement_identity)
+            && self.statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
+            && self.original.statement_identity == self.statement_identity
     }
 
     pub fn key(&self) -> Result<String>
@@ -334,10 +352,11 @@ impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
+        let statement = self.statement_identity.as_ref()?;
         self.matches_original_scope(context).then_some(RecoveryRequest {
             parent: &self.parent,
             key: &self.original.key,
-            statement: &self.statement_identity,
+            statement,
             observed_at: &self.original_observed_at,
             database_writable: self.database_writable,
         })

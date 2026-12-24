@@ -1,16 +1,18 @@
 //! Interpret recorded index page-latch waits without assigning them to a particular page.
 
+use crate::MssqlCheck;
 use std::sync::LazyLock;
 
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::requirements::Requirement, workload_finding::number,
+    evidence::{requirements::Requirement, severity_for_amount},
+    workload_finding::number,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
-use culprit_model::{CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 
 const MIN_PAGE_LATCH_WAITS: f64 = 1_000.0;
 const MIN_PAGE_LATCH_WAIT_MS: f64 = 10_000.0;
@@ -50,7 +52,7 @@ impl PageLatchReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("last-page-insert").expect("declared check ID"),
+        MssqlCheck::LastPageInsert,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
@@ -104,11 +106,7 @@ impl Diagnosis for PageLatchDiagnosis {
             } else {
                 CounterAge::Unknown
             });
-            let severity = match contention.daily_wait_ms {
-                Some(rate) if rate >= 600_000.0 => Severity::High,
-                Some(rate) if rate >= 60_000.0 => Severity::Medium,
-                _ => Severity::Low,
-            };
+            let severity = contention.daily_wait_ms.map_or(Severity::Low, severity_for_amount);
             decisions.push(decision(IndexLatchWaits {
                 engine_label,
                 counted_days: contention.counted_days,

@@ -4,7 +4,7 @@ use super::svg::{Mark, escape, heat_class};
 use super::{
     ExportOptions, estimated_cost, kind_inline, kind_label, node_label_for_grammar, rows_text, where_for_grammar,
 };
-use crate::{ChangeKind, PlanDiff, ScenarioKind};
+use crate::{ChangeKind, PlanDiff, PlanDiffOutcome, PlanDiffVerdict, ScenarioKind};
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
 use std::collections::HashMap;
@@ -127,7 +127,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     for c in chips {
         let _ = write!(chips_html, r#"<span class="chip">{}</span>"#, escape(c));
     }
-    if options.redact {
+    if options.redacts() {
         let _ = write!(
             chips_html,
             r#"<span class="chip redacted" title="{}">{}</span>"#,
@@ -145,7 +145,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
         escape(&culprit_model::i18n::current().code),
         escape(title),
         escape(&t!("engine.export.page.footer", when = exported_at)),
-        if options.redact {
+        if options.redacts() {
             format!("<span>{}</span>", escape(&t!("engine.export.page.footer_redacted")))
         } else {
             String::new()
@@ -310,9 +310,9 @@ pub fn plan_html_in(
 ) -> String {
     let policy = view.policy();
     let grammar = policy.grammar();
-    let title = super::share_title(title, policy, options.redact);
+    let title = super::share_title(title, policy, options.redacts());
     let title = title.as_ref();
-    let prepared = view.presentation(options.redact);
+    let prepared = view.presentation(options.redacts());
     let view = prepared.input();
     let plan = view.wire();
     let shares = super::shares::PlanShares::new(view);
@@ -365,40 +365,19 @@ fn scenario_tag(kind: ScenarioKind) -> String {
     }
 }
 
-/// "3.4× slower" in red, "2× faster" in green, or "about the same", from actual time when both ran, else cost.
+/// "3.4× slower" in red, "2× faster" in green, or "about the same".
 fn verdict(diff: &PlanDiff) -> (&'static str, String) {
-    let (r, time) = match (diff.time_a_ms, diff.time_b_ms) {
-        (Some(a), Some(b)) if a > 0.0 && b > 0.0 => (b / a, true),
-        _ => match diff.cost_ratio {
-            Some(r) => (r, false),
-            None => return ("same", t!("engine.export.verdict.not_comparable")),
-        },
+    let Some(PlanDiffVerdict { outcome, by_time, factor }) = diff.verdict else {
+        return ("same", t!("engine.export.verdict.not_comparable"));
     };
-    let x = |v: f64| {
-        if v >= 10.0 {
-            t!("common.factor", n = format::count(v.round()))
-        } else {
-            t!("common.factor", n = format::digits(format!("{v:.1}")))
-        }
-    };
-    if r >= 1.25 {
-        let factor = x(r);
-        let word = if time {
-            t!("engine.export.verdict.slower", factor = factor)
-        } else {
-            t!("engine.export.verdict.costlier", factor = factor)
-        };
-        ("worse", word)
-    } else if r <= 0.8 {
-        let factor = x(1.0 / r);
-        let word = if time {
-            t!("engine.export.verdict.faster", factor = factor)
-        } else {
-            t!("engine.export.verdict.cheaper", factor = factor)
-        };
-        ("better", word)
-    } else {
-        ("same", t!("engine.export.verdict.same"))
+    let n = if factor >= 10.0 { format::count(factor.round()) } else { format::digits(format!("{factor:.1}")) };
+    let factor = t!("common.factor", n = n);
+    match (outcome, by_time) {
+        (PlanDiffOutcome::Worse, true) => ("worse", t!("engine.export.verdict.slower", factor = factor)),
+        (PlanDiffOutcome::Worse, false) => ("worse", t!("engine.export.verdict.costlier", factor = factor)),
+        (PlanDiffOutcome::Better, true) => ("better", t!("engine.export.verdict.faster", factor = factor)),
+        (PlanDiffOutcome::Better, false) => ("better", t!("engine.export.verdict.cheaper", factor = factor)),
+        (PlanDiffOutcome::Same, _) => ("same", t!("engine.export.verdict.same")),
     }
 }
 
@@ -434,8 +413,8 @@ fn diff_marks(diff: &PlanDiff) -> (HashMap<u32, Mark>, HashMap<u32, Mark>) {
 pub(crate) fn diff_html_for(comparison: &super::DiffExport<'_>, options: &ExportOptions, exported_at: &str) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let before = a.presentation(options.redact);
-    let after = b.presentation(options.redact);
+    let before = a.presentation(options.redacts());
+    let after = b.presentation(options.redacts());
     let (a, b) = (before.input(), after.input());
     let title = t!("engine.export.plan_comparison", a = name_a, b = name_b);
     let mut body = String::new();

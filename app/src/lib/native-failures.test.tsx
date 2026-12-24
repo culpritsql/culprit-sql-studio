@@ -200,7 +200,8 @@ test("PostgreSQL metadata preserves unqualified local time and signed identities
         resource: null,
         observations: [{
           position: 0, timestamp: "2026-11-13 12:00:00.123 CEST", timestamp_utc: null,
-          sql_state: "53200", severity: "ERROR", database: "shop", process_id: "71", session_id: "5f0b.47",
+          sql_state: "53200", severity: "ERROR", database: "shop",
+          client: { application: "billing", user: "reader", host: "10.0.0.7" }, process_id: "71", session_id: "5f0b.47",
           session_start: "2026-11-13 11:00:00 CEST", session_line_number: "9007199254740993",
           virtual_transaction_id: null, transaction_id: null, query_id: "-9223372036854775808",
           leader_process_id: null, backend_type: "client backend",
@@ -219,6 +220,7 @@ test("PostgreSQL metadata preserves unqualified local time and signed identities
   expect(html).toContain("Reporting process ID");
   expect(html).toContain("Statement reported with this error");
   expect(html).toContain("SELECT &lt;redacted&gt;");
+  for (const shown of ["billing", "reader", "10.0.0.7"]) expect(html).toContain(shown);
   expect(html).not.toContain("Native connection ID");
   expect(html).not.toContain("Native subsystem");
   expect(html).not.toContain("MY-010935");

@@ -285,26 +285,10 @@ pub fn cleanup_coverage(
 
 /// The shared category for a PostgreSQL wait event. A session with no wait event is running on CPU.
 pub fn wait_category(event_type: Option<&str>, event: Option<&str>) -> &'static str {
-    let event = event.unwrap_or("");
-    match event_type {
-        None => "CPU",
-        Some("IO") if event.starts_with("Wal") || event.starts_with("WAL") => "Log",
-        Some("IO") => "IO",
-        Some("LWLock") if event.starts_with("WAL") || event.starts_with("Wal") => "Log",
-        Some("LWLock") | Some("BufferPin") => "Latch",
-        Some("Lock") => "Lock",
-        Some("Client") => "Network",
-        Some("IPC")
-            if event.starts_with("BgWorker")
-                || event.starts_with("ExecuteGather")
-                || event.starts_with("Parallel")
-                || event.starts_with("Hash")
-                || event.starts_with("MessageQueue") =>
-        {
-            "Parallelism"
-        }
-        _ => "Other",
-    }
+    let class = event_type.map_or(Some(WaitClass::Cpu), |kind| {
+        crate::family::activity::wait_class(&format!("{kind}: {}", event.unwrap_or_default()))
+    });
+    class.unwrap_or(WaitClass::Other).category()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -355,13 +339,17 @@ pub fn assemble_wait_sample(
     }
     let mut notes = Vec::new();
     if busy == 0.0 {
-        notes.push(t!("provider.postgres.sample.idle"));
+        notes.push(culprit_model::message!("provider.postgres.sample.idle").into());
     }
     WaitSample {
         engine: culprit_postgres_portable::ID,
         taken_at,
         seconds: elapsed,
-        method: t!("provider.postgres.sample.method", seconds = seconds.to_string()),
+        method: culprit_model::message!(
+            "provider.postgres.sample.method",
+            seconds = culprit_model::i18n::MessageValue::Digits(seconds.to_string())
+        )
+        .into(),
         total_ms: busy / samples * elapsed * 1000.0,
         categories,
         signals,
@@ -389,7 +377,10 @@ mod tests {
         let mut signal: Signal = serde_json::from_value(serde_json::to_value(requested).unwrap()).unwrap();
         culprit_model::i18n::scope("fr", || {
             signal.render_messages();
-            assert_eq!(signal.healthy, Some(t!("provider.postgres.signal.checkpoints_requested_healthy")));
+            assert_eq!(
+                signal.healthy,
+                Some(culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy").into())
+            );
             assert_eq!(signal.value, 20.0);
         });
     }
@@ -404,6 +395,7 @@ mod tests {
         assert_eq!(wait_category(Some("Lock"), Some("transactionid")), "Lock");
         assert_eq!(wait_category(Some("Client"), Some("ClientWrite")), "Network");
         assert_eq!(wait_category(Some("IPC"), Some("ExecuteGather")), "Parallelism");
+        assert_eq!(wait_category(Some("IPC"), Some("SyncRep")), "Other");
         assert_eq!(wait_category(Some("Timeout"), Some("PgSleep")), "Other");
     }
 
@@ -476,7 +468,7 @@ mod tests {
                 protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
                 native_name: "backend_xmin".into(),
                 native_value: "100".into(),
-                transactions_behind: Some("10".into()),
+                transactions_behind: Some(Counter::new(10)),
             }],
             session: Some(NativeActivityIdentity { id: "42".into(), generation: "2026-11-13T07:00:00Z".into() }),
             unresolved_session_id: None,

@@ -12,7 +12,7 @@ use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::Pag
 use culprit_protocol::{
     DiagnosticEvidenceRef, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    collector_fleet::DiagnosticAnalysisIssue as Issue,
+    collector_fleet::{DiagnosticAnalysisIssue as Issue, MissingIdentity},
     diagnostic_revision::FocusResult,
 };
 
@@ -168,5 +168,5 @@ fn point_issue<Row>(point: &PageTaskHolderObservation<Row>) -> Option<Issue> {
     points
         .iter()
         .any(|point| point.holder.relation != PageTaskHolderRelation::QualifiedRequest)
-        .then_some(Issue::MissingNativeIdentity)
+        .then_some(Issue::MissingNativeIdentity { part: MissingIdentity::Holder })
 }

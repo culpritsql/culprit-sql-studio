@@ -2,6 +2,7 @@
 use super::markdown::metric_text;
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Report};
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::{Severity, Unit, format, t};
 use culprit_plans::export::html::{notes_html_for, page};
@@ -30,7 +31,7 @@ fn finding_body(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
-    let public_id = export.finding_id(finding);
+    let public_id = &finding.id;
     let verify_after_rescan = culprit_core::analysis::gone_after_rescan(report, finding);
     let finding = &*export.finding(finding)?;
     let _ = write!(out, r#"<section class="finding"><{level}>{}</{level}>"#, escape(&finding.title));
@@ -151,7 +152,7 @@ fn finding_body(
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
         if verify_after_rescan {
-            let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&public_id));
+            let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(public_id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }
         out.push_str("</ol>");
@@ -184,7 +185,7 @@ pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culpr
     let mut body = String::new();
     let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;
-    let chip = t!("engine.export.page.finding_chip", id = export.finding_id(finding));
+    let chip = t!("engine.export.page.finding_chip", id = finding.id.as_str());
     Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
 }
 
@@ -222,6 +223,9 @@ fn report_page(
             );
         }
         body.push_str("</ul>");
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            let _ = write!(body, "<p>{}</p>", escape(&more));
+        }
         for (i, f) in report.findings.iter().take(10).enumerate() {
             finding_body(&mut body, &export, f, "h1", i + 1)?;
         }

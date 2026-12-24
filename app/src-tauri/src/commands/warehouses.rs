@@ -8,7 +8,7 @@ use culprit_core::*;
 use culprit_model::error::Result;
 use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetReport,
-    WarehouseFleetRequest, WarehouseWindowQuery,
+    WarehouseFleetRequest, WarehouseWindowComparisonQuery, WarehouseWindowQuery,
 };
 use culprit_protocol::{SaveWarehouseConnection, WarehouseConnectionInfo, WarehouseConnectionRef};
 use tauri::State;
@@ -206,6 +206,31 @@ pub(crate) async fn warehouse_window(
                 }?;
                 culprit_workspace::admit_window_reply(ws.roster(), &report, &request.resource.database)?;
                 granted(ws.roster(), &report)
+            };
+            language.run_async(fut).await
+        })
+        .await
+}
+#[tauri::command]
+pub(crate) async fn warehouse_window_comparison(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    window: tauri::WebviewWindow,
+    requests: State<'_, WarehouseRequests>,
+    connection: WarehouseConnectionRef,
+    request: WarehouseWindowComparisonQuery,
+    request_id: String,
+) -> Result<culprit_model::PresentedJson> {
+    let language = lang.current();
+    let cancellation = ReadCancellation::default();
+    let token = &cancellation.0;
+    requests
+        .0
+        .run_settled(window.label(), &request_id, token, |permit| async move {
+            let permit = permit.map(culprit_workspace::evidence::EvidenceReadPermit::from);
+            let fut = async {
+                let reply = ws.warehouse_window_comparison(&connection, request, token, permit).await?;
+                granted(ws.roster(), &reply)
             };
             language.run_async(fut).await
         })

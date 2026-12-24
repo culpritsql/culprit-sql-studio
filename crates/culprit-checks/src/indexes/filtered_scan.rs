@@ -61,7 +61,7 @@ impl<'a, M: Measurements> culprit_check_kit::Check for FilteredCheck<'a, M> {
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> Result<culprit_check_kit::Findings> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
@@ -235,15 +235,15 @@ pub struct FilteredScan<'s> {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("filtered-scan").expect("declared check ID"),
+        SharedCheck::FilteredScan,
         Category::Indexes,
-        &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::Plans)],
+        &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::FilteredScans)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.filtered_scan.info.title"),
             description: culprit_model::t!("check.filtered_scan.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().filtered_scan);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::FilteredScan);
     declaration.index_advice = Some(IndexAdviceRole::Add);
@@ -296,7 +296,7 @@ fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
     let g = s.group;
     let table_name = format!("{}.{}", g.schema, g.table);
     let key_text = format::list(&g.keys);
-    let n = g.queries.len().to_string();
+    let n = g.queries.len() as f64;
     let tense = if s.history { "past" } else { "present" };
     let mut words = Words {
         title: t!("check.filtered_scan.title", table = &g.table, tense = tense, keys = &key_text),
@@ -306,7 +306,7 @@ fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
         t!(
             "check.filtered_scan.summary.reads",
             tense = tense,
-            n = &n,
+            n = n,
             table = &table_name,
             predicate = g.predicate.trim()
         ),
@@ -315,10 +315,10 @@ fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
             Remedy::Restore { name, .. } => {
                 t!("check.filtered_scan.summary.disabled", index = *name, keys = &key_text, tense = tense)
             }
-            Remedy::Missing => t!("check.filtered_scan.summary.gone_plans", n = &n, keys = &key_text),
+            Remedy::Missing => t!("check.filtered_scan.summary.gone_plans", n = n, keys = &key_text),
             Remedy::Create(_) => t!("check.filtered_scan.summary.no_index", keys = &key_text, tense = tense),
         },
-        t!("check.filtered_scan.summary.share", n = &n, tense = tense, share = format::percent(s.impact.share)),
+        t!("check.filtered_scan.summary.share", n = n, tense = tense, share = format::percent(s.impact.share)),
     ];
     if let Some(fk) = s.foreign_key {
         summary.push(t!("check.filtered_scan.summary.foreign_key", keys = &key_text, parent = &fk.ref_table));
@@ -361,20 +361,20 @@ fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
     words.fix = Some(match &s.remedy {
         Remedy::Restore { position, .. } => host.restore(*position, &s.include),
         Remedy::Missing => NewIndexAdvice::missing_table(&table_name),
-        Remedy::Create(advice) => advice.fix(t!("check.filtered_scan.fix", keys = &key_text, n = &n)),
+        Remedy::Create(advice) => advice.fix(t!("check.filtered_scan.fix", keys = &key_text, n = n)),
     });
     words.verify = match &s.remedy {
         Remedy::Missing => vec![t!("check.filtered_scan.verify.gone", table = &table_name)],
         remedy => vec![
             if let Remedy::Restore { name, .. } = remedy {
-                t!("check.filtered_scan.verify.plan_index", n = &n, table = &g.table, index = *name)
+                t!("check.filtered_scan.verify.plan_index", n = n, table = &g.table, index = *name)
             } else {
-                t!("check.filtered_scan.verify.plan_new", n = &n, table = &g.table)
+                t!("check.filtered_scan.verify.plan_new", n = n, table = &g.table)
             },
             // On running totals the share holds every run from before the index: What changed shows the runs since.
             match s.between_scans.verify(
-                &t!("check.filtered_scan.verify.queries", n = &n),
-                &t!("check.filtered_scan.verify.compare", n = &n),
+                &t!("check.filtered_scan.verify.queries", n = n),
+                &t!("check.filtered_scan.verify.compare", n = n),
             ) {
                 Some(between) => [between, t!("check.filtered_scan.verify.counters")].join(" "),
                 None => t!("check.filtered_scan.verify.rescan"),
@@ -576,3 +576,6 @@ pub fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::
     culprit_model::FindingId::new(&DECLARATION.id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys))
         .ok()
 }
+
+#[cfg(test)]
+mod tests;

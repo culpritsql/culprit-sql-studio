@@ -1,13 +1,10 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
-use culprit_core::telemetry::NativeDataset;
 #[cfg(all(test, debug_assertions))]
 mod activity_live_routes;
 #[cfg(all(test, debug_assertions))]
 mod activity_routes;
 pub(crate) mod builtin_safety;
-mod cache;
-mod catalog;
-mod logical;
+mod declared;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;
 #[cfg(test)]
@@ -28,9 +25,7 @@ use crate::{
 use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, SnapshotAcquisition, WaitSample,
     facts::mssql::bind_plan,
-    telemetry::{
-        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, TelemetryCollection, TelemetrySource,
-    },
+    telemetry::{CollectionRequest, RetainedActualPlan, TelemetrySource},
 };
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
 use culprit_model::{
@@ -49,24 +44,8 @@ use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
-use culprit_read::{FrozenSource, HistorySource, ReaderObservation, ReaderObserver, bind_profiled_source};
+use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
-
-fn builtin_guard(
-    request: &CollectionRequest,
-    admission: Option<&SourceProfileAdmission>,
-) -> Result<Option<culprit_read::NativeProfileGuard>> {
-    admission
-        .map(|admission| {
-            let policy =
-                admission.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-            if !builtin_safety::verify(policy)? {
-                return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-            }
-            admission.open_guard(request)
-        })
-        .transpose()
-}
 
 pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
@@ -79,256 +58,6 @@ impl MssqlBinding {
         let driver = MssqlProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
-    }
-
-    fn census_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_census_capture(request)?;
-        let profile = activity_approval(request, admission)?;
-        let reader = self.0.open_activity_census(&request.subject, &request.budget, profile)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
-
-    fn operational_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_operational_capture(request)?;
-        let approval = activity_approval(request, admission)?;
-        let native = self.0.open_operational(&request.subject, &request.budget, approval)?;
-        Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-    }
-    fn counter_source(
-        &self,
-        point: culprit_mssql_provider::CounterRead,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_counter_capture(point, request)?;
-        let approval = activity_approval(request, admission)?;
-        let native = self.0.open_counter_capture(point, &request.subject, &request.budget, approval)?;
-        Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-    }
-    fn settings_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_settings_capture(request)?;
-        let reader = self.0.open_settings(&request.budget, activity_approval(request, admission)?)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
-
-    fn query_history_source(
-        &self,
-        request: &CollectionRequest,
-        selection: culprit_mssql_provider::HistorySelection,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let selection = match admission.and_then(SourceProfileAdmission::history_definitions) {
-            Some(index) => selection.with_definitions(index.clone()),
-            None => selection,
-        };
-        let reader = self.0.open_query_history(selection, builtin_guard(request, admission)?)?;
-        Ok(Box::new(HistorySource::new(reader, culprit_core::facts::mssql::QueryStoreHistoryBinding)))
-    }
-
-    fn resource_history_source(
-        &self,
-        request: &CollectionRequest,
-        selection: culprit_mssql_provider::ResourceHistorySelection,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let reader = self.0.open_resource_history(selection, builtin_guard(request, admission)?)?;
-        let binding = culprit_core::facts::mssql::ResourceHistoryBinding::new(request);
-        Ok(Box::new(HistorySource::new(reader, binding)))
-    }
-
-    fn deadlock_source(
-        &self,
-        request: &CollectionRequest,
-        selection: culprit_mssql_provider::DeadlockSelection,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let native = self.0.open_deadlocks(
-            selection,
-            activity_approval(request, admission)?,
-            culprit_core::facts::mssql::deadlock_record_size,
-        )?;
-        Ok(Box::new(HistorySource::new(native, culprit_core::facts::mssql::DeadlockHistoryBinding::new(request))))
-    }
-
-    fn cleanup_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_cleanup_capture(request)?;
-        let reader = self.0.open_cleanup(&request.budget, activity_approval(request, admission)?)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
-    fn cache_entry_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
-        let binding = culprit_core::facts::mssql::prepare_cache_entry_capture(request)?;
-        let reader = self.0.open_cache_entry(focus, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn page_writers_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{prepare_writer_capture, writer_request, writer_wire_size};
-        let guard = builtin_guard(request, admission)?;
-        let lookup = writer_request(request)?;
-        let binding = prepare_writer_capture(request)?;
-        let reader = self.0.open_page_writers(lookup, &request.budget, writer_wire_size, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn page_holders_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{holder_request, holder_wire_size, prepare_holder_capture};
-        let guard = builtin_guard(request, admission)?;
-        let lookup = holder_request(request)?;
-        let binding = prepare_holder_capture(request)?;
-        let reader = self.0.open_page_holders(lookup, &request.budget, holder_wire_size, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn page_population_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let population = culprit_core::facts::mssql::page_population_request(request)?;
-        let guard = builtin_guard(request, admission)?;
-        let binding = culprit_core::facts::mssql::prepare_page_population_capture(request)?;
-        let reader = self.0.open_page_population(population, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn task_space_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let scope = culprit_core::facts::mssql::task_space_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_task_space_capture(request)?;
-        let reader = self.0.open_task_space(scope, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn worker_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let expected = culprit_core::facts::mssql::worker_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_worker_capture(request)?;
-        let reader = self.0.open_worker(expected, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn readable_secondary_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{prepare_recovery_capture, recovery_request};
-        let (origin, scope) = recovery_request(request)?;
-        let guard = builtin_guard(request, admission)?;
-        let binding = prepare_recovery_capture(request)?;
-        let reader = self.0.open_recovery(origin, scope, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn execution_profile_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{execution_profile_request, prepare_execution_capture};
-        let guard = builtin_guard(request, admission)?;
-        let focus = execution_profile_request(request)?;
-        let binding = prepare_execution_capture(request)?;
-        let reader = self.0.open_execution_profile(focus, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn current_work_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        use culprit_core::facts::mssql::{current_work_request, prepare_current_work_capture};
-        let guard = builtin_guard(request, admission)?;
-        let origin = current_work_request(request)?;
-        let binding = prepare_current_work_capture(request)?;
-        let reader = self.0.open_current_work(origin, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn compiler_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let lookup = culprit_core::facts::mssql::compiler_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_compiler_capture(request)?;
-        let reader = self.0.open_compiler(lookup, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn request_memory_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let lookup = culprit_core::facts::mssql::grant_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_grant_capture(request)?;
-        let reader = self.0.open_request_memory(lookup, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
-    fn blocking_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let lookup = culprit_core::facts::mssql::blocking_request(request)?;
-        let binding = culprit_core::facts::mssql::prepare_blocking_capture(request)?;
-        let profile = activity_approval(request, admission)?;
-        let reader = self.0.open_blocking(lookup, &request.budget, profile)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
     }
 }
 
@@ -471,213 +200,20 @@ impl Provider for MssqlBinding {
     }
 }
 
-impl MssqlBinding {
-    fn ordinary_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        use recipes::{MssqlCollectionPlan, MssqlFrozenKind};
-        match recipes::plan_collection(request)? {
-            MssqlCollectionPlan::Deadlocks(selection) => self.deadlock_source(request, selection, None),
-            MssqlCollectionPlan::ManagedInstance(selection) => {
-                let binding = culprit_core::facts::mssql::prepare_managed_instance_capture(request)?;
-                let reader = self.0.open_managed_instance(selection)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::ResourceHistory(selection) => self.resource_history_source(request, selection, None),
-            MssqlCollectionPlan::QueryHistory(selection) => self.query_history_source(request, selection, None),
-            MssqlCollectionPlan::Logical(read, request) => self.logical_source(read, &request, None),
-            MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
-            MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Counters(point), request) => {
-                self.counter_source(point, &request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Processor(point), request) => {
-                let binding = culprit_core::facts::mssql::prepare_processor_capture(point, &request)?;
-                let reader = self.0.open_processor_capture(point, &request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::LocalPoint(point), request) => {
-                let binding = culprit_core::facts::mssql::prepare_local_point(point, &request)?;
-                let reader = self.0.open_local_point(point, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
-                let binding = culprit_core::facts::mssql::prepare_pool_settings_capture(&request)?;
-                let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
-                self.missing_indexes_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ColumnstoreRowgroups, request) => {
-                let target = culprit_core::facts::mssql::columnstore_target(&request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_columnstore_capture(&request)?;
-                let native = self.0.open_columnstore(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::FullTextPopulations, request) => {
-                let target = culprit_core::facts::mssql::full_text_target(&request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_full_text_capture(&request)?;
-                let native = self.0.open_full_text(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
-                let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
-                let binding = culprit_core::facts::mssql::prepare_table_memory_capture(&request)?;
-                let native = self.0.open_table_memory(target, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(native, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
-                self.cache_entry_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
-                self.query_plan_source(point, &request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ChangeCapture(family), request) => {
-                let binding = culprit_core::facts::mssql::prepare_change_capture(&request, family)?;
-                let reader = self.0.open_change_capture(family, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Replication, request) => {
-                self.replication_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ExtendedEvents, request) => {
-                let binding = culprit_core::facts::mssql::prepare_extended_events_capture(&request)?;
-                let reader = self.0.open_extended_events(&request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
-                let binding = culprit_core::facts::mssql::prepare_backup_history_capture(&request)?;
-                let reader = self.0.open_backup_history(&request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => self.census_source(&request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => self.blocking_source(&request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::AgentJobs, request) => {
-                let binding = culprit_core::facts::mssql::prepare_agent_capture(&request)?;
-                let reader = self.0.open_agent_jobs(&request.subject, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Cleanup, request) => self.cleanup_source(&request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageWriters, request) => {
-                self.page_writers_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageHolders, request) => {
-                self.page_holders_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
-                self.page_population_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
-                self.worker_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ReadableSecondaryRecovery, request) => {
-                self.readable_secondary_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentExecutionProfile, request) => {
-                self.execution_profile_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentRequestWork, request) => {
-                self.current_work_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
-                self.compiler_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
-                self.request_memory_source(&request, None)
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Operational, request) => {
-                self.operational_source(&request, None)
-            }
-        }
-    }
-    fn builtin_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &SourceProfileAdmission,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        let policy = profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-        if policy.purpose == culprit_protocol::RecipePurpose::Baseline {
-            return recipes::profile_source(self, request, profile);
-        }
-        match profile.selector() {
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                    culprit_mssql_portable::capture::MssqlDataset::QueryCompilation,
-                )),
-            )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                    culprit_mssql_portable::capture::MssqlDataset::HyperscaleLogComponents,
-                )),
-            )) => self.logical_source(
-                culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
-                request,
-                Some(profile),
-            ),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::RetainedPlans,
-            )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::ReadableSecondaryRecovery,
-            )) => self.readable_secondary_source(request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                    culprit_mssql_portable::capture::MssqlDataset::CurrentExecutionProfile,
-                )),
-            )) => self.execution_profile_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-                self.current_work_source(request, Some(profile))
-            }
-            selector
-                if selector
-                    == culprit_core::telemetry::SourceReadQuestion::Mssql(
-                        culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation,
-                    )
-                    .selector() =>
-            {
-                self.worker_source(request, Some(profile))
-            }
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
-            )) => self.compiler_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
-            ))
-            | RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                    culprit_mssql_portable::capture::MssqlDataset::CurrentRequestMemory,
-                )),
-            )) => self.request_memory_source(request, Some(profile)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
-                    culprit_mssql_portable::capture::MssqlDataset::TaskSpace,
-                )),
-            )) => self.task_space_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
-            )) => self.page_writers_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
-            )) => self.page_holders_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
-                | culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
-            )) => self.page_population_source(request, Some(profile)),
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CacheEntryMemory,
-            )) => self.cache_entry_source(request, Some(profile)),
-            _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
-        }
-    }
-}
-
 #[async_trait::async_trait]
 impl TelemetryProvider for MssqlBinding {
+    fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
+        self.0.idle_sessions()
+    }
+    fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.0.journal_sessions(journal);
+    }
+    async fn check_lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.0.lost_read(sessions).await
+    }
     async fn telemetry_resources(
         &self,
         request: &culprit_protocol::ResourceDiscoveryRequest,
@@ -685,13 +221,15 @@ impl TelemetryProvider for MssqlBinding {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
         culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
     }
-    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {
-            TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
-            TelemetryRequest::Profiled { request, profile } if profile.qualification().is_some() => {
-                recipes::profile_source(self, request, profile)
+            TelemetryRequest::Ordinary(request) => {
+                let (read, bounded) = recipes::ordinary(request)?;
+                self.declared_source(read, &bounded, None)
             }
-            TelemetryRequest::Profiled { request, profile } => self.builtin_source(request, profile),
+            TelemetryRequest::Profiled { request, profile } => {
+                self.declared_source(recipes::profiled(request, profile)?, request, Some(profile))
+            }
         }
     }
     async fn telemetry_definitions(

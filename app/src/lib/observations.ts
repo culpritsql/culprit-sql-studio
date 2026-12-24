@@ -1,7 +1,4 @@
 import type { EngineFact } from "../gen/EngineFact";
-import type { IndexUsageScope } from "../gen/IndexUsageScope";
-import type { LoggedFailure } from "../gen/LoggedFailure";
-import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { OperationalCounter } from "../gen/OperationalCounter";
 import type { PostureSnapshot } from "../gen/PostureSnapshot";
@@ -52,14 +49,10 @@ function firstOfKind<K extends ObservationBody["kind"]>(snapshot: HasObservation
   return null;
 }
 
-export const observationsOf = (snapshot: HasObservations): Observation[] => snapshot.observations ?? [];
 export const spaces = (snapshot: HasObservations): SpaceUsage[] => allOfKind(snapshot, "space");
 export const counters = (snapshot: HasObservations): OperationalCounter[] => allOfKind(snapshot, "counter");
 export const sequences = (snapshot: HasObservations): SequenceCapacity[] => allOfKind(snapshot, "sequence");
-export const logFailures = (snapshot: HasObservations): LoggedFailure[] => allOfKind(snapshot, "log-failure");
-export const indexUsageScope = (snapshot: HasObservations): IndexUsageScope | null => firstOfKind(snapshot, "index-usage-scope");
 export const posture = (snapshot: HasObservations): PostureSnapshot | null => firstOfKind(snapshot, "posture");
 export const sourceAcquisitions = (snapshot: HasObservations): BodyOfKind<"source-acquisition">[] => allOfKind(snapshot, "source-acquisition");
-export const providerAcquisition = (snapshot: HasObservations): BodyOfKind<"provider-acquisition"> | null => firstOfKind(snapshot, "provider-acquisition");
 export type StatementCounterSnapshot = BodyOfKind<"statement-work">;
 export const statementWork = (snapshot: HasObservations): StatementCounterSnapshot | null => firstOfKind(snapshot, "statement-work");

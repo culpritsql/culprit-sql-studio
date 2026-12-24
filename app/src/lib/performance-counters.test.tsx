@@ -54,13 +54,6 @@ test("Health retains counter-only and marker-only evidence without its empty-sta
   }
 });
 
-test("withheld scalar descriptors remain an explanation with no invented zero entries", () => {
-  const report = performanceCounterReport(0);
-  report.fields_withheld = true; report.summary = t("view.performance_counters.limit.withheld");
-  const html = renderToStaticMarkup(<PerformanceCounters report={report} />);
-  expect(html).toContain(report.summary); expect(html).not.toContain("<article"); expect(html).not.toContain(EXACT_PERFORMANCE_COUNTER);
-});
-
 test("selected counters show their original database context as escaped text without borrowing a row label", () => {
   const report = performanceCounterReport(1);
   const database = "<img src=x onerror=alert(1)>";
@@ -132,7 +125,7 @@ test("withdrawn selected counters stay an unavailable selected population alongs
   const selected = performanceCounterReport(0);
   selected.population = "selected-database";
   selected.source_state = "unavailable";
-  selected.summary = t("view.performance_counters.sharing_withheld");
+  selected.summary = t("view.performance_counters.invalid");
   selected.native_counter_rows = null;
   selected.native_observations = null;
   selected.context = null;

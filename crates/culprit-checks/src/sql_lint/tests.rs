@@ -7,27 +7,25 @@ use culprit_model::profile::{
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
 };
 use culprit_model::{
-    CheckId, CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, EngineAbilities,
-    EngineId, IndexState, IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, Profile, ReadUnit,
-    ReferencedKeyLockKind, ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    CheckId, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, EngineAbilities, EngineId, IndexState,
+    IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, Profile, ReadUnit, ReferencedKeyLockKind,
+    ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
+    TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
-        IndexKeys, LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
+        LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
         SettingTextLiteral, SqlMode,
     },
     i18n::CatalogKey,
 };
 
-use super::{
-    lint_sql_outcome_with, normalized_base_type, normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with,
-};
+use super::{normalized_base_type_with, try_apply_sql_fixes_with, try_lint_sql_with};
 use culprit_check_kit::sql_lint::{
     LintStatementContext, LintSubject, LintTable, MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS,
     MAX_LINT_TOKENS_PER_STATEMENT, MAX_SUBJECT_KEY_BYTES, SqlLintCatalog, SqlLintContribution, SqlLintLimitation,
-    SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, TokenizeError, confirmed_statement_spans, contains_identifier,
-    lint_finding, split_statements, table_size_label, try_confirmed_statement_spans, try_split_statement_spans,
-    try_tokenize, unquote_ident_for_grammar,
+    SqlLintOutcome, SqlLintRefusal, SqlLintWorkload, TokenizeError, lint_finding, split_statements, table_size_label,
+    try_confirmed_statement_spans, try_contains_identifier, try_split_statement_spans, try_tokenize,
+    unquote_ident_for_grammar,
 };
 
 const FIXTURE_ID: EngineId = EngineId::from_static("fixture-lint");
@@ -41,25 +39,10 @@ impl Dialect for FixtureDialect {
         GRAMMAR.quote_strict(ident)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
+        let keys = index.keys.join(", ");
         Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match (self.quote(schema), self.quote(index)) {
-            (Ok(schema), Ok(index)) => format!("DROP INDEX {schema}.{index};"),
-            _ => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, _: &str) -> Option<String> {
-        None
-    }
-
-    fn end_session(&self, _: &str) -> Option<String> {
-        None
     }
 }
 
@@ -119,10 +102,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, _, _| false,
-    catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
-        logical_table_row_estimates: false,
-        parallel_settings: None,
-    },
+    logical_table_row_estimates: false,
     plan_work_threshold: |_| None,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
@@ -136,8 +116,6 @@ static PLAN: PlanProfile = PlanProfile {
     query_work: &culprit_model::PlanQueryWork::NONE,
     unsupported_format: None,
     deadlock_retry_detail: None,
-    deadlock_limitation: None,
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &FixtureDialect,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -155,9 +133,7 @@ static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: false,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
-    redact_database_qualifiers: false,
     preserve_subplan_references: false,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: &[],
@@ -170,8 +146,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: &[],
     plan_fact_enums: &[],
     plan_fact_catalog_keys: &[],
-    plan_ident_keep_parts: 2,
-    plan_text_syntax: 0,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -185,7 +160,6 @@ static CATALOG: CatalogProfile = CatalogProfile {
     hide_index: |_, _, _, _| None,
     unused_index_advice: |_, _| unreachable!(),
     change_setting: |_, _, _| unreachable!(),
-    public_setting_states: &[],
     default_setting_values: &[],
     database_setting: |_, _, _| None,
     supports_online_rebuild: |_| true,
@@ -205,7 +179,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
         storage_about: KEY_TEXT,
-        storage_untimed: KEY_TEXT,
         health_empty: KEY_TEXT,
         generic_plan_context: KEY_TEXT,
         statistics_freshness: StatisticsFreshness::Unavailable,
@@ -238,35 +211,9 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
-    check_support: CheckSupport {
-        deadlocks: false,
-        over_indexed: false,
-        index_usage: false,
-        filtered_scan: false,
-        scan_heavy: false,
-        duplicate_index: false,
-        unindexed_foreign_key: false,
-        plan_insights: false,
-        repeated_request: false,
-        stale_stats: false,
-        config: false,
-        server_posture: false,
-        network_posture: false,
-        backup_posture: false,
-        operational_signals: false,
-        chatty_query: false,
-        plan_warnings: false,
-        regression: false,
-        big_result: false,
-        failing_query: false,
-        large_rows: false,
-        log_volume: false,
-        planning_time: false,
-    },
     preserves_generated_index_name_case: false,
     requires_sharding_for_index_catalog: false,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: false,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
@@ -318,17 +265,14 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: KEY_TEXT,
         storage_wait_key: KEY_TEXT,
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
         can_log_slow_waits: false,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec: |_| None,
     replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
     connection_slot_uses_processes: None,
     session_wait_reports_lock_type: true,
-    session_states: &[],
     is_public_progress_phase: culprit_model::profile::no_public_progress_text,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: culprit_model::profile::no_public_progress_text,
@@ -411,7 +355,7 @@ const fn make_grammar(
         maintenance: Some(&MaintenanceGrammar { classify_non_create: |_| Ok(None), create_index: None }),
         redact_template_leads: &[],
         redact_ddl_modifiers: &[],
-        redact_parameter_header: false,
+        declares_parameters: None,
         redact_explain_forms: &[],
         redact_explain_paren_options: &[],
         redact_known_non_template_leads: &[],
@@ -422,8 +366,6 @@ const fn make_grammar(
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
         redact_pattern_operators: &[],
-        two_part_relation_leads_with_database: false,
-        redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     }
 }
@@ -511,7 +453,7 @@ fn lint(sql: &str) -> SqlLintOutcome {
     let server = sample_server();
     let tables = vec![large_orders_table()];
     let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
-    lint_sql_outcome_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
+    try_lint_sql_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload).unwrap()
 }
 
 // A table's size, as the linter's titles say it: what the snapshot knows of it, word for word.
@@ -587,10 +529,10 @@ fn workload_column_references_require_an_unambiguous_name() {
     let sql = r#"SELECT public.orders.id, nickname, "maybe_column", 'literal', /* comment */ total
                  FROM public.orders WHERE note = 'canary' -- hidden"#;
     for name in ["ID", "nickname", "total", "note"] {
-        assert!(contains_identifier(sql, name, &GRAMMAR), "{name}");
+        assert!(try_contains_identifier(sql, name, &GRAMMAR).unwrap(), "{name}");
     }
     for name in ["public", "nick", "maybe_column", "literal", "comment", "canary", "hidden"] {
-        assert!(!contains_identifier(sql, name, &GRAMMAR), "{name}");
+        assert!(!try_contains_identifier(sql, name, &GRAMMAR).unwrap(), "{name}");
     }
     let grammar = make_grammar(
         &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
@@ -600,9 +542,9 @@ fn workload_column_references_require_an_unambiguous_name() {
         HashLineComment::Disabled,
     );
     let quoted = r#"SELECT [db].[records]."actual column" FROM records"#;
-    assert!(contains_identifier(quoted, "actual column", &grammar));
+    assert!(try_contains_identifier(quoted, "actual column", &grammar).unwrap());
     for name in ["db", "actual", "column"] {
-        assert!(!contains_identifier(quoted, name, &grammar), "{name}");
+        assert!(!try_contains_identifier(quoted, name, &grammar).unwrap(), "{name}");
     }
 }
 
@@ -614,7 +556,7 @@ fn input_byte_bound_refuses_before_lexing() {
     let refusal = SqlLintRefusal::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES };
     assert_eq!(try_split_statement_spans(&oversized, &GRAMMAR).err(), Some(refusal.clone()));
     assert_eq!(try_confirmed_statement_spans(&oversized, &GRAMMAR), Err(refusal.clone()));
-    assert!(!contains_identifier(&oversized, "select", &GRAMMAR));
+    assert!(try_contains_identifier(&oversized, "select", &GRAMMAR).is_err());
 
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
@@ -627,13 +569,6 @@ fn input_byte_bound_refuses_before_lexing() {
     assert_eq!(
         try_apply_sql_fixes_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload),
         Err(refusal)
-    );
-
-    let outcome = lint_sql_outcome_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload);
-    assert!(outcome.findings.is_empty());
-    assert_eq!(
-        outcome.limitations,
-        vec![SqlLintLimitation::InputTooLarge { bytes: oversized.len(), max_bytes: MAX_LINT_SQL_BYTES }]
     );
 }
 
@@ -648,11 +583,11 @@ fn confirmed_spans_scans_many_hashes_in_linear_time() {
     );
     let hashes = "#".repeat(100_000);
     let inside_literal = format!("SELECT '{hashes}'; SELECT 2;");
-    let confirmed = confirmed_statement_spans(&inside_literal, &HASH_GRAMMAR);
+    let confirmed = try_confirmed_statement_spans(&inside_literal, &HASH_GRAMMAR).unwrap();
     assert_eq!(confirmed.len(), 2);
 
     let active_hash = format!("SELECT 1; SELECT '{hashes}'; SELECT 2 #bad; SELECT 3;");
-    let confirmed = confirmed_statement_spans(&active_hash, &HASH_GRAMMAR);
+    let confirmed = try_confirmed_statement_spans(&active_hash, &HASH_GRAMMAR).unwrap();
     assert_eq!(confirmed.len(), 2, "only statements before the active hash are confirmed");
 }
 
@@ -690,8 +625,8 @@ fn contribution_keywords_volatile_functions_and_type_aliases_drive_portable_rule
         "{volatile:?}"
     );
 
-    assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
-    assert_eq!(normalized_base_type("int4"), "int4");
+    assert_eq!(normalized_base_type_with("bigint(20) unsigned", &[]), "bigint unsigned");
+    assert_eq!(normalized_base_type_with("int4", &[]), "int4");
     assert_eq!(normalized_base_type_with("int4", FIXTURE_CONTRIBUTION.type_aliases), "integer");
 }
 
@@ -708,9 +643,11 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
         HashLineComment::Disabled,
     );
 
-    assert_eq!(confirmed_statement_spans("SELECT 1; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).len(), 2);
+    assert_eq!(try_confirmed_statement_spans("SELECT 1; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).unwrap().len(), 2);
     // Semicolon aligns across backslash modes, but canonical scanner token spans diverge.
-    assert!(confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).is_empty());
+    assert!(
+        try_confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).unwrap().is_empty()
+    );
     // Unclosed string, block comment, dollar-quote, or quoted identifier anywhere in the script fails closed.
     for sql in [
         "SELECT 1; SELECT 'unclosed",
@@ -718,7 +655,7 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
         "SELECT 1; SELECT $tag$unclosed",
         "SELECT 1; SELECT \"unclosed",
     ] {
-        assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
+        assert!(try_confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).unwrap().is_empty(), "{sql}");
     }
 }
 
@@ -779,21 +716,33 @@ fn confirmed_spans_compare_span_kind_with_double_quote_tolerance_only_when_decla
     // Without unambiguous_double_quoted_identifiers, a double-quoted token disagrees in span kind
     // across DoubleQuote::{Identifier, String} even when byte ranges match.
     assert!(
-        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).is_empty()
+        try_confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR)
+            .unwrap()
+            .is_empty()
     );
-    assert_eq!(confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR).len(), 2);
+    assert_eq!(
+        try_confirmed_statement_spans("SELECT orders FROM t; SELECT 2;", &AMBIGUOUS_DOUBLE_QUOTE_GRAMMAR)
+            .unwrap()
+            .len(),
+        2
+    );
 
     // With unambiguous_double_quoted_identifiers, identical-range QuotedIdentifier/StringLiteral
     // disagreement on double-quoted tokens is tolerated, while any byte-range disagreement still refuses.
     assert_eq!(
-        confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).len(),
+        try_confirmed_statement_spans(r#"SELECT "orders" FROM t; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
+            .len(),
         2
     );
     assert!(
-        confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR).is_empty()
+        try_confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
+            .is_empty()
     );
     assert!(
-        confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+        try_confirmed_statement_spans(r#"SELECT "a\"b", "c\"d"; SELECT 2;"#, &UNAMBIGUOUS_DQ_DUAL_BACKSLASH_GRAMMAR)
+            .unwrap()
             .is_empty()
     );
 }
@@ -940,3 +889,5 @@ fn script_limitation_keeps_findings_but_withholds_all_edits() {
         Ok((script_with_subject_limitation, 0))
     );
 }
+
+mod statements;

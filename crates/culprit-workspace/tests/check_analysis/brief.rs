@@ -572,7 +572,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
         .expect("timeline"),
     );
     let mut f = finding(&report, "chatty-query:").clone();
-    (f.inactive, f.last_seen) = (true, Some(first.into()));
+    (f.inactive, f.last_seen) = (true, Some(culprit_model::UtcInstant::parse(first).unwrap()));
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
         let roster =
@@ -588,7 +588,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     assert!(!section.contains("before the scan's data ends"), "{section}");
 
     // Seen later than the first scan, it ran until about then.
-    f.last_seen = Some("2026-10-12T14:31:51Z".into());
+    f.last_seen = Some(culprit_model::UtcInstant::parse("2026-10-12T14:31:51Z").unwrap());
     let section = codebase(&{
         let report: &culprit_core::Report = &report;
         let roster =
@@ -610,7 +610,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     };
     let stop = |report: &mut Report, last: &str| {
         for (i, f) in report.findings.iter_mut().enumerate() {
-            (f.inactive, f.last_seen) = (i == 0, Some(last.into()));
+            (f.inactive, f.last_seen) = (i == 0, Some(culprit_model::UtcInstant::parse(last).unwrap()));
         }
     };
     stop(&mut report, first);

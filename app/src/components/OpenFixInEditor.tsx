@@ -1,24 +1,16 @@
 import { SquarePen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import type { Engine } from "../gen/Engine";
 import { api } from "../lib/api";
 import { admitEngine } from "../lib/engines";
 import { t } from "../lib/i18n";
 import { openEditor } from "../lib/navigation";
+import { useResource } from "../lib/use-resource";
 
 export function useCanOpenFixInEditor(sql: string | null | undefined, engine: Engine): boolean {
-  const [checked, setChecked] = useState<{ sql: string; engine: Engine; canOpen: boolean }>();
-  useEffect(() => {
-    if (!sql || !admitEngine(engine)) return;
-    let live = true;
-    void api().then(async (client) => {
-      if (!live) return;
-      const result = await client.prepareEditorSql(engine, sql);
-      if (live) setChecked({ sql, engine, canOpen: result.can_open });
-    }).catch(() => { if (live) setChecked(undefined); });
-    return () => { live = false; };
-  }, [sql, engine]);
-  return checked?.sql === sql && checked?.engine === engine && checked.canOpen;
+  const draft = useMemo(() => sql && admitEngine(engine) ? { sql, engine } : null, [sql, engine]);
+  const prepared = useResource(draft, async ({ sql, engine }, signal) => (await api(signal)).prepareEditorSql(engine, sql));
+  return prepared.status === "ready" && prepared.value.can_open;
 }
 
 export function OpenFixInEditor({ sql, engine, className, title }: {

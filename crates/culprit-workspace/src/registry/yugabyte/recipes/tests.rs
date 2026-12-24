@@ -11,7 +11,6 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
-use culprit_yugabyte_provider::{activity_budget, progress_budget};
 
 fn driver() -> YugabyteProvider {
     YugabyteProvider::new(&ConnectionSpec {
@@ -50,13 +49,6 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         let request = request(registration, CollectionBudget::default());
         assert_eq!(descriptor, bind_descriptor(registration));
         assert_eq!(descriptor.admission, RecipeAdmission::Unqualified);
-        assert_eq!(
-            descriptor.version,
-            match registration.route {
-                Route::Activity | Route::MaintenanceProgress | Route::Operational => 2,
-                _ => 1,
-            }
-        );
         assert!(descriptor.accepts(&request));
         assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
         let source = open(&driver, &request).unwrap();
@@ -117,13 +109,11 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget, activity_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 8);
             assert_eq!(bounded.budget.max_snapshot_rows, 500);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::MaintenanceProgress) {
-            assert_eq!(bounded.budget, progress_budget(&maximum));
             assert_eq!(bounded.budget.max_queries, 10);
             assert_eq!(bounded.budget.max_snapshot_rows, 1);
             assert_eq!(bounded.budget.page_rows, 1);

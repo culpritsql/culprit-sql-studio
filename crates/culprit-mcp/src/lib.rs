@@ -9,6 +9,8 @@
 mod audit;
 mod init;
 mod locks;
+#[cfg(test)]
+mod record_names;
 mod warehouse;
 pub use warehouse::WarehouseDelegation;
 mod disclosure;
@@ -17,6 +19,7 @@ mod view;
 
 use audit::RequestAudit;
 use culprit_workspace::agent::AgentReadFailure;
+use culprit_workspace::presentation::disclosed::Disclosed;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -274,7 +277,6 @@ impl CulpritMcp {
                             let provider_operation = provider_operation?;
                             self.handle_started(
                                 client,
-                                tool,
                                 call,
                                 operation,
                                 provider_operation,
@@ -319,7 +321,7 @@ impl CulpritMcp {
                     };
                     #[cfg(test)]
                     let completed = match override_result {
-                        Some(output) => CompletedTool::plain(output()),
+                        Some(output) => CompletedTool::plain(output().map(Disclosed::without_evidence)),
                         None => completed,
                     };
                     completed
@@ -370,7 +372,6 @@ impl CulpritMcp {
     async fn handle_started(
         &self,
         client: &str,
-        tool: &str,
         call: tools::ToolCall,
         operation: culprit_model::error::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
@@ -378,7 +379,7 @@ impl CulpritMcp {
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
         let result =
-            self.dispatch(client, tool, call, operation.clone(), provider_observation, warehouse_cancellation).await?;
+            self.dispatch(client, call, operation.clone(), provider_observation, warehouse_cancellation).await?;
         if let Some(operation) = operation {
             tools::check_local_operation(&operation)?;
         }
@@ -387,7 +388,7 @@ impl CulpritMcp {
 }
 
 struct CompletedTool {
-    result: culprit_model::error::Result<Value, AgentReadFailure>,
+    result: culprit_model::error::Result<Disclosed<Value>, AgentReadFailure>,
     acquisition: Option<culprit_core::ProviderAcquisitionReport>,
     original_failure: Option<culprit_model::error::Error>,
 }
@@ -414,7 +415,7 @@ impl CompletedTool {
         let acquisition = self.acquisition.map(tools::response::wire_value).transpose()?;
         let failed = self.result.is_err();
         let mut body = match self.result {
-            Ok(value) => value,
+            Ok(value) => value.into_inner(),
             Err(error) => {
                 let mut value = json!({"error": Self::published_error(&error)});
                 if let Some(original) = self.original_failure {
@@ -426,14 +427,14 @@ impl CompletedTool {
         if let (Some(report), Some(object)) = (acquisition, body.as_object_mut()) {
             object.insert("provider_acquisition".into(), report);
         }
-        tools::response::tool_result(&body, failed)
+        tools::response::tool_result(body, failed)
     }
 
-    fn plain(result: culprit_model::error::Result<Value>) -> Self {
+    fn plain(result: culprit_model::error::Result<Disclosed<Value>>) -> Self {
         Self::operation(result.map_err(AgentReadFailure::Ordinary))
     }
 
-    fn operation(result: culprit_model::error::Result<Value, AgentReadFailure>) -> Self {
+    fn operation(result: culprit_model::error::Result<Disclosed<Value>, AgentReadFailure>) -> Self {
         Self { result, acquisition: None, original_failure: None }
     }
 }

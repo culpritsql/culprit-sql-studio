@@ -1,6 +1,5 @@
 use super::super::retained::{Capture, Factory, read_capture};
 use super::*;
-use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_model::{
     error::{ErrorCode, Result},
@@ -8,6 +7,7 @@ use culprit_model::{
     plan::DefinitionPayload,
     replication::NativeReplicationSample,
 };
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, ReadQueryMetrics, SourceShutdown};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;

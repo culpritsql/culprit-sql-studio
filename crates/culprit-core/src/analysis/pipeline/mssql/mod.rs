@@ -23,27 +23,20 @@ pub(crate) mod cleanup;
 pub(crate) mod compilation;
 pub(crate) mod compiler_admission;
 pub(crate) mod completed_spills;
-pub(super) mod configured_log_rates;
 pub(super) mod counter_ratios;
 pub(crate) mod database_properties;
 pub(crate) mod full_text_populations;
-pub(crate) mod hyperscale_log_components;
 pub(crate) mod index_configuration;
 pub(crate) mod indexed_views;
 pub(crate) mod instance_resources;
 pub(crate) mod managed_instance_resources;
-pub(crate) mod memory_clerks;
 pub(crate) mod numa_nodes;
 pub(crate) mod page_server_reads;
 pub(crate) mod performance_counters;
-pub(crate) mod pool_settings;
-pub(crate) mod query_runtime_fragments;
-pub(crate) mod query_wait_fragments;
 pub(crate) mod storage;
 pub(crate) mod table_full_text;
 pub(crate) mod table_memory;
 pub(crate) mod table_temporal;
-pub(crate) mod tempdb_metadata_memory;
 
 pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
     let captured = crate::facts::mssql::memory_failures(snapshot)?;

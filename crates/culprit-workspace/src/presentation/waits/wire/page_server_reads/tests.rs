@@ -68,7 +68,7 @@ fn data(count: usize) -> Box<Report> {
         source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_model::LocalizedText::raw("private-native-error-canary")),
+        reason: Some(culprit_model::LocalizedText::engine("private-native-error-canary")),
     }];
     data
 }
@@ -238,7 +238,7 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
         preview_truncated: false,
         unavailable: None,
         unavailable_explanation: None,
-        explanation: "private-stale-binding-canary".into(),
+        explanation: culprit_model::i18n::ReportText::display_only("private-stale-binding-canary"),
     }));
     data.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(stale)));
     let value = compact(&data);
@@ -286,7 +286,7 @@ fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_with
         preview_truncated: true,
         unavailable: None,
         unavailable_explanation: None,
-        explanation: String::new(),
+        explanation: culprit_model::i18n::ReportText::display_only(""),
     }));
     let value = super::compact(&report, Origin::Capture(&read), None).unwrap();
     assert_eq!(value["definition_read"]["namespace"], "unverified");

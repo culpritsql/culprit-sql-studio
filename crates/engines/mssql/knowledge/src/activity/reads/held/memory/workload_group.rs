@@ -7,34 +7,33 @@ const STORED_OBJECT: &str = "sys.resource_governor_workload_groups";
 pub use crate::activity::supports_workload_group as supports_platform;
 use crate::activity::{WORKLOAD_GROUP_EDITIONS as NATIVE_EDITIONS, WORKLOAD_GROUP_MIN_MAJOR as MIN_NATIVE_MAJOR};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const KEYS: &[&str] = &["group_id", "pool_id"];
 
 pub struct Field {
     pub name: &'static str,
-    read: fn(&NativeRow, &str) -> Result<Option<String>>,
-    assign: fn(&mut MssqlWorkloadGroupTempdbObservation, Option<String>),
+    /// Returns whether the server had a value.
+    read: fn(&mut MssqlWorkloadGroupTempdbObservation, &NativeRow, &str) -> Result<bool>,
 }
 
 pub const FIELDS: &[Field] = &[
     Field {
         name: "statistics_start_time",
-        read: |row, name| optional_text(row, name),
-        assign: |group, value| group.statistics_started_without_offset = value,
+        read: |group, row, name| fields::set(&mut group.statistics_started_without_offset, optional_text(row, name)?),
     },
     Field {
         name: "tempdb_data_space_kb",
-        read: |row, name| optional_counter(row, name),
-        assign: |group, value| group.current_kibibytes = value,
+        read: |group, row, name| fields::set(&mut group.current_kibibytes, optional_count(row, name)?),
     },
     Field {
         name: "peak_tempdb_data_space_kb",
-        read: |row, name| optional_counter(row, name),
-        assign: |group, value| group.peak_kibibytes = value,
+        read: |group, row, name| fields::set(&mut group.peak_kibibytes, optional_count(row, name)?),
     },
     Field {
         name: "total_tempdb_data_limit_violation_count",
-        read: |row, name| optional_counter(row, name),
-        assign: |group, value| group.limit_violations = value,
+        read: |group, row, name| fields::set(&mut group.limit_violations, optional_count(row, name)?),
     },
 ];
 pub const LIMITS: &[&str] = &["group_max_tempdb_data_mb", "group_max_tempdb_data_percent"];
@@ -143,10 +142,9 @@ impl Layout {
         };
         let mut has_value = false;
         for field in FIELDS {
-            let value = (field.read)(row, &alias(field.name))?;
-            has_value |= value.is_some();
-            fields::record_column(grant, inventory_name(field.name), value.is_none());
-            (field.assign)(&mut observation, value);
+            let known = (field.read)(&mut observation, row, &alias(field.name))?;
+            has_value |= known;
+            fields::record_column(grant, inventory_name(field.name), !known);
         }
         match (&group, &pool) {
             (None, None) if !has_value => return Ok(()),
@@ -185,3 +183,6 @@ fn stored_limits(
         _ => Err(invalid_data()),
     }
 }
+
+#[cfg(test)]
+mod tests;

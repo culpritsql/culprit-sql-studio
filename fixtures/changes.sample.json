@@ -399,7 +399,11 @@
   "source": "query-store",
   "summary": "Database time rose 1.9\u00d7 for the time covered: 1 min over 20 min before, 2 min over 15 min since. 1 query got slower and 7 queries are new. Around then: a mark (\"deploy v2.3.0\") and a statistics update.",
   "threshold": 1.5,
-  "unchanged": 0
+  "unchanged": 0,
+  "workload": {
+   "direction": "rose",
+   "ratio": 1.8935712168219865
+  }
  },
  "mysql-demo": {
   "baseline": {
@@ -523,7 +527,11 @@
   "source": "scans",
   "summary": "Database time rose 4.3\u00d7 for the time covered: 161 ms over 2.0 s before, 1.0 s over 3.0 s since. 1 query got slower. Around then: an index change.",
   "threshold": 1.5,
-  "unchanged": 0
+  "unchanged": 0,
+  "workload": {
+   "direction": "rose",
+   "ratio": 4.3322781485691015
+  }
  },
  "pg-demo": {
   "baseline": {
@@ -625,6 +633,10 @@
   "source": "scans",
   "summary": "Database time rose 211\u00d7 for the time covered: 2 ms over 2.0 s before, 497 ms over 3.0 s since. 1 query got slower. Around then: an index change.",
   "threshold": 1.5,
-  "unchanged": 0
+  "unchanged": 0,
+  "workload": {
+   "direction": "rose",
+   "ratio": 211.38013018360635
+  }
  }
 }

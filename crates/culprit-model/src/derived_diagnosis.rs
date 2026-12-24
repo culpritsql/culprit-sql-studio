@@ -186,6 +186,8 @@ pub struct DerivedCheckEvaluation {
     pub missing: Vec<Capability>,
     /// Assessed query identities, never executions, incidents or a complete native workload count.
     pub assessed_queries: u32,
+    /// How many cases the check found beyond the worst it lists. A finding it no longer lists may be one of them.
+    pub unlisted: u32,
 }
 
 /// Selection and interpretation gaps are separate from EOF-completeness of available selected bodies.

@@ -2,12 +2,12 @@
 
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
-use crate::collector::{
+use culprit_admission::SourceGate;
+use culprit_model::{error_detail::CollectionStop, plan::digest, time::ObservationBounds};
+use culprit_native_collector::collector::{
     capture::{self},
     outbox::Outbox,
 };
-use culprit_admission::SourceGate;
-use culprit_model::{error_detail::CollectionStop, plan::digest, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryRange,
 };
@@ -20,11 +20,12 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 fn request() -> CollectionRequest {
-    let native_entries = bounded_budget(&CollectionBudget::upper_limits()).max_snapshot_rows;
+    let native_entries =
+        Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::upper_limits()).max_snapshot_rows;
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: bounded_budget(&CollectionBudget {
+        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget {
             max_snapshot_rows: native_entries,
             page_rows: 20,
             page_bytes: 32 * 1024,
@@ -46,7 +47,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        crate::collector::capture::test_capture_admission(),
+        culprit_native_collector::collector::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )
@@ -117,7 +118,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
             let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
                 panic!("no SQL or synthetic runtime")
             };
-            assert!(bounds.contains(&sample.observed_at));
+            assert!(bounds.contains(sample.observed_at.as_str()));
             assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
             assert!(
                 sample.identity.qualifiers.contains_key("userid")

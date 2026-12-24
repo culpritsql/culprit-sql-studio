@@ -34,37 +34,6 @@ export function commonIoContext(files: readonly FileIo[]): FileIo["context"] | n
   return tally.reduce<(typeof tally)[number] | null>((best, entry) => (best == null || entry.count > best.count ? entry : best), null)?.context ?? null;
 }
 
-function sameMeasurement(left: FileIo, right: FileIo): boolean {
-  return left.kind === right.kind && left.database === right.database && sameIoContext(left.context, right.context) &&
-    (left.scope ?? null) === (right.scope ?? null) && (left.stats_reset ?? null) === (right.stats_reset ?? null) &&
-    (left.write_operation ?? null) === (right.write_operation ?? null);
-}
-
-/** This average covers one native storage-operation population, not unlike cache/replica/request counters. */
-export function storageAverage(files: FileIo[], write: boolean): { ms: number; kind: "reads" | "writes" | "flushes" } | null {
-  if (files.some((file) => {
-    const n = write ? file.writes : file.reads;
-    const ms = write ? file.write_ms : file.read_ms;
-    return !Number.isFinite(n) || n < 0 || (ms != null && (!Number.isFinite(ms) || ms < 0 || (n === 0 && ms > 0)));
-  })) return null;
-  const measured = files.filter((file) => (write ? file.writes : file.reads) > 0);
-  const first = measured[0];
-  if (!first) return null;
-  let operations = 0;
-  let milliseconds = 0;
-  for (const file of measured) {
-    const n = write ? file.writes : file.reads;
-    const ms = write ? file.write_ms : file.read_ms;
-    if ((write ? file.context.write : file.context.read) !== "storage-operation" ||
-      !sameMeasurement(first, file) || ms == null || !Number.isFinite(ms) || ms < 0 || !Number.isFinite(n)) return null;
-    operations += n;
-    milliseconds += ms;
-  }
-  if (!Number.isFinite(operations) || !Number.isFinite(milliseconds)) return null;
-  const average = milliseconds / operations;
-  return Number.isFinite(average) ? { ms: average, kind: write ? (first.write_operation === "flush" ? "flushes" : "writes") : "reads" } : null;
-}
-
 export function ioContext(context: FileIo["context"]): string {
   const text = t("core.io.context", {
     reads: t("core.io.accounting", { accounting: context.read }),

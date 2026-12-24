@@ -38,6 +38,16 @@ pub trait NativeSourceScope: Send + Sync {
     ) -> bool {
         source.focused_request_memory_result().is_none() && source.focused_compilation_admission().is_none()
     }
+
+    /// Only the owner of a failed read's queries can tell a capability check from a read that may have returned rows.
+    fn only_probed_profile(
+        &self,
+        _metrics: &crate::telemetry::ReadWorkMetrics,
+        _first: &culprit_protocol::ReadConnectionPhase,
+        _code: culprit_model::ErrorCode,
+    ) -> bool {
+        false
+    }
 }
 
 impl NativeSourceScope for super::Portable {}

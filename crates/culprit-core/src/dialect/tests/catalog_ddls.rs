@@ -1,5 +1,4 @@
 use super::{ColumnInfo, IndexStat, TableDdlRenderer, TableStat};
-use crate::signals::TableStorage;
 use culprit_model::engine_access::EngineAccess;
 use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
@@ -39,7 +38,7 @@ fn base_table(schema: &str, name: &str) -> TableStat {
             kind: Some("table".into()),
             definition: None,
         },
-        mssql: None,
+        native: None,
     }
 }
 
@@ -181,20 +180,12 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     assert!(
         !render(yugabyte, TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[], &[])).contains("CREATE TABLE")
     );
-    yb_table.storage = Some(TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            hot_updates: None,
-            new_page_updates: None,
-            fillfactor: None,
-            bloat_bytes: None,
-            counter_hours: None,
-            planner_rows: None,
-            options: Vec::new(),
-            partition_expiry: None,
-        },
-        hypertable: None,
-        docdb: Some(DocdbTable { tablets: Some(3), hash_key_columns: Some(2), colocated: false, tablegroup: None }),
-    });
+    yb_table.native = Some(crate::NativeTableFacts::Yugabyte(DocdbTable {
+        tablets: Some(3),
+        hash_key_columns: Some(2),
+        colocated: false,
+        tablegroup: None,
+    }));
     let yb_pk = IndexStat {
         base: culprit_model::catalog::IndexStat {
             schema: "public".into(),
@@ -206,6 +197,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             filter: None,
             is_unique: true,
             is_primary_key: true,
+            is_exclusion: false,
             is_clustered: false,
             is_disabled: false,
             state: None,
@@ -225,18 +217,19 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             counters_since: None,
             filter_facts: None,
         },
-        mssql: None,
-        contention: None,
-        docdb: Some(DocdbIndex { hash_columns: vec!["tenant".into(), "id".into()], tablets: Some(3) }),
+        native: Some(crate::NativeIndexFacts::Yugabyte(DocdbIndex {
+            hash_columns: vec!["tenant".into(), "id".into()],
+            tablets: Some(3),
+        })),
     };
-    let incomplete_key = IndexStat { docdb: None, ..yb_pk.clone() };
+    let incomplete_key = IndexStat { native: None, ..yb_pk.clone() };
     let missing_key = TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[&incomplete_key], &[]);
     let [item] = missing_key.items.as_slice() else { panic!("one missing sharding note") };
     assert!(item.sql.is_none());
     assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.primary_key_sharding_missing")));
     for hashes in [vec!["unrelated", "id"], vec!["id", "tenant"], vec!["tenant"], vec!["tenant", "tenant"]] {
         let mut disputed = yb_pk.clone();
-        disputed.docdb.as_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
+        disputed.docdb_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
         let definition = TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[&disputed], &[]);
         assert!(definition.items.iter().all(|item| item.sql.is_none()));
         assert_eq!(definition.items[0].note, item.note);

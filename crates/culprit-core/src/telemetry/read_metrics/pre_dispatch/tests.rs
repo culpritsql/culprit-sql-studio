@@ -237,9 +237,10 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
         cancellations: 0,
         unconfirmed_cancellations: 0,
         stop_causes: vec![],
-        rows_decoded: "0".into(),
-        charged_value_bytes: "0".into(),
+        rows_decoded: culprit_model::Counter::new(0),
+        charged_value_bytes: culprit_model::Counter::new(0),
         client_elapsed_ms: 0.0,
+        slowest: None,
     });
     dispatched.connection_work = failed_roster(1).connection_work;
     assert!(dispatched.is_valid());
@@ -316,7 +317,13 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
-    let empty = empty_read_metrics();
+    let empty = culprit_protocol::read_metrics::ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![],
+        native_session_work: None,
+    };
     let phase =
         || ReadPhaseAccounting { queries: 0, metrics: Box::new(empty.clone()), session_setup: Box::new(empty.clone()) };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(

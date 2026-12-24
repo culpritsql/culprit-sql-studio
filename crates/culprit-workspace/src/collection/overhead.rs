@@ -1,7 +1,7 @@
 //! Local acquisition accounting needs neither source configuration nor native/warehouse access.
-use crate::collector::outbox::Outbox;
 use culprit_core::{SourceOverheadEvidence, SourceOverheadReport};
 use culprit_model::{error::Result, t};
+use culprit_native_collector::collector::outbox::Outbox;
 use std::path::Path;
 
 /// Inspect one allocated local attempt, including failure before source description or unsettled native work.

@@ -2,6 +2,6 @@
 import type { Message } from "./Message";
 
 /**
- * A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
+ * A saved family retains complete original evidence, or the reason why it is missing.
  */
 export type RecordedRead<Read> = { "kind": "captured", read: Read, } | { "kind": "unavailable", reason: Message, };

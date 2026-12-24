@@ -44,9 +44,9 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let query_id = query.id.clone();
     query.plan_history = Some(PlanHistory {
-        source: LocalizedText::raw("Saved plan"),
+        source: LocalizedText::engine("Saved plan"),
         kind: PlanHistoryKind::Cache,
-        note: LocalizedText::raw("Different measurement period"),
+        note: LocalizedText::engine("Different measurement period"),
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(plan("mssql-seek.sqlplan")),
     });
@@ -283,7 +283,7 @@ fn exports_redact_literals_in_every_format_and_engine() {
                 assert!(!leaks(out, literal), "{engine:?}: {literal} leaked into an export:\n{out}");
             }
         }
-        let unredacted = ExportOptions { redact: false, ..ExportOptions::default() };
+        let unredacted = ExportOptions::for_local_reader();
         let md = crate::fixture_admission::fixture_plan_file(
             &a,
             "Plan",
@@ -346,7 +346,7 @@ fn native_exports_keep_their_format_and_open_again() {
 }
 
 #[test]
-fn sql_server_exports_drop_the_database_name() {
+fn sql_server_exports_name_the_database_and_drop_the_values() {
     let a = plan("mssql-seek.sqlplan");
     let raw = a.raw.clone().unwrap();
     assert!(raw.contains("[culprit_demo]"), "fixture names its database");
@@ -368,7 +368,7 @@ fn sql_server_exports_drop_the_database_name() {
     )
     .unwrap()
     .contents;
-    assert!(!md.contains("culprit_demo") && !html.contains("culprit_demo"));
+    assert!(md.contains("culprit_demo") || html.contains("culprit_demo"), "{md}");
 }
 
 #[test]
@@ -377,15 +377,12 @@ fn html_exports_are_self_contained_and_escaped() {
     crate::plan_boundary::edit(&mut a, |plan| {
         plan.statement = Some("SELECT '<script>alert(1)</script>' AS x FROM \"<b>\"".into())
     });
-    let options = ExportOptions {
-        redact: false,
-        notes: vec![ExportNote {
-            title: "<img src=x onerror=alert(1)>".into(),
-            detail: None,
-            fix: None,
-            node: Some(0),
-        }],
-    };
+    let options = ExportOptions::for_local_reader().with_notes(vec![ExportNote {
+        title: "<img src=x onerror=alert(1)>".into(),
+        detail: None,
+        fix: None,
+        node: Some(0),
+    }]);
     let html = crate::fixture_admission::fixture_plan_file(
         &a,
         "<Plan & co>",
@@ -407,15 +404,12 @@ fn html_exports_are_self_contained_and_escaped() {
 #[test]
 fn notes_from_insights_appear_in_every_format() {
     let a = plan("mysql-scan.json");
-    let options = ExportOptions {
-        redact: true,
-        notes: vec![ExportNote {
-            title: "Full scan of orders".into(),
-            detail: Some("Reads every row to return a few.".into()),
-            fix: Some("Index orders (status).".into()),
-            node: None,
-        }],
-    };
+    let options = ExportOptions::default().with_notes(vec![ExportNote {
+        title: "Full scan of orders".into(),
+        detail: Some("Reads every row to return a few.".into()),
+        fix: Some("Index orders (status).".into()),
+        node: None,
+    }]);
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
         let out = crate::fixture_admission::fixture_plan_file(&a, "Plan", format, &options, "2026-11-22 12:30 UTC")
             .unwrap()
@@ -436,13 +430,11 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
         let owner = roster.require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
-        let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&report);
         for finding in &report.findings {
             use culprit_plans::export::{markdown::text, svg::escape};
-            use culprit_workspace::presentation::mask::mask_finding_id_for_redaction;
 
             let public = culprit_core::redact::redact_finding_in(finding, admitted.snapshot()).unwrap();
-            let public_id = mask_finding_id_for_redaction(finding, &masker);
+            let public_id = finding.id.to_string();
             let options = ExportOptions::default();
             let markdown = export::finding_markdown_in(&admitted, finding, &options).unwrap();
             let html = export::finding_html_in(&admitted, finding, &options).unwrap();
@@ -530,7 +522,7 @@ fn verification_reads_fixed_still_present_and_new_for_every_engine() {
         }
         let unknown = compare_reports(&before, &after, &["no-such:id".into()]);
         assert_eq!(unknown.findings[0].status, VerifyStatus::Unknown);
-        let md = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+        let md = export::verification_markdown(&v, &ExportOptions::for_local_reader());
         assert!(md.contains("✅ Fixed") && md.contains("🆕 New"), "{file}");
         let redacted_md = export::verification_markdown(&v, &ExportOptions::default());
         assert!(redacted_md.contains("✅ Fixed") && redacted_md.contains("🆕 New"), "{file}");
@@ -688,7 +680,8 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
                 if fixture_name == "mysql-demo.report.json" && finding.check.as_str() == "failing-query" {
                     saw_mysql_failing_query = true;
                     assert!(finding.summary.contains("1205 lock wait timeout"));
-                    assert_eq!(redacted.title, "An update of orders fails 28% of the time ([redacted])");
+                    // MySQL documents this error, so a shared copy names it. It hides the text of any other.
+                    assert_eq!(redacted.title, "An update of orders fails 28% of the time (1205 lock wait timeout)");
                     assert_eq!(sentence_count(&redacted.summary), 4);
                     let ids = message_ids(redacted_summary);
                     assert!(
@@ -704,13 +697,8 @@ fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
                         redacted.summary
                     );
                     assert!(
-                        redacted.summary.contains("[redacted]"),
-                        "mysql failing-query redacted summary must mask engine error: {}",
-                        redacted.summary
-                    );
-                    assert!(
-                        !redacted.summary.contains("1205 lock wait timeout"),
-                        "mysql failing-query redacted summary leaked engine error: {}",
+                        redacted.summary.contains("the recent ones were 1205 lock wait timeout."),
+                        "mysql failing-query redacted summary must name the documented error: {}",
                         redacted.summary
                     );
                 }
@@ -837,13 +825,7 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
             r.snapshot.observations.clear();
             r.snapshot.pressure = None;
             r.snapshot.options = None;
-            r.snapshot.plan_cache = None;
-            r.snapshot.tuning = None;
-            r.snapshot.suspect_pages = None;
-            r.snapshot.escalations_before = None;
-            r.snapshot.compilations_before = None;
-            r.snapshot.contention_before = None;
-            r.snapshot.redaction_stamps = None;
+            r.snapshot.native = None;
             r.assessments.clear();
             let mut query = base_query.clone();
             query.id = "q-hostile".into();
@@ -860,15 +842,12 @@ fn workspace_finding_export_notes_quote_and_escape_hostile_plan_names_across_all
                 vec![culprit_model::finding::QueryRef { id: "q-hostile".into(), note: None, plan_node: Some(1) }];
             r.findings = vec![finding.clone()];
             let resolved = crate::fixture_admission::admit_report(&r);
-            let options = ExportOptions {
-                redact: true,
-                notes: vec![ExportNote {
-                    title: "Check hostile node".into(),
-                    detail: Some("Hostile step note".into()),
-                    fix: Some("Fix note".into()),
-                    node: Some(1),
-                }],
-            };
+            let options = ExportOptions::default().with_notes(vec![ExportNote {
+                title: "Check hostile node".into(),
+                detail: Some("Hostile step note".into()),
+                fix: Some("Fix note".into()),
+                node: Some(1),
+            }]);
 
             let q_rel = grammar.quote_strict(rel_raw).unwrap();
             let md = export::finding_markdown_in(&resolved, &finding, &options).unwrap();
@@ -986,13 +965,7 @@ fn workspace_finding_markdown_step_escapes_table_name_not_structural_bold() {
         r.snapshot.observations.clear();
         r.snapshot.pressure = None;
         r.snapshot.options = None;
-        r.snapshot.plan_cache = None;
-        r.snapshot.tuning = None;
-        r.snapshot.suspect_pages = None;
-        r.snapshot.escalations_before = None;
-        r.snapshot.compilations_before = None;
-        r.snapshot.contention_before = None;
-        r.snapshot.redaction_stamps = None;
+        r.snapshot.native = None;
         r.assessments.clear();
         let mut query = base_query.clone();
         query.id = "q-step".into();

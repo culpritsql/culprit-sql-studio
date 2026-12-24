@@ -5,7 +5,8 @@ use culprit_model::{
     t,
 };
 use culprit_notify::{
-    DeduplicationState, DispatchBatchResult, OutboundHttpResponse, RedactedAlertEvent, ResponseBodyError,
+    DeduplicationState, DispatchBatchResult, NotificationSink, OutboundHttpResponse, RedactedAlertEvent,
+    ResponseBodyError,
 };
 
 const REQUEST_MARKER: &str = "alert-request-canary";

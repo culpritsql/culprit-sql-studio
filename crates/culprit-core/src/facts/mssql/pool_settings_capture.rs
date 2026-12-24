@@ -2,22 +2,28 @@
 
 use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::resources::pool::settings::{PoolSettingsFrame, bounded_budget};
+use culprit_mssql::resources::pool::settings::PoolSettingsFrame;
+use culprit_mssql::resources::reads::history::pool::settings::capture::PoolSettingsRequest;
 use culprit_protocol::SourcePartition;
 
-pub fn prepare_pool_settings_capture(request: &CollectionRequest) -> Result<FrozenBinding<PoolSettingsFrame>> {
-    request.validate()?;
-    if request.selection != super::resource_pool_settings_selection() {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for PoolSettingsRequest {
+    type Frame = PoolSettingsFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        if request.selection != super::resource_pool_settings_selection() {
+            return Err(culprit_mssql::row::invalid_data());
+        }
+        Ok(Self)
     }
-    let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
-    Ok(FrozenBinding::with_envelope_bytes(request, super::STATE_RECORD_ENVELOPE_BYTES, |frame, _| bind_frame(frame)))
+
+    fn bind(frame: PoolSettingsFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame)
+    }
 }
 
 fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {

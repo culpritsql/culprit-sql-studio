@@ -8,10 +8,6 @@ use culprit_model::{
 /// Exclude diagnostic statements from the evictable plan history.
 pub const PLAN_HISTORY_SKIP_COMMENT: &str = "/* __YB_STAT_PLANS_SKIP */";
 
-/// Probe installed metadata without loading an extension or changing server configuration.
-pub const HINT_EXTENSION_SQL: &str =
-    "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname='pg_hint_plan') AS installed";
-
 /// Run a comparison against an already catalog-qualified index. A planner hint does not create an index.
 pub struct IndexHint {
     pub schema: SqlIdent,

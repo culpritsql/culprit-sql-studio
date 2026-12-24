@@ -41,6 +41,26 @@ impl NativeEngineSpec for Sqlite {
         source_vocabulary: NativeSourceVocabulary,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        pressure: NativePressure,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        replication: NativeReplication,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        samples: NativeSamples,
+        session_census: NativeCensus,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+        statements: NativeStatementCounters,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
     }
@@ -49,8 +69,20 @@ impl NativeEngineSpec for Sqlite {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        None
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -102,11 +134,13 @@ impl super::NativeHistory for Sqlite {
         }
     }
 
-    fn baseline_reference<'a>(
-        &self,
-        snapshot: &'a crate::SnapshotDraft,
-    ) -> Option<&'a culprit_model::measurement::CounterReading> {
-        crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
+    fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
+        let before = crate::facts::sqlite::file_health(snapshot).and_then(|health| health.before.as_ref());
+        let purpose = culprit_model::BaselinePurpose::Operations;
+        before
+            .map(|before| culprit_model::BaselineReference::new(purpose, &before.at, before.reference.as_ref()))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -128,12 +162,8 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
 impl super::NativeCheckEvidence for Sqlite {}
 
 impl super::NativeScan for Sqlite {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_sqlite_knowledge::reads::SCAN_SOURCES
     }
 }
-impl super::NativeSourceVocabulary for Sqlite {
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)
-    }
-}
+impl super::NativeSourceVocabulary for Sqlite {}

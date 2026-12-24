@@ -28,5 +28,6 @@ export function sessionCensusLive(name: keyof typeof nativeCases = "idle"): Live
     notes: [],
     session_actions: [],
     blocking: null,
+    blocking_incomplete: false,
   });
 }

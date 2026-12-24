@@ -39,7 +39,7 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, family_limit: 
                 sequence
             ],
         )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     capture_journal::pin(tx, &pin_owner(&key), &original.capture.observation_id)?;
     trim(tx, Some((scope, &family)), family_limit)?;
     trim(tx, None, MAX_SYNTHESIS_RETAINED_HEADS)
@@ -47,12 +47,12 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, family_limit: 
 fn trim(tx: &CaptureTx<'_>, selected: Option<(&str, &str)>, keep: u32) -> Result<()> {
     let removed: Vec<String> = match selected {
         Some((scope, family)) => {
-            let mut query = tx.db().prepare("SELECT head_key FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2 ORDER BY epoch DESC,sequence DESC LIMIT -1 OFFSET ?3").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let mut query = tx.db().prepare("SELECT head_key FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2 ORDER BY epoch DESC,sequence DESC LIMIT -1 OFFSET ?3").map_err(failed_here!())?;
             query
                 .query_map(params![scope, family, keep], |row| row.get(0))
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+                .map_err(failed_here!())?
                 .collect::<rusqlite::Result<_>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+                .map_err(failed_here!())?
         }
         None => {
             let mut query = tx
@@ -60,12 +60,12 @@ fn trim(tx: &CaptureTx<'_>, selected: Option<(&str, &str)>, keep: u32) -> Result
                 .prepare(
                     "SELECT head_key FROM synthesis_context_heads ORDER BY epoch DESC,sequence DESC LIMIT -1 OFFSET ?1",
                 )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                .map_err(failed_here!())?;
             query
                 .query_map([keep], |row| row.get(0))
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+                .map_err(failed_here!())?
                 .collect::<rusqlite::Result<_>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+                .map_err(failed_here!())?
         }
     };
     for key in removed {
@@ -75,9 +75,7 @@ fn trim(tx: &CaptureTx<'_>, selected: Option<(&str, &str)>, keep: u32) -> Result
 }
 fn remove_key(tx: &CaptureTx<'_>, key: &str) -> Result<()> {
     capture_journal::unpin_owner(tx, &pin_owner(key))?;
-    tx.db()
-        .execute("DELETE FROM synthesis_context_heads WHERE head_key=?1", [key])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    tx.db().execute("DELETE FROM synthesis_context_heads WHERE head_key=?1", [key]).map_err(failed_here!())?;
     Ok(())
 }
 pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
@@ -85,12 +83,12 @@ pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
         let mut query = tx
             .db()
             .prepare("SELECT head_key FROM synthesis_context_heads WHERE observation_id=?1 LIMIT ?2")
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            .map_err(failed_here!())?;
         query
             .query_map(params![id, MAX_SYNTHESIS_RETAINED_HEADS], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
             .collect::<rusqlite::Result<_>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            .map_err(failed_here!())?
     };
     for key in keys {
         remove_key(tx, &key)?;
@@ -98,7 +96,7 @@ pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
-    let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC LIMIT ?2").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let mut query = conn.db().prepare("SELECT capture_json,source_json,collected_from,collected_until,family_key FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC LIMIT ?2").map_err(failed_here!())?;
     let rows = query
         .query_map(params![scope, MAX_SYNTHESIS_RETAINED_HEADS], |row| {
             Ok((
@@ -109,9 +107,9 @@ pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
                 row.get::<_, String>(4)?,
             ))
         })
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        .map_err(failed_here!())?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        .map_err(failed_here!())?;
     rows.into_iter()
         .map(|(capture, source, from, until, family)| {
             Ok(ContextHead { capture: capture_journal::decode(&capture)?, source, from, until, family })

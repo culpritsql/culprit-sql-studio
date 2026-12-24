@@ -109,7 +109,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
     }
 
     fn fixture_until(at: &str) -> String {
-        (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
+        (culprit_model::parse_utc_instant(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
     }
 
     /// Reopen the sealed original with the caller’s selection and read limits.

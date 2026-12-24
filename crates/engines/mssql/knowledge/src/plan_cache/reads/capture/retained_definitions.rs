@@ -3,7 +3,7 @@ use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow};
-use crate::row::NativeRow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
@@ -22,14 +22,6 @@ const MAX_SOURCE_MS: u32 = 5_000;
 const MAX_PAGE_BYTES: u32 = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u32 = 64 * 1024 * 1024;
 const MAX_PLAN_BYTES: u32 = 2 * 1024 * 1024;
-
-/// Provider ceilings are admission limits, not measured native cost or permission to run automatically.
-pub fn require_retained_cache_budget(budget: &CollectionBudget) -> culprit_model::Result<()> {
-    if bounded_budget(budget) != *budget {
-        return Err(crate::row::invalid_data());
-    }
-    Ok(())
-}
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -83,10 +75,15 @@ impl CacheRecipe for RetainedPlans {
         }
         Ok(parameters)
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(
+        &self,
+        row: &NativeRow,
+        layout: &Self::Layout,
+        origin: PlanInputOrigin<'_>,
+    ) -> Result<CacheRow, RowError> {
         let context = crate::plan_cache::reads::cached_statements::context_in(row, layout.engine.grammar())?;
         if layout.selection.as_ref().is_some_and(|selected| !selected.matches_locator(&context)) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(CollectionStop::SourceChanged.error().into());
         }
         let admitted = layout.bindings.contains(&context);
         let mut read =

@@ -15,7 +15,6 @@ use super::{
     Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_evidence::original_projection::admit_originals_in;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticLifecycle;
 
@@ -68,6 +67,7 @@ impl<'a> IncidentExplanations<'a> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
@@ -76,7 +76,7 @@ impl<'a> IncidentExplanations<'a> {
         self.validate_ancestry(episode, links)?;
         let report = self.select_report(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
-        admit_originals_in(self.originals.all(), roster)?;
+        culprit_evidence::original_projection::admit_originals_in(self.originals.all(), roster)?;
         self.explain(episode, report, roster)
     }
 
@@ -223,6 +223,7 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn original_observation_in(
     original: &NativeProjection<'_>,
     position: usize,

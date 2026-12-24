@@ -33,6 +33,7 @@ pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
             }))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn analyze_operational_original_in(
     original: &NativeProjection<'_>,
     catalogs: &catalogs::CatalogContext,
@@ -40,14 +41,13 @@ pub fn analyze_operational_original_in(
     roster: &Roster,
     owner: culprit_model::Engine,
 ) -> Result<RetainedOperationalAnalysis> {
-    let meaning = super::native_operations::NativeMeaning::default();
     analyze_operational_original_registered(
         original,
         catalogs,
         pipeline,
         roster,
         owner,
-        meaning.for_original(original.source())?,
+        super::native_operations::declared_meaning(original.source())?,
     )
 }
 

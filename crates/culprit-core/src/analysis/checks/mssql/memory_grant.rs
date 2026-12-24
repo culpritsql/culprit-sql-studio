@@ -22,15 +22,12 @@ pub(crate) fn bind<'a>(
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(bind(context.source, context.base())
-        .run_with_receipts(context.scan())?
-        .into_iter()
-        .map(|(finding, reference)| {
-            let mut finding = Finding::from(finding);
-            finding.facts.statement_grant = Some(reference);
-            finding
-        })
-        .collect())
+    let found = bind(context.source, context.base()).run_with_receipts(context.scan())?;
+    Ok(context.list(found.map(|(finding, reference)| {
+        let mut finding = Finding::from(finding);
+        finding.facts.statement_grant = Some(reference);
+        finding
+    })))
 }
 
 #[cfg(test)]

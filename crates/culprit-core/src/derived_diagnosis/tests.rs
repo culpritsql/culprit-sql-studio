@@ -490,6 +490,7 @@ fn zero_findings_keep_typed_locked_evaluations_and_independent_context_gaps() {
             reason: None,
             missing: vec![culprit_model::Capability::IndexUsage],
             assessed_queries: 0,
+            unlisted: 0,
         }],
         assessments: vec![DerivedFindingAssessment {
             input: 0,

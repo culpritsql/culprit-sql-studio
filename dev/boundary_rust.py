@@ -337,7 +337,7 @@ class RustSources:
                     child, = candidates
                 self._load_file(child, (*module.name, decl[1]), child_dir, visited, target)
 
-    def _production_targets(self, crate):
+    def _targets(self, crate):
         manifest = crate / "Cargo.toml"
         spec = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
         package = spec.get("package", {})
@@ -349,7 +349,8 @@ class RustSources:
         build = package.get("build", (crate / "build.rs").is_file())
         if build:
             targets.add(crate / ("build.rs" if build is True else build))
-        for kind, base in (("bin", src / "bin"), ("example", crate / "examples")):
+        tests = [("test", crate / "tests")] if self.include_tests else []
+        for kind, base in [("bin", src / "bin"), ("example", crate / "examples"), *tests]:
             if package.get(f"auto{kind}s", True):
                 if kind == "bin" and (src / "main.rs").is_file():
                     targets.add(src / "main.rs")
@@ -364,7 +365,7 @@ class RustSources:
             return
         self._loaded.add(crate)
         src = crate / "src"
-        targets = self._production_targets(crate)
+        targets = self._targets(crate)
         if targets:
             for path in sorted(targets):
                 self._load_file(path, (), path.parent, set(), self.target_modules.setdefault((crate, path), []))

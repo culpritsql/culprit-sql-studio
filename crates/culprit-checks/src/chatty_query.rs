@@ -4,17 +4,16 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
         MEDIUM_MS_A_DAY, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     query_health::totals_basis,
-    statement_handle::capitalize,
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
 };
 use culprit_model::{
-    CheckId, CheckPlans, Fix, GrammarProfile, Profile, Result, SectionProvenance, SequenceAllocationAdvice, ServerInfo,
+    CheckPlans, Fix, GrammarProfile, Profile, Result, SectionProvenance, SequenceAllocationAdvice, ServerInfo,
     Severity, Unit, WorkloadKind,
     finding::{
         Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind,
@@ -28,15 +27,15 @@ use culprit_model::i18n::CatalogKey;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
-        CheckId::parse("chatty-query").expect("declared check ID"),
+        SharedCheck::ChattyQuery,
         Category::Queries,
-        &[Requirement::Query(QueryMeasure::Work)],
+        &[Requirement::Query(QueryMeasure::RoundTrips)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.chatty_query.info.title"),
             description: culprit_model::t!("check.chatty_query.info.description"),
         },
     );
-    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
+    decl.applicability = Applicability::OptIn;
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);
     decl
@@ -58,6 +57,10 @@ impl Diagnosis for ChattyDiagnosis<'_> {
     type Case<'s> = ChattyQuery<'s>;
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(4))
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
@@ -236,7 +239,6 @@ fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalH
             let profile = scan.application_query_profile(position, plans)?;
             (!culprit_model::sql::is_session_statement(&query.text)).then_some((query, profile))
         })
-        .take(4)
         .map(|(q, profile)| {
             let exec_share = workload.statement_runs_share(q);
             let burst = workload.cadence(q).is_burst();
@@ -283,7 +285,7 @@ fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, history: IntervalHisto
     let profile = wording.profile();
     let server_name = profile.server_name(wording.server());
     let workload = chatty.workload;
-    let query = capitalize(&wording.query_handle_of(q).words());
+    let query = wording.query_handle_of(q).leading_words();
     let runs = runs_of(Some(workload), q);
     let tense = if chatty.past { "past" } else { "present" };
     let share = t!(
@@ -509,8 +511,7 @@ pub(crate) fn returned_increment(text: &str, grammar: &GrammarProfile) -> Option
 }
 
 fn write_kind(text: &str, grammar: &GrammarProfile) -> WriteKind {
-    let main = culprit_model::sql::main_statement(text);
-    match culprit_check_kit::statement_handle::first_verb(main).map(|(_, verb)| verb) {
+    match culprit_check_kit::statement_handle::first_verb(text, grammar).map(|(_, verb)| verb) {
         Some("update") => match returned_increment(text, grammar) {
             Some(update) => WriteKind::Counter {
                 isolated: update.isolated,
@@ -573,3 +574,6 @@ pub fn counter_fix(server: &ServerInfo, isolated: bool, profile: &Profile) -> St
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 //! Recheck readable-secondary recovery against the acquired authority and held physical session.
 use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession};
-use crate::{replication::recovery::RecoveryRead, row::invalid_data};
+use crate::{activity::profile::ActivityBinding, replication::recovery::RecoveryRead, row::invalid_data};
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
@@ -38,6 +38,9 @@ pub struct RecoveryProof {
 impl HeldRequest for RecoveryRequest {
     type Frame = RecoveryRead;
     type Proof = RecoveryProof;
+    fn approved(self, approval: &ActivityBinding) -> Self {
+        Self { profile: Some(approval.guard().clone()), ..self }
+    }
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
         let captured = Box::pin(reader.read_readable_secondary_recovery(
             self.selection.0.as_origin(),

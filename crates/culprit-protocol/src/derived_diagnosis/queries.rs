@@ -69,6 +69,32 @@ pub struct DerivedCaller<Session> {
     pub session_context: Option<Box<ActivitySessionContext<Session>>>,
     pub evidence: DiagnosticEvidenceRef,
 }
+impl<Session> DerivedCaller<Session> {
+    /// An incident is read by people, and a record can hold a password in the name that a client reported.
+    fn new(
+        client: Option<ActivityClient>,
+        session_context: Option<Box<ActivitySessionContext<Session>>>,
+        evidence: DiagnosticEvidenceRef,
+    ) -> Self {
+        let mut caller = Self { client, session_context, evidence };
+        caller.hide_secrets();
+        caller
+    }
+
+    /// The client that an event or a native row names, without a session.
+    pub fn from_client(client: ActivityClient, evidence: DiagnosticEvidenceRef) -> Self {
+        Self::new(Some(client), None, evidence)
+    }
+
+    pub(super) fn hide_secrets(&mut self) {
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
+        if let Some(library) = self.session_context.as_mut().and_then(|session| session.client_library.as_mut()) {
+            library.hide_secrets();
+        }
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -102,11 +128,8 @@ impl<Session: Clone> DerivedCaller<Session> {
         request: &RequestPoint<Session, Lock>,
         evidence: &DiagnosticEvidenceRef,
     ) -> Option<Self> {
-        (request.client.is_some() || request.session_context.is_some()).then(|| Self {
-            client: request.client.clone(),
-            session_context: request.session_context.clone(),
-            evidence: evidence.clone(),
-        })
+        (request.client.is_some() || request.session_context.is_some())
+            .then(|| Self::new(request.client.clone(), request.session_context.clone(), evidence.clone()))
     }
 }
 
@@ -134,11 +157,7 @@ impl<Session, Cached> DerivedIncidentQuery<Session, Cached> {
             causal_role: None,
             identity: None,
             sql,
-            caller: client.map(|client| DerivedCaller {
-                client: Some(client),
-                session_context: None,
-                evidence: receipt.clone(),
-            }),
+            caller: client.map(|client| DerivedCaller::from_client(client, receipt.clone())),
             evidence: vec![receipt],
         }
     }

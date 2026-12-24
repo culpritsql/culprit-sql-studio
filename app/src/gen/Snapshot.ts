@@ -2,23 +2,20 @@
 import type { CollectorNote } from "./CollectorNote";
 import type { ColumnHistogram } from "./ColumnHistogram";
 import type { ColumnInfo } from "./ColumnInfo";
-import type { CompilationBaseline } from "./CompilationBaseline";
 import type { ConstraintIssue } from "./ConstraintIssue";
-import type { ContentionBaseline } from "./ContentionBaseline";
 import type { CountBaseline } from "./CountBaseline";
 import type { DatabaseIdentity } from "./DatabaseIdentity";
 import type { DeadlockReport } from "./DeadlockReport";
 import type { Environment } from "./Environment";
-import type { EscalationBaseline } from "./EscalationBaseline";
 import type { ForeignKey } from "./ForeignKey";
 import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeResourceReplicaRole } from "./NativeResourceReplicaRole";
+import type { NativeSnapshotFacts } from "./NativeSnapshotFacts";
 import type { Observation } from "./Observation";
 import type { PageServerReadSummary } from "./PageServerReadSummary";
 import type { Plan } from "./Plan";
-import type { PlanCacheUse } from "./PlanCacheUse";
 import type { PlanVariant } from "./PlanVariant";
 import type { Pressure } from "./Pressure";
 import type { QueryCosts } from "./QueryCosts";
@@ -32,15 +29,11 @@ import type { Setting } from "./Setting";
 import type { SizeBaseline } from "./SizeBaseline";
 import type { SourceOutcome } from "./SourceOutcome";
 import type { StatisticsInfo } from "./StatisticsInfo";
-import type { SuspectPageRow } from "./SuspectPageRow";
-import type { SuspectPagesScope } from "./SuspectPagesScope";
 import type { TableStat } from "./TableStat";
-import type { TuningAdvice } from "./TuningAdvice";
 import type { WaitStat } from "./WaitStat";
 import type { Workload } from "./Workload";
-import type { CapturedRead } from "./protocol/CapturedRead";
 
-export type Snapshot = { observations?: Array<Observation>, suspect_pages?: CapturedRead<SuspectPageRow, SuspectPagesScope>, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
+export type Snapshot = { observations?: Array<Observation>, format: number, id: string, connection: string, environment: Environment, taken_at: string, duration_ms: number, server: ServerInfo, 
 /**
  * Alternatives discovered by the native workload source, even when no workload could be read.
  * A catalog is neither a selected population nor proof of current physical-replica ownership.
@@ -55,13 +48,9 @@ pressure: Pressure | null,
  */
 query_families: Array<QueryFamily>, 
 /**
- * Single-use plans in the plan cache (SQL Server).
+ * Facts only this snapshot's engine has.
  */
-plan_cache: PlanCacheUse | null, 
-/**
- * Query Store's tuning recommendations, forced plans and hints (SQL Server).
- */
-tuning: TuningAdvice | null, 
+native?: NativeSnapshotFacts, 
 /**
  * Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
  */
@@ -74,19 +63,6 @@ constraints: Array<ConstraintIssue>,
  * Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
  */
 histograms: Array<ColumnHistogram> | null, 
-/**
- * The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
- * digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
- */
-escalations_before: EscalationBaseline | null, 
-/**
- * Exact compiler counters from one earlier native read, independent of selected runtime populations.
- */
-compilations_before?: CompilationBaseline, 
-/**
- * Per-index lock counters read by an earlier scan of this database; absent without comparable history.
- */
-contention_before: ContentionBaseline | null, 
 /**
  * pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
  * since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan

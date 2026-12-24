@@ -14,7 +14,6 @@ use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::native_test_support::inspection::blocking as native_capture;
 use culprit_read::FrozenSource;
 
-pub(in crate::registry::postgres) use culprit_postgres_provider::capture::blocking_budget as bounded_budget;
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
@@ -26,7 +25,7 @@ pub(in crate::registry::postgres) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if bounded_budget(&request.budget) != request.budget {
+    if Route::Blocking.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(ReadProfile::bind(request, admission)?))
@@ -39,7 +38,7 @@ fn open(
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
+    request.budget = Route::Blocking.bounded(&request.budget);
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_blocking, &request)?))

@@ -5,7 +5,6 @@ use culprit_mysql_knowledge::jobs::{self, EventAcquisition, MysqlScheduledEvent,
 use culprit_protocol::CollectionBudget;
 
 pub type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<crate::Observation>;
-pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = jobs::MAX_EVENTS as usize;
 
 /// Attach the native event row to the host observation tag shared by collection and scan publication.
 pub fn bind_event_acquisition(read: EventAcquisition) -> Result<MysqlEventsSnapshot> {

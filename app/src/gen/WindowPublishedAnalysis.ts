@@ -16,4 +16,8 @@ copies: Array<DiagnosticCaptureRef>,
  * Each original analysis keeps its own rules, source/member/epoch, clock and evaluation coverage.
  * Unknown native placement remains visible separately; it is not silently selected by acquisition time.
  */
-native_clock: WindowNativeClock, native_window_qualified: boolean, rules: WindowPublishedRules, findings: Array<WindowPublishedFinding>, changes: Array<WindowPublishedChange>, read_complete: boolean, };
+native_clock: WindowNativeClock, native_window_qualified: boolean, rules: WindowPublishedRules, findings: Array<WindowPublishedFinding>, 
+/**
+ * The checks whose missing findings weren't there. A finding of any other check may only have gone unseen.
+ */
+conclusive_checks: Array<string>, changes: Array<WindowPublishedChange>, read_complete: boolean, };

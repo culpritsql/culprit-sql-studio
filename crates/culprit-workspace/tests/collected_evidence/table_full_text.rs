@@ -68,7 +68,8 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
             let scan_table = &mut scan.tables[0];
             scan_table.schema = table.schema.clone();
             scan_table.name = table.name.clone();
-            scan_table.mssql_mut().full_text = Some(table.full_text.clone());
+            scan_table.native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+            scan_table.mssql_mut().unwrap().full_text = Some(table.full_text.clone());
             let mut expected = culprit_core::analysis::table_catalog::full_text_for_tables(
                 &scan,
                 std::slice::from_ref(&scan.tables[0]),

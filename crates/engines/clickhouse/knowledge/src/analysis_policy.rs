@@ -1,5 +1,6 @@
 //! ClickHouse plan, statement, and evidence analysis policies.
 
+use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
 use culprit_check_kit::query_health::StatementPolicy;
@@ -8,6 +9,8 @@ pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAUL
 
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     id: &culprit_clickhouse_portable::ID,
+    opt_in_checks: &[SharedCheck::ChattyQuery],
+    connection_churn: None,
     statements: StatementPolicy::EMPTY,
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
@@ -23,5 +26,10 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     dead_explains_bloat: None,
 };
 
-pub const EVIDENCE_POLICY: EvidencePolicy =
-    EvidencePolicy { settings_sources: &[], operational_sources: &[], per_node_index_usage_source: None };
+pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    settings_sources: &[],
+    operational_sources: &[],
+    per_node_index_usage_source: None,
+    counts_cancelled_runs: false,
+    plan_cache_source: None,
+};

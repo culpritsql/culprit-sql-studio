@@ -37,7 +37,7 @@ async fn boxed_history_retains_completed_owner_original_ids_and_observed_members
             _ => None,
         })
         .unwrap();
-    assert_eq!(native.executions, "9007199254740993");
+    assert_eq!(native.executions, culprit_model::Counter::new(9_007_199_254_740_993));
     assert_eq!(native.key.native.qualifiers["replica_group_id"], "1");
     assert!(native.key.references.is_resolved());
 }

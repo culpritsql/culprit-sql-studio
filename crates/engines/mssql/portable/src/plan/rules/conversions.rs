@@ -1,3 +1,4 @@
+use culprit_model::i18n::recipe;
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::plan_facts::{PlanConversion, PlanConversionIssue};
 use culprit_model::{Dialect, PlanPolicy, t};
@@ -18,10 +19,14 @@ pub enum ConversionEffect {
 }
 
 impl ConversionEffect {
-    pub fn warning_title(self, column: &str) -> Option<String> {
+    pub fn warning_title(self, column: &str) -> Option<Message> {
         match self {
-            Self::SeekObserved => Some(t!("insight.implicit_conversion.title.seek_observed", column = column)),
-            Self::OtherWarning => Some(t!("insight.implicit_conversion.title.other_warning", column = column)),
+            Self::SeekObserved => {
+                Some(recipe(|| t!("insight.implicit_conversion.title.seek_observed", column = column)))
+            }
+            Self::OtherWarning => {
+                Some(recipe(|| t!("insight.implicit_conversion.title.other_warning", column = column)))
+            }
             _ => None,
         }
     }

@@ -98,7 +98,7 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
             matches!(proof.dependency, OutputBlockingDependency::GrantedRelation { .. }),
             case == Case::PgRelation
         );
-        assert_eq!(proof.owner.current_requests.as_deref(), Some("1"));
+        assert_eq!(proof.owner.current_requests, Some(culprit_model::Counter::new(1)));
         if matches!(case, Case::PgRelation | Case::PgSessionOnly) {
             assert!(proof.owner.wait_ms.is_none());
         }

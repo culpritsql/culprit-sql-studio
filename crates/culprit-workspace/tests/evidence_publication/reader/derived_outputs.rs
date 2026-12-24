@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::ReadOnlyFixture;
-use culprit_core::evidence::NativeCaptureRows;
+use crate::capture_fixtures::derived_diagnoses::DerivedRows;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_protocol::TelemetryStream;
 use std::sync::Arc;

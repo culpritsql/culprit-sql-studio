@@ -232,7 +232,7 @@ mod job_execution_tests {
             recent_share: 0.0,
             plan_switch: None,
             same_plan: false,
-            headline: "unchanged headline".into(),
+            headline: culprit_model::i18n::ReportText::display_only("unchanged headline"),
             reason: None,
             context: vec![],
         };

@@ -4,26 +4,27 @@ use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::ErrorDetail;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
-use culprit_model::{ErrorCode, ErrorDetail};
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_native_collector::collector::delivery::evidence::PreparedRange;
+use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::recovery::*;
+use culprit_native_collector::collector::delivery::sink::PublishedRange;
+use culprit_native_collector::collector::outbox::{DiagnosticInputState, OutboxDelivery};
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
-    CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
+    CapturedRange, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    NativeRecordIdentity,
 };
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_workspace::collector::delivery::evidence::PreparedRange;
-use culprit_workspace::collector::delivery::file_store::FileOwnership;
-use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
-use culprit_workspace::collector::delivery::recovery::*;
-use culprit_workspace::collector::delivery::sink::PublishedRange;
-use culprit_workspace::collector::outbox::DiagnosticInputState;
 use std::{
     pin::Pin,
     task::{Context, Poll},
@@ -34,17 +35,21 @@ use tokio_util::sync::CancellationToken;
 
 struct ColdCapture {
     harness: Harness,
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     focus: ActivityWaitFocus,
     input: CaptureIdentity,
     original: (CollectionDescription, ExportedRecord),
     checkpoint: DiagnosticCheckpoint,
     payload_object: String,
-    _owner: FileOwnership,
-    _archive: tempfile::TempDir,
+    owner: Fence,
+    archive: tempfile::TempDir,
 }
 impl ColdCapture {
     async fn new() -> Self {
+        Self::with_question(false).await
+    }
+    /// The fleet always says which question a read is to answer.
+    async fn with_question(asked: bool) -> Self {
         let archive = tempfile::tempdir().unwrap();
         let contract = Contract::new(
             "pipeline".into(),
@@ -53,15 +58,19 @@ impl ColdCapture {
             digest(b"diagnostic-recovery-schema"),
         )
         .unwrap();
-        let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+                .await
+                .unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let mut hot = Harness::with_recovery_store(Some(store.id())).await;
-        hot.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        hot.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         let parent = hot.capture(baseline(0, vec![participant()])).await;
         assert_eq!(hot.work(1).await, 1);
         let focus = hot.focus(&parent).await;
         let original = hot.outbox.diagnostic_evidence(&focus.participant().parent).await.unwrap();
-        let native = archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &parent).await;
+        let native = archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &parent).await;
         let payload_object = native.manifest().batches[0].object.clone();
         let derived = hot
             .outbox
@@ -73,9 +82,18 @@ impl ColdCapture {
             .find(|entry| matches!(entry.request.selection, CollectionSelection::Diagnostics { .. }))
             .unwrap()
             .capture;
-        archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &derived).await;
+        archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &derived).await;
+        if asked {
+            let incident = hot.checkpoint().await.episodes.remove(0);
+            let mut question = crate::capture_fixtures::investigations::investigation_fixture().intent;
+            question.focus = focus.clone().into();
+            (question.episode_id, question.episode_revision) = (incident.id.clone(), incident.revision);
+            question.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(incident.scope.clone());
+            assert!(question.is_valid());
+            hot.question = Some(question);
+        }
         let input = hot.capture(missing(focus.clone(), 10)).await;
-        let focused = archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &input).await;
+        let focused = archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &input).await;
         let pending = store.pending_diagnostic_inputs(None, 10).await.unwrap();
         assert_eq!(pending.ranges.len(), 1, "the original parent has already been analyzed");
         assert_eq!(pending.ranges[0].capture, input);
@@ -100,10 +118,10 @@ impl ColdCapture {
             )
             .await
             .unwrap();
-        harness.outbox.begin_diagnostic_epoch(owner.fence(), pending.high_sequence).await.unwrap();
+        harness.outbox.begin_diagnostic_epoch(&owner, pending.high_sequence).await.unwrap();
         assert_eq!(harness.checkpoint().await, checkpoint);
         assert_missing_parent(&harness.outbox, &focus.participant().parent).await;
-        Self { harness, store, focus, input, original, checkpoint, payload_object, _owner: owner, _archive: archive }
+        Self { harness, store, focus, input, original, checkpoint, payload_object, owner, archive }
     }
     async fn assert_untouched(&self) {
         assert_missing_parent(&self.harness.outbox, &self.focus.participant().parent).await;
@@ -140,21 +158,78 @@ pub(super) struct Reads {
     metadata: AtomicU32,
     opened: AtomicU32,
     active: AtomicU32,
+    lookups: AtomicU32,
+    taken_over: AtomicU32,
 }
 pub(super) struct RecoveryProbe {
-    store: Arc<FileRecoveryStore>,
-    object: String,
+    store: Arc<ObjectRecoveryStore>,
+    /// The only payload that may be read, or any of them.
+    object: Option<String>,
     reads: Arc<Reads>,
     advertised: Option<RangeManifest>,
     stall_at_eof: bool,
+    meanwhile: Option<Meanwhile>,
 }
-pub(super) fn stalling_recovery_probe(store: Arc<FileRecoveryStore>, object: String) -> (RecoveryProbe, Arc<Reads>) {
+/// What the archive gets done while it answers. Beside every lookup and every payload it takes over one more output
+/// and clears it from the queue.
+struct Meanwhile {
+    delivery: OutboxDelivery,
+    outputs: std::sync::Mutex<Vec<CommittedRange>>,
+}
+impl Meanwhile {
+    async fn take_next(&self) -> Result<bool> {
+        let next = self.outputs.lock().unwrap().pop();
+        let Some(output) = next else { return Ok(false) };
+        ArchiveOutbox::mark_archived(&self.delivery, &output).await?;
+        assert!(self.delivery.evict(&output).await?, "a settled output leaves the queue");
+        Ok(true)
+    }
+}
+/// A real archive that never rests, so its answers arrive in a queue that keeps changing.
+pub(super) fn busy_recovery_probe(
+    store: ObjectRecoveryStore,
+    delivery: OutboxDelivery,
+    outputs: Vec<CommittedRange>,
+) -> (RecoveryProbe, Arc<Reads>) {
     let reads = Arc::new(Reads::default());
-    (RecoveryProbe { store, object, reads: reads.clone(), advertised: None, stall_at_eof: true }, reads)
+    let probe = RecoveryProbe {
+        store: Arc::new(store),
+        object: None,
+        reads: reads.clone(),
+        advertised: None,
+        stall_at_eof: false,
+        meanwhile: Some(Meanwhile { delivery, outputs: std::sync::Mutex::new(outputs) }),
+    };
+    (probe, reads)
+}
+impl RecoveryProbe {
+    async fn go_on(&self) -> Result<()> {
+        if let Some(meanwhile) = &self.meanwhile
+            && meanwhile.take_next().await?
+        {
+            self.reads.taken_over.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+}
+pub(super) fn stalling_recovery_probe(store: Arc<ObjectRecoveryStore>, object: String) -> (RecoveryProbe, Arc<Reads>) {
+    let reads = Arc::new(Reads::default());
+    let object = Some(object);
+    (
+        RecoveryProbe { store, object, reads: reads.clone(), advertised: None, stall_at_eof: true, meanwhile: None },
+        reads,
+    )
 }
 impl Reads {
     pub(super) fn active_readers(&self) -> u32 {
         self.active.load(Ordering::SeqCst)
+    }
+    /// How often the archive was asked for earlier incidents, once for every try of an input.
+    pub(super) fn lookups(&self) -> u32 {
+        self.lookups.load(Ordering::SeqCst)
+    }
+    pub(super) fn taken_over(&self) -> u32 {
+        self.taken_over.load(Ordering::SeqCst)
     }
 }
 struct EofStall {
@@ -193,7 +268,10 @@ impl RecoveryStore<NativeRange> for RecoveryProbe {
         &self,
         keys: &[String],
     ) -> Result<culprit_evidence::delivery::originals::OriginalHistoryLookup> {
-        self.store.diagnostic_original_groups(keys).await
+        self.reads.lookups.fetch_add(1, Ordering::SeqCst);
+        let answer = self.store.diagnostic_original_groups(keys).await?;
+        self.go_on().await?;
+        Ok(answer)
     }
 
     async fn checkpoint_head(&self) -> Result<Option<String>> {
@@ -202,10 +280,7 @@ impl RecoveryStore<NativeRange> for RecoveryProbe {
     async fn captured_range(&self, _: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         panic!("no native discovery")
     }
-    async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
-        panic!("no unbounded history recovery")
-    }
-    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<RecoveryPage> {
+    async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("no delivery enumeration")
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
@@ -242,7 +317,10 @@ impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for Recover
         }
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
-        assert_eq!(batch.object, self.object, "hydrate only the exact archived parent payload");
+        if let Some(object) = &self.object {
+            assert_eq!(&batch.object, object, "hydrate only the exact archived parent payload");
+        }
+        self.go_on().await?;
         let input = self.store.open_object(batch).await?;
         self.reads.opened.fetch_add(1, Ordering::SeqCst);
         if !self.stall_at_eof {
@@ -257,7 +335,13 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Recov
     async fn stage(&self, _: &PayloadObject, _: &Path) -> Result<StagedBatch> {
         panic!("analysis never stages recovery objects")
     }
-    async fn commit(&self, _: &Fence, _: Option<&str>, _: &RangeManifest, _: &[StagedBatch]) -> Result<CommitReceipt> {
+    async fn earlier_commit(&self, _: &Fence, _: &RangeManifest) -> Result<Option<CommitReceipt>> {
+        panic!("analysis never commits remote recovery")
+    }
+    async fn prepare(&self, _: &RangeManifest, _: &[StagedBatch]) -> Result<()> {
+        panic!("analysis never commits remote recovery")
+    }
+    async fn commit(&self, _: &Fence, _: Option<&str>, _: &PreparedCommit<NativeRange>) -> Result<CommitReceipt> {
         panic!("analysis never commits remote recovery")
     }
 }
@@ -303,16 +387,66 @@ async fn an_archived_already_analyzed_parent_is_hydrated_exactly_without_requeue
     assert!(reopened.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
 }
 
+/// The archive answers, but it has lost the sample that this read was about.
+#[tokio::test]
+async fn a_read_whose_original_sample_is_lost_ends_its_question_and_other_databases_go_on() {
+    for fault in ["deleted rows", "damaged rows", "deleted manifest"] {
+        let mut cold = ColdCapture::with_question(true).await;
+        let archive = cold.archive.path().join("recovery");
+        let original = cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap();
+        let sequence = cold.store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
+        let object = match fault {
+            "deleted manifest" => archive.join(format!("manifests/{}.json", original.digest().unwrap())),
+            _ => archive.join(&cold.payload_object),
+        };
+        if fault.starts_with("deleted") { std::fs::remove_file(object) } else { std::fs::write(object, b"{}\n") }
+            .unwrap();
+        cold.harness.outbox.begin_remote_epoch(&cold.owner, sequence).await.unwrap();
+        let mut request = participant();
+        request.database = Some("other".into());
+        let mut other = baseline(20, vec![request]);
+        let CollectionTarget::Database(database) = &mut other.source.target else { panic!() };
+        database.database = "other".into();
+        let other = cold.harness.capture(other).await;
+
+        let (outbox, policies) = (&mut cold.harness.outbox, &cold.harness.policies);
+        let store = cold.store.as_ref();
+        assert_eq!(analyze_pending(outbox, policies, &CancellationToken::new(), 9, Some(store)).await.unwrap(), 2);
+        assert_eq!(cold.harness.revisions(&other).await.len(), 1, "{fault}");
+        let revision = cold.harness.revisions(&cold.input).await.remove(0);
+        assert!(revision.investigation.is_none() && !revision.episode.has_owed_question(), "{fault}");
+        let expected = (DiagnosticLifecycle::Uncertain, DiagnosticAnalysisStatus::Unresolved);
+        assert_eq!((revision.episode.lifecycle, revision.episode.analysis), expected, "{fault}");
+
+        let diagnosis = cold.harness.derived_capture(&cold.input).await;
+        let outbox = &cold.harness.outbox;
+        if fault == "deleted manifest" {
+            // Only its own earlier check allows the archive to take an incident whose first sample is gone.
+            let checked = cold.store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0).manifest_digest;
+            let (kept, away) = (archive.join(format!("manifests/{checked}.json")), archive.join("away"));
+            std::fs::rename(&kept, &away).unwrap();
+            let delivery = outbox.delivery();
+            let prepared = delivery.prepare(&diagnosis.observation_id, original.contract.clone(), vec![]);
+            let (prepared, head) = (prepared.await.unwrap(), store.checkpoint_head().await.unwrap());
+            assert!(stage_and_commit(store, &cold.owner, head.as_deref(), &prepared).await.is_err());
+            std::fs::rename(&away, &kept).unwrap();
+        }
+        let diagnosis = archive_capture(outbox, store, &cold.owner, &original.contract, &diagnosis).await;
+        assert_eq!(refusal(&diagnosis), Some(&DiagnosisRefusal::HistoryMissing), "{fault}");
+    }
+}
+
 #[tokio::test]
 async fn cancelling_a_cold_parent_read_at_eof_keeps_the_input_pending_and_never_caches_unverified_bytes() {
     let cold = ColdCapture::new().await;
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
@@ -335,10 +469,11 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let processing = tokio::spawn(async move {
         let mut cold = cold;
@@ -357,21 +492,19 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
     tokio::time::advance(recovery_read_timeout()).await;
     let (cold, result) = processing.await.unwrap();
     tokio::time::resume();
-    let error = result.unwrap_err();
-    assert_eq!(error.code, ErrorCode::Timeout);
-    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Storage)));
+    assert_eq!(result.unwrap(), 0, "a slow archive doesn't stop the collector");
     assert_eq!(reads.active.load(Ordering::SeqCst), 0, "deadline drops its owned read transport");
     cold.assert_untouched().await;
 }
 
 struct ArchivedCost {
     harness: Harness,
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     committed: CommittedRange,
     reference: DiagnosticEvidenceRef,
     original: (CollectionDescription, ExportedRecord),
     archive: tempfile::TempDir,
-    _owner: FileOwnership,
+    _owner: Fence,
 }
 impl ArchivedCost {
     async fn new() -> Self {
@@ -383,7 +516,11 @@ impl ArchivedCost {
             digest(b"qualification-artifact-schema"),
         )
         .unwrap();
-        let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+                .await
+                .unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let proof = crate::capture_fixtures::investigations::investigation_fixture();
         let first = proof.record.record;
@@ -398,9 +535,9 @@ impl ArchivedCost {
         snapshot.sources = vec![StateSourceCoverage::collected(source.source.clone(), 2)];
         let frame = Frame { source, records: vec![first, second] };
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-        harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         let capture = harness.capture(frame.clone()).await;
-        let committed = archive_capture(&harness.outbox, store.as_ref(), owner.fence(), &contract, &capture).await;
+        let committed = archive_capture(&harness.outbox, store.as_ref(), &owner, &contract, &capture).await;
         let row = ExportedRecord::new(&frame.source, &capture, frame.records[0].clone()).unwrap();
         let reference =
             DiagnosticEvidenceRef::from_export(&frame.source, &committed.manifest().capture_manifest_sha256, &row, 0)
@@ -583,10 +720,11 @@ async fn cancellation_at_an_operational_artifacts_eof_withholds_the_row_without_
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: artifact.store.clone(),
-        object: artifact.committed.manifest().batches[0].object.clone(),
+        object: Some(artifact.committed.manifest().batches[0].object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
@@ -632,10 +770,11 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let error = resolve_evidence(
         &mut cold.harness.outbox,
@@ -655,10 +794,11 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
 async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exact_parent() {
     let mut cold = ColdCapture::new().await;
     let other_directory = tempfile::tempdir().unwrap();
-    let other = FileRecoveryStore::create(
-        &other_directory.path().join("different-store"),
+    let other = ObjectRecoveryStore::create(
+        FileObjects::at(&other_directory.path().join("different-store")),
         cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap().contract,
     )
+    .await
     .unwrap();
     let error = resolve_evidence(
         &mut cold.harness.outbox,
@@ -678,10 +818,11 @@ async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exa
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads,
         advertised: Some(changed),
         stall_at_eof: false,
+        meanwhile: None,
     };
     let error = resolve_evidence(
         &mut cold.harness.outbox,

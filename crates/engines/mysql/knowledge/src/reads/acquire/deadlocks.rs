@@ -10,8 +10,8 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport,
-    wait_resources::ObservedWaitResource, workload::StatementOrigin,
+    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, i18n::ReportText, message,
+    plan::deadlock::DeadlockReport, wait_resources::ObservedWaitResource, workload::StatementOrigin,
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
@@ -22,7 +22,7 @@ pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
     pub locks: Vec<locks::LiveLockWait>,
     pub resources: HashMap<String, Vec<ObservedWaitResource>>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
 }
 
 pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
@@ -65,7 +65,15 @@ async fn blocking_for_version(
         blockers: direct_blockers(&pairs),
         locks,
         resources,
-        notes: coverage.finish().2.into_iter().map(|n| format!("{}: {}", n.collector, n.message)).collect(),
+        notes: coverage
+            .finish()
+            .2
+            .into_iter()
+            .map(|note| {
+                let (source, said) = (note.collector, note.message.message());
+                message!("provider.mysql.live.source_note", source = source, message = said).into()
+            })
+            .collect(),
     }
 }
 
@@ -107,14 +115,15 @@ pub async fn last_statements(
 pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hours: f64) -> Result<DeadlockReport> {
     let seconds = cutoff_seconds(since_hours)?;
     let mut report = DeadlockReport { source: "InnoDB status".into(), since_hours, ..Default::default() };
-    let status = query_one(conn, LATEST_SQL)
-        .await
-        .ok()
-        .flatten()
+    let status = match query_one(conn, LATEST_SQL).await {
+        Err(error) if error.code != ErrorCode::PermissionDenied => return Err(error),
+        read => read.ok().flatten(),
+    };
+    let status = status
         .and_then(|row| row.text("Status").or_else(|| row.text("status")))
         .filter(|status| !status.trim().is_empty());
     let Some(status) = status else {
-        report.note = Some(needs_process_privilege());
+        report.note = Some(needs_process_privilege().into());
         return Ok(report);
     };
     report.scope = Some(MeasurementScope::Server);
@@ -127,21 +136,20 @@ pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hour
             .and_then(|rows| rows.first().and_then(|r| r.text("at"))),
         None => None,
     };
-    // RFC 3339 UTC times compare as text.
     let cutoff = conn
         .read(CUTOFF_SQL, vec![Value::Int(seconds)], 1)
         .await
         .ok()
         .and_then(|mut rows| rows.pop())
-        .and_then(|r| r.text("cutoff"));
+        .and_then(|r| UtcInstant::parse(&r.text("cutoff")?).ok());
     let mut found = parse_at(&status, at);
-    found.retain(|d| match (d.at.as_deref(), cutoff.as_deref()) {
-        (Some(at), Some(cutoff)) => at >= cutoff,
+    found.retain(|d| match (d.at.as_deref().and_then(|at| UtcInstant::parse(at).ok()), &cutoff) {
+        (Some(at), Some(cutoff)) => at >= *cutoff,
         _ => true,
     });
     let undated = found.iter().any(|d| d.at.is_none());
     report.deadlocks = found;
-    report.note = Some(only_the_latest(undated));
+    report.note = Some(only_the_latest(undated).into());
     report.recent_only = true;
     Ok(report)
 }
@@ -193,7 +201,7 @@ mod tests {
         crate::reads::testing::complete(async {
             use crate::reads::testing::Read;
             for reply in [
-                Err(culprit_model::Error::invalid("native status is unavailable")),
+                Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "access denied")),
                 Ok(vec![]),
                 Ok(vec![Rec::from_values(vec![("Status", Value::Null)])]),
                 Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),
@@ -207,6 +215,15 @@ mod tests {
                 assert_eq!(io.closed, 0, "the caller retains lifecycle ownership");
             }
         });
+    }
+
+    #[test]
+    fn a_failure_that_no_privilege_would_repair_is_reported_as_it_is() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        let mut reader = Read::with(vec![Err(CollectionStop::TimedOut.error())]);
+        let error = complete(recent(&mut reader, 24.0)).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 
     #[test]

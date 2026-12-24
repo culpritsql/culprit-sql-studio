@@ -4,6 +4,8 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
 import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
+import type { MissingIdentity } from "./MissingIdentity";
+import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
 import type { TelemetryRange } from "./TelemetryRange";
 
@@ -11,12 +13,29 @@ export type FleetCollectionEvent = { target: string, connection: string, schedul
 /**
  * Qualified native snapshot population, separate from capture/publication success. None is unknown.
  */
-native_coverage?: SourceState, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
+native_coverage?: SourceState, 
+/**
+ * What this activity poll couldn't read about the server. Without it no session can be followed to the next
+ * poll, so the poll keeps its rows but opens no session incident.
+ */
+untracked_sessions?: MissingIdentity, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
 /**
  * Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
  */
 diagnostic?: ErrorDiagnostic, 
 /**
+ * Work that didn't finish may start again after this time at the earliest. Other reads of its server can come first.
+ */
+next_allowed_seconds?: number, 
+/**
  * Failed or missed work remains visible even when no rows arrived at a destination.
  */
-gap: TelemetryRange | null, };
+gap: TelemetryRange | null, 
+/**
+ * Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+ */
+refused_followup?: RefusedFollowup, 
+/**
+ * From the poll that first saw the live request to the start of the first read about it.
+ */
+followup_delay_ms?: number, };

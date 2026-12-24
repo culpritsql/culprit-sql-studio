@@ -2,22 +2,19 @@ use super::*;
 use culprit_model::error::Result;
 
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+use culprit_mssql_portable::capture::LabelledSection;
 #[derive(Debug)]
 pub enum MssqlCapturedAnalysis {
     ManagedInstanceResources(Box<LocalManagedInstanceResources>),
-    PageServerReads(LocalPageServerReads),
-    MemoryClerks(LocalMemoryClerks),
-    HyperscaleLogComponents(LocalHyperscaleLogComponents),
+    PageServerReads(Box<LocalPageServerReads>),
     PoolSettings(Box<LocalPoolSettings>),
     WaitCounters(Box<LocalWaitCounters>),
 }
 impl MssqlCapturedAnalysis {
-    pub(super) fn kind(&self) -> MssqlCaptureAnalysis {
+    pub(crate) fn kind(&self) -> MssqlCaptureAnalysis {
         match self {
             Self::PageServerReads(_) => MssqlCaptureAnalysis::PageServerReads,
-            Self::MemoryClerks(_) => MssqlCaptureAnalysis::MemoryClerks,
-            Self::HyperscaleLogComponents(_) => MssqlCaptureAnalysis::HyperscaleLogComponents,
-            Self::PoolSettings(_) => MssqlCaptureAnalysis::PoolSettings,
+            Self::PoolSettings(_) => MssqlCaptureAnalysis::Section(LabelledSection::PoolSettings),
             Self::WaitCounters(_) => MssqlCaptureAnalysis::WaitCounters,
             Self::ManagedInstanceResources(_) => MssqlCaptureAnalysis::ManagedInstanceResources,
         }
@@ -28,8 +25,6 @@ impl MssqlCapturedAnalysis {
         let owner = culprit_portable_roster::engine_ids::MSSQL;
         let carried = match self {
             Self::ManagedInstanceResources(resources) => resources.read().description.target.engine(),
-            Self::MemoryClerks(clerks) => clerks.original().read().description.target.engine(),
-            Self::HyperscaleLogComponents(components) => components.original().read().description.target.engine(),
             Self::PoolSettings(pool) => pool.read().description.target.engine(),
             Self::PageServerReads(reads) => reads.engine.clone(),
             Self::WaitCounters(counters) => counters.engine.clone(),
@@ -52,7 +47,7 @@ mod tests {
     #[test]
     fn page_server_reads_and_wait_counters_reject_foreign_engine_captures() {
         let make_page_reads = |engine: culprit_model::EngineId| {
-            MssqlCapturedAnalysis::PageServerReads(LocalPageServerReads {
+            MssqlCapturedAnalysis::PageServerReads(Box::new(LocalPageServerReads {
                 engine,
                 report: Box::new(PageServerReadReport {
                     source: "query_store".into(),
@@ -77,7 +72,7 @@ mod tests {
                 collected_from: "2026-01-01T01:00:00Z".into(),
                 collected_until: "2026-01-01T01:00:01Z".into(),
                 bytes_read: 0,
-            })
+            }))
         };
         assert_eq!(make_page_reads(MSSQL.clone()).captured_engine().unwrap(), MSSQL);
         assert!(make_page_reads(POSTGRES.clone()).captured_engine().is_err());

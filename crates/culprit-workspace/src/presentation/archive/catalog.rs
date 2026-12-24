@@ -52,13 +52,4 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         let analysis = resources::full_text_populations_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::full_text_populations(&analysis.report))
     }
-
-    pub(super) fn pool_settings(&mut self) -> Result<()> {
-        let analysis = resources::pool_settings_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::pool_settings::value(&analysis.report, policy),
-            || native::pool_settings(&analysis.report),
-        )
-    }
 }

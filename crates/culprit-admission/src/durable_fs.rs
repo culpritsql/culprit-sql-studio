@@ -8,6 +8,24 @@ use std::{
 mod directory;
 pub use directory::UserDirectory;
 
+#[cfg(feature = "test-support")]
+static SKIPS_THE_DISK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A test that writes thousands of files doesn't survive a power cut, but it ends in seconds.
+#[cfg(feature = "test-support")]
+pub fn skip_the_disk() {
+    SKIPS_THE_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns when the disk has the file, so that it survives a power cut.
+pub fn sync(file: &File) -> io::Result<()> {
+    #[cfg(feature = "test-support")]
+    if SKIPS_THE_DISK.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
@@ -206,7 +224,7 @@ pub fn regular_file(path: &Path) -> io::Result<File> {
 pub fn sync_directory(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
     {
-        File::open(path)?.sync_all()?;
+        sync(&File::open(path)?)?;
         Ok(true)
     }
     #[cfg(not(unix))]
@@ -322,7 +340,7 @@ fn fill_temp(file: &mut File, bytes: &[u8], mode: &ReplacementMode) -> io::Resul
     #[cfg(not(unix))]
     let _ = mode.chmod;
     file.write_all(bytes)?;
-    file.sync_all()?;
+    sync(file)?;
     Ok(())
 }
 
@@ -385,7 +403,7 @@ fn exclusive_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = create_file(path)?;
     let result = (|| {
         file.write_all(bytes)?;
-        file.sync_all()
+        sync(&file)
     })();
     drop(file);
     if result.is_err() {
@@ -447,10 +465,31 @@ pub enum OwnershipError {
     Contended,
     Io(io::Error),
 }
-pub struct ExclusiveFile {
+/// A file lock that ends with this handle. Every lock Culprit takes is one of these: a plain `File` keeps its lock for
+/// as long as a child process that is just starting holds a copy of the descriptor.
+#[must_use = "dropping it releases the lock"]
+pub struct FileLock {
     file: File,
 }
-impl Drop for ExclusiveFile {
+#[allow(clippy::disallowed_methods, reason = "the one owner of file locks")]
+impl FileLock {
+    /// Nothing when another handle holds the lock.
+    pub fn try_exclusive(file: File) -> io::Result<Option<Self>> {
+        Self::taken(file.try_lock(), file)
+    }
+    /// Nothing when another handle holds the lock exclusively.
+    pub fn try_shared(file: File) -> io::Result<Option<Self>> {
+        Self::taken(file.try_lock_shared(), file)
+    }
+    fn taken(result: Result<(), fs::TryLockError>, file: File) -> io::Result<Option<Self>> {
+        match result {
+            Ok(()) => Ok(Some(Self { file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+impl Drop for FileLock {
     fn drop(&mut self) {
         // A pre-exec descriptor copy can survive this handle. Unlock explicitly; if it fails, OS cleanup on final
         // closure remains the fallback and a replacement owner must still obtain the lock before doing any work.
@@ -458,7 +497,7 @@ impl Drop for ExclusiveFile {
     }
 }
 /// One ownership primitive, with enough structure for each journal to report its own policy failure.
-pub fn own_file(path: &Path) -> Result<ExclusiveFile, OwnershipError> {
+pub fn own_file(path: &Path) -> Result<FileLock, OwnershipError> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     apply_no_follow(&mut options);
@@ -491,11 +530,7 @@ pub fn own_file(path: &Path) -> Result<ExclusiveFile, OwnershipError> {
     if verify_private_metadata(&metadata).is_err() {
         return Err(OwnershipError::InvalidFile);
     }
-    match file.try_lock() {
-        Ok(()) => Ok(ExclusiveFile { file }),
-        Err(fs::TryLockError::WouldBlock) => Err(OwnershipError::Contended),
-        Err(fs::TryLockError::Error(error)) => Err(OwnershipError::Io(error)),
-    }
+    FileLock::try_exclusive(file).map_err(OwnershipError::Io)?.ok_or(OwnershipError::Contended)
 }
 
 /// Exercise the same pipe and timeout on every caller of the bounded regular-file reader.
@@ -567,12 +602,17 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("owner.lock");
         create_file(&path).unwrap();
-        let owner = own_file(&path).ok().expect("owner");
-        let inherited = owner.file.try_clone().unwrap();
-        drop(owner);
+        let shared = || FileLock::try_shared(File::open(&path).unwrap()).unwrap().expect("a reader");
+        let owner = || own_file(&path).ok().expect("owner");
+        for lock in [&owner as &dyn Fn() -> FileLock, &shared] {
+            let lock = lock();
+            let inherited = lock.file.try_clone().unwrap();
+            assert!(matches!(own_file(&path), Err(OwnershipError::Contended)));
+            drop(lock);
+            assert!(own_file(&path).is_ok(), "a duplicated pre-exec descriptor must not extend ownership");
+            drop(inherited);
+        }
         let replacement = own_file(&path);
-        assert!(replacement.is_ok(), "a duplicated pre-exec descriptor must not extend ownership");
-        drop(inherited);
         assert!(matches!(own_file(&path), Err(OwnershipError::Contended)));
         drop(replacement);
         assert!(own_file(&path).is_ok());

@@ -17,32 +17,48 @@ use culprit_protocol::{
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
-use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 use crate::native_profile::NativeProfile;
-use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
 
 pub use culprit_mysql_knowledge::reads::session::TAG;
-const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const NATIVE_PACKET_BYTES: usize = 16 * 1024 * 1024;
+/// The protocol's own ceiling, so the server decides which of a person's values are too large.
+const LARGEST_PACKET_BYTES: usize = 1024 * 1024 * 1024;
 const NATIVE_CLIENT_IDLE_SECONDS: usize = 60;
 
 #[derive(Clone, Copy)]
+pub(crate) enum Session {
+    /// Culprit's own bounded reads.
+    Read,
+    /// A statement a person started: its values can be as large as the server allows.
+    Person,
+    /// Stops the work of another session. It still opens once the provider is closed, or that work could never be stopped.
+    Control,
+}
+
+#[derive(Clone, Copy)]
 enum Bootstrap {
+    #[cfg(test)]
     DriverManaged,
     Owned,
+    PersonStarted,
 }
 impl Bootstrap {
     fn options(self, base: OptsBuilder) -> OptsBuilder {
         match self {
+            #[cfg(test)]
             Self::DriverManaged => base,
             // mysql_async otherwise sends untagged SELECTs from Conn::new. These are client-side limits, not
             // changes to server variables; the owned reader performs its own bounded, accounted SQL setup.
             Self::Owned => {
                 base.max_allowed_packet(Some(NATIVE_PACKET_BYTES)).wait_timeout(Some(NATIVE_CLIENT_IDLE_SECONDS))
+            }
+            Self::PersonStarted => {
+                base.max_allowed_packet(Some(LARGEST_PACKET_BYTES)).wait_timeout(Some(NATIVE_CLIENT_IDLE_SECONDS))
             }
         }
     }
@@ -328,9 +344,11 @@ impl Connector {
         }
     }
 
-    /// Open a session in `scope`, prepared with the read-only settings. The session is set up before it enters the
-    /// application's database, so the setup statements are never counted as the application's workload.
+    /// Open a test's own session in `scope`, prepared with the read-only settings.
+    #[cfg(test)]
     pub async fn connect(&self, scope: Scope) -> Result<Conn> {
+        use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
+        use mysql_async::prelude::Queryable;
         if let Some(observer) = &self.observation {
             observer.untracked_enrichment();
         }
@@ -359,14 +377,30 @@ impl Connector {
         Ok(conn)
     }
 
-    pub(crate) async fn connect_unconfigured(&self) -> Result<Conn> {
-        self.fence.ensure_available()?;
-        self.open_connection(Bootstrap::Owned, self.profile()).await
+    /// A session for work that `_work` has to settle.
+    pub(crate) async fn open_session(&self, session: Session, _work: &culprit_read::ReadWork) -> Result<Conn> {
+        self.connect_as(session).await
     }
 
-    /// Retirement must still be able to stop already admitted work after its caller closes the shared fence.
+    async fn connect_as(&self, session: Session) -> Result<Conn> {
+        let bootstrap = match session {
+            Session::Read => Bootstrap::Owned,
+            Session::Person => Bootstrap::PersonStarted,
+            Session::Control => return self.open_connection(Bootstrap::Owned, None).await,
+        };
+        self.fence.ensure_available()?;
+        self.open_connection(bootstrap, self.profile()).await
+    }
+
+    /// A test's own session, which this provider doesn't track.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) async fn connect_unconfigured(&self) -> Result<Conn> {
+        self.connect_as(Session::Read).await
+    }
+
+    #[cfg(feature = "native-test-support")]
     pub(crate) async fn connect_for_cancellation(&self) -> Result<Conn> {
-        self.open_connection(Bootstrap::Owned, None).await
+        self.connect_as(Session::Control).await
     }
 
     pub(crate) fn record_version(&self, version: String) -> Flavor {
@@ -406,7 +440,7 @@ impl Connector {
     }
 
     pub(crate) fn source_shutdown(&self) -> SourceShutdown {
-        if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+        self.fence.shutdown()
     }
 
     /// Which server this is, once a session has been opened (MySQL until then).

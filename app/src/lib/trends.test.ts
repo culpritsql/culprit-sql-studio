@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hasSparkline, planFlags, QueryTrend, Sparkline, statementBucket, workloadSeries, WorkloadTrend } from "../components/Trends";
+import { hasSparkline, planFlags, QueryTrend, Sparkline, workloadSeries, WorkloadTrend } from "../components/Trends";
 import type { Timeline } from "../gen/Timeline";
 import type { QueryStat, Workload } from "./report-workload";
 import { partial } from "../test/fixtures";
+import { duration } from "./format";
 
 const timeline = partial<Timeline>({
   source: "scans",
@@ -15,7 +16,8 @@ const timeline = partial<Timeline>({
   unknown: null,
 });
 
-const query = (time_ms: (number | null)[], executions: (number | null)[]) => partial<QueryStat>({ trend: { time_ms, executions } });
+const query = (time_ms: (number | null)[], executions: (number | null)[], unknown?: boolean[]) =>
+  partial<QueryStat>({ trend: { time_ms, executions, unknown } });
 
 function flagsFor(plans: { id: string; first_seen: string | null }[], cache = false) {
   const workload = partial<Workload>({
@@ -24,19 +26,17 @@ function flagsFor(plans: { id: string; first_seen: string | null }[], cache = fa
   });
   const chart = renderToStaticMarkup(createElement(QueryTrend, { timeline, query: workload.queries[0]! }));
   const labels = [...chart.matchAll(/class="tc-flag plan"[^>]*title="([^"]+)"/g)].map((match) => match[1]);
-  return { labels, flags: planFlags(workload) };
+  return labels;
 }
 
-test("both charts flag only later plans across offsets, mixed precision and a single millisecond", () => {
+test("a query's chart flags only later plans across offsets, mixed precision and a single millisecond", () => {
   for (const later of ["2026-12-15T11:00:00.500Z", "2026-12-15T07:00:00.000000001-04:00"]) {
-    const { labels, flags } = flagsFor([
+    const labels = flagsFor([
       { id: "later", first_seen: later },
       { id: "first", first_seen: "2026-12-15T11:00:00Z" },
       { id: "same", first_seen: "2026-12-15T12:00:00.000000+01:00" },
     ]);
     expect(labels).toEqual(["Plan later"]);
-    expect(flags).toHaveLength(1);
-    expect(flags[0]).toMatchObject({ label: "Plan later", at: Date.parse(later) });
   }
 });
 
@@ -46,10 +46,24 @@ test("undated and invalid plans cannot establish an earlier change and cache ent
     { id: "invalid", first_seen: "not a timestamp" },
     { id: "missing", first_seen: null },
   ];
-  expect(flagsFor(plans)).toEqual({ labels: [], flags: [] });
+  expect(flagsFor(plans)).toEqual([]);
   plans.push({ id: "later", first_seen: "2026-12-15T12:00:00Z" });
-  expect(flagsFor(plans).labels).toEqual(["Plan later"]);
-  expect(flagsFor(plans, true)).toEqual({ labels: [], flags: [] });
+  expect(flagsFor(plans)).toEqual(["Plan later"]);
+  expect(flagsFor(plans, true)).toEqual([]);
+});
+
+test("the workload chart flags the report's plan changes, each at its own time", () => {
+  const picked: number[] = [];
+  const flags = planFlags([
+    { query: "q1", plan: "7", at: "2026-12-15T12:00:00.5+01:00", share: 0.4 },
+    { query: "q2", plan: "9", at: "2026-12-15T11:30:00Z", share: 0.001 },
+  ], (at) => picked.push(at));
+  expect(flags.map(({ label, at }) => [label, new Date(at).toISOString()])).toEqual([
+    ["Plan 7", "2026-12-15T11:00:00.500Z"],
+    ["Plan 9", "2026-12-15T11:30:00.000Z"],
+  ]);
+  flags[1]!.onClick?.();
+  expect(picked).toEqual([Date.parse("2026-12-15T11:30:00Z")]);
 });
 
 test("a sparkline needs three buckets where the query ran", () => {
@@ -59,28 +73,33 @@ test("a sparkline needs three buckets where the query ran", () => {
   expect(hasSparkline(query([10, 20, 30, 40], [1, 2, 3, 4]), null)).toBe(false);
 });
 
+test("a statement's buckets that the report calls unknown leave gaps", () => {
+  const withUnknown = (...unknown: boolean[]) => query([10, 20, 30, 40], [1, 2, 3, 4], unknown);
+  expect(hasSparkline(withUnknown(false, false, false, true), timeline)).toBe(true);
+  expect(hasSparkline(withUnknown(false, true, false, true), timeline)).toBe(false);
+  // The bucket with the slowest runs is no peak when it doesn't account for the statement.
+  const drawn = (unknown: boolean[]) => renderToStaticMarkup(createElement(QueryTrend, { timeline, query: { ...query([10, 20, 30, 4000], [1, 1, 1, 1], unknown), plans: [] } }));
+  expect(drawn([false, false, false, false])).toContain(duration(4000));
+  expect(drawn([false, false, false, true])).not.toContain(duration(4000));
+});
+
 test("missing flags inside an explicit coverage vector leave gaps", () => {
-  const q = query([10, 20, 30, 40], [1, 2, 3, 4]);
   const truncated = { ...timeline, unknown: [false] };
-  expect(statementBucket(timeline, q, 1)).toEqual([20, 2]);
-  expect(statementBucket(truncated, q, 0)).toEqual([10, 1]);
-  expect(statementBucket(truncated, q, 1)).toBeNull();
-  expect(hasSparkline(q, truncated)).toBe(false);
+  expect(hasSparkline(query([10, 20, 30, 40], [1, 2, 3, 4], [false]), timeline)).toBe(false);
   expect(workloadSeries(truncated).rate.slice(1)).toEqual([null, null, null]);
 });
 
-test("a missing or invalid measurement cannot supply a rate, a peak or a statement comparison", () => {
-  const q = query([10], [1]);
+test("a missing or invalid measurement cannot supply a rate, a peak or a statement's average", () => {
   for (const invalid of [[], [null], [-1], [NaN], [Infinity]]) {
     for (const source of [{ ...timeline, time_ms: invalid }, { ...timeline, executions: invalid }]) {
-      expect(statementBucket(source, q, 0)).toBeNull();
       const { buckets, rate, peakIndex } = workloadSeries(source);
       expect(buckets[0]?.unknown).toBe(true);
       expect(rate[0]).toBeNull();
       expect(peakIndex).toBe(-1);
     }
-    expect(statementBucket(timeline, query(invalid, [1]), 0)).toBeNull();
-    expect(statementBucket(timeline, query([10], invalid), 0)).toBeNull();
+    const averages = (first: (number | null)[]) => [...first, ...(first.length ? [] : [null]), 10, 10];
+    expect(hasSparkline(query(averages(invalid), [1, 1, 1]), timeline)).toBe(false);
+    expect(hasSparkline(query([10, 10, 10], averages(invalid)), timeline)).toBe(false);
   }
 });
 
@@ -94,12 +113,10 @@ test("measured zeroes count toward the partial-start median, gaps and lower boun
     executions: [1, 0, 0, 0, 0, 0, 1, 1, 1, 1],
   });
   const zeroes = samples(0);
-  expect(statementBucket(zeroes, query([10, 0], [1, 0]), 1)).toEqual([0, 0]);
   expect(workloadSeries(zeroes).buckets[0]?.partial).toBeUndefined();
   expect(workloadSeries(samples(null)).buckets[0]?.partial).toBe(true);
   const lowerBounds = { ...zeroes, unknown: [false, true, true, true, true, true, false, false, false, false] };
   expect(workloadSeries(lowerBounds).buckets[0]?.partial).toBe(true);
-  expect(statementBucket(lowerBounds, query([10, 0], [1, 0]), 1)).toBeNull();
 });
 
 test("the chart draws dashed lower bounds only where measured, and zero-time sparklines stay finite", () => {

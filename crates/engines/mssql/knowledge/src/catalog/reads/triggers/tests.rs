@@ -1,0 +1,51 @@
+use super::fixture::row;
+use super::*;
+use crate::catalog::sql::{TriggerSelection as Selection, triggers as select_sql};
+use crate::catalog::triggers::MssqlDmlTrigger;
+use crate::row::{Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
+use crate::sql_parameter::SqlParameter;
+use culprit_protocol::CollectionStop;
+
+#[test]
+fn native_trigger_identity_parent_and_changes_are_independent_of_display_names() {
+    let native = MssqlDmlTrigger::decode(&row()).unwrap();
+    assert_eq!(native.name, "tenant:audit");
+    assert_eq!(native.event_codes(), "IU");
+    assert!(native.not_for_replication && !native.disabled && native.event_metadata_complete());
+    assert!(native.is_valid());
+    for (column, value) in
+        [("parent_id", Val::Int(200)), ("native_type", Val::Text("unknown".into())), ("is_disabled", Val::Null)]
+    {
+        assert!(MssqlDmlTrigger::decode(&replace(&row(), &[(column, value)])).is_err());
+    }
+}
+#[test]
+fn hidden_event_properties_remain_unknown_and_do_not_become_disabled_or_empty_triggers() {
+    let hidden = MssqlDmlTrigger::decode(&replace(&row(), &[("insert_event", Val::Null)])).unwrap();
+    assert_eq!(hidden.insert_event, None);
+    assert!(!hidden.event_metadata_complete());
+    assert!(!hidden.disabled);
+    assert!(
+        MssqlDmlTrigger::decode(&replace(&row(), &[("insert_event", Val::Int(0)), ("update_event", Val::Int(0))]))
+            .is_err()
+    );
+    assert!(select_sql(Selection::ActiveTables).contains("tr.is_disabled=0 AND parent.type='U'"));
+    assert!(!select_sql(Selection::AllDml).contains("tr.is_disabled=0"));
+    assert!(select_sql(Selection::AllDml).contains("TOP (@P1)"));
+    assert!(select_sql(Selection::AllDml).contains("MAXDOP 1"));
+}
+#[tokio::test]
+async fn application_reads_use_the_same_decoder_and_do_not_retry_an_interrupted_catalog_query() {
+    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
+    let native = application(&mut reader).await.unwrap();
+    assert_eq!(native, [MssqlDmlTrigger::decode(&row()).unwrap()]);
+    assert_eq!(reader.calls.len(), 1);
+    assert!(
+        matches!(reader.calls[0].parameters.as_slice(),[SqlParameter::Integer(value)] if *value==(MAX_APPLICATION_TRIGGERS+1) as i64)
+    );
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+    assert!(application(&mut reader).await.is_err());
+    assert_eq!(reader.calls.len(), 1);
+}

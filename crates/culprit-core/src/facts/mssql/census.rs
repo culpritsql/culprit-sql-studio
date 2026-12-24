@@ -1,12 +1,11 @@
 //! Bind the settled SQL Server census at the native host.
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::MssqlActivityPoint;
+use culprit_mssql::activity::reads::{census_scope::CensusScope, held::telemetry::participants::Census};
 use culprit_protocol::activity::ActivityFrame;
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
@@ -16,19 +15,6 @@ pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObs
         crate::source_id::SESSIONS,
         super::bind_activity_point,
     )
-}
-
-pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {
-    request.validate()?;
-    if request.selection != CollectionSelection::plain_activity() {
-        return Err(culprit_mssql::row::invalid_data());
-    }
-    Ok(())
-}
-
-pub fn prepare_census_capture(request: &CollectionRequest) -> Result<FrozenBinding<ActivityFrame<MssqlActivityPoint>>> {
-    require_census_selection(request)?;
-    Ok(FrozenBinding::new(request.clone(), |frame, _| bind_census(frame)))
 }
 
 pub fn activity_read_approval<G>(
@@ -44,5 +30,21 @@ pub fn activity_read_approval<G>(
         Ok(ActivityReadApproval::Builtin(guard))
     } else {
         Ok(ActivityReadApproval::Measured(guard))
+    }
+}
+
+impl CaptureBinding for Census {
+    type Frame = ActivityFrame<MssqlActivityPoint>;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        if request.selection != CollectionSelection::plain_activity() {
+            return Err(culprit_mssql::row::invalid_data());
+        }
+        Ok(Self { scope: CensusScope::from_subject(&request.subject)?, profile: None })
+    }
+
+    fn bind(read: ActivityFrame<MssqlActivityPoint>, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_census(read)
     }
 }

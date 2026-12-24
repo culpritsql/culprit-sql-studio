@@ -1,5 +1,5 @@
 //! Current queue gauges require native request-level database attribution.
-use super::valid_counter;
+use culprit_model::Counter;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -36,35 +36,26 @@ impl QueueKind {
 pub struct QueueSample {
     pub kind: QueueKind,
     /// Native queue members confirmed in `scope`; grants and tasks are different counting units.
-    pub count: String,
+    pub count: Counter,
     pub scope: culprit_model::MeasurementScope,
     /// Members of the shared native queue whose request database is unavailable. Coverage metadata only:
     /// these are not this database's measurements and must not be summed across database captures.
-    pub unattributed_count: String,
-    pub longest_wait_ms: Option<String>,
+    pub unattributed_count: Counter,
+    pub longest_wait_ms: Option<Counter>,
     /// Native selection threshold, including when an observed count is zero.
     pub minimum_wait_ms: u32,
 }
 impl QueueSample {
     /// Only attributed members of the native worker task queue establish pressure.
     pub fn has_waiting_workers(&self, source: &str) -> bool {
-        self.kind == QueueKind::WorkerTasks
-            && source == self.kind.source_id()
-            && self.count.parse::<u64>().is_ok_and(|count| count > 0)
+        self.kind == QueueKind::WorkerTasks && source == self.kind.source_id() && self.count.get() > 0
     }
 
     pub fn attribution_complete(&self) -> bool {
-        self.unattributed_count.parse::<u64>() == Ok(0)
+        self.unattributed_count.get() == 0
     }
     pub fn is_valid(&self) -> bool {
-        valid_counter(&self.count)
-            && valid_counter(&self.unattributed_count)
-            && self.longest_wait_ms.as_deref().is_none_or(valid_counter)
-            && (self.count.parse::<u64>() != Ok(0) || self.longest_wait_ms.is_none())
-            && self
-                .longest_wait_ms
-                .as_deref()
-                .is_none_or(|value| value.parse::<u64>().is_ok_and(|value| value >= u64::from(self.minimum_wait_ms)))
+        self.longest_wait_ms.is_none_or(|wait| self.count.get() > 0 && wait.get() >= u64::from(self.minimum_wait_ms))
     }
 }
 

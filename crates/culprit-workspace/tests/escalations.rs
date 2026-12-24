@@ -39,17 +39,20 @@ fn demo(escalations: u32) -> Snapshot {
     let mut s: Snapshot = serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot");
     let mut orders =
         s.indexes.iter().find(|i| i.schema == "shop" && i.table == "orders").expect("an orders index").clone();
-    orders.contention = Some(IndexContention {
-        source_owner: Some(SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
-            kind: SharedResourceKind::Node,
-            namespace: NativeIdentity::new("controlled-native-cluster"),
-            native: NativeIdentity::new("controlled-native-member"),
-        }),
-        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-        lock_escalations: f64::from(escalations),
-        ..Default::default()
-    });
+    orders.native = Some(
+        IndexContention {
+            source_owner: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Node,
+                namespace: NativeIdentity::new("controlled-native-cluster"),
+                native: NativeIdentity::new("controlled-native-member"),
+            }),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+            lock_escalations: f64::from(escalations),
+            ..Default::default()
+        }
+        .into(),
+    );
     s.indexes = vec![orders];
     // Server uptime does not establish the metadata counters' epoch.
     let started = chrono::Utc::now() - chrono::Duration::hours(12);
@@ -104,9 +107,7 @@ fn digest_escalation(digest: &Digest) -> &culprit_model::reports::digest::Digest
     let mut rows = digest.findings.iter().filter(|finding| finding.check == "lock-escalations");
     let finding = rows.next().expect("the escalation in the digest");
     assert!(rows.next().is_none());
-    let token = finding.id.strip_prefix("lock-escalations:").unwrap();
-    assert!(culprit_model::RedactionToken::parse(token).is_ok(), "{}", finding.id);
-    assert_ne!(finding.id, ID);
+    assert_eq!(finding.id, ID);
     finding
 }
 
@@ -155,7 +156,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
 
     // Without an earlier reading or native reset time, the first scan reports a total as information.
     let first = scan().await;
-    assert!(first.snapshot.escalations_before.is_none());
+    assert!(first.snapshot.mssql().unwrap().escalations_before.is_none());
     assert_eq!(escalation(&first).severity, Severity::Low);
     assert_eq!(escalation(&first).actionability, culprit_model::finding::Actionability::Information);
     assert!(escalation(&first).title.contains("2 times since its indexes were loaded"), "{}", escalation(&first).title);
@@ -163,7 +164,10 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     // A second scan 5ms later does not cover the 7d window, so zero delta over 5ms does not silence the finding.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let second = scan().await;
-    assert_eq!(second.snapshot.escalations_before.as_ref().map(|b| &b.taken_at), Some(&first.snapshot.taken_at));
+    assert_eq!(
+        second.snapshot.mssql().unwrap().escalations_before.as_ref().map(|b| &b.taken_at),
+        Some(&first.snapshot.taken_at)
+    );
     assert_eq!(escalation(&second).severity, Severity::Low);
     assert_eq!(escalation(&second).actionability, culprit_model::finding::Actionability::Information);
     assert!(!escalation(&second).title.contains(", no observed increase since "), "{}", escalation(&second).title);
@@ -455,7 +459,7 @@ fn server_scan(taken_at: &str, escalations: u32) -> Snapshot {
 }
 
 #[test]
-fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof() {
+fn a_digest_never_supplies_the_missing_per_index_counter_proof() {
     let home = temp_home("real-server");
     std::fs::create_dir_all(&home).unwrap();
     let ws =
@@ -479,8 +483,7 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
             top_queries: 5,
         })
         .unwrap();
-    let kept = first.identity.as_ref().expect("the digest's identity");
-    assert!(matches!(&kept.location, DatabaseLocation::Server { host, .. } if host.starts_with("redacted-")));
+    assert!(first.identity.is_some());
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
 
     // Equal raw totals do not establish that this interval was quiet.

@@ -1,8 +1,5 @@
 use super::test_support::CaptureFinding;
 use super::*;
-use crate::collector::analytical::test_support::LocalCaptureFixture;
-use crate::collector::outbox::CompletedCaptureBudget;
-use crate::collector::synthesis::SynthesisRequest;
 use culprit_core::SnapshotDraft;
 use culprit_model::{
     check_evidence::CheckStatus,
@@ -13,6 +10,9 @@ use culprit_model::{
     plan::ActivityClient,
     time::canonical_time,
 };
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::synthesis::SynthesisRequest;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream};

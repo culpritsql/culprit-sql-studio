@@ -51,7 +51,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let first =
             Box::pin(participants::selected_check(&mut self.io, original.actor, before.activity.writable)).await?;
-        let state = first.selector_state(original.actor, original.statement_identity);
+        let recorded = original.recorded_statement()?;
+        let state = first.selector_state(original.actor, recorded);
         let (left, right, end) = if state == RequestState::SameStatement {
             let left = Box::pin(redo::read(
                 &mut self.io,
@@ -91,8 +92,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             RequestState::Changed => (FocusedRequestBinding::ParticipantChanged, FocusedRequestMembership::NotObserved),
             RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
         };
-        let request_end = match end.as_ref().map(|end| end.selector_state(original.actor, original.statement_identity))
-        {
+        let request_end = match end.as_ref().map(|end| end.selector_state(original.actor, recorded)) {
             Some(RequestState::SameStatement) => BlockingRequestState::SameStatement,
             Some(RequestState::Missing) => BlockingRequestState::Missing,
             Some(RequestState::Changed) => BlockingRequestState::Changed,

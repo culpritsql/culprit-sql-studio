@@ -1,30 +1,37 @@
 //! Process health and expected work, independent of a healthy source or destination. Metrics contain no SQL.
 mod http;
+mod readiness;
 mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
+mod undelivered;
+use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
+use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_model::plan::digest;
 use culprit_model::{
-    Result,
+    Error, Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
+    parse_utc_instant, without_secrets,
 };
 use culprit_protocol::{
-    CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
-    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts,
+    CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
+    FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, StaleInput,
+    TelemetryRange, collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use tokio::time::Instant;
+use undelivered::Undelivered;
 
-// The maximum inventory has 32,768 schedules. Each can expose eight bounded, hashed-label metric lines.
-const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
+// The maximum inventory has 32,768 schedules, and each can have eleven lines with its names in them.
+const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
 const MAX_STATUS_AGE: Duration = Duration::from_secs(30);
@@ -39,39 +46,83 @@ struct State {
     started: Instant,
     initialized: bool,
     schedules: BTreeMap<(String, String), Schedule>,
+    /// The latest one by target and recipe. A recipe isn't a schedule of its own.
+    followup_delays: BTreeMap<(String, String), FollowupDelay>,
     delivery_errors: BTreeMap<String, u64>,
     deliveries: u64,
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
     failure_diagnostics_overflow: u64,
     outbox: Option<OutboxHealth>,
-    backlog: Option<DeliveryBacklog>,
+    /// The limit that the outbox has reached, in words, and when it last refused somebody because of it.
+    outbox_limit: Option<String>,
+    room_refused: Option<Instant>,
+    archive_silent_since: Option<Instant>,
+    /// Why nobody could sign in to the archive.
+    archive_sign_in: Option<String>,
+    stale_input: Option<StaleInput>,
+    refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
+    undelivered: Option<Undelivered>,
+    /// What the warehouse lacks for the rows, in words.
+    missing_columns: Option<String>,
+    unverified_columns: Option<String>,
+    warehouse_sign_in: Option<String>,
     archive_backlog: Option<DeliveryBacklog>,
-    source_fenced: bool,
+    /// By observation, as last reported.
+    waits: BTreeMap<String, ReportedWait>,
+    /// By target.
+    changed: BTreeMap<String, DatabaseChange>,
+    /// Of any work of the fleet, also a follow-up.
+    last_attempt: Option<Instant>,
+    /// The end of the wait that the fleet last decided on.
+    rests_until: Option<Instant>,
     source_enabled: bool,
     monitoring_gaps: u32,
     synthesis: Option<synthesis::SynthesisHealth>,
 }
 #[derive(Clone)]
+struct ReportedWait {
+    at: Instant,
+    wait: GroupWait,
+}
+#[derive(Clone)]
 struct Schedule {
-    id: String,
+    labels: String,
     connection: String,
+    group: String,
     maximum_silence: Duration,
     restored_due: Option<Instant>,
+    /// The fleet rests until then, or was held until then.
+    rests_until: Option<Instant>,
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
+    /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
+    failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
+    untracked_sessions: Option<MissingIdentity>,
     last_native_observation: Option<Instant>,
     attempts: u64,
     complete: u64,
     incomplete: u64,
+    lost_seconds: u64,
+    lost_until: Option<DateTime<Utc>>,
 }
 impl Schedule {
+    /// Nothing was tried while it was held, and now its schedules get one attempt after the other.
+    fn resume(&mut self, now: Instant) {
+        self.rests_until = self.rests_until.max(Some(now));
+        self.failed_at = None;
+    }
     fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         self.last_attempt = Some(now);
         self.attempts = self.attempts.saturating_add(1);
+        self.rests_until = self.rests_until.max(rest_after(event, now));
         if event.work == FleetWork::Capture {
             self.native_coverage = event.native_coverage;
+            // A poll that didn't finish doesn't show that sessions can be followed again.
+            if event.status == CollectionStatus::Complete {
+                self.untracked_sessions = event.untracked_sessions;
+            }
             if event.native_coverage.is_some() {
                 self.last_native_observation = Some(now);
             }
@@ -84,19 +135,48 @@ impl Schedule {
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
-                if *stopped != CollectionStop::SourceNotReady {
+                // An expired window is a loss, not a failure. The schedule has moved past it.
+                let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
+                if *stopped != CollectionStop::SourceNotReady && !expired {
                     self.last_failed = true;
+                    if !matches!(stopped, CollectionStop::Pressure | CollectionStop::Cancelled) {
+                        self.failed_at = Some(now);
+                    }
                 }
             }
+        }
+        if let Some(gap) = &event.gap {
+            self.lose(gap);
+        }
+    }
+    /// The attempts of one window repeat its gap, so only what lies past the last one is new.
+    fn lose(&mut self, gap: &TelemetryRange) {
+        let TelemetryRange::TimeWindow { from, until } = gap else { return };
+        let (Ok(from), Ok(until)) = (parse_utc_instant(from), parse_utc_instant(until)) else { return };
+        let from = self.lost_until.map_or(from, |counted| from.max(counted));
+        if from < until {
+            self.lost_seconds = self.lost_seconds.saturating_add((until - from).num_seconds().unsigned_abs());
+            self.lost_until = Some(until);
         }
     }
     fn overdue(&self, now: Instant, started: Instant) -> bool {
         now.duration_since(self.last_complete.unwrap_or(started)) > self.maximum_silence
     }
-    fn unattempted_overdue(&self, now: Instant, started: Instant) -> bool {
-        let eligible = self.restored_due.unwrap_or(started);
-        self.attempts == 0 && now.saturating_duration_since(eligible) > self.maximum_silence
+    /// Whether an attempt should have come by now. Work that waits for room in the outbox isn't late.
+    fn late(&self, now: Instant, started: Instant, room_refused: Option<Instant>) -> bool {
+        let known = [self.last_attempt, self.restored_due, self.rests_until, room_refused];
+        let since = known.into_iter().flatten().max().unwrap_or(started);
+        now.saturating_duration_since(since) > self.maximum_silence
     }
+}
+/// The end of the rest that a read announced, which can be much longer than the interval of its schedule.
+fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
+    now.checked_add(Duration::from_secs(event.next_allowed_seconds?.into()))
+}
+#[derive(Clone)]
+struct FollowupDelay {
+    labels: String,
+    milliseconds: u64,
 }
 #[derive(Clone)]
 struct OutboxHealth {
@@ -130,25 +210,31 @@ impl CollectorHealth {
         let mut schedules = BTreeMap::new();
         inventory.visit_health_schedules(shard, require_schedules, &mut |schedule| {
             let key = (schedule.target.to_owned(), schedule.schedule.to_owned());
-            let id = digest(&serde_json::to_vec(&key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?);
+            let labels = labels(schedule.connection, &key);
             let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
                 + u64::from(schedule.jitter_seconds) * 1000
                 + u64::from(schedule.timeout_ms);
             schedules.insert(
                 key,
                 Schedule {
-                    id,
+                    labels,
                     connection: schedule.connection.to_owned(),
+                    group: schedule.admission_group.to_owned(),
                     maximum_silence: Duration::from_millis(milliseconds),
                     restored_due: None,
+                    rests_until: None,
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
+                    failed_at: None,
                     native_coverage: None,
+                    untracked_sessions: None,
                     last_native_observation: None,
                     attempts: 0,
                     complete: 0,
                     incomplete: 0,
+                    lost_seconds: 0,
+                    lost_until: None,
                 },
             );
             Ok(())
@@ -158,14 +244,27 @@ impl CollectorHealth {
                 started: Instant::now(),
                 initialized: false,
                 schedules,
+                followup_delays: BTreeMap::new(),
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
                 failure_diagnostics: BTreeMap::new(),
                 failure_diagnostics_overflow: 0,
                 outbox: None,
-                backlog: None,
+                outbox_limit: None,
+                room_refused: None,
+                archive_silent_since: None,
+                archive_sign_in: None,
+                stale_input: None,
+                refused_diagnoses: BTreeMap::new(),
+                undelivered: None,
+                missing_columns: None,
+                unverified_columns: None,
+                warehouse_sign_in: None,
                 archive_backlog: None,
-                source_fenced: false,
+                waits: BTreeMap::new(),
+                changed: BTreeMap::new(),
+                last_attempt: None,
+                rests_until: None,
                 source_enabled: true,
                 monitoring_gaps: 0,
                 synthesis: None,
@@ -197,14 +296,39 @@ impl CollectorHealth {
     pub fn initialized(&self) -> Result<()> {
         self.with(|state| state.initialized = true)
     }
-    pub fn source_paused(&self) -> Result<()> {
-        self.with(|state| state.source_fenced = true)
-    }
-    pub fn source_refused(&self, error: &culprit_model::Error) -> Result<()> {
-        self.with(|state| {
-            state.source_fenced = true;
-            state.record_failure("collection", error.diagnostic());
+    pub fn group_wait(&self, wait: &GroupWait) -> Result<()> {
+        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason;
+        self.with(|state| match wait.next {
+            Some(_) => {
+                let reported = ReportedWait { at: Instant::now(), wait: wait.clone() };
+                state.waits.insert(observation_id.clone(), reported);
+            }
+            None => {
+                state.waits.remove(observation_id);
+                let now = Instant::now();
+                for schedule in state.schedules.values_mut().filter(|schedule| schedule.group == wait.group) {
+                    schedule.resume(now);
+                }
+            }
         })
+    }
+    pub fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
+        match notice {
+            SourceNotice::Wait(wait) => self.group_wait(wait),
+            SourceNotice::Changed(change) => self.with(|state| {
+                state.changed.insert(change.database.target.clone(), change.clone());
+            }),
+            SourceNotice::Accepted(change) => self.with(|state| {
+                let target = &change.database.target;
+                state.changed.remove(target);
+                let now = Instant::now();
+                for (_, schedule) in state.schedules.iter_mut().filter(|((id, _), _)| id == target) {
+                    schedule.resume(now);
+                }
+            }),
+            // Only the log names a record.
+            SourceNotice::Unreadable(_) => Ok(()),
+        }
     }
     pub fn source_disabled(&self) -> Result<()> {
         self.with(|state| state.source_enabled = false)
@@ -223,12 +347,38 @@ impl CollectorHealth {
             }
         })
     }
+    pub fn resting(&self, rest: Duration) -> Result<()> {
+        self.with(|state| state.rests_until = Instant::now().checked_add(rest))
+    }
     pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        let followup = match event.followup_delay_ms {
+            Some(milliseconds) => {
+                let key = (event.target.clone(), event.schedule.clone());
+                Some((FollowupDelay { labels: labels(&event.connection, &key), milliseconds }, key))
+            }
+            None => None,
+        };
         self.with(|state| {
+            if let Some((delay, key)) = followup
+                && state
+                    .schedules
+                    .iter()
+                    .any(|((target, _), known)| *target == event.target && known.connection == event.connection)
+            {
+                state.followup_delays.insert(key, delay);
+            }
+            let now = Instant::now();
+            state.last_attempt = Some(now);
+            if let CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) =
+                event.status
+                && let Some(group) = state.group(&event.target, &event.connection)
+            {
+                state.rest(&group, rest_after(event, now));
+            }
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
                 return;
             };
-            schedule.record(event, Instant::now());
+            schedule.record(event, now);
             if matches!(event.status, CollectionStatus::Incomplete(_)) {
                 state.record_failure("collection", event.diagnostic.as_ref());
             }
@@ -255,8 +405,44 @@ impl CollectorHealth {
         let sample = status.health_sample();
         self.with(|state| state.outbox = Some(OutboxHealth { sample, updated_at: Instant::now() }))
     }
-    pub fn backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
-        self.with(|state| state.backlog = Some(backlog))
+    /// The limit that refused the last write, until something frees room.
+    pub fn outbox_refusal(&self, refusal: Option<&Error>) -> Result<()> {
+        self.with(|state| {
+            state.outbox_limit = refusal.map(|error| error.message.clone());
+            if refusal.is_some() {
+                state.room_refused = Some(Instant::now());
+            }
+        })
+    }
+    pub fn archive(&self, outage: Option<&ArchiveOutage>) -> Result<()> {
+        self.with(|state| {
+            state.archive_silent_since = outage.and_then(|outage| Instant::now().checked_sub(outage.lasted));
+            state.archive_sign_in = outage.and_then(|outage| outage.sign_in.clone());
+        })
+    }
+    pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
+        self.with(|state| state.stale_input = input)
+    }
+    /// How many samples of this connection ended without findings, and why.
+    pub fn refused_diagnosis(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.with(|state| {
+            state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
+        })
+    }
+    /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
+    pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
+        self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
+    }
+    pub fn missing_columns(&self, text: Option<String>) -> Result<()> {
+        self.with(|state| state.missing_columns = text)
+    }
+    pub fn unverified_columns(&self, text: Option<String>) -> Result<()> {
+        self.with(|state| state.unverified_columns = text)
+    }
+    pub fn warehouse_sign_in(&self, store: &str, reason: Option<String>) -> Result<()> {
+        let text =
+            reason.map(|reason| culprit_model::t!("collector.ready.warehouse_sign_in", store = store, reason = reason));
+        self.with(|state| state.warehouse_sign_in = text)
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.archive_backlog = Some(backlog))
@@ -266,7 +452,7 @@ impl CollectorHealth {
         let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.clone();
         let now = Instant::now();
         let mut body = crate::durable_fs::LimitedBuffer::new(MAX_METRICS_BYTES);
-        let ready = state.ready(now);
+        let reasons = state.reasons(now);
         writeln!(body, "culprit_collector_uptime_seconds {}", now.duration_since(state.started).as_secs())
             .map_err(|_| locate_error!(metric_error()))?;
         writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps)
@@ -281,10 +467,11 @@ impl CollectorHealth {
                 ("attempts_total", schedule.attempts),
                 ("completed_operations_total", schedule.complete),
                 ("incomplete_operations_total", schedule.incomplete),
+                ("lost_history_seconds_total", schedule.lost_seconds),
                 ("failed", u64::from(failed)),
                 ("overdue", u64::from(overdue)),
             ] {
-                writeln!(body, "culprit_collector_schedule_{name}{{schedule=\"{}\"}} {count}", schedule.id)
+                writeln!(body, "culprit_collector_schedule_{name}{{{}}} {count}", schedule.labels)
                     .map_err(|_| locate_error!(metric_error()))?;
             }
             // An absent timestamp remains unknown, rather than an invented successful age of zero.
@@ -296,8 +483,8 @@ impl CollectorHealth {
                 if let Some(at) = at {
                     writeln!(
                         body,
-                        "culprit_collector_schedule_{name}{{schedule=\"{}\"}} {}",
-                        schedule.id,
+                        "culprit_collector_schedule_{name}{{{}}} {}",
+                        schedule.labels,
                         now.duration_since(at).as_secs()
                     )
                     .map_err(|_| locate_error!(metric_error()))?;
@@ -311,13 +498,23 @@ impl CollectorHealth {
                     SourceState::Unavailable => "unavailable",
                     SourceState::NotApplicable => "not-applicable",
                 };
+                writeln!(body, "culprit_collector_schedule_native_coverage{{{},state=\"{state}\"}} 1", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
+            if let Some(part) = schedule.untracked_sessions {
+                let part = serde_json::to_value(part).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+                let part = part.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
                 writeln!(
                     body,
-                    "culprit_collector_schedule_native_coverage{{schedule=\"{}\",state=\"{state}\"}} 1",
-                    schedule.id
+                    "culprit_collector_schedule_untracked_sessions{{{},missing=\"{part}\"}} 1",
+                    schedule.labels
                 )
                 .map_err(|_| locate_error!(metric_error()))?;
             }
+        }
+        for FollowupDelay { labels, milliseconds } in state.followup_delays.values() {
+            writeln!(body, "culprit_collector_followup_delay_milliseconds{{{labels}}} {milliseconds}")
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         for (problem, count) in &state.delivery_errors {
             writeln!(body, "culprit_collector_delivery_errors_total{{problem=\"{problem}\"}} {count}")
@@ -345,27 +542,57 @@ impl CollectorHealth {
         }
         writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries)
             .map_err(|_| locate_error!(metric_error()))?;
-        writeln!(body, "culprit_collector_source_fenced {}", u8::from(state.source_fenced))
+        writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.waits.is_empty()))
             .map_err(|_| locate_error!(metric_error()))?;
+        for (group, (held, next_check)) in state.waiting_groups(now) {
+            let group = label(&group);
+            for (name, seconds) in [("held", held), ("next_check", next_check)] {
+                writeln!(body, "culprit_collector_source_{name}_seconds{{group=\"{group}\"}} {seconds}")
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
+        }
         writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled))
             .map_err(|_| locate_error!(metric_error()))?;
-        for (owner, backlog) in [("archive", &state.archive_backlog), ("delivery", &state.backlog)] {
+        if let Some(Undelivered { count, backlog, .. }) = &state.undelivered {
+            writeln!(body, "culprit_collector_undelivered_ranges {count}")
+                .map_err(|_| locate_error!(metric_error()))?;
+            write_oldest(&mut body, "delivery", "unsent", backlog.oldest_unsent_collection_ms)?;
+        }
+        let undelivered = state.undelivered.as_ref().map(|undelivered| &undelivered.backlog);
+        for (owner, backlog) in [("archive", state.archive_backlog.as_ref()), ("delivery", undelivered)] {
             let Some(backlog) = backlog else { continue };
             writeln!(body, "culprit_collector_{owner}_pending_ranges {}", backlog.pending)
                 .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_{owner}_quarantined_ranges {}", backlog.quarantined)
                 .map_err(|_| locate_error!(metric_error()))?;
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
-            if let Some(oldest) = backlog.oldest_pending_collection_ms {
-                let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
-                let age = elapsed.max(0) / 1000;
-                writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
-                    .map_err(|_| locate_error!(metric_error()))?;
-                writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}")
-                    .map_err(|_| locate_error!(metric_error()))?;
-            }
+            write_oldest(&mut body, owner, "pending", backlog.oldest_pending_collection_ms)?;
         }
-        if let Some(OutboxHealth { sample: outbox, .. }) = &state.outbox {
+        let silent = state.archive_silent_since.map_or(0, |since| now.duration_since(since).as_secs().max(1));
+        writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
+            .map_err(|_| locate_error!(metric_error()))?;
+        if let Some(input) = &state.stale_input {
+            let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
+            writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")
+                .map_err(|_| locate_error!(metric_error()))?;
+            write_oldest(&mut body, "diagnosis", "pending", input.collected_until_ms)?;
+        }
+        for ((connection, refusal), samples) in &state.refused_diagnoses {
+            let connection = label(connection);
+            writeln!(
+                body,
+                "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
+                refusal.reason()
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
+        }
+        if let Some(OutboxHealth { sample: outbox, updated_at }) = &state.outbox {
+            // A queue that can't be read has no line here. A count of zero always means an empty queue.
+            if now.duration_since(*updated_at) <= MAX_STATUS_AGE {
+                writeln!(body, "culprit_collector_outbox_pending_captures {}", outbox.unarchived)
+                    .map_err(|_| locate_error!(metric_error()))?;
+                write_oldest(&mut body, "outbox", "pending", outbox.oldest_unarchived_ms)?;
+            }
             write_quarantines(&mut body, "outbox", &outbox.quarantine_rules)?;
             for (name, count) in [
                 ("charged_bytes", outbox.charged_bytes),
@@ -380,19 +607,49 @@ impl CollectorHealth {
                 writeln!(body, "culprit_collector_outbox_{name} {count}").map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        writeln!(body, "culprit_collector_ready {}", u8::from(ready)).map_err(|_| locate_error!(metric_error()))?;
-        Ok(HealthReply { ready, metrics: body.into_bytes() })
+        readiness::write_metrics(&mut body, &reasons)?;
+        Ok(HealthReply { ready: readiness::is_ready(&reasons), metrics: body.into_bytes() })
     }
     fn with(&self, update: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         update(&mut state);
         Ok(())
     }
-    pub fn ready(&self) -> Result<bool> {
-        Ok(self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.ready(Instant::now()))
-    }
 }
 impl State {
+    fn waits(&self, now: Instant) -> Vec<GroupWait> {
+        let waiting = self.waits.values().map(|ReportedWait { at, wait }| {
+            let since_report = now.saturating_duration_since(*at);
+            GroupWait {
+                waited: wait.waited + since_report,
+                next: wait.next.map(|next| next.saturating_sub(since_report)),
+                ..wait.clone()
+            }
+        });
+        waiting.collect()
+    }
+    fn group(&self, target: &str, connection: &str) -> Option<String> {
+        let of_target = |((name, _), schedule): (&(String, String), &Schedule)| {
+            (name == target && schedule.connection == connection).then(|| schedule.group.clone())
+        };
+        self.schedules.iter().find_map(of_target)
+    }
+    /// Until then nobody expects an attempt in this group.
+    fn rest(&mut self, group: &str, until: Option<Instant>) {
+        for schedule in self.schedules.values_mut().filter(|schedule| schedule.group == group) {
+            schedule.rests_until = schedule.rests_until.max(until);
+        }
+    }
+    /// Each waiting group once: the seconds since its first lost read, and until the next check.
+    fn waiting_groups(&self, now: Instant) -> BTreeMap<String, (u64, u64)> {
+        let mut groups = BTreeMap::new();
+        for wait in self.waits(now) {
+            let (held, next_check) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
+            let group: &mut (u64, u64) = groups.entry(wait.group).or_insert((held, next_check));
+            *group = (group.0.max(held), group.1.min(next_check));
+        }
+        groups
+    }
     fn schedule(&mut self, target: &str, schedule: &str, connection: &str) -> Option<&mut Schedule> {
         self.schedules
             .get_mut(&(target.to_owned(), schedule.to_owned()))
@@ -416,17 +673,25 @@ impl State {
             *count = count.saturating_add(1);
         }
     }
-
-    fn ready(&self, now: Instant) -> bool {
-        self.initialized
-            && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))
-            && !self.source_fenced
-            && self.outbox.as_ref().is_some_and(|outbox| {
-                outbox.sample.unconfirmed_sources == 0 && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
-            })
-            && (!self.source_enabled
-                || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))
-    }
+}
+/// A database and its pool can use one connection and have a schedule of the same name, so the target tells them apart.
+fn labels(connection: &str, (target, schedule): &(String, String)) -> String {
+    let (connection, target, schedule) = (label(connection), label(target), label(schedule));
+    format!("connection=\"{connection}\",target=\"{target}\",schedule=\"{schedule}\"")
+}
+/// This name as the value of a label, without a password that somebody put into it.
+fn label(name: &str) -> String {
+    without_secrets(name).replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+}
+/// Counted from the end of the capture for every owner, so the ages of one capture line up.
+fn write_oldest(body: &mut impl std::io::Write, owner: &str, waits: &str, oldest: Option<i64>) -> Result<()> {
+    let Some(oldest) = oldest else { return Ok(()) };
+    let elapsed = crate::clock::now().timestamp_millis().saturating_sub(oldest);
+    let age = elapsed.max(0) / 1000;
+    writeln!(body, "culprit_collector_{owner}_oldest_{waits}_clock_ahead {}", u8::from(elapsed < 0))
+        .map_err(|_| locate_error!(metric_error()))?;
+    writeln!(body, "culprit_collector_{owner}_oldest_{waits}_age_seconds {age}")
+        .map_err(|_| locate_error!(metric_error()))
 }
 fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &QuarantineCounts) -> Result<()> {
     for (rule, count) in counts

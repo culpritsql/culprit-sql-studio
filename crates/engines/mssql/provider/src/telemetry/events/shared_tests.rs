@@ -1,12 +1,16 @@
 use super::*;
-use crate::plan_fixture::deadlocks::{KEY_LOOKUP_XDL, event};
-use crate::{
-    deadlocks::{system_health::tests::configuration, tests::file_row},
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+use crate::instance::test_support::{epoch, metadata};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::{
+    held::{self, tests::Captured},
+    history_tests::declared::captured,
 };
+use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity};
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+use culprit_mssql_knowledge::deadlock_history::reads::fixture::file_row;
+use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
+use culprit_mssql_knowledge::plan_capture::fixture::{KEY_LOOKUP_XDL, event};
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:01:00Z";
@@ -88,12 +92,12 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     let first = &records[0];
     let second = &records[1];
     assert_ne!(first.position, second.position, "fractional native clocks remain event identity");
-    assert!(first.processes.iter().all(|process| process.database.is_none()));
+    assert!(first.processes.iter().all(|process| process.database.is_some()));
     assert!(second.processes.iter().all(|process| process.database.is_none()));
     assert!(records.iter().all(|row| {
         row.processes
             .iter()
-            .all(|process| process.login.is_none() && process.host.is_none() && process.application.is_none())
+            .all(|process| process.login.is_some() && process.host.is_some() && process.application.is_some())
     }));
     let verified = source.recheck().await.unwrap();
     let shutdown = source.close().await;
@@ -353,4 +357,15 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
     let CollectionSubject::Shared { resource } = &mut unsupported else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     assert!(fixture(FakeRead::new(vec![]), &unsupported, FROM, UNTIL, &budget(), "unused".into(), 1433).is_err());
+}
+
+/// The files of the event session that every instance runs, over two pages.
+pub(in crate::telemetry) async fn system_health(read: &CaptureRead) -> Captured {
+    let io = replies(rows(), rows(), vec![configuration()], metadata());
+    let budget = CollectionBudget { page_rows: 1, ..held::tests::budget(read) };
+    let mut source = fixture(io, &subject(), FROM, UNTIL, &budget, "unused-label".into(), 1433).unwrap();
+    consume(&mut source).await;
+    assert!(source.recheck().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    captured(read, "an instance", &source.read.session().calls)
 }

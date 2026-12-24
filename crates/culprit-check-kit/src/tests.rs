@@ -1,110 +1,56 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, Environment, JobEntryRow, LocalizedText, Metric,
-    SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
-    SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceState, Unit, UtcInstant,
-    catalog_key,
-    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingRole},
+    Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody, SectionCell,
+    SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source, SourceId,
+    SourceState, Unit, UtcInstant, catalog_key,
+    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole},
 };
 
 use crate::{
     Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
+    engine_policy::AnalysisPolicies,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
+    settings::counter_rate_per_day,
+    test_support::{ScanFixture, profile},
 };
-
-pub(crate) mod profile;
 
 const SOURCE: Source =
     Source { name: "fixture statistics", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
 const SIDE_SOURCE: Source = Source { name: "fixture supplement", ..SOURCE };
-const TIME: &str = "2026-03-01T10:00:00Z";
-const SCAN_ID: &str = "00000000-0000-0000-0000-000000000001";
 
-fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
-    SnapshotBase::assemble(
-        SnapshotBaseFields {
-            id: SCAN_ID.into(),
-            connection: "fixture".into(),
-            environment: Environment::Development,
-            taken_at: UtcInstant::parse(TIME).unwrap(),
-            duration_ms: 10.0,
-            server: ServerInfo {
-                engine,
-                product: "fixture".into(),
-                version: "1.0".into(),
-                edition: None,
-                cloud: None,
-                platform: None,
-                database: "orders".into(),
-                database_size_bytes: None,
-                started_at: None,
-                read_only_session: true,
-                capabilities: Vec::new(),
-                missing: Vec::new(),
-            },
-            identity: None,
-            runtime_populations: None,
-            workload: None,
-            query_families: Vec::new(),
-            tables: Vec::new(),
-            indexes: Vec::new(),
-            columns: Vec::new(),
-            foreign_keys: Vec::new(),
-            missing_indexes: Vec::new(),
-            statistics: Vec::new(),
-            constraints: Vec::new(),
-            histograms: None,
-            settings: Vec::new(),
-            waits: Vec::new(),
-            resources: Vec::new(),
-            pressure: None,
-            deadlocks: None,
-            evictions_before: None,
-            sizes_before: None,
-            scan_request: None,
-            notes: Vec::new(),
-            sources: Vec::new(),
-        },
-        coverage,
-    )
-    .unwrap()
-}
-
+/// Every section of these tests describes the same scan.
 fn provenance() -> SectionProvenance {
-    SectionProvenance {
-        engine: profile::ID,
-        scan_id: Some(SCAN_ID.into()),
-        database: None,
-        taken_at: UtcInstant::parse(TIME).unwrap(),
-    }
+    ScanFixture::healthy().admit().origin()
 }
 
 #[test]
 fn scan_refuses_a_handle_for_another_engine() {
-    let foreign = base(EngineId::from_static("other-owner"), Coverage::default());
+    let foreign =
+        ScanFixture::healthy().with(|fields| fields.server.engine = EngineId::from_static("other-owner")).admit();
     let contributions = Contributions::default();
-    let result = Scan::open(&foreign, profile::engine(), &contributions);
+    let result = Scan::open(foreign.base(), profile::engine(), &contributions, &AnalysisPolicies::default());
     assert_eq!(result.err().unwrap().code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
 }
 
 #[test]
 fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
-    let base = base(profile::ID, Coverage::default());
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
     let engine = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(&base, engine, &empty).unwrap();
+    let scan = Scan::open(base, engine, &empty, &AnalysisPolicies::default()).unwrap();
     assert!(scan.config_cases().is_none());
     assert!(scan.dashboard_signals().is_none());
     assert!(scan.jobs().is_none());
     assert!(scan.sections().is_empty());
 
     let mut origin = provenance();
-    origin.taken_at = UtcInstant::parse("2026-03-01T11:00:00+01:00").unwrap();
+    origin.taken_at = UtcInstant::parse("2026-10-11T13:00:00+01:00").unwrap();
     let slot = Some(Contributed::new(origin.clone(), vec![ConfigCase::WorkloadCaptureOff]));
     let slots = Contributions { config_cases: slot, ..Default::default() };
-    let scan = Scan::open(&base, engine, &slots).unwrap();
+    let scan = Scan::open(base, engine, &slots, &AnalysisPolicies::default()).unwrap();
     assert_eq!(scan.config_cases(), Some([ConfigCase::WorkloadCaptureOff].as_slice()));
 
     let malformed = Contributions {
@@ -114,7 +60,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         )),
         ..Default::default()
     };
-    assert!(Scan::open(&base, engine, &malformed).is_err());
+    assert!(Scan::open(base, engine, &malformed, &AnalysisPolicies::default()).is_err());
 
     for wrong in [
         SectionProvenance { scan_id: Some("another".into()), ..origin.clone() },
@@ -122,20 +68,34 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
             database: Some(DatabaseIdentity::server(profile::ID, "another", "fixture.invalid", 1000, None)),
             ..origin.clone()
         },
-        SectionProvenance { taken_at: UtcInstant::parse("2026-03-01T10:01:00Z").unwrap(), ..origin.clone() },
+        SectionProvenance { taken_at: UtcInstant::parse("2026-10-11T12:01:00Z").unwrap(), ..origin.clone() },
         SectionProvenance { engine: EngineId::from_static("other-owner"), ..origin },
     ] {
         let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
-        assert!(Scan::open(&base, engine, &slots).is_err());
+        assert!(Scan::open(base, engine, &slots, &AnalysisPolicies::default()).is_err());
     }
 }
 
 #[test]
+fn a_scan_that_names_its_database_refuses_evidence_that_names_none() {
+    let database = DatabaseIdentity::server(profile::ID, "orders", "fixture.invalid", 1000, None);
+    let fixture = ScanFixture::healthy().with(|fields| fields.identity = Some(database)).admit();
+    let scan = fixture.scan();
+    assert!(scan.require_origin(&fixture.origin()).is_ok());
+    let unnamed = SectionProvenance { database: None, ..fixture.origin() };
+    assert_eq!(
+        scan.require_origin(&unnamed).unwrap_err().code,
+        culprit_model::Error::from(EngineRefusal::InvalidSource).code
+    );
+}
+
+#[test]
 fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
-    let base = base(profile::ID, Coverage::default());
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
     let owner = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(&base, owner, &empty).unwrap();
+    let scan = Scan::open(base, owner, &empty, &AnalysisPolicies::default()).unwrap();
     assert_eq!(scan.automatic_plan_correction(), None);
     assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
     let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
@@ -146,39 +106,33 @@ fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from
             automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
             ..Default::default()
         };
-        assert_eq!(Scan::open(&base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
+        assert_eq!(
+            Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).unwrap().automatic_plan_correction(),
+            Some(enabled)
+        );
     }
     let contributions =
         Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
-    assert!(Scan::check_origins(&base, &contributions).is_err());
-    assert!(Scan::open(&base, owner, &contributions).is_err());
+    assert!(Scan::check_origins(base, &contributions).is_err());
+    assert!(Scan::open(base, owner, &contributions, &AnalysisPolicies::default()).is_err());
 }
 
 #[test]
 fn optional_rates_refuse_unknown_and_keep_measured_zero() {
-    assert_eq!(evidence::counter_rate_per_day(None, Some(24.0)), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), None), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), Some(0.5)), None);
-    assert_eq!(evidence::counter_rate_per_day(Some(0.0), Some(1.0)), Some(0.0));
-    assert_eq!(evidence::counter_rate_per_day(Some(10.0), Some(12.0)), Some(20.0));
-    assert_eq!(evidence::counter_rate_per_day(Some(f64::NAN), Some(24.0)), None);
+    assert_eq!(counter_rate_per_day(None, 0.0), None);
+    assert_eq!(counter_rate_per_day(Some(0.5), 0.0), None);
+    assert_eq!(counter_rate_per_day(Some(1.0), 0.0), Some(0.0));
+    assert_eq!(counter_rate_per_day(Some(12.0), 10.0), Some(20.0));
     assert!(!RateBasis::CounterHours(19.0).per_day_is_measured());
     assert!(RateBasis::CounterHours(20.0).per_day_is_measured());
     assert!(!evidence::silent_long_enough(71_999.0));
     assert!(evidence::silent_long_enough(72_000.0));
-    assert!(!evidence::absence_is_supported(true, Some(167.0)));
-    assert!(!evidence::absence_is_supported(false, Some(168.0)));
-    assert!(evidence::absence_is_supported(true, Some(168.0)));
-    assert!(!evidence::selective_enough_for_index(None));
-    assert!(evidence::selective_enough_for_index(Some(0.0)));
-    assert!(evidence::selective_enough_for_index(Some(evidence::INDEX_KEEPS_AT_MOST)));
-    assert!(!evidence::selective_enough_for_index(Some(0.5)));
 }
 
 mod external_consumer {
     use culprit_check_kit::{
         CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-        Verdict, Wording, Words, check, evidence::RateBasis,
+        Verdict, Wording, Words, WorstCases, check, evidence::RateBasis,
     };
     use culprit_model::{
         CheckId, MetricKey, Result, Severity, Unit,
@@ -188,6 +142,8 @@ mod external_consumer {
 
     pub(super) struct Detector {
         pub declaration: CheckDecl,
+        /// How many databases it finds, each with a number behind its name after the first.
+        pub cases: usize,
         pub visits: Mutex<Vec<&'static str>>,
     }
 
@@ -207,26 +163,33 @@ mod external_consumer {
         fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<&'s str>>> {
             self.visits.lock().unwrap().push("decide");
             let database = &scan.server().database;
-            Ok(vec![Decision {
-                case: database,
-                subject_key: database.clone(),
-                subject: Subject { kind: SubjectKind::Database, name: database.clone() },
-                evidence: Evidence {
-                    impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
-                    metrics: vec![
-                        MetricEvidence {
-                            key: Some(MetricKey::parse("common.metric.runs")?),
-                            value: MetricValue::Number { value: 0.0, unit: Unit::Count },
-                        },
-                        MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
-                    ],
-                    queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
-                    ..Default::default()
-                },
-                facts: FindingFacts::default(),
-                rate_basis: RateBasis::CounterHours(24.0),
-                tense: Tense::Historical,
-            }])
+            let case = |at: usize| {
+                Ok(Decision {
+                    case: database.as_str(),
+                    subject_key: if at == 0 { database.clone() } else { format!("{database}{at}") },
+                    subject: Subject { kind: SubjectKind::Database, name: database.clone() },
+                    evidence: Evidence {
+                        impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
+                        metrics: vec![
+                            MetricEvidence {
+                                key: Some(MetricKey::parse("common.metric.runs")?),
+                                value: MetricValue::Number { value: 0.0, unit: Unit::Count },
+                            },
+                            MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
+                        ],
+                        queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
+                        ..Default::default()
+                    },
+                    facts: FindingFacts::default(),
+                    rate_basis: RateBasis::CounterHours(24.0),
+                    tense: Tense::Historical,
+                })
+            };
+            (0..self.cases).map(case).collect()
+        }
+
+        fn list(&self, _: &&str) -> Option<WorstCases> {
+            Some(WorstCases::first(2))
         }
 
         fn verdict(&self, case: &&str) -> Verdict {
@@ -244,12 +207,9 @@ mod external_consumer {
             self.visits.lock().unwrap().push("word");
             assert!(wording.rate_basis().per_day_is_measured());
             assert_eq!(wording.tense(), Tense::Historical);
-            assert_eq!(wording.first_statement_word(" /* trivia */ SELECT x"), Some("SELECT"));
-            assert_eq!(wording.first_statement_word(" /* unterminated SELECT"), None);
-            assert_eq!(wording.first_statement_word(r#""quoted" SELECT"#), None);
             Words {
-                subject_name: Some(wording.quote_identifier(case)),
-                title: wording.quote_identifier(case),
+                subject_name: Some(wording.qualified_name(&[case])),
+                title: wording.qualified_name(&[case]),
                 summary: culprit_model::t!("core.finding.actionability.history"),
                 metric_labels: vec![culprit_model::t!("common.metric.runs"); 2],
                 metric_texts: vec![None, Some("recorded".into())],
@@ -262,28 +222,56 @@ mod external_consumer {
     check!(Detector);
 }
 
+crate::check_list! {
+    /// The list of an application that embeds Culprit.
+    enum ExternalCheck {
+        Example = "external-example",
+    }
+}
+
+/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed.
 #[test]
-fn external_check_preserves_decision_verdict_and_wording_order() {
-    let base = base(profile::ID, Coverage::default());
+fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
+    let fixture = ScanFixture::healthy().admit();
     let slots = Contributions::default();
-    let scan = Scan::open(&base, profile::engine(), &slots).unwrap();
-    let mut declaration = CheckDecl::new(
-        CheckId::parse("external-example").unwrap(),
-        Category::Queries,
-        &[Requirement::Source(SOURCE.name)],
-        || crate::CheckText {
+    let scan = Scan::open(fixture.base(), profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
+    let run = |cases| {
+        let declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
             title: "External example".into(),
             description: "External diagnosis used by the embedding application.".into(),
-        },
-    );
+        });
+        let found =
+            external_consumer::Detector { declaration, cases, visits: Mutex::new(Vec::new()) }.run(&scan).unwrap();
+        let listed: Vec<_> = found.listed.into_iter().map(|finding| finding.id.to_string()).collect();
+        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>())
+    };
+    let ids = |names: &[&str]| names.iter().map(|name| format!("alternate-example:{name}")).collect::<Vec<_>>();
+    assert_eq!(run(2), (ids(&["orders", "orders1"]), ids(&[])));
+    assert_eq!(run(4), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+}
+
+#[test]
+fn external_check_preserves_decision_verdict_and_wording_order() {
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
+    let slots = Contributions::default();
+    let scan = Scan::open(base, profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
+    let mut declaration =
+        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[Requirement::Source(SOURCE.name)], || {
+            crate::CheckText {
+                title: "External example".into(),
+                description: "External diagnosis used by the embedding application.".into(),
+            }
+        });
     declaration.refine_role = Some(FindingRole::HeavyQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     assert!(!declaration.can_assess_absence(&scan));
-    let detector = external_consumer::Detector { declaration, visits: Mutex::new(Vec::new()) };
+    let detector = external_consumer::Detector { declaration, cases: 1, visits: Mutex::new(Vec::new()) };
     let check: &dyn Check = &detector;
-    let findings: Vec<Finding> = check.run(&scan).unwrap();
-    assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word"]);
+    let findings = check.run(&scan).unwrap().listed;
+    // The second wording keeps the recipe of every text.
+    assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word", "word"]);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.id.as_str(), "alternate-example:orders");
@@ -345,20 +333,20 @@ fn generic_sections_preserve_coverage_states_and_allowlisted_columns() {
         if let Some(state) = state {
             coverage.recorded(&SOURCE, state, Some("fixture reason".into()));
         }
-        let input = decl.header(LocalizedText::raw("sample"), provenance(), &coverage, None, Vec::new());
+        let input = decl.header(LocalizedText::engine("sample"), provenance(), &coverage, None, Vec::new());
         let keys = ["runs", "private"];
-        let cell = SectionCell::Number { value: Some(0.0), unit: Unit::Count };
+        let cell = SectionCell::Number { value: 0.0, unit: Unit::Count };
         let section = generic(
             input,
             SectionBody {
                 values: keys
                     .into_iter()
-                    .map(|key| SectionValue { key: key.into(), label: LocalizedText::raw(key), cell: cell.clone() })
+                    .map(|key| SectionValue { key: key.into(), label: LocalizedText::engine(key), cell: cell.clone() })
                     .collect(),
                 tables: vec![SectionTable {
                     columns: keys
                         .into_iter()
-                        .map(|key| SectionColumn { key: key.into(), label: LocalizedText::raw(key) })
+                        .map(|key| SectionColumn { key: key.into(), label: LocalizedText::engine(key) })
                         .collect(),
                     rows: vec![keys.into_iter().map(|key| (key.into(), cell.clone())).collect()],
                 }],
@@ -397,8 +385,8 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
         state: None,
         occurred_at: None,
         entry: SectionEntry {
-            title: LocalizedText::raw("Job"),
-            explanation: LocalizedText::raw("fixture"),
+            title: LocalizedText::engine("Job"),
+            explanation: LocalizedText::engine("fixture"),
             values: Vec::new(),
             investigation: Vec::new(),
             verification: Vec::new(),
@@ -409,7 +397,7 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
         ],
     };
     let section = jobs(
-        declaration.header(LocalizedText::raw("Jobs"), provenance(), &coverage, Some(1), Vec::new()),
+        declaration.header(LocalizedText::engine("Jobs"), provenance(), &coverage, Some(1), Vec::new()),
         sources.iter().map(row).collect(),
     );
     assert_eq!(section.header.status, SectionStatus::Partial);
@@ -424,9 +412,34 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
     coverage.recorded(&SOURCE, SourceState::Empty, None);
     let declaration = SectionDecl { id: "jobs", sources: &sources[..1], public_fields: &[] };
     let empty = jobs(
-        declaration.header(LocalizedText::raw("Jobs"), provenance(), &coverage, None, Vec::new()),
+        declaration.header(LocalizedText::engine("Jobs"), provenance(), &coverage, None, Vec::new()),
         vec![row(&sources[0])],
     );
     assert_eq!(empty.header.observed_rows, Some(0));
     assert!(empty.rows.is_empty());
+}
+
+#[test]
+fn a_healthy_fixture_was_read_in_full_until_a_test_says_otherwise() {
+    use culprit_model::{check_evidence::CheckEvidence, coverage::sources, engine_access::EngineAccess};
+
+    let assess = |fixture: ScanFixture, requirement| {
+        let fixture = fixture.admit();
+        evidence::requirements::assess_in(
+            &[requirement],
+            fixture.scan().base(),
+            EngineAccess::admitted(profile::engine()),
+        )
+    };
+    let empty = ScanFixture::healthy();
+    let filled = empty.clone().table("invoices", |_| {}).query("q", "SELECT 1", |_| {});
+    for fixture in [empty, filled.clone()] {
+        assert!(matches!(assess(fixture, Requirement::IndexCatalog), CheckEvidence::Available));
+    }
+    let work = Requirement::Query(evidence::requirements::QueryMeasure::Work);
+    assert!(matches!(assess(filled.clone(), work), CheckEvidence::Available));
+    let failed = filled.clone().source(sources::TABLES, SourceState::Unavailable);
+    assert!(matches!(assess(failed, Requirement::IndexCatalog), CheckEvidence::Unavailable(_)));
+    let partial = filled.source(sources::WORKLOAD, SourceState::Partial);
+    assert!(matches!(assess(partial, work), CheckEvidence::Insufficient(_)));
 }

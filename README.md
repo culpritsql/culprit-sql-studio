@@ -201,8 +201,8 @@ culprit collect outbox init ./outbox
 culprit collect once shop --collection activity --outbox ./outbox
 
 # Or generate warehouse table and helper-view DDL directly from the container image
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
-  collect schema --store clickhouse --format sql > clickhouse-schema.sql
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 \
+  collect schema --store clickhouse > clickhouse-schema.sql
 ```
 
 ### 2. Deploy a hardened collector shard on Kubernetes
@@ -212,7 +212,7 @@ Multi-arch images (`linux/amd64` and `linux/arm64`) ship at `ghcr.io/culpritsql/
 ```sh
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace db-monitoring \
   --create-namespace \
   -f values.yaml

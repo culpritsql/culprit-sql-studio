@@ -94,9 +94,7 @@ pub fn render_friendly_query(template: &str, values: &[(&str, String)]) -> Resul
     Ok(output)
 }
 pub fn utc(value: &str) -> bool {
-    value.len() <= 64
-        && chrono::DateTime::parse_from_rfc3339(value)
-            .is_ok_and(|time| time.offset().local_minus_utc() == 0 && time.timestamp_nanos_opt().is_some())
+    culprit_model::parse_zero_offset(value).is_ok_and(|time| time.timestamp_nanos_opt().is_some())
 }
 fn label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)

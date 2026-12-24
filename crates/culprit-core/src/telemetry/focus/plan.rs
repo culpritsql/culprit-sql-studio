@@ -6,6 +6,7 @@ use super::{
 use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::error::Error;
+use culprit_protocol::collector_fleet::MissingIdentity;
 mod mssql;
 pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus};
 
@@ -41,7 +42,7 @@ impl DiagnosticEpisode {
         source: &CollectionDescription,
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<ActivityRequestFocus>> {
+    ) -> Result<std::result::Result<ActivityRequestFocus, MissingIdentity>> {
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         self.request_from_verified_activity(source, original, reference)
     }
@@ -56,7 +57,7 @@ impl DiagnosticEpisode {
     ) -> Result<Option<ActivityRequestFocus>> {
         let TelemetryRecord::Activity(observation) = &row.record else { return Ok(None) };
         reference.validate_export(source, row)?;
-        self.request_from_verified_activity(source, observation, reference)
+        Ok(self.request_from_verified_activity(source, observation, reference)?.ok())
     }
 
     fn request_from_verified_activity(
@@ -64,7 +65,7 @@ impl DiagnosticEpisode {
         source: &CollectionDescription,
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<ActivityRequestFocus>> {
+    ) -> Result<std::result::Result<ActivityRequestFocus, MissingIdentity>> {
         if !self.activity_scope_for_trigger(source, original)?.same_scope(&self.scope) {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -82,7 +83,7 @@ impl DiagnosticEpisode {
             .filter(|snapshot| snapshot.is_valid())
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if self.signal.activity_key() != Some(&original.key)
-            || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
+            || !ObservationBounds::new(self.first_seen_at.as_str(), self.last_seen_at.as_str())
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {
             return Err(culprit_model::locate_error!(invalid()));

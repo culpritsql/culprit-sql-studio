@@ -119,6 +119,15 @@ impl NativeSourceScope for Mssql {
     ) -> bool {
         references.mssql_focused_complete(source)
     }
+
+    fn only_probed_profile(
+        &self,
+        metrics: &crate::telemetry::ReadWorkMetrics,
+        first: &culprit_protocol::ReadConnectionPhase,
+        code: culprit_model::ErrorCode,
+    ) -> bool {
+        culprit_mssql::database_identity::profile::is_empty_profile_probe(metrics, first, code)
+    }
 }
 
 impl NativeSamples for Mssql {

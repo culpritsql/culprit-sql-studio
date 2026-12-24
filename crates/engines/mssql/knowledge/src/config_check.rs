@@ -16,9 +16,7 @@ use culprit_model::{
     workload::{Cadence, QueryStat, Workload},
 };
 
-use culprit_model::{
-    AdviceFragment, AdviceIdentifierQuote, AdviceSql, AdviceSqlBuilder, SensitiveKind, SettingValue, SuggestedSql,
-};
+use culprit_model::{AdviceFragment, AdviceIdentifierQuote, AdviceSql, AdviceSqlBuilder, SettingValue, SuggestedSql};
 use culprit_mssql_portable::advice_fragments as frag;
 
 pub mod query_store;
@@ -26,7 +24,7 @@ pub mod subjects;
 
 pub(crate) fn alter_database(database: &str) -> AdviceSqlBuilder {
     let mut sql = AdviceSql::builder();
-    sql.fragment(frag::ALTER_DATABASE).sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine);
+    sql.fragment(frag::ALTER_DATABASE).identifier(database, AdviceIdentifierQuote::Engine);
     sql
 }
 
@@ -144,20 +142,15 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let cpus = fields.pressure.as_ref().and_then(|p| p.cpus);
     let nodes = fields.pressure.as_ref().and_then(|p| p.numa_nodes).unwrap_or(1.0).max(1.0);
     let per_node = cpus.map(|c| (c / nodes).floor());
+    // Database-scoped configuration came with SQL Server 2016 (Azure SQL has it whatever version it reports); before
+    // that the cap is the server's. Where the database can have a cap, one that wasn't read may be there.
+    let scoped = fields.server.platform().is_some_and(|p| p.is_azure_sql())
+        || version_at_least(&fields.server.version, [13, 0, 0]);
     if server_maxdop == Some(0.0)
-        && db_maxdop.is_none_or(|v| v == 0.0)
+        && db_maxdop.map_or(!scoped, |v| v == 0.0)
         && let Some(cpus) = cpus.filter(|c| *c > 8.0)
     {
-        out.push(Case::Maxdop {
-            cpus,
-            nodes,
-            per_node,
-            cap: per_node.unwrap_or(8.0).clamp(1.0, 8.0),
-            // Database-scoped configuration came with SQL Server 2016 (Azure SQL has it whatever version it reports);
-            // before that the cap is the server's.
-            scoped: fields.server.platform().is_some_and(|p| p.is_azure_sql())
-                || version_at_least(&fields.server.version, [13, 0, 0]),
-        });
+        out.push(Case::Maxdop { cpus, nodes, per_node, cap: per_node.unwrap_or(8.0).clamp(1.0, 8.0), scoped });
     }
     out
 }
@@ -234,8 +227,8 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
             words
         }
         Case::CompatibilityLevel { level, latest, cloud } => {
-            let level = level.to_string();
-            let latest_text = latest.to_string();
+            let level = format::digits(level.to_string());
+            let latest_text = format::digits(latest.to_string());
             let mut words = setting_words(
                 t!("check.config.compatibility_level.title", level = &level),
                 match cloud {
@@ -637,7 +630,27 @@ culprit_check_kit::diagnose!(MssqlConfigDiagnosis);
 
 #[cfg(test)]
 mod tests {
+    use culprit_check_kit::test_support::ScanFixture;
+
     use super::*;
+
+    #[test]
+    fn a_query_may_use_all_processors_only_where_the_database_is_known_to_have_no_limit() {
+        // A server without a limit, and what was read of the database's own.
+        let uncapped = |version: &str, processors: f64, database: Option<&str>| {
+            let fixture = ScanFixture::healthy()
+                .setting("max degree of parallelism", "0")
+                .pressure(|pressure| pressure.cpus = Some(processors))
+                .with(|fields| fields.server.version = version.into());
+            let fixture = database.into_iter().fold(fixture, |fixture, limit| fixture.setting("MAXDOP", limit)).admit();
+            health(fixture.base()).iter().any(|case| matches!(case, Case::Maxdop { .. }))
+        };
+        assert!(!uncapped("16.0.1000.6", 8.0, Some("0")));
+        assert!(uncapped("16.0.1000.6", 9.0, Some("0")));
+        assert!(!uncapped("16.0.1000.6", 9.0, Some("8")));
+        assert!(!uncapped("13.0.0.0", 9.0, None), "its own limit wasn't read");
+        assert!(uncapped("12.0.6024.0", 9.0, None), "before SQL Server 2016 there was none");
+    }
 
     #[test]
     fn latest_compat_clamps_major_and_uses_azure_service_level() {

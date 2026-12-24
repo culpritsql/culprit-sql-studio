@@ -330,10 +330,12 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 
 #[test]
 fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
-    use culprit_core::telemetry::{
-        MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics,
+    use culprit_core::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting};
+    use culprit_mssql::resources::session_read::{
+        NativeReadSettlement, NativeReadWorkIssue,
+        qualification::accounting::{PhaseSessionWork, SessionBinding},
     };
-    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+    use culprit_protocol::read_metrics::ReadWorkMetrics;
     use culprit_read::{ReadProgress, ReadTaskOutcome};
     use std::time::Duration;
 
@@ -392,7 +394,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     );
 
     // 2. Attached qualification_work whose observer phase carries a SessionChanged issue must NOT satisfy verify_cost.
-    let phase_metrics = |queries: u32, native: Option<NativeSessionReadWork>| -> ReadWorkMetrics {
+    let phase_metrics = |queries: u32, native: Option<NativeSessionReadWork>| {
         let recorder = culprit_read::ReadMetricsRecorder::with_grammar(
             culprit_portable_roster::builtin_roster()
                 .require(&culprit_portable_roster::engine_ids::MSSQL)
@@ -403,8 +405,9 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
             let id = recorder.begin("SELECT /* culprit */ 1");
             recorder.finish(id.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
         }
-        let mut metrics: ReadWorkMetrics = recorder.snapshot().unwrap().into();
-        metrics.native_session_work = native.map(Box::new);
+        let mut metrics: ReadWorkMetrics<PhaseSessionWork> = recorder.snapshot().unwrap().into();
+        metrics.native_session_work =
+            native.map(|work| Box::new(PhaseSessionWork::from(work.as_mssql().unwrap().clone())));
         metrics
     };
     let mut prep_native = base_work.clone();

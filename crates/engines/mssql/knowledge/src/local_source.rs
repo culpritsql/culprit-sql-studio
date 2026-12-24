@@ -6,8 +6,12 @@ use crate::resources::session_read::NativeReadWorkIssue;
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{
+    Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
+};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod process;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -241,7 +245,7 @@ async fn read_initial_context<R: SqlServerSession>(
     }
     if result.0.activity.edition != platform.edition
         || result.0.activity.major != platform.major
-        || platform.observed_at > result.0.activity.at
+        || ObservationBounds::new(&platform.observed_at, &result.0.activity.at).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -387,3 +391,9 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     };
     if identity == IdentityDetail::AzureDatabase { format!("{}{query}", process::AZURE_READ) } else { query }
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod read_tests;

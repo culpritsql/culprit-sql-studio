@@ -61,8 +61,8 @@ async fn measurement_capture_uses_eight_original_queries_and_real_same_reader_co
     assert!(interval.context.has_qualified_local_owner());
     assert_eq!(interval.initial.query_ordinal, 2);
     assert_eq!(interval.latest.as_ref().unwrap().query_ordinal, 8);
-    assert_eq!(interval.initial.cpu_ms.as_deref(), Some("10"));
-    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms.as_deref(), Some("17"));
+    assert_eq!(interval.initial.cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(17)));
     let RecipeQualificationAssessment::Refuse(gaps) =
         culprit_core::facts::mssql::assess_recipe_qualification(&manifest, source).unwrap()
     else {
@@ -127,9 +127,7 @@ async fn malformed_foreign_or_unsettled_proof_cannot_acquire_native_measurement_
     let mut manifest = capture_measurement(CompilationCostFixture::SelfCounters).await;
     native_interval(&mut manifest).initial.query_ordinal = 0;
     let source = manifest.description.as_ref().unwrap().clone();
-    for invalid in
-        ["database", "namespace", "counter", "decrease", "unconfirmed", "active", "tracked-active", "description"]
-    {
+    for invalid in ["database", "namespace", "decrease", "unconfirmed", "active", "tracked-active", "description"] {
         let mut changed = manifest.clone();
         match invalid {
             "description" => changed.description.as_mut().unwrap().source.push_str("-another-source"),
@@ -152,8 +150,9 @@ async fn malformed_foreign_or_unsettled_proof_cannot_acquire_native_measurement_
                 };
                 work.settlement = NativeReadSettlement::Unconfirmed;
             }
-            "counter" => native_interval(&mut changed).latest.as_mut().unwrap().cpu_ms = Some("-1".into()),
-            "decrease" => native_interval(&mut changed).latest.as_mut().unwrap().cpu_ms = Some("1".into()),
+            "decrease" => {
+                native_interval(&mut changed).latest.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(1))
+            }
             change => {
                 let CollectionTarget::Database(database) = &mut native_interval(&mut changed).context.target else {
                     unreachable!()

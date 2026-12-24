@@ -38,6 +38,8 @@ pub struct ReadPolicy {
     pub source: ReadSource,
     pub needs_live_episode: bool,
     pub prompt: Option<fn() -> Message>,
+    /// What the login needs, for a source that asks for more than the other reads of the database.
+    pub missing_right: Option<fn() -> Message>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

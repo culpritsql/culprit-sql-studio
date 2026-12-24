@@ -4,7 +4,8 @@ use culprit_model::{
     Environment,
     coverage::sources,
     deadlock::DeadlockReport,
-    finding::Finding,
+    finding::{Finding, RecordedFindingMessages},
+    i18n::ReportText,
     reports::{
         advice::IndexAdvice,
         dashboard::{Dashboard, Tile},
@@ -43,16 +44,17 @@ pub struct DashboardReport<'a> {
 }
 
 pub struct DashboardAnalysis<'a> {
-    pub findings: DashboardFindings<'a>,
-    pub plans: DashboardPlans,
+    pub findings: &'a DashboardFindings<'a>,
+    pub plans: DashboardPlans<'a>,
     pub indexes: IndexAdvice,
-    pub operations: OperationalTiles,
 }
 
 impl DashboardReport<'_> {
-    pub fn render<'a, P, C: AsRef<QueryCosts>, R, W, F: 'a>(
+    /// `operations` words the tiles of the engine itself.
+    pub fn render<'a, P, C: AsRef<QueryCosts>, R, W, F: RecordedFindingMessages + 'a>(
         self,
-        assessment: DashboardAnalysis<'_>,
+        assessment: &DashboardAnalysis<'_>,
+        operations: OperationalTiles,
         queries: &DashboardQueries<'_, P, C, PlanVariant<R>, W>,
         all_findings: impl IntoIterator<Item = &'a Finding<F>>,
         logged_failures: impl Iterator<Item = f64>,
@@ -60,15 +62,10 @@ impl DashboardReport<'_> {
         let input = &self.readings;
         let profile = input.access.profile();
         let workload = queries.workload;
-        let DashboardAnalysis { findings, plans, indexes, operations } = assessment;
+        let DashboardAnalysis { findings, plans, indexes } = assessment;
         let failures = operations.failures.unwrap_or_else(|| match logged_failures.reduce(|a, b| a + b) {
-            Some(count) => signal_tiles::logged_errors_tile(count, &findings),
-            None => signal_tiles::failures(FailuresTileInput {
-                queries,
-                server: input.server,
-                profile,
-                findings: &findings,
-            }),
+            Some(count) => signal_tiles::logged_errors_tile(count, findings),
+            None => signal_tiles::failures(FailuresTileInput { queries, server: input.server, profile, findings }),
         });
         let tiles = vec![
             database_time::db_time(queries),
@@ -77,19 +74,19 @@ impl DashboardReport<'_> {
             input.waits(self.waits.as_ref(), workload),
             right_now::not_read(profile),
             operations.health,
-            self.deadlock_tile(&findings),
-            indexes::indexes(&indexes, workload.is_some()),
-            plans.tile,
-            input.storage(&findings, self.storage),
-            input.connections(&findings, operations.connection_source, self.connection_details),
+            self.deadlock_tile(findings),
+            indexes::indexes(indexes, workload.is_some()),
+            plans.tile(input.server),
+            input.storage(findings, self.storage),
+            input.connections(findings, operations.connection_source, self.connection_details),
             operations.replication,
             failures,
             signal_tiles::statistics(StatisticsTileInput {
                 server: input.server,
                 workload,
                 profile,
-                planned_count: plans.total_captured,
-                findings: &findings,
+                planned_count: plans.total_captured(),
+                findings,
                 locked: &self.locked,
                 storage_full_warning: operations.statistics_warning,
                 slow_log_note: input.collector_note(&[sources::WORKLOAD]),
@@ -104,7 +101,8 @@ impl DashboardReport<'_> {
             report_id: self.report_id.to_owned(),
             taken_at: self.taken_at.to_owned(),
             coverage: workload
-                .map(|w| t!("view.dashboard.coverage", source = w.source_name(), window = window_phrase(w))),
+                .map(|w| t!("view.dashboard.coverage", source = w.source_name(), window = window_phrase(w)))
+                .map(ReportText::display_only),
             headline: String::new(),
             attention: Vec::new(),
             tiles,

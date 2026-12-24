@@ -2,13 +2,12 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words,
-    evidence::requirements::Requirement,
-    worker_queue::{WorkerQueue, uptime_words},
+    Scan, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, settings::uptime_words,
+    worker_queue::WorkerQueue,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::{Pressure as PortablePressure, signal_id};
-use culprit_model::{CheckId, Engine, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{Engine, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
 use std::sync::LazyLock;
 
 const CONNECTIONS_METRIC: &str = key!("check.worker_pressure.metric.connections");
@@ -18,7 +17,7 @@ const NEAR_CONNECTION_LIMIT: f64 = 85.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("worker-pressure").expect("declared check ID"),
+        SharedCheck::WorkerPressure,
         Category::Configuration,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
@@ -30,7 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.worker_pressure.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.applicability = Applicability::OptIn;
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::THREADPOOL_WAITING).expect("a valid signal key") });
     declaration
@@ -235,7 +234,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
     }
     let mut words = Words { metric_labels: labels, ..Default::default() };
     if let WorkerPressure::Connections { used, peak, peak_ago } = input.case {
-        let percent = format!("{used:.0}");
+        let percent = format::digits(format!("{used:.0}"));
         words.title = match peak_ago {
             _ if used >= NEAR_CONNECTION_LIMIT => t!("check.worker_pressure.title.connections", percent = &percent),
             Some(s) => {
@@ -250,7 +249,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
         let mut summary = vec![t!("check.worker_pressure.summary.connections")];
         match peak {
             Some(Peak::AboveLimit(p)) => {
-                summary.push(t!("check.worker_pressure.summary.lowered", percent = format!("{p:.0}")))
+                summary.push(t!("check.worker_pressure.summary.lowered", percent = format::digits(format!("{p:.0}"))))
             }
             Some(Peak::AtLimit) => {
                 summary.push(t!("check.worker_pressure.summary.busiest", engine = engine, percent = &percent))
@@ -269,3 +268,6 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
     }
     words
 }
+
+#[cfg(test)]
+mod tests;

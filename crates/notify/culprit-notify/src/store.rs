@@ -258,7 +258,7 @@ impl DeduplicationStore for MemoryDeduplicationStore {
 /// Atomic file-backed deduplication journal guarded by an exclusive lock file (`culprit_admission::durable_fs`).
 pub struct DurableFileDeduplicationStore {
     state_path: PathBuf,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
     disclosure: AlertDisclosure,
 }
 

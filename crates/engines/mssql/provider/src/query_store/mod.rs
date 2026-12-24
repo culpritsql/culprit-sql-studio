@@ -8,8 +8,6 @@ pub(crate) mod intervals;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::layout;
 #[cfg(test)]
-pub(crate) mod mode;
-#[cfg(test)]
 pub(crate) mod options;
 #[cfg(test)]
 pub(crate) mod page_server;
@@ -18,8 +16,6 @@ pub(crate) mod reader;
 pub(crate) mod replicas;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod runtime;
-#[cfg(test)]
-mod runtime_fields;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 #[cfg(any(test, feature = "native-test-support"))]

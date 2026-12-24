@@ -49,7 +49,7 @@ async fn live_disappeared_relations_leave_measurements_unknown_and_collection_su
         .and_then(|input| culprit_core::SnapshotAcquisition::from_postgres(input, &SnapshotOptions::default()))
         .and_then(|input| input.compose(provider.engine(), &inspection::roster()))
         .unwrap();
-    assert!(snapshot.tables.iter().any(|t| t.storage.as_ref().is_some_and(|s| s.hypertable.is_some())));
+    assert!(snapshot.tables.iter().any(|t| t.hypertable().is_some()));
     for source in [sources::HYPERTABLES, sources::CHUNKS, sources::HYPERTABLE_INDEXES] {
         assert!(snapshot.source_problem(&[source.name]).is_none(), "{}", source.name);
     }

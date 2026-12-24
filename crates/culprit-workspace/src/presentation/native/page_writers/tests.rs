@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
+use crate::disclosure_probe::{PASSWORD, SHOWN_CLIENT, stored_client};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
@@ -67,9 +68,9 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
     let report = report_with(PageWriterCase::TargetWriter, true, true, |row| {
         for (index, candidate) in row.candidates.iter_mut().enumerate() {
             candidate.request.as_mut().unwrap().client = Some(ActivityClient {
-                application: Some(format!("source-application-{index}")),
-                user: Some(format!("source-user-{index}")),
-                host: Some(format!("source-host-{index}")),
+                application: Some(format!("source-application-{index}").into()),
+                user: Some(format!("source-user-{index}").into()),
+                host: Some(format!("source-host-{index}").into()),
             });
         }
     });
@@ -104,6 +105,17 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
         assert!(text.contains(limitation.as_str()));
     }
     assert_eq!(before, serde_json::to_string(&report).unwrap());
+}
+
+#[test]
+fn nobody_sees_the_password_in_a_stored_clients_name() {
+    let report = report_with(PageWriterCase::TargetWriter, true, true, |row| {
+        let request = row.candidates[0].request.as_mut().unwrap();
+        request.client = Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
+    });
+    for output in [page_wait_writers(&report), serde_json::to_string(&report).unwrap()] {
+        assert!(output.contains(SHOWN_CLIENT) && !output.contains(PASSWORD), "{output}");
+    }
 }
 
 #[test]
@@ -204,7 +216,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
         recompile_on_execution: None,
     });
     report.entries[0].client = Some(ActivityClient {
-        application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512))),
+        application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512)).into()),
         user: Some("user\r\tname".into()),
         host: Some("host\u{7}name".into()),
     });

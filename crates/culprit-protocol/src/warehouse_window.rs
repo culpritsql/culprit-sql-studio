@@ -1,9 +1,13 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
-    CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor, PublishedResourceGap,
-    PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow, canonical_time,
+    CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
+    PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
+    published_resources::field,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{
+    Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
+    error_detail::DeliveryProblem,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,12 +45,8 @@ pub struct WarehouseWindowQuery {
 impl WarehouseWindowQuery {
     pub fn validate(&self) -> Result<()> {
         self.resource.validate()?;
-        if self.page_rows == 0
-            || self.page_rows > MAX_WAREHOUSE_WINDOW_PAGE_ROWS
-            || self.view != WarehouseWindowView::PublishedAnswers && self.after.is_some()
-        {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
+        field("page_rows", (1..=MAX_WAREHOUSE_WINDOW_PAGE_ROWS).contains(&self.page_rows))?;
+        field("after", self.view == WarehouseWindowView::PublishedAnswers || self.after.is_none())?;
         PublishedResourceRequest {
             as_of: self.as_of.clone(),
             window: Some(self.window.clone()),
@@ -55,6 +55,58 @@ impl WarehouseWindowQuery {
         }
         .validate()
     }
+}
+
+/// Two windows of one database, read one after the other under the same publication cutoff.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WarehouseWindowComparisonQuery {
+    pub resource: PublishedResourceSelector,
+    pub baseline: PublishedResourceWindow,
+    pub recent: PublishedResourceWindow,
+    pub as_of: String,
+}
+
+impl WarehouseWindowComparisonQuery {
+    /// The baseline's read, then the recent one. Only published query history can say whether a query got slower.
+    pub fn windows(&self) -> [WarehouseWindowQuery; 2] {
+        [&self.baseline, &self.recent].map(|window| WarehouseWindowQuery {
+            resource: self.resource.clone(),
+            window: window.clone(),
+            as_of: self.as_of.clone(),
+            view: WarehouseWindowView::QueryHistory,
+            page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+            after: None,
+        })
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        field("baseline", self.baseline.is_valid())?;
+        field("recent", self.recent.is_valid())?;
+        self.windows().iter().try_for_each(WarehouseWindowQuery::validate)
+    }
+}
+
+/// The queries of one execution population in both windows, judged by the rule that compares two periods.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowPopulationComparison {
+    pub engine: culprit_model::EngineId,
+    pub population: CollectedQueryPopulation,
+    /// `None` when the two windows can't be compared for this population. `gaps` says why.
+    pub queries: Option<Vec<QueryChange>>,
+    pub gaps: Vec<CollectedComparisonGap>,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WarehouseWindowComparison {
+    pub request: WarehouseWindowComparisonQuery,
+    pub populations: Vec<WindowPopulationComparison>,
+    /// What the two reads left out and what couldn't be compared, in words.
+    pub qualifications: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
@@ -70,8 +122,8 @@ pub struct WindowOriginal<Collection> {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum WindowNativeClock {
-    Interval { from: String, until: String },
-    Observation { from: String, until: String },
+    Interval { from: UtcInstant, until: UtcInstant },
+    Observation { from: UtcInstant, until: UtcInstant },
     Unknown,
 }
 #[derive(Clone, Debug, Serialize, TS)]
@@ -82,14 +134,38 @@ pub enum WarehouseWindowGap {
     NoPublishedOriginals,
     NoPublishedAnalyses,
     MorePublishedAnalyses,
-    PublicationDiscovery { gaps: Vec<PublishedResourceGap> },
+    PublicationDiscovery {
+        gaps: Vec<PublishedResourceGap>,
+    },
     OriginalLimit,
-    UnsupportedOriginal { original: DiagnosticCaptureRef },
-    OriginalUnavailable { original: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
-    UnplacedNativeClock { original: DiagnosticCaptureRef },
-    RawWithoutPublishedAnalysis { original: DiagnosticCaptureRef },
-    UnavailableAnalysisInputs { analysis: DiagnosticCaptureRef },
-    IncompletePublishedAnalysis { analysis: DiagnosticCaptureRef },
+    UnsupportedOriginal {
+        original: DiagnosticCaptureRef,
+    },
+    OriginalUnavailable {
+        original: DiagnosticCaptureRef,
+        gaps: Vec<EvidenceGap>,
+    },
+    UnplacedNativeClock {
+        original: DiagnosticCaptureRef,
+    },
+    RawWithoutPublishedAnalysis {
+        original: DiagnosticCaptureRef,
+    },
+    /// Only published answers were asked for, and the warehouse holds this many collected query-history intervals of the
+    /// window that no published analysis covers.
+    UnanalyzedIntervals {
+        intervals: u32,
+    },
+    UnavailableAnalysisInputs {
+        analysis: DiagnosticCaptureRef,
+    },
+    IncompletePublishedAnalysis {
+        analysis: DiagnosticCaptureRef,
+    },
+    /// What is missing from this original, or from the inputs of this analysis, only waits for its publication.
+    NotVisibleYet {
+        capture: DiagnosticCaptureRef,
+    },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -147,17 +223,17 @@ pub struct WindowWaitDelta {
 pub struct WindowWaitInterval {
     pub baseline: DiagnosticCaptureRef,
     pub current: DiagnosticCaptureRef,
-    pub from: String,
-    pub until: String,
+    pub from: UtcInstant,
+    pub until: UtcInstant,
     pub scope: culprit_model::MeasurementScope,
     pub read_complete: bool,
     pub waits: Vec<WindowWaitDelta>,
 }
 
 impl WindowNativeClock {
-    /// Normalize bounds supplied by the existing authenticated source, preserving their clock basis.
+    /// Bounds supplied by the existing authenticated source, preserving their clock basis.
     pub fn from_bounds(from: &str, until: &str, interval: bool) -> Self {
-        match (canonical_time(from), canonical_time(until)) {
+        match (UtcInstant::parse(from), UtcInstant::parse(until)) {
             (Ok(from), Ok(until)) if interval => Self::Interval { from, until },
             (Ok(from), Ok(until)) => Self::Observation { from, until },
             _ => Self::Unknown,
@@ -166,16 +242,12 @@ impl WindowNativeClock {
 
     pub fn overlaps(&self, window: &PublishedResourceWindow) -> Result<Option<bool>> {
         let (from, until) = match self {
-            Self::Interval { from, until } | Self::Observation { from, until } => (from, until),
+            Self::Interval { from, until } | Self::Observation { from, until } => (from.datetime(), until.datetime()),
             Self::Unknown => return Ok(None),
         };
-        let parse = |value: &str| {
-            chrono::DateTime::parse_from_rfc3339(value)
-                .ok()
-                .filter(|value| value.offset().local_minus_utc() == 0)
-                .ok_or_else(|| DeliveryProblem::Integrity.error())
-        };
-        let (from, until, start, end) = (parse(from)?, parse(until)?, parse(&window.from)?, parse(&window.until)?);
+        let parse =
+            |value: &str| culprit_model::parse_zero_offset(value).map_err(|_| DeliveryProblem::Integrity.error());
+        let (start, end) = (parse(&window.from)?, parse(&window.until)?);
         if from > until || start >= end {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -206,14 +278,24 @@ impl WarehouseWindowGap {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::PublicationDiscovery { gaps }
+                if gaps.iter().all(|gap| *gap == PublishedResourceGap::NotPublished) =>
+            {
+                culprit_model::t!("window.reader.not_visible_yet")
+            }
             Self::PublicationDiscovery { .. } => culprit_model::t!("window.reader.discovery_gap"),
             Self::OriginalLimit => culprit_model::t!("window.reader.original_limit"),
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
             Self::RawWithoutPublishedAnalysis { .. } => culprit_model::t!("window.reader.raw_only"),
+            Self::UnanalyzedIntervals { intervals } => {
+                let intervals = culprit_model::format::count(f64::from(*intervals));
+                culprit_model::t!("window.reader.unanalyzed", intervals = intervals)
+            }
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
+            Self::NotVisibleYet { .. } => culprit_model::t!("window.reader.not_visible_yet"),
         }
     }
 }

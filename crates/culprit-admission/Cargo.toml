@@ -13,6 +13,7 @@ doctest = false
 test-support = []
 
 [dependencies]
+async-trait.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 ring.workspace = true

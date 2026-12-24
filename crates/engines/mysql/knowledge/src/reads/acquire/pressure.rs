@@ -10,15 +10,16 @@ use culprit_model::{
     waits::WaitSample,
 };
 
+use crate::instance::grantee;
 use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
-    PERFORMANCE_SCHEMA_SQL, RUNNING_STATEMENTS_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL,
-    TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold,
-    observation, oldest_sql,
+    PERFORMANCE_SCHEMA_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL, TRX_HISTORY_LEN_SQL,
+    WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql,
+    running_statements_sql,
 };
 
 async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
@@ -57,34 +58,44 @@ async fn own_sessions(conn: &mut impl QueryRead) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own.
-async fn running_statements(conn: &mut impl QueryRead) -> Option<f64> {
-    let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await.ok()?;
-    rows.first().and_then(|r| r.number("n"))
+/// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own. The
+/// process list shows a login without PROCESS only its own sessions, so that count says nothing about the server.
+async fn running_statements(conn: &mut impl QueryRead, login: &str) -> Result<Option<f64>> {
+    let parameters = vec![Value::from(grantee(login)?), Value::from(format!("%{TAG}%"))];
+    let rows = query_with(conn, &running_statements_sql(), parameters).await?;
+    Ok(rows.first().filter(|row| row.flag("process_wide")).and_then(|row| row.number("n")))
+}
+
+async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+    Ok(query_one(conn, TRX_HISTORY_LEN_SQL).await?.and_then(|row| row.number("n")))
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
-pub async fn collect(conn: &mut impl QueryRead) -> (Pressure, Coverage) {
+pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
-    let running_statements = running_statements(conn).await;
+    let running_statements =
+        coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
     let connections = match &status {
-        Some(counters) => connection_limit(conn, counters).await,
+        Some(counters) => coverage.read(&sources::CONNECTION_LIMIT, connection_limit(conn, counters).await).flatten(),
         None => None,
     };
-    let history_length = query_one(conn, TRX_HISTORY_LEN_SQL).await.ok().flatten().and_then(|row| row.number("n"));
+    let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
     let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
     let readings = PressureReadings { status, running_statements, connections, history_length, oldest_transaction };
     (readings.into_pressure(), coverage)
 }
 
-async fn connection_limit(conn: &mut impl QueryRead, counters: &HashMap<String, f64>) -> Option<ConnectionLimit> {
-    let row = query_one(conn, MAX_CONNECTIONS_SQL).await.ok()??;
-    let max = row.number("max").filter(|max| *max > 0.0)?;
+async fn connection_limit(
+    conn: &mut impl QueryRead,
+    counters: &HashMap<String, f64>,
+) -> Result<Option<ConnectionLimit>> {
+    let limit = query_one(conn, MAX_CONNECTIONS_SQL).await?;
+    let Some(max) = limit.and_then(|row| row.number("max")).filter(|max| *max > 0.0) else { return Ok(None) };
     let culprit_sessions = own_sessions(conn).await;
     let peak_age_seconds =
         if counters.contains_key("Max_used_connections") { peak_connections_ago(conn).await } else { None };
-    Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds })
+    Ok(Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds }))
 }
 
 async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTransaction>> {
@@ -109,8 +120,8 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 ) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = observed_at(conn).await?;
-    let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().is_some_and(|r| r.flag("ps"));
-    let first = if instruments_on { wait_totals(conn).await.ok() } else { None };
+    let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().map(|r| r.flag("ps"));
+    let first = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
     let status_before = status(conn).await.unwrap_or_default();
     let mut observed: BTreeMap<(&'static str, String), f64> = BTreeMap::new();
     let ticks = seconds.max(1) + 1;
@@ -122,7 +133,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
             sleep(Duration::from_secs(1)).await;
         }
     }
-    let second = if instruments_on { wait_totals(conn).await.ok() } else { None };
+    let second = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
     let status_after = status(conn).await.unwrap_or_default();
     Ok(Sampled {
         taken_at,
@@ -130,6 +141,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
         elapsed: started.elapsed().as_secs_f64().max(1.0),
         ticks,
         observed,
+        instruments_on,
         first,
         second,
         status_before,
@@ -151,16 +163,58 @@ mod tests {
         resources::signal_id,
     };
 
+    const LOGIN: &str = "observer@%";
+
+    fn process_list(process_wide: bool, running: u64) -> Rec {
+        Rec::from_values(vec![("process_wide", Value::UInt(process_wide.into())), ("n", Value::UInt(running))])
+    }
+
+    #[test]
+    fn a_login_without_process_takes_the_running_statements_from_the_server() {
+        for (process_wide, expected) in [(true, 0.0), (false, 7.0)] {
+            let threads = Rec::from_values(vec![("Variable_name", "Threads_running".into()), ("Value", "8".into())]);
+            let mut reader = Read::with(vec![
+                Ok(vec![process_list(process_wide, 0)]),
+                Ok(vec![threads]),
+                Ok(vec![]),
+                Ok(vec![]),
+                Ok(vec![]),
+            ]);
+            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            assert!(reader.replies.is_empty());
+            assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
+            let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
+            assert_eq!((signal.key.as_str(), signal.value), (signal_id::THREADS_RUNNING, expected));
+        }
+    }
+
+    /// Without a limit there is no share of it to state, and nothing more to ask about it.
+    #[test]
+    fn connections_are_compared_only_with_a_limit() {
+        for (max, sessions_asked) in [(100, 1), (0, 0)] {
+            let connected =
+                Rec::from_values(vec![("Variable_name", "Threads_connected".into()), ("Value", "80".into())]);
+            let limit = Rec::from_values(vec![("max", Value::UInt(max))]);
+            let mut replies = vec![Ok(vec![process_list(true, 0)]), Ok(vec![connected]), Ok(vec![limit])];
+            replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
+            replies.extend([Ok(vec![]), Ok(vec![])]);
+            let mut reader = Read::with(replies);
+            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            assert!(reader.replies.is_empty());
+            let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
+            assert_eq!(compared, max > 0, "a limit of {max}");
+        }
+    }
+
     #[test]
     fn a_failed_status_read_keeps_the_process_list_and_its_own_coverage_gap() {
-        let process_list = Rec::from_values(vec![("n", Value::UInt(0))]);
         let mut reader = Read::with(vec![
-            Ok(vec![process_list]),
+            Ok(vec![process_list(true, 0)]),
             Err(Error::invalid("global status unavailable")),
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader));
+        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -170,5 +224,27 @@ mod tests {
         assert_eq!(status.state, SourceState::Unavailable);
         let oldest = source_outcome(&outcomes, sources::OPEN_TRANSACTIONS.name).unwrap();
         assert_eq!(oldest.state, SourceState::Collected);
+    }
+
+    /// A login without PROCESS reads every setting, so what it can't read must not leave the settings checks unsure.
+    #[test]
+    fn a_value_that_could_not_be_read_is_a_gap_of_its_own() {
+        let refused = || Err(Error::invalid("PROCESS privilege needed"));
+        let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
+        let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
+        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
+        assert!(reader.replies.is_empty());
+        assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
+        let (_, _, _, outcomes) = coverage.into_parts();
+        for source in [&sources::RUNNING_STATEMENTS, &sources::CONNECTION_LIMIT, &sources::UNDO_HISTORY] {
+            let unread = source_outcome(&outcomes, source.name).unwrap();
+            assert_eq!(unread.state, SourceState::Unavailable, "{}", source.name);
+            assert_eq!(unread.reason_text(), Some("PROCESS privilege needed"));
+        }
+        for needed in crate::analysis_policy::EVIDENCE_POLICY.settings_sources {
+            let read = source_outcome(&outcomes, needed);
+            assert!(read.is_none_or(|read| read.state == SourceState::Collected), "{needed}: {read:?}");
+        }
+        assert_eq!(source_outcome(&outcomes, sources::GLOBAL_STATUS.name).unwrap().state, SourceState::Collected);
     }
 }

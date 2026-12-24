@@ -40,9 +40,10 @@ fn original() -> CapturedSourceAcquisition {
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "9007199254740993".into(),
-                charged_value_bytes: "18446744073709551615".into(),
+                rows_decoded: culprit_model::Counter::new(9_007_199_254_740_993),
+                charged_value_bytes: culprit_model::Counter::new(18_446_744_073_709_551_615),
                 client_elapsed_ms: ROUNDTRIP_ELAPSED_MS,
+                slowest: None,
             }],
         }),
     };
@@ -169,7 +170,7 @@ fn appending_an_acquisition_keeps_other_observations_in_place_and_refuses_a_comp
     let next = CapturedSourceAcquisition::captured(digest(b"next manifest"), first.seal, later).unwrap();
     snapshot.append_source_acquisition(Box::new(next)).unwrap();
     assert_eq!(&snapshot.observations[..before.len()], before);
-    let records = snapshot.source_acquisitions_vec();
+    let records = snapshot.source_acquisitions().cloned().collect::<Vec<_>>();
     let value = serde_json::to_value(&records).unwrap();
     assert_eq!(value[0]["read"], serde_json::to_value(first).unwrap());
     assert_eq!(serde_json::from_value::<Vec<RecordedSourceAcquisition>>(value).unwrap(), records);

@@ -1,40 +1,24 @@
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
-use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
+use culprit_model::reports::advice::{AdviceGap, CleanupKind, IndexAdvice};
 use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
-use culprit_workspace::presentation::mask::IdentityMasker;
+use culprit_workspace::presentation::records;
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
-fn plan_json(
-    view: culprit_portable_roster::PlanView<'_>,
-    found: &culprit_model::plan::PlanInsights,
-) -> culprit_model::error::Result<Value> {
-    let presentation = SqlDisclosure::redacted(view.policy()).advice_presentation();
-    let mut value = culprit_model::present_json_value(view.wire(), presentation)?;
-    value["raw"] = Value::Null;
-    value["insights"] = culprit_model::present_json_value(found, presentation)?;
-    if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
-        value["actual"] = json!(summary);
-    }
-    Ok(value)
-}
-
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
-    masker: &IdentityMasker<'_>,
     roster: &Roster,
 ) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::query_progress(progress, masker, roster)?;
-    let mut value = json!(projected);
-    if again {
-        value["plan"] = Value::Null;
-    }
+    let projected = super::disclosure::query_progress(progress, roster)?;
+    let mut value = records::progress(&projected)?;
+    // The plan of one execution doesn't change, so `--watch` sends it once.
+    value["plan"] = if again { Value::Null } else { json!(projected.plan) };
     Ok(value)
 }
 
@@ -45,6 +29,21 @@ pub(super) fn index_advice_json(a: &IndexAdvice, report: &ResolvedReport<'_>) ->
         report.snapshot().roster(),
         culprit_model::AdviceDisclosure::Redacted,
     )
+}
+
+/// The rows of a step. An estimate is for the runs that happened, so an inner seek estimated right per run isn't shown as
+/// off.
+fn plan_rows(node: &PlanNode, weighed: bool) -> String {
+    let estimated = if node.act_rows.is_some() { node.stated_rows_for_runs() } else { node.stated_rows_total() };
+    match (estimated, node.act_rows) {
+        (estimated, Some(actual)) => t!(
+            "cli.plan.rows_actual",
+            estimated = estimated.map_or_else(|| "—".into(), format::count),
+            actual = format::count(actual)
+        ),
+        (Some(rows), None) if weighed => t!("cli.plan.rows", estimated = format::count(rows)),
+        _ => String::new(),
+    }
 }
 
 impl Out {
@@ -64,19 +63,19 @@ impl Out {
         stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
     ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(view.policy());
+        if self.format == Format::Json {
+            self.json(&records::plan(view, source, policy)?);
+            return Ok(());
+        }
+        let summary = records::actual(view);
         let published = publish_plan(view.wire(), policy)?;
         let view = culprit_portable_roster::PlanView::open(&published, view.policy())?;
         let mut found = source.clone();
         project_insights(&mut found, policy)?;
-        if self.format == Format::Json {
-            self.json(&plan_json(view, &found)?);
-            return Ok(());
-        }
         // Shares are tied to the original prepared items by identity.
         let insights = self.plan_insights_text(&found, policy, |index| stated_share(&source.items[index]))?;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
-        let summary = culprit_model::actual::actual_summary_in(view);
         let own = culprit_model::plan::actual::self_times(plan);
         match (&summary, &own) {
             (Some(s), Some(_)) => {
@@ -102,9 +101,9 @@ impl Out {
                     self.line(self.paint(YELLOW, &format!("⚠ {}", t!("cli.plan.spilled"))));
                 }
             }
-            (Some(_), None) => {
-                let line = match plan.facts().last_run_at.as_ref() {
-                    Some(at) => t!("cli.plan.last_run_at", at = at.as_str().replace('T', " ")),
+            (Some(s), None) => {
+                let line = match &s.last_run_at {
+                    Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
                     None => t!("cli.plan.last_run"),
                 };
                 self.line(self.paint(DIM, &line));
@@ -194,7 +193,11 @@ impl Out {
                 Severity::Medium => self.paint(YELLOW, &format!("{:<6}", t!("cli.severity.medium"))),
                 Severity::Low => self.paint(DIM, &format!("{:<6}", t!("cli.severity.low"))),
             };
-            let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
+            // What a rule says about the whole plan names no operator.
+            let operator = match i.nodes.first() {
+                Some(id) => format!(" · {}", t!("cli.plan.operator", id = id.to_string())),
+                None => String::new(),
+            };
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
             let share = match stated_share(index) {
@@ -205,7 +208,7 @@ impl Out {
                 text,
                 "\n{badge}  {}  {}",
                 self.paint(BOLD, &i.title),
-                self.paint(DIM, &format!("· {share}{} · {operator}", i.rule.as_str()))
+                self.paint(DIM, &format!("· {share}{}{operator}", i.rule.as_str()))
             );
             let _ = writeln!(text, "        {}", i.detail);
             let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);
@@ -229,7 +232,7 @@ impl Out {
     ) -> culprit_model::error::Result<(Value, String)> {
         let policy = SqlDisclosure::redacted(plan.view().policy());
         Ok((
-            plan_json(plan.view(), plan.insights())?,
+            records::plan(plan.view(), plan.insights(), policy)?,
             self.plan_insights_text(plan.insights(), policy, |index| plan.stated_share(&plan.insights().items[index]))?,
         ))
     }
@@ -242,25 +245,17 @@ impl Out {
         time: Option<(&std::collections::HashMap<u32, f64>, f64)>,
         flagged: &[u32],
     ) {
-        let own_ms = time.and_then(|(t, _)| t.get(&node.id).copied());
+        // An operator the engine doesn't time (SQL Server's Compute Scalar) has no time of its own to state.
+        let own_ms = time.filter(|_| node.act_time_ms.is_some()).and_then(|(t, _)| t.get(&node.id).copied());
         // The share of the measured time, else of the estimated cost where the plan can state one (none beside a step it
         // puts no cost on, nor on rows that rest on a default guess).
         let pct = match time {
-            Some((t, total)) => Some(t.get(&node.id).copied().unwrap_or(0.0) / total),
+            Some((_, total)) => own_ms.map(|ms| ms / total),
             None => input.step_share(node),
         };
         // A plan without costs or times (SQLite) has no shares or estimates to print.
         let weighed = time.is_some() || input.wire().weighed();
-        let rows = match node.act_rows {
-            // The estimate for the runs that happened, so an inner seek estimated right per run isn't shown as off.
-            Some(a) => t!(
-                "cli.plan.rows_actual",
-                estimated = format::count(node.est_rows_for_runs()),
-                actual = format::count(a)
-            ),
-            None if weighed => t!("cli.plan.rows", estimated = format::count(node.est_rows_total())),
-            None => String::new(),
-        };
+        let rows = plan_rows(node, weighed);
         let label = format!(
             "{}{}{}{}",
             if flagged.contains(&node.id) { "◆ " } else { "" },
@@ -299,10 +294,9 @@ impl Out {
         progress: &culprit_core::QueryProgress,
         again: bool,
         roster: &Roster,
-        publication_masker: impl FnOnce() -> culprit_model::Result<IdentityMasker<'static>>,
     ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            self.json(&query_progress_json(progress, again, &publication_masker()?, roster)?);
+            self.json(&query_progress_json(progress, again, roster)?);
         } else {
             roster.admit_value(progress)?;
             self.progress_text(progress);
@@ -341,7 +335,7 @@ impl Out {
         }
         self.line(self.paint(BOLD, &head.join(" · ")));
         if let Some(phase) = &progress.phase {
-            let pct = progress.phase_percent.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
+            let pct = progress.phase_fraction.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
             self.line(format_args!("{phase}{pct}"));
         }
         if let Some(estimate) = &progress.estimate {
@@ -384,8 +378,7 @@ impl Out {
                         }
                         culprit_model::actual::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
-                    let fraction = p.fraction().unwrap_or(0.0);
-                    let over = if let Some(ratio) = p.over_estimate_factor() {
+                    let over = if let Some(ratio) = p.over_estimate {
                         let factor = t!("common.factor", n = format::count(ratio));
                         out.paint(YELLOW, &format!(" {}", t!("cli.progress.over_estimate", factor = factor)))
                     } else {
@@ -406,8 +399,8 @@ impl Out {
                     };
                     format!(
                         "{} {:>4}  {}{}  {rows}{}  {}",
-                        bar(fraction, 10),
-                        format::percent(fraction),
+                        bar(p.fraction.unwrap_or(0.0), 10),
+                        p.fraction.map_or_else(|| "—".to_owned(), format::percent),
                         "  ".repeat(depth),
                         label,
                         over,
@@ -419,11 +412,9 @@ impl Out {
                     " ".repeat(16),
                     "  ".repeat(depth),
                     label,
-                    t!(
-                        "cli.progress.rows_estimated",
-                        n = node.est_rows_total(),
-                        count = format::count(node.est_rows_total())
-                    )
+                    node.stated_rows_total()
+                        .map(|rows| t!("cli.progress.rows_estimated", n = rows, count = format::count(rows)))
+                        .unwrap_or_default()
                 ),
             };
             out.line(line);
@@ -441,19 +432,18 @@ impl Out {
         if self.format == Format::Json {
             return self.json(&json!(live));
         }
-        let blocked: Vec<_> = live.sessions.iter().filter(|s| s.blocked_by.is_some()).collect();
-        if blocked.is_empty() {
+        let waiting = live.waiting();
+        if waiting == 0 {
             if live.blocking_incomplete() {
                 self.line(t!("cli.live.no_blocker"));
             } else {
                 self.line(t!("cli.live.no_blocking"));
             }
         } else {
-            let n = blocked.len();
             self.line(format_args!(
                 "{} {}",
                 self.paint(RED, "!"),
-                t!("cli.live.blocked", n = n, count = n.to_string())
+                t!("cli.live.blocked", n = waiting, count = waiting.to_string())
             ));
         }
         for note in &live.notes {
@@ -581,8 +571,13 @@ impl Out {
                 },
             )
         ));
-        if a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() {
-            self.line(format_args!("\n{}", t!("cli.indexes.nothing")));
+        if a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() && !a.definitions_unread() {
+            let nothing =
+                if a.unjudged.is_empty() { t!("cli.indexes.nothing") } else { t!("cli.indexes.nothing_unjudged") };
+            self.line(format_args!("\n{nothing}"));
+        }
+        for unjudged in a.unjudged.iter().filter(|unjudged| unjudged.gap != AdviceGap::Definitions) {
+            self.line(self.paint(DIM, &unjudged.why));
         }
         if !a.candidates.is_empty() {
             self.line(format_args!(
@@ -640,6 +635,9 @@ impl Out {
                     self.paint(DIM, &c.size_bytes.map(format::bytes).unwrap_or_default())
                 ));
                 self.line(format_args!("{}", indent(&c.reason, "             ")));
+                for caveat in &c.caveats {
+                    self.line(self.paint(DIM, &indent(caveat, "             ")));
+                }
                 if let Some(sql) = &c.sql {
                     self.line(self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "             ")));
                 }
@@ -674,7 +672,39 @@ mod tests {
     use culprit_model::plan::{InsightArea, InsightDraft, PlanInsights, PlanRuleId, SqlIdent};
 
     #[test]
-    fn cli_plan_json_preserves_safe_names_and_presents_typed_sql_without_private_qualifiers() {
+    fn advice_on_the_whole_plan_names_no_operator() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(r#"{"Plan":{"Node Type":"Result","Total Cost":1.0}}"#, &roster);
+        let plan = source.unwrap().portable().clone();
+        let owner = roster.require(&plan.engine).unwrap().plan_policy();
+        let advice = |nodes| {
+            let rule = PlanRuleId::from_static("no-parallelism");
+            let item = InsightDraft::new(rule, InsightArea::Parallelism, 0.5, nodes).finish(&plan, &owner);
+            let found = PlanInsights { items: vec![item], ..Default::default() };
+            Out::plain(Format::Text, None).plan_insights_text(&found, SqlDisclosure::redacted(owner), |_| None).unwrap()
+        };
+        assert!(advice(vec![7]).contains("· no-parallelism · operator 7"), "{}", advice(vec![7]));
+        assert!(!advice(vec![]).contains("operator"), "{}", advice(vec![]));
+    }
+
+    #[test]
+    fn a_step_without_an_estimate_isnt_printed_as_no_rows() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::plan_io::read(r#"{"Plan":{"Node Type":"Result","Total Cost":1.0}}"#, &roster);
+        let mut plan = source.unwrap().portable().clone();
+        let mut printed = |estimate, actual| {
+            plan.root.set_stated_rows(estimate);
+            plan.root.act_rows = actual;
+            plan_rows(&plan.root, true)
+        };
+        assert_eq!(printed(Some(0.0), Some(7.0)), "rows 0 → 7");
+        assert_eq!(printed(None, Some(7.0)), "rows — → 7");
+        assert_eq!(printed(Some(5.0), None), "rows 5");
+        assert_eq!(printed(None, None), "");
+    }
+
+    #[test]
+    fn cli_plan_json_keeps_names_and_presents_typed_sql() {
         let roster = culprit_portable_roster::builtin_roster();
         let source = culprit_workspace::plan_io::read(
             r#"{"Plan":{"Node Type":"Seq Scan","Schema":"shop","Relation Name":"orders","Total Cost":12.5}}"#,
@@ -685,26 +715,24 @@ mod tests {
         let owner = roster.require(&plan.engine).unwrap().plan_policy();
         let policy = SqlDisclosure::redacted(owner);
         plan.root.names.relation = Some(culprit_model::PlanRelationName {
-            catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+            catalog: Some(SqlIdent::new("sales").unwrap()),
             schema: Some(SqlIdent::new("shop").unwrap()),
             relation: SqlIdent::new("orders").unwrap(),
         });
         plan.root.names.alias = Some(SqlIdent::new("\u{202e}CANARY_ALIAS").unwrap());
-        plan.root.object = Some("CANARY_CATALOG.shop.orders".into());
+        plan.root.object = Some("sales.shop.orders".into());
         plan.root.index = Some("ix;CANARY_INDEX".into());
         let mut item =
             InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
-        item.fix_sql = owner.index_advice(&["CANARY_CATALOG", "shop", "orders"], &["customer_id".into()], &[], None);
-        let mut found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
+        item.fix_sql = owner.index_advice(&["sales", "shop", "orders"], &["customer_id".into()], &[], None);
+        let found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
         let wire = culprit_portable_roster::BuiltinPlan::new(plan).unwrap();
-        let published = publish_plan(&wire, policy).unwrap();
-        project_insights(&mut found, policy).unwrap();
-        let view = culprit_portable_roster::PlanView::open(&published, owner).unwrap();
-        let value = plan_json(view, &found).unwrap();
-        assert!(!value.to_string().contains("CANARY"), "{value}");
-        assert_eq!(value["root"]["object"], "shop.orders");
+        let view = culprit_portable_roster::PlanView::open(&wire, owner).unwrap();
+        let value = records::plan(view, &found, policy).unwrap();
+        assert!(!value.to_string().contains("CANARY") && !value.to_string().contains('\u{202e}'), "{value}");
+        assert_eq!(value["root"]["object"], "sales.shop.orders");
         assert!(value["root"]["index"].is_null());
         let sql = value["insights"]["items"][0]["fix_sql"].as_str().unwrap();
-        assert!(sql.contains("shop.orders") && sql.contains("customer_id"), "{sql}");
+        assert!(sql.contains("sales.shop.orders (customer_id)"), "{sql}");
     }
 }

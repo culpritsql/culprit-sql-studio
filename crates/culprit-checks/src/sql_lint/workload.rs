@@ -1,5 +1,5 @@
 //! Evidence for DDL that would break active statements.
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use culprit_check_kit::{
     sql_lint::{
@@ -88,6 +88,50 @@ where
     }
 }
 
+/// Remembers each answer. A review is worded a second time for its recipes, and that search would find the same.
+pub(super) struct SearchedOnce<'a> {
+    workload: &'a dyn SqlLintWorkload,
+    answers: Mutex<Vec<Answer>>,
+}
+
+struct Answer {
+    asked: (String, String, Option<String>),
+    queries: Vec<QueryRef>,
+    limitations: Vec<SqlLintLimitation>,
+}
+
+impl<'a> SearchedOnce<'a> {
+    pub(super) fn new(workload: &'a dyn SqlLintWorkload) -> Self {
+        Self { workload, answers: Mutex::default() }
+    }
+}
+
+impl SqlLintWorkload for SearchedOnce<'_> {
+    fn active_queries_touching(&self, schema: &str, table: &str, column: Option<&str>) -> Vec<QueryRef> {
+        self.active_queries_touching_with_limitations(schema, table, column, &mut Vec::new())
+    }
+
+    fn active_queries_touching_with_limitations(
+        &self,
+        schema: &str,
+        table: &str,
+        column: Option<&str>,
+        limitations: &mut Vec<SqlLintLimitation>,
+    ) -> Vec<QueryRef> {
+        let asked = (schema.to_owned(), table.to_owned(), column.map(str::to_owned));
+        let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = answers.iter().position(|answer| answer.asked == asked).unwrap_or_else(|| {
+            let mut limitations = Vec::new();
+            let queries =
+                self.workload.active_queries_touching_with_limitations(schema, table, column, &mut limitations);
+            answers.push(Answer { asked, queries, limitations });
+            answers.len() - 1
+        });
+        limitations.extend(answers[known].limitations.iter().cloned());
+        answers[known].queries.clone()
+    }
+}
+
 impl ActiveStatement<'_> {
     fn touches(&self, target: &TableTarget, column: Option<&str>, limitations: &mut Vec<SqlLintLimitation>) -> bool {
         if self.plan.is_none() && self.text.len() > MAX_LINT_SQL_BYTES {
@@ -111,5 +155,28 @@ impl ActiveStatement<'_> {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::profile::PROFILE;
+
+    /// Text that is too long to read says so. It doesn't count as a statement that leaves the column alone.
+    #[test]
+    fn a_statement_is_searched_up_to_the_length_that_is_read() {
+        let target = TableTarget::from_catalog("orders", "app", "orders", [("app", "orders")].into_iter());
+        let search = |bytes: usize| {
+            let mut text = "SELECT total FROM app.orders --".to_owned();
+            text.push_str(&"x".repeat(bytes - text.len()));
+            let statement = ActiveStatement { id: "orders", text: &text, grammar: PROFILE.grammar, plan: None };
+            let mut limitations = Vec::new();
+            (statement.touches(&target, Some("total"), &mut limitations), limitations)
+        };
+        assert_eq!(search(MAX_LINT_SQL_BYTES), (true, Vec::new()));
+        let bytes = MAX_LINT_SQL_BYTES + 1;
+        let too_long = SqlLintLimitation::WorkloadQueryTooLarge { bytes, max_bytes: MAX_LINT_SQL_BYTES };
+        assert_eq!(search(bytes), (false, vec![too_long]));
     }
 }

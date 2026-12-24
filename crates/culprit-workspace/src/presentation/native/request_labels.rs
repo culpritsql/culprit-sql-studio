@@ -12,5 +12,8 @@ pub(super) fn client(client: Option<&ActivityClient>) -> String {
 }
 
 pub(super) fn optional(value: Option<&str>) -> String {
-    value.map_or_else(|| t!("evidence.cli.page_holders.not_recorded"), statement::preview)
+    value.map_or_else(
+        || t!("evidence.cli.page_holders.not_recorded"),
+        |value| statement::preview(&culprit_model::without_secrets(value)),
+    )
 }

@@ -236,3 +236,83 @@ impl MssqlPoolCurrentAuthority {
             && canonical_time(&self.after.observed_at).ok() == canonical_time(&context.observed_until).ok()
     }
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two looks at the same member of a pool, one second apart.
+    fn authority() -> MssqlPoolCurrentAuthority {
+        let point = |at: &str| MssqlPoolCurrentPoint {
+            pool: SharedResourceIdentity {
+                engine: crate::ID,
+                kind: SharedResourceKind::Pool,
+                namespace: NativeIdentity::new("server").qualified("kind", "azure-sql-logical-server"),
+                native: NativeIdentity::new("pool"),
+            },
+            member: NativeIdentity::new("server")
+                .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
+                .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
+            database_id: 5,
+            database_name: "shop".into(),
+            engine_edition: 5,
+            native_tier: Some("General Purpose".into()),
+            server_performance_state: Some(true),
+            database_writable: true,
+            observed_at: at.into(),
+        };
+        let authority = MssqlPoolCurrentAuthority {
+            before: point("2026-01-01T00:00:00Z"),
+            after: point("2026-01-01T00:00:01Z"),
+            native: None,
+        };
+        assert!(authority.is_valid());
+        authority
+    }
+
+    #[test]
+    fn the_waits_of_a_pool_are_taken_only_from_its_own_read() {
+        let authority = authority();
+        let own = CollectionTarget::Shared(authority.before.pool.clone());
+        let accepted = |target: &_, source, partition: &_| {
+            authority.matches_original(target, source, partition, &SourceContinuity::Unverified)
+        };
+        assert!(accepted(&own, MSSQL_POOL_CURRENT_SOURCE, &SourcePartition::Target));
+        assert!(!accepted(&own, MSSQL_POOL_OPERATIONAL_SOURCE, &SourcePartition::Target));
+        let one_server = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(!accepted(&own, MSSQL_POOL_CURRENT_SOURCE, &one_server));
+        let mut other = authority.before.pool.clone();
+        other.native = NativeIdentity::new("another pool");
+        let other = CollectionTarget::Shared(other);
+        assert!(!accepted(&other, MSSQL_POOL_CURRENT_SOURCE, &SourcePartition::Target));
+    }
+
+    #[test]
+    fn a_read_of_a_pool_lies_between_the_two_looks_at_its_member() {
+        let authority = authority();
+        let context = NativeReadContext {
+            target: CollectionTarget::Shared(authority.before.pool.clone()),
+            partition: SourcePartition::Target,
+            observed_from: "2026-01-01T00:00:00.5Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+            database_writable: Some(true),
+        };
+        let accepted = |change: fn(&mut NativeReadContext)| {
+            let mut context = context.clone();
+            change(&mut context);
+            authority.matches_context(&context)
+        };
+        assert!(accepted(|_| ()));
+        assert!(!accepted(|context| context.database_writable = Some(false)));
+        assert!(!accepted(|context| context.database_writable = None));
+        assert!(!accepted(|context| context.observed_from = "2025-12-31T23:59:59Z".into()));
+        assert!(!accepted(|context| context.observed_until = "2026-01-01T00:00:02Z".into()));
+        assert!(!accepted(|context| {
+            let CollectionTarget::Shared(pool) = &mut context.target else { unreachable!() };
+            pool.native = NativeIdentity::new("another pool");
+        }));
+    }
+}

@@ -1,5 +1,4 @@
 use super::*;
-use crate::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use crate::{NewConnection, Provider, ProviderReads, ProviderRegistration, TelemetryProvider, TelemetryRequest};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
 use culprit_core::LiveState;
@@ -19,6 +18,7 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_native_collector::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionSpec, SshConfig};
@@ -156,7 +156,14 @@ impl UnusedSecrets {
     }
 }
 struct ProviderProbe(Arc<Boundaries>);
+#[async_trait::async_trait]
 impl TelemetryProvider for ProviderProbe {
+    async fn check_lost_read(
+        &self,
+        _: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+    }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         self.0.sources.fetch_add(1, Ordering::SeqCst);
@@ -305,7 +312,7 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
             ),
             vec![ActivityRequestSelector {
                 key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone(),
+                statement_identity: focus.participant.statement_identity.clone().unwrap(),
             }],
         ),
         CollectionSelection::Diagnostics {
@@ -409,7 +416,7 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
     let error = workspace.connections().provider_admitted("pilot", &original).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     let expired = admitted(&workspace);
-    tokio::time::advance(crate::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
+    tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = workspace.connections().provider_admitted("pilot", &expired).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
@@ -480,7 +487,7 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     let provider = connections.provider_admitted("pilot", &admission);
     tokio::pin!(provider);
     tokio::select! { biased; _ = &mut provider => panic!("authentication must still own its gated future"), _ = state.entered.notified() => {} }
-    tokio::time::advance(crate::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
+    tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = provider.await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
@@ -547,7 +554,10 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
         tokio::select! { biased; _ = &mut capture => panic!("capture must reach the controlled authentication boundary"), _ = state.entered.notified() => {} }
         // Filesystem setup has completed. Pause only now, so real blocking I/O cannot advance this test's clock to the start deadline.
         tokio::time::pause();
-        tokio::time::advance(crate::collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
+        tokio::time::advance(
+            culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1),
+        )
+        .await;
         let outcome = capture.await;
         assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
         assert!(

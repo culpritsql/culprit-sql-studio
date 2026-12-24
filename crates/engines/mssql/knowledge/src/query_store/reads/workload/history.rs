@@ -34,6 +34,7 @@ pub async fn read_query_store<R: SqlServerSession>(
     let selected = select_queries(&all, options.top_queries as usize, Some(&askers));
     let definitions = SelectedDefinitions::read(reader, &selected, options.plans as usize).await?;
     let mut coverage = Coverage::default();
+    coverage.unread_counts(&crate::sources::QUERY_STORE, reader.unread_counts());
     askers.record(&mut coverage);
     if reader.variant_family_availability() == crate::query_store::reads::variants_sql::Availability::Unavailable {
         coverage.partial(
@@ -478,3 +479,17 @@ mod tests {
         assert!(rows.queries.iter().all(|query| query.plan_id.is_none() && query.costs.is_none()));
     }
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
+mod identity_tests;
+
+#[cfg(test)]
+mod parameter_tests;
+
+#[cfg(test)]
+mod replica_tests;

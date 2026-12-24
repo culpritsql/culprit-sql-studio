@@ -76,7 +76,7 @@ pub fn saved_input_manifest(conn: &JournalRead<'_>, id: &str) -> Result<Option<S
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
         )
         .optional()
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+        .map_err(failed_here!())?;
     let Some((parent, bytes)) = row else { return Ok(None) };
     if bytes.len() > MAX_MANIFEST_BYTES {
         return Err(locate_error!(integrity()));
@@ -99,16 +99,52 @@ pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<Stored
                 }),
             )
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+            .map_err(failed_here!())
 }
-pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
-    conn.db().query_row(
-                "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",
-                [controller_version],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+/// Each connection watches one database, and each database keeps one checkpoint.
+pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> Result<u32> {
+    conn.db()
+        .query_row(
+            "SELECT count(DISTINCT connection) FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1",
+            [controller_version],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
+}
+/// The diagnosis that a discarded capture owed is never made, and later ones no longer look back at it. A diagnosis
+/// that was itself damaged is made again.
+pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+    capture_journal::unpin_owner(tx, &format!("{INPUT_OWNER}{id}"))?;
+    capture_journal::pins::unpin_from(tx, INPUT_OWNER, id)?;
+    capture_journal::unpin_owner(tx, &format!("original-history:{id}"))?;
+    for unfinished in [
+        "DELETE FROM diagnostic_inputs WHERE observation_id=?1 AND acknowledged=0",
+        "DELETE FROM diagnostic_steps WHERE observation_id=?1 AND result_json IS NULL",
+    ] {
+        tx.db().execute(unfinished, [id]).map_err(failed_here!())?;
+    }
+    Ok(())
+}
+pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
+    conn.db()
+        .query_row("SELECT restored_json IS NOT NULL FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map(|restored| restored.unwrap_or(false))
+        .map_err(failed_here!())
+}
+/// The oldest pending input behind this position, with its own.
+pub fn next_input(conn: &JournalRead<'_>, controller_version: u32, after: i64) -> Result<Option<(i64, String)>> {
+    conn.db()
+        .query_row(
+            "SELECT rowid,observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 AND rowid>?2
+             ORDER BY rowid LIMIT 1",
+            params![controller_version, after],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(failed_here!())
 }
 pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInputContents>> {
     conn.db().query_row(
@@ -120,7 +156,7 @@ pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInp
                     }),
                 )
                 .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+                .map_err(failed_here!())
 }
 fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
     conn.db().query_row(
@@ -145,7 +181,7 @@ fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagn
         },
     )
     .optional()
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    .map_err(failed_here!())
 }
 pub struct RestoredBody<'a> {
     pub metadata: NewInput<'a>,
@@ -154,18 +190,18 @@ pub struct RestoredBody<'a> {
     pub evidence_only: bool,
 }
 
-/// Verify existing ownership, recover a body and re-admit pending work under one write transaction.
-/// The native adapter verifies the typed receipt and source. Host owns the row, version and byte charge.
+/// Verify existing ownership, recover a body and re-admit pending work under one write transaction. Returns the bytes
+/// that it charged. The native adapter verifies the typed receipt and source. Host owns the row, version and byte charge.
 pub fn restore_input(
     tx: &CaptureTx<'_>,
     lifecycle: crate::outbox::StoreLifecycle,
     body: RestoredBody<'_>,
     verify_native: impl FnOnce(&str, &str) -> Result<()>,
-) -> Result<()> {
+) -> Result<u64> {
     let RestoredBody { metadata, encoded, checksum, evidence_only } = body;
     let id = metadata.observation_id;
     let Some(stored) = retained_input(tx, id)? else {
-        if lifecycle.has_epoch() && !evidence_only {
+        if !lifecycle.allows_restoration() && !evidence_only {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         return insert_restored(tx, metadata, encoded, checksum, evidence_only);
@@ -175,12 +211,14 @@ pub fn restore_input(
     }
     verify_native(&stored.parent, &stored.source)?;
     let previous = stored.verified_charge()?;
+    let mut added = 0;
     if let Some(rows) = &stored.restored {
         if rows != encoded || stored.checksum.as_deref() != Some(checksum) {
             return Err(locate_error!(integrity()));
         }
     } else {
-        let charge = previous.checked_add(encoded.len() as u64).ok_or_else(|| locate_error!(capacity()))?;
+        added = encoded.len() as u64;
+        let charge = previous.checked_add(added).ok_or_else(|| locate_error!(capacity()))?;
         let updated = tx
             .db()
             .execute(
@@ -188,7 +226,7 @@ pub fn restore_input(
              WHERE observation_id=?4 AND controller_version=?5 AND restored_json IS NULL",
                 params![encoded, capture_journal::bytes_to_sql(charge)?, checksum, id, metadata.version],
             )
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if updated != 1 {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
@@ -201,12 +239,12 @@ pub fn restore_input(
              WHERE observation_id=?1 AND controller_version=?2 AND evidence_only=1",
                 params![id, metadata.version],
             )
-            .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+            .map_err(failed_here!())?;
         if updated != 1 {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
     }
-    Ok(())
+    Ok(added)
 }
 
 fn insert_restored(
@@ -215,7 +253,7 @@ fn insert_restored(
     encoded: &str,
     checksum: &str,
     evidence_only: bool,
-) -> Result<()> {
+) -> Result<u64> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = metadata;
     let charge = input_metadata_charge(parent_json, source_json, connection, investigation, 0)?
         .checked_add(encoded.len() as u64)
@@ -238,6 +276,6 @@ fn insert_restored(
                 investigation
             ],
         )
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    Ok(())
+        .map_err(failed_here!())?;
+    Ok(charge)
 }

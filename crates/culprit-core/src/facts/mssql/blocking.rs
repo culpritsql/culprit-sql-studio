@@ -1,12 +1,11 @@
 //! Authenticate the parent selection before a native blocking lookup and bind the returned participant closure to that parent.
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::CaptureBinding;
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
+use culprit_mssql::activity::reads::held::telemetry::participants::BlockingRequest;
 
 pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
     BlockingLookup::from_focus(focus)
@@ -28,15 +27,19 @@ fn bind_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<Froz
     )
 }
 
-pub fn blocking_request(request: &CollectionRequest) -> Result<BlockingLookup> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    blocking_lookup(focus)
-}
-pub fn prepare_blocking_capture(request: &CollectionRequest) -> Result<FrozenBinding<BlockingRead>> {
-    request.validate()?;
-    Ok(FrozenBinding::new(request.clone(), bind_blocking))
+impl CaptureBinding for BlockingRequest {
+    type Frame = BlockingRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        Ok(Self { lookup: blocking_lookup(focus)?, profile: None })
+    }
+
+    fn bind(read: BlockingRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_blocking(read, request)
+    }
 }

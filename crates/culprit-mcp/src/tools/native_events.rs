@@ -52,12 +52,12 @@ impl CulpritMcp {
         &self,
         value: Value,
         operation: Option<OperationHandle>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let input: EventXmlArgs = args(value)?;
         self.roster().require(EVENT_XML.engine)?;
         let limits = NativeLogLimits::default();
         if input.xml.len() > limits.input_bytes {
-            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
+            return Err(too_long("xml", limits));
         }
         self.run_event_analysis(input.xml.into_bytes(), EVENT_XML.format, limits, operation).await.map_err(Into::into)
     }
@@ -66,17 +66,17 @@ impl CulpritMcp {
         &self,
         value: Value,
         operation: Option<OperationHandle>,
-    ) -> ToolResult<Value> {
+    ) -> ToolResult<Disclosed<Value>> {
         let input: EventXelArgs = args(value)?;
         self.roster().require(EVENT_XEL.engine)?;
         let limits = NativeLogLimits::default();
         let max_encoded = (limits.input_bytes / 3 + 2) * 4;
         if input.xel_base64.len() > max_encoded {
-            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
+            return Err(too_long("xel_base64", limits));
         }
         let decoded = decode_base64(input.xel_base64.trim()).map_err(ToolFailure::InvalidArguments)?;
         if decoded.len() > limits.input_bytes {
-            return Err(ToolFailure::InvalidArguments(DeliveryProblem::Capacity.error()));
+            return Err(too_long("xel_base64", limits));
         }
         self.run_event_analysis(decoded, EVENT_XEL.format, limits, operation).await.map_err(Into::into)
     }
@@ -87,7 +87,7 @@ impl CulpritMcp {
         format: NativeLogFormat,
         limits: NativeLogLimits,
         operation: Option<OperationHandle>,
-    ) -> Result<Value> {
+    ) -> Result<Disclosed<Value>> {
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_local_operation(&operation)?;
         let after = operation.clone();
@@ -108,14 +108,19 @@ impl CulpritMcp {
         )?;
         let value = culprit_model::with_presentation(target, || {
             if !super::response::admits(&analysis)? {
-                return Err(super::response::presentation_error(DeliveryProblem::Capacity));
+                return Err(super::response::presentation_too_large());
             }
             super::response::value(analysis)
         })?;
-        let value = super::response::bounded_tool_result(value)?;
+        let value = super::response::bounded(value)?;
         check_local_operation(&after)?;
-        Ok(value)
+        Ok(Disclosed::without_evidence(value))
     }
+}
+
+fn too_long(field: &str, limits: NativeLogLimits) -> ToolFailure {
+    let most = culprit_model::format::bytes(limits.input_bytes as f64);
+    super::arguments::wrong(field, culprit_model::t!("mcp.error.argument.bytes", most = most))
 }
 
 fn decode_base64(text: &str) -> Result<Vec<u8>> {

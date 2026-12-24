@@ -11,6 +11,7 @@ fn scan(report: &Report) -> Scan<'_, crate::FindingFacts> {
         findings: report.findings.iter().map(|finding| &finding.base).collect(),
         history: report.snapshot.workload.as_ref().map(History::from),
         no_workload: report.summary.no_workload.as_deref(),
+        coverage: report.coverage(),
     }
 }
 
@@ -35,6 +36,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
 #[cfg(test)]
 mod counter_verification_tests {
     use super::{Report, ReportPair, Scan, compare_reports, scan};
+    use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{VerifiedFinding, VerifyStatus, summary};
     use culprit_model::time::Comparison;
 
@@ -48,7 +50,7 @@ mod counter_verification_tests {
         };
         let result = pair.verify(&[was.id.to_string()], |_| panic!("present finding"));
         assert_eq!(result.findings[0].status, VerifyStatus::StillPresent);
-        result.findings.into_iter().next().unwrap().note
+        result.findings.into_iter().next().unwrap().note.map(|note| note.to_string())
     }
 
     #[test]
@@ -161,7 +163,8 @@ mod counter_verification_tests {
         ] {
             let assessment = after.assessments.iter_mut().find(|a| a.check == check).unwrap();
             assessment.status = status;
-            assessment.reason = Some("Only part of the required source was collected.".into());
+            assessment.reason =
+                Some(culprit_model::LocalizedText::engine("Only part of the required source was collected."));
             // A global source failure retains no per-query coverage, as the pipeline's evidence evaluator records.
             assessment.assessed_queries.clear();
             assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Unknown);
@@ -173,8 +176,10 @@ mod counter_verification_tests {
             check,
             title: String::new(),
             status: culprit_model::check_evidence::CheckStatus::NotApplicable,
-            reason: Some("The complete catalog contains no such objects.".into()),
+            reason: Some(culprit_model::LocalizedText::engine("The complete catalog contains no such objects.")),
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
         });
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
     }
@@ -184,7 +189,7 @@ mod counter_verification_tests {
     fn verification_reads_as_english_writes_it() {
         let said = |status: VerifyStatus| VerifiedFinding {
             id: "x".into(),
-            title: "x".into(),
+            title: ReportText::display_only("x"),
             status,
             before: None,
             after: None,
@@ -192,15 +197,15 @@ mod counter_verification_tests {
         };
         let mut out = Vec::new();
         for status in [VerifyStatus::Fixed, VerifyStatus::StillPresent, VerifyStatus::Unknown] {
-            out.push(summary(&[said(status)], 0));
+            out.push(summary(&[said(status)], 0).to_string());
         }
-        out.push(summary(&[said(VerifyStatus::Fixed)], 1));
-        out.push(summary(&[said(VerifyStatus::Fixed), said(VerifyStatus::Fixed)], 2));
-        out.push(summary(
-            &[said(VerifyStatus::Fixed), said(VerifyStatus::StillPresent), said(VerifyStatus::Unknown)],
-            0,
-        ));
-        out.push(summary(&[said(VerifyStatus::Fixed), said(VerifyStatus::Unknown)], 0));
+        out.push(summary(&[said(VerifyStatus::Fixed)], 1).to_string());
+        out.push(summary(&[said(VerifyStatus::Fixed), said(VerifyStatus::Fixed)], 2).to_string());
+        out.push(
+            summary(&[said(VerifyStatus::Fixed), said(VerifyStatus::StillPresent), said(VerifyStatus::Unknown)], 0)
+                .to_string(),
+        );
+        out.push(summary(&[said(VerifyStatus::Fixed), said(VerifyStatus::Unknown)], 0).to_string());
         let before: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let was = before.findings.iter().find(|finding| finding.id == "failing-query:263").unwrap().clone();
         let mut now = was.clone();
@@ -227,12 +232,12 @@ mod counter_verification_tests {
         after.snapshot.workload = None;
         after.summary.no_workload = None;
         let ids = vec![was.id.to_string()];
-        out.push(compare_reports(&before, &after, &ids).findings[0].note.clone().unwrap_or_default());
+        out.push(compare_reports(&before, &after, &ids).findings[0].note.as_deref().unwrap_or_default().to_owned());
         after.summary.no_workload = Some("Query Store is OFF on this database.".into());
-        out.push(compare_reports(&before, &after, &ids).findings[0].note.clone().unwrap_or_default());
+        out.push(compare_reports(&before, &after, &ids).findings[0].note.as_deref().unwrap_or_default().to_owned());
         let mut later = before.clone();
         later.findings.clear();
-        out.push(compare_reports(&later, &before, &ids).findings[0].note.clone().unwrap_or_default());
+        out.push(compare_reports(&later, &before, &ids).findings[0].note.as_deref().unwrap_or_default().to_owned());
         let window = "It is measured over the last 4 h 34 min of workload, which still includes runs from before the \
                       change. Check again once that window has moved past it, or scan with a shorter window.";
         let totals = "pg_stat_statements keeps running totals since its statistics were reset (4 h 34 min ago), so \

@@ -9,7 +9,7 @@ pub fn unread_subject_key(schema: &str, table: &str) -> String {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        culprit_model::CheckId::parse("unused-index").expect("declared check ID"),
+        SharedCheck::UnusedIndex,
         Category::Indexes,
         &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
@@ -17,13 +17,14 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.unused_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage);
+    declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::IndexUsage];
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration
 });
 
 pub struct UnreadIndexes<'s> {
+    usage: Usage,
     period: CounterPeriod,
     taken_at: &'s str,
     cleanup: Vec<IndexCleanup>,
@@ -94,18 +95,32 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     let table_name = format!("{schema}.{table}");
     let mut words = Words::default();
     let n = u.indexes.len();
-    let since = match u.youngest {
+    let since = u.usage.say(&match u.youngest {
         Some((age, created)) => t!(
             "check.unused_index.since_created",
-            days = age.round().to_string(),
+            days = culprit_model::format::digits(age.round().to_string()),
             date = format::friendly_date(created, u.taken_at),
             n = n
         ),
         None => u.period.say(),
-    };
+    });
+    let everywhere = u.usage.counts_every_reader();
     words.title = match u.indexes.as_slice() {
-        [one] => t!("check.unused_index.title.one", index = &one.name, table = table),
-        many => t!("check.unused_index.title.many", count = many.len().to_string(), table = table),
+        [one] if everywhere => t!("check.unused_index.title.one", index = &one.name, table = table),
+        [one] => {
+            t!("check.unused_index.title.one_counted", index = &one.name, table = table, scope = u.usage.place())
+        }
+        many if !everywhere => t!(
+            "check.unused_index.title.many_counted",
+            count = culprit_model::format::digits(many.len().to_string()),
+            table = table,
+            scope = u.usage.place()
+        ),
+        many => t!(
+            "check.unused_index.title.many",
+            count = culprit_model::format::digits(many.len().to_string()),
+            table = table
+        ),
     };
     let indexes = format::list(&u.indexes.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
     let size = format::bytes(u.size);
@@ -145,6 +160,9 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
             t!("check.unused_index.summary.upkeep", size = &size, n = n),
         ],
     }
+    .into_iter()
+    .chain(u.usage.elsewhere(n))
+    .collect::<Vec<_>>()
     .join(" ");
     set_label(&mut words, t!("check.unused_index.impact", size = &size));
     words.fix = Some(Fix {
@@ -154,7 +172,6 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     });
     words.verify = vec![t!("check.unused_index.verify.unread")];
     words.caveats.push(t!("check.unused_index.caveat.restarts"));
-    words.caveats.push(t!("check.unused_index.caveat.replicas"));
     if !u.foreign_keys.is_empty() {
         let backers: Vec<String> = u
             .foreign_keys
@@ -197,7 +214,8 @@ pub(super) fn cases<'a>(
             None => groups.push((&row.schema, &row.table, vec![i])),
         }
     }
-    groups
+    let sized = |(_, _, group): &(&str, &str, Vec<usize>)| group.iter().map(|&i| fields.indexes[i].size_bytes).sum();
+    largest_first(groups, sized)
         .into_iter()
         .map(|(schema, table, group)| {
             let row = base.table(schema, table);
@@ -221,15 +239,14 @@ pub(super) fn cases<'a>(
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = youngest.map(|(age, _)| age).or(catalog.usage.watched_days);
             let writes_a_day = writes.zip(reading.days).map(|(count, rate_days)| count / rate_days);
-            let severity =
-                if size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY) {
-                    Severity::Medium
-                } else {
-                    Severity::Low
-                };
+            let everywhere = catalog.usage.counts_every_reader();
+            let costly = size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
+            // Another server may need them, whatever they cost.
+            let severity = if everywhere && costly { Severity::Medium } else { Severity::Low };
             let foreign_keys =
                 group.iter().filter_map(|i| Some((&fields.indexes[*i], catalog.backing_foreign_key(*i)?))).collect();
             let value = UnreadIndexes {
+                usage: catalog.usage,
                 period: reading.period,
                 taken_at: since,
                 cleanup: group.iter().copied().map(&cleanup).collect(),
@@ -247,13 +264,17 @@ pub(super) fn cases<'a>(
                 foreign_keys,
                 severity,
                 score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
+                // A week of counting is what makes them unread; a month also covers a monthly job.
                 confidence: match days {
+                    _ if !everywhere => Confidence::Low,
                     Some(days) if days >= 30.0 => Confidence::High,
-                    Some(days) if days >= 7.0 => Confidence::Medium,
-                    _ => Confidence::Low,
+                    _ => Confidence::Medium,
                 },
             };
             unread_decision(&value).finish(value)
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

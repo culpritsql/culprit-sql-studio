@@ -3,8 +3,8 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_native_collector::collector::outbox::DiagnosticInputState;
 use culprit_protocol::{DiagnosticLifecycle, SourcePartition};
-use culprit_workspace::collector::outbox::DiagnosticInputState;
 
 fn member() -> SharedResourceIdentity {
     SharedResourceIdentity {

@@ -2,9 +2,9 @@ use super::*;
 use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::limits::OperationGuard;
+use culprit_native_collector::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
-use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 #[tokio::test]
 async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_current_database_has_matching_labels() {
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
@@ -14,7 +14,10 @@ async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_curren
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Failed,
-        Some(culprit_workspace::collector::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+        Some(culprit_native_collector::collector::outbox::CaptureRoute {
+            id: binding.id,
+            generation: binding.generation,
+        }),
     )
     .await;
     let route = foreign.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
@@ -39,7 +42,10 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let fixture = LocalCaptureFixture::source_acquisition_on(
             "shop",
             case,
-            Some(culprit_workspace::collector::outbox::CaptureRoute { id: route.id, generation: route.generation }),
+            Some(culprit_native_collector::collector::outbox::CaptureRoute {
+                id: route.id,
+                generation: route.generation,
+            }),
         )
         .await;
         let scan = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();
@@ -53,7 +59,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         .unwrap();
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-        let acquisitions = report.snapshot.source_acquisitions_vec();
+        let acquisitions = report.snapshot.source_acquisitions().cloned().collect::<Vec<_>>();
         let [RecordedSourceAcquisition::Captured { read: original }] = acquisitions.as_slice() else { panic!() };
         assert_eq!(original.as_ref(), &expected);
         let [HistoricalSourceOverhead::Available { report: view, .. }] =
@@ -96,17 +102,8 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
             assert!(!contents.contains(&expected.fingerprint));
             assert!(!contents.contains(&expected.summary.capture.observation_id));
         }
-        let roster = workspace.roster();
-        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let shared = culprit_core::redact::redact_snapshot_in(
-            &culprit_core::ResolvedSnapshot::open(&reopened.snapshot, roster, owner).unwrap(),
-        )
-        .unwrap();
-        let shared = culprit_core::analysis::analyze_admitted(shared, &[], roster, owner).unwrap();
-        assert!(matches!(
-            shared.sections.source_acquisitions().unwrap(),
-            [HistoricalSourceOverhead::Unavailable { .. }]
-        ));
+        let shared = shared_replay(&workspace, &reopened);
+        assert_same_section(shared.sections.source_acquisitions(), reopened.sections.source_acquisitions());
     }
 }
 
@@ -133,7 +130,7 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Failed,
-        Some(culprit_workspace::collector::outbox::CaptureRoute { id: &saved_id, generation: &current }),
+        Some(culprit_native_collector::collector::outbox::CaptureRoute { id: &saved_id, generation: &current }),
     )
     .await;
 

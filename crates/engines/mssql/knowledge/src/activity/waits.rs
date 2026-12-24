@@ -55,12 +55,9 @@ fn classify_wait_name(native_type: &str) -> Option<WaitClass> {
         wait if is_lock_wait_type(wait) => WaitClass::Lock,
         wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
         wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
-        wait if wait.contains("LOG_RATE_GOVERNOR")
-            || wait.starts_with("LOGBUFFER")
-            || wait.starts_with("HADR_SYNC_COMMIT") =>
-        {
-            WaitClass::Log
-        }
+        // Query Store files these under "Log Rate Governor". A wait has one name, wherever it was read.
+        wait if wait.contains("LOG_RATE_GOVERNOR") => WaitClass::LogGovernance,
+        wait if wait.starts_with("LOGBUFFER") || wait.starts_with("HADR_SYNC_COMMIT") => WaitClass::Log,
         // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
         "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
         "BPSORT" | "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN"
@@ -437,5 +434,24 @@ mod tests {
         assert_eq!(native_class("BPSORT"), Some(WaitClass::Parallelism));
         assert_eq!(native_class("bpsort"), Some(WaitClass::Parallelism));
         assert_eq!(wait_type_category("BPSORT"), "Parallelism");
+    }
+
+    #[test]
+    fn only_time_spent_waiting_in_the_database_proves_a_synchronous_refresh() {
+        let refresh = |scope, wait_ms: u64| WaitCounterObservation {
+            mechanism: None,
+            source: crate::read_sources::activity::WAITS.id.into(),
+            wait_type: SYNC_STATS_WAIT.into(),
+            scope,
+            reset: culprit_model::ResetMarker::Unknown,
+            waiting_tasks_count: culprit_model::Counter::new(1),
+            wait_time_ms: culprit_model::Counter::new(wait_ms),
+            signal_wait_time_ms: culprit_model::Counter::new(0),
+            max_wait_time_ms: culprit_model::Counter::new(wait_ms),
+        };
+        let database = culprit_model::MeasurementScope::Database;
+        assert!(supports_synchronous_refresh(&refresh(database, 1)));
+        assert!(!supports_synchronous_refresh(&refresh(database, 0)));
+        assert!(!supports_synchronous_refresh(&refresh(culprit_model::MeasurementScope::Server, 1)));
     }
 }

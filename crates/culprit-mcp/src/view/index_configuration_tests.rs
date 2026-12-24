@@ -20,11 +20,11 @@ fn scan(case: IndexConfigurationCase) -> Report {
             index.schema = native.parent_schema.clone();
             index.table = native.parent_name.clone();
             index.name = native.name.clone();
-            index.mssql = None;
-            index.mssql_mut().configuration = native.configuration.clone();
+            index.native = Some(culprit_core::NativeIndexFacts::Mssql(Default::default()));
+            index.mssql_mut().unwrap().configuration = native.configuration.clone();
             report.snapshot.tables[0].schema = native.parent_schema.clone();
             report.snapshot.tables[0].name = native.parent_name.clone();
-            report.snapshot.tables[0].mssql = None;
+            report.snapshot.tables[0].native = None;
             report.snapshot.indexes = vec![index];
         }
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -33,8 +33,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);
-            report.snapshot.tables[0].mssql = None;
-            report.snapshot.tables[0].mssql_mut().heap_configuration = native.heap_configuration.clone();
+            report.snapshot.tables[0].native = Some(culprit_core::NativeTableFacts::Mssql(Default::default()));
+            report.snapshot.tables[0].mssql_mut().unwrap().heap_configuration = native.heap_configuration.clone();
             report.snapshot.indexes.clear();
         }
         _ => panic!(),
@@ -94,7 +94,8 @@ fn selected_configuration_cannot_promote_unavailable_foreign_or_changed_native_p
             }
             "engine" => report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES,
             _ => {
-                report.snapshot.indexes[0].mssql_mut().configuration.as_mut().unwrap().parent_name = "Different".into()
+                report.snapshot.indexes[0].mssql_mut().unwrap().configuration.as_mut().unwrap().parent_name =
+                    "Different".into()
             }
         }
         assert!(super::table(&report, &name).is_err(), "{cause}");

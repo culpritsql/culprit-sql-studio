@@ -1,6 +1,7 @@
 //! SQL Server catalog records shared by interpretation and presentation.
 use crate::plan::MssqlCatalogIndexColumn;
 use crate::plan::MssqlObjectIdentity;
+use culprit_model::Counter;
 use culprit_model::Metric;
 use culprit_model::SourceOutcome;
 use culprit_model::SourceState;
@@ -132,7 +133,7 @@ pub struct IndexedViewIndexEntry {
     pub native_type: String,
     pub unique: bool,
     pub disabled: bool,
-    pub reserved_bytes: Option<String>,
+    pub reserved_bytes: Option<Counter>,
     pub native_columns: u32,
     pub columns_limited: bool,
     pub columns: Vec<MssqlCatalogIndexColumn>,
@@ -166,11 +167,11 @@ pub struct IndexedViewsReport<NativeContext> {
 #[ts(export)]
 pub struct MssqlIndexUsageCounters {
     pub row_present: bool,
-    pub user_seeks: Option<String>,
-    pub user_scans: Option<String>,
-    pub user_lookups: Option<String>,
+    pub user_seeks: Option<Counter>,
+    pub user_scans: Option<Counter>,
+    pub user_lookups: Option<Counter>,
     /// Update operations, not rows modified.
-    pub user_updates: Option<String>,
+    pub user_updates: Option<Counter>,
     pub last_user_seek_without_offset: Option<String>,
     pub last_user_scan_without_offset: Option<String>,
     pub last_user_lookup_without_offset: Option<String>,
@@ -237,11 +238,11 @@ impl TableFullTextReport {
         limitations
     }
 
-    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    /// The source's reason and the limitations as this reader may see them, with Knowledge's own list kept.
     pub fn disclosed_source_and_limitations(
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+    ) -> (Option<String>, Vec<String>) {
         disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
             Self::state_limitations(self.source_state, self.read_complete)
         })
@@ -300,11 +301,11 @@ impl TableTemporalReport {
         limitations
     }
 
-    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    /// The source's reason and the limitations as this reader may see them, with Knowledge's own list kept.
     pub fn disclosed_source_and_limitations(
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+    ) -> (Option<String>, Vec<String>) {
         disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
             Self::state_limitations(self.source_state, self.read_complete)
         })
@@ -318,9 +319,9 @@ fn disclose_catalog_source(
     reason: Option<&culprit_model::i18n::ReportText>,
     limitations: &[String],
     state_limitations: impl FnOnce() -> Vec<String>,
-) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+) -> (Option<String>, Vec<String>) {
     if policy.allows_original() {
-        return (reason.cloned(), limitations.to_vec());
+        return (reason.map(|reason| reason.to_string()), limitations.to_vec());
     }
     let known = state_limitations();
     let mut disclosed: Vec<_> = limitations
@@ -332,7 +333,7 @@ fn disclose_catalog_source(
             disclosed.push(qualification);
         }
     }
-    (None, disclosed)
+    (reason.and_then(|reason| policy.sentence(reason.localized())), disclosed)
 }
 
 /// Qualification note for the `tables` catalog source state shared across MSSQL table catalog projections.

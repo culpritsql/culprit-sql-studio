@@ -1,14 +1,19 @@
 //! Check cases bound to the measured incident, statement and supporting observations.
 
+use crate::ClickhouseCheck;
 use std::sync::{Arc, LazyLock};
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan,
     ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
 };
 use culprit_model::{
-    CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
-    finding::{Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind},
+    EngineId, Fix, Result, SectionProvenance, Severity,
+    finding::{
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
+        SubjectKind,
+    },
     i18n::{Message, MessageValue},
     workload::Workload,
 };
@@ -18,7 +23,7 @@ use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHouseParts
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("clickhouse-health").expect("a valid check id"),
+        ClickhouseCheck::ClickhouseHealth,
         Category::Maintenance,
         &[Requirement::Additional(crate::evidence::CLICKHOUSE_INCIDENT_SOURCES)],
         || culprit_check_kit::CheckText {
@@ -136,18 +141,13 @@ fn select_context<P, C, V, W>(
     };
     let mut context = Vec::new();
     if incident == ClickHouseIncident::PartsLimit {
-        context.extend(
-            points
-                .iter()
-                .copied()
-                .filter_map(|other| match other {
-                    ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => {
-                        Some(IncidentContext::Parts(row.clone()))
-                    }
-                    _ => None,
-                })
-                .take(5),
-        );
+        let parts = points.iter().copied().filter_map(|other| match other {
+            ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => {
+                Some(IncidentContext::Parts(row.clone()))
+            }
+            _ => None,
+        });
+        context.extend(first_few(5, parts));
     }
     if let ClickHouseObservation::Replica(replica) = point
         && let Some(task) = replica.oldest_postponement(points.iter().copied())
@@ -169,6 +169,19 @@ fn select_context<P, C, V, W>(
     }
 }
 
+impl Case {
+    /// The tables this case is about, so a copy without the scan can still name them.
+    fn relations(&self) -> Vec<CatalogObjectRef> {
+        let written = match &self.point {
+            ClickHouseObservation::ViewEvent(row) => Some(row.view_target.as_str()),
+            _ => None,
+        };
+        let subject = (self.subject.kind == SubjectKind::Table).then_some(self.subject.name.as_str());
+        let named = subject.into_iter().chain(written).filter_map(|name| name.split_once('.'));
+        named.map(|(schema, table)| CatalogObjectRef::Table { schema: schema.into(), table: table.into() }).collect()
+    }
+}
+
 pub(crate) fn decision(case: Case) -> Decision<Case> {
     // Compressed counts order repeated captures without letting one noisy source dominate severity.
     let score = severity_score(verdict(&case).severity)
@@ -182,7 +195,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
             queries: case.query.iter().cloned().collect(),
             ..Default::default()
         },
-        facts: Default::default(),
+        facts: FindingFacts { catalog_refs: case.relations(), ..Default::default() },
         rate_basis: Default::default(),
         tense: Default::default(),
         case,
@@ -223,11 +236,6 @@ pub(crate) fn words(case: &Case) -> Words {
         caveats,
         fix: Some(Fix { summary: case.incident.followup().render(), sql: None, cost: None }),
         verify: vec![verify.render()],
-        messages: culprit_model::finding::FindingMessages {
-            summary: Some(summary),
-            verify: vec![verify],
-            ..Default::default()
-        },
         ..Default::default()
     }
 }
@@ -294,26 +302,15 @@ mod tests {
             assert!(context.label.contains(explanation), "{}", context.label);
             assert!(context.label.contains("13 times"), "{}", context.label);
             let mechanism = original.words.mechanism.render();
-            assert!(mechanism.contains("….orders"), "{mechanism}");
-            for marker in ["private-node", "shop", "private-replica", "PRIVATE_TASK_TYPE", "private-queue-entry"] {
-                assert!(!context.label.contains(marker), "{}", context.label);
-                assert!(!mechanism.contains(marker), "{mechanism}");
-                assert!(!original.words.verify.render().contains(marker), "{}", original.words.verify.render());
+            for name in ["private-node", "shop.orders", "private-replica"] {
+                assert!(mechanism.contains(name), "{mechanism}");
             }
+            assert!(original.words.verify.render().contains("private-node"), "{}", original.words.verify.render());
             assert!(report.caveats.is_empty());
-            let mut summary = report.messages.summary.unwrap();
+            let mut summary = culprit_model::i18n::recipe(|| words(case).summary);
             assert_eq!(summary.render(), report.summary);
             culprit_model::redact::redact_recorded_message(&mut summary, &str::to_owned);
-            let withheld = culprit_model::REDACTED_PLACEHOLDER;
-            let expected = report
-                .summary
-                .replace("PRIVATE_TASK_TYPE", withheld)
-                .replace("private-queue-entry", withheld)
-                .replace("private-node", withheld)
-                .replace("private-replica", withheld);
-            assert_eq!(summary.render(), expected);
-            let wire = serde_json::to_string(&summary).unwrap();
-            assert!(!wire.contains("private-") && !wire.contains("PRIVATE_TASK_TYPE"));
+            assert_eq!(summary.render(), report.summary);
         }
     }
 }

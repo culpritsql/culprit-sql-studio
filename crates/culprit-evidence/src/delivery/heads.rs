@@ -50,6 +50,7 @@ impl DiagnosticHead {
 pub struct DiagnosticHeadPage {
     pub heads: Vec<DiagnosticHead>,
     pub next_cursor: Option<String>,
+    /// The last sequence of the whole archive. Every page has it.
     pub high_sequence: u64,
 }
 #[derive(Default, Serialize, Deserialize)]

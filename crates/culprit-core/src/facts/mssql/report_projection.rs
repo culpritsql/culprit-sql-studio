@@ -43,14 +43,14 @@ impl MssqlReportFact for MssqlFact {
             Self::ConfiguredLogRateLimits(point) => {
                 Some(CommitPipelineFact::ConfiguredRates { original, point: point.clone() })
             }
-            Self::MssqlCleanupHorizon(point) => point
-                .oldest_confirmed
-                .as_deref()
-                .filter(|transaction| commit_evidence::has_log_records(transaction.log_record_count.as_deref()))
-                .map(|transaction| CommitPipelineFact::Engine {
-                    original,
-                    fact: Self::MssqlCleanupTransaction(Box::new(transaction.clone())).into(),
-                }),
+            Self::MssqlCleanupHorizon(point) => {
+                point.oldest_confirmed.as_deref().filter(|transaction| transaction.has_logged_work()).map(
+                    |transaction| CommitPipelineFact::Engine {
+                        original,
+                        fact: Self::MssqlCleanupTransaction(Box::new(transaction.clone())).into(),
+                    },
+                )
+            }
             Self::MssqlDatabaseFile(point) if commit_evidence::is_log_catalog_file(&point.native_type) => {
                 Some(CommitPipelineFact::Engine { original, fact: self.clone().into() })
             }

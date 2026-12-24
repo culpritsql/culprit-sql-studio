@@ -7,7 +7,8 @@ use ts_rs::TS;
 
 pub const MAX_CATALOG_EXPRESSION_BYTES: usize = 16 * 1024;
 
-/// A bounded catalog expression retains its native version independently of redacted literals.
+/// A bounded catalog expression retains its native version independently of redacted literals. A partition boundary
+/// and a shared copy have no native version.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CatalogExpression {
@@ -26,12 +27,14 @@ impl CatalogExpression {
     pub fn sql_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile, maximum_bytes: usize) -> Self {
         Self::new(raw, maximum_bytes, |text| DefinitionPayload::expression_with_grammar(text, grammar))
     }
+    /// No digest: a boundary is one short value, so its digest would tell it to whoever tries a few.
     pub fn partition_bound_for_grammar(
         raw: &str,
         grammar: &crate::dialect::GrammarProfile,
         maximum_bytes: usize,
     ) -> Self {
-        Self::new(raw, maximum_bytes, |text| DefinitionPayload::partition_bound_for_grammar(text, grammar))
+        let bound = Self::new(raw, maximum_bytes, |text| DefinitionPayload::partition_bound_for_grammar(text, grammar));
+        Self { native_sha256: None, ..bound }
     }
     fn new(raw: &str, maximum_bytes: usize, redact: impl FnOnce(&str) -> DefinitionPayload) -> Self {
         let maximum_bytes = maximum_bytes.min(MAX_CATALOG_EXPRESSION_BYTES);
@@ -58,12 +61,14 @@ impl CatalogExpression {
             payload
         }
     }
+    /// The digest covers the literals too, so whoever guesses one could confirm it. Tells whether there was a digest.
+    pub fn hide_native_version(&mut self) -> bool {
+        self.native_sha256.take().is_some()
+    }
     pub fn is_valid(&self) -> bool {
         self.payload.is_valid()
             && match &self.payload {
-                DefinitionPayload::Available { text, .. } => {
-                    self.native_sha256.is_some() && text.len() <= MAX_CATALOG_EXPRESSION_BYTES
-                }
+                DefinitionPayload::Available { text, .. } => text.len() <= MAX_CATALOG_EXPRESSION_BYTES,
                 DefinitionPayload::Unavailable { .. } => true,
             }
     }

@@ -1,3 +1,4 @@
+import { savedConnectionTarget, type SavedConnectionTarget } from "../saved-target";
 import type { ExplainMode } from "../../gen/ExplainMode";
 import type { ExportFile } from "../../gen/ExportFile";
 import type { ExportFormat } from "../../gen/ExportFormat";
@@ -9,12 +10,12 @@ import type { Invoke } from "../owned-requests";
 import type { PlanSource } from "../plans";
 
 export interface PlansApi {
-  explain(name: string, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
+  explain(connection: SavedConnectionTarget, sql: string, mode: ExplainMode, askedFor?: boolean): Promise<Plan>;
   queryPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
   lastActualPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** How far along a session's running statement is; `withPlan` asks for the plan too. */
-  queryProgress(name: string, session: string, withPlan: boolean): Promise<QueryProgress>;
+  queryProgress(connection: SavedConnectionTarget, session: string, withPlan: boolean): Promise<QueryProgress>;
   parsePlan(text: string): Promise<Plan>;
   /** Each side can supply the report and query that recorded it for statistics-backed scenarios. */
   diffPlans(a: Plan, b: Plan, nameA: string, nameB: string, sources?: [PlanSource | null, PlanSource | null] | null, signal?: AbortSignal): Promise<PlanDiff>;
@@ -26,10 +27,10 @@ export interface PlansApi {
 
 export function desktopPlans(invoke: Invoke): PlansApi {
   return {
-    explain: (name, sql, mode, confirmed, askedFor) => invoke("explain", { name, sql, mode, confirmed, askedFor }),
+    explain: (connection, sql, mode, askedFor) => invoke("explain", { target: savedConnectionTarget(connection), sql, mode, askedFor }),
     queryPlan: (name, queryId, planId, reportId, askedFor) => invoke("query_plan", { name, queryId, planId, reportId, askedFor }),
     lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
-    queryProgress: (name, session, withPlan) => invoke("query_progress", { name, session, withPlan }),
+    queryProgress: (connection, session, withPlan) => invoke("query_progress", { target: savedConnectionTarget(connection), session, withPlan }),
     parsePlan: (text) => invoke("parse_plan", { text }),
     diffPlans: async (a, b, nameA, nameB, sources, signal) => {
       signal?.throwIfAborted();

@@ -78,7 +78,7 @@ fn maria_native_stage_zero_and_independent_units_never_become_whole_statement_co
             ])])]);
             let capture = read(&mut io, 7, &context, 16 * 1024).await.unwrap();
             let progress = capture.project("7", bounds(&context));
-            assert_eq!(progress.phase_percent, Some(percent / 100.0));
+            assert_eq!(progress.phase_fraction, Some(percent / 100.0));
             assert_eq!(progress.phase.as_deref(), Some("copy to tmp table (stage 2 of 3)"));
             assert!(progress.elapsed_ms.is_none());
             assert!(io.queries[0].0.contains("PROGRESS AS progress"));

@@ -31,7 +31,11 @@ pub(super) fn definition() -> Tool {
     })
 }
 impl CulpritMcp {
-    pub(super) async fn incident(&self, value: Value, cancellation: Option<CancellationToken>) -> ToolResult<Value> {
+    pub(super) async fn incident(
+        &self,
+        value: Value,
+        cancellation: Option<CancellationToken>,
+    ) -> ToolResult<Disclosed<Value>> {
         let args: IncidentArgs = arguments(value)?;
         args.resource.validate().map_err(ToolFailure::InvalidArguments)?;
         if args.around.len() > MAX_AROUND_BYTES || ObservationBounds::new(&args.around, &args.around).is_none() {
@@ -51,8 +55,7 @@ impl CulpritMcp {
         self.roster().admit_value(&report).map_err(Error::from)?;
         let value = presentation::value(&report)?;
         check(&cancellation)?;
-        delegation.check()?;
-        Ok(value)
+        Ok(Disclosed::from_archive(delegation, value)?)
     }
 }
 #[cfg(test)]

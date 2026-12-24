@@ -5,7 +5,7 @@ use culprit_model::{Error, Result, SourceState, coverage::source_outcome, locate
 pub(crate) mod executions;
 mod shared;
 
-pub(crate) use shared::bind_contribution;
+pub(crate) use shared::{bind_contribution, project_snapshot};
 pub use shared::{published_section, retained_section};
 
 pub(crate) trait NativeSchedule {

@@ -1,12 +1,11 @@
 use super::*;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 
-pub(super) fn subject() -> CollectionSubject {
+pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,
@@ -25,29 +24,34 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![super::tests::temp_space_row()]),
-        Ok(vec![crate::operations::native::test_support::temp_log_layout_row()]),
-        Ok(vec![crate::operations::native::test_support::temp_log_row()]),
-        Ok(vec![crate::memory_clerks::tests::row()]),
-        Ok(vec![crate::tempdb_metadata_memory::tests::layout_row()]),
-        Ok(vec![crate::tempdb_metadata_memory::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_layout_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(crate::schedulers::fixture_columns()),
-        Ok(vec![crate::schedulers::tests::row()]),
-        Ok(vec![crate::performance::tests::instance_row("2020-01-01T06:02:00.5Z")]),
+        Ok(culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(
+            "2020-01-01T06:02:00.5Z",
+        )]),
         Ok(vec![replace(
-            &crate::processors::tests::row(),
+            &culprit_mssql_knowledge::resources::reads::processors::fixture::row(),
             &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))],
         )]),
-        Ok(vec![crate::compiler_gateways::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::request_work::compiler::reads::fixture::row()]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![final_identity]),
         Ok(vec![epoch(100)]),
     ]
 }
+pub(in crate::telemetry) fn operational_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+    replies(metadata())
+}
 fn source(final_identity: Rec, shutdown: SourceShutdown) -> NativeOperational {
     let mut reader = FakeRead::new(replies(final_identity));
     reader.shutdown = shutdown;
-    NativeOperational::with_io(reader, &subject(), &budget(), "unused-member-route.invalid".into(), 1433).unwrap()
+    operational(reader, &subject(), &budget()).unwrap()
 }
 
 fn supplied_state(source: &str) -> SourceState {
@@ -122,14 +126,8 @@ async fn a_wrong_native_instance_stops_before_statistics_and_recycled_processes_
     let mut wrong = subject();
     let CollectionSubject::Shared { resource } = &mut wrong else { panic!() };
     resource.native.id = "another-instance".into();
-    let mut source = NativeOperational::with_io(
-        FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]),
-        &wrong,
-        &budget(),
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
+    let mut source =
+        operational(FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]), &wrong, &budget()).unwrap();
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 2);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -171,12 +169,12 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
         ("usage_columns", Val::Int(2), ErrorCode::Unsupported),
     ] {
         let mut replies = replies(metadata());
-        replies[LOG_LAYOUT_REPLY] =
-            Ok(vec![replace(&crate::operations::native::test_support::temp_log_layout_row(), &[(field, value)])]);
+        replies[LOG_LAYOUT_REPLY] = Ok(vec![replace(
+            &culprit_mssql_knowledge::operations::reads::fixture::temp_log_layout_row(),
+            &[(field, value)],
+        )]);
         replies.remove(LOG_LAYOUT_REPLY + 1).expect("the omitted log-usage reply must be a successful native read");
-        let mut source =
-            NativeOperational::with_io(FakeRead::new(replies), &subject(), &budget(), "fixture.invalid".into(), 1433)
-                .unwrap();
+        let mut source = operational(FakeRead::new(replies), &subject(), &budget()).unwrap();
         let frame = source.observe().await.unwrap();
         let log = frame.sources.iter().find(|source| source.source == crate::sources::LOG_CAPACITY.name).unwrap();
         let data = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
@@ -215,12 +213,12 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
         ("columns_present", Val::Int(5), SourceState::Partial, Some(ErrorCode::Unsupported)),
     ] {
         let mut replies = replies(metadata());
-        replies[METADATA_LAYOUT_REPLY] =
-            Ok(vec![replace(&crate::tempdb_metadata_memory::tests::layout_row(), &[(field, value)])]);
+        replies[METADATA_LAYOUT_REPLY] = Ok(vec![replace(
+            &culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row(),
+            &[(field, value)],
+        )]);
         replies.remove(METADATA_LAYOUT_REPLY + 1).expect("the omitted consumer reply must be a successful native read");
-        let mut source =
-            NativeOperational::with_io(FakeRead::new(replies), &subject(), &budget(), "fixture.invalid".into(), 1433)
-                .unwrap();
+        let mut source = operational(FakeRead::new(replies), &subject(), &budget()).unwrap();
         let frame = source.observe().await.unwrap();
         let metadata =
             frame.sources.iter().find(|source| source.source == crate::sources::TEMPDB_METADATA_MEMORY.name).unwrap();

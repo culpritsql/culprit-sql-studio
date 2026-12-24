@@ -1,6 +1,9 @@
 //! Observe a native statement without owning its connection or deciding its admission.
 
-use std::sync::Arc;
+use std::{
+    sync::{Arc, OnceLock, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
 use culprit_protocol::read_metrics::ClientReadMetrics;
 
@@ -36,9 +39,34 @@ pub trait ReaderObserver<Metrics = ClientReadMetrics>: Send + Sync {
 }
 
 /// Provisional progress published by the original native reader.
-#[derive(Default)]
 pub struct ReadProgress {
+    started: Instant,
+    first_row: OnceLock<Duration>,
     pub rows: std::sync::atomic::AtomicU64,
     pub bytes: std::sync::atomic::AtomicU64,
     pub drained: std::sync::atomic::AtomicBool,
+}
+
+impl Default for ReadProgress {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            first_row: OnceLock::new(),
+            rows: Default::default(),
+            bytes: Default::default(),
+            drained: Default::default(),
+        }
+    }
+}
+
+impl ReadProgress {
+    /// Count a decoded row.
+    pub fn row_arrived(&self) {
+        self.first_row.get_or_init(|| self.started.elapsed());
+        self.rows.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn first_row(&self) -> Option<Duration> {
+        self.first_row.get().copied()
+    }
 }

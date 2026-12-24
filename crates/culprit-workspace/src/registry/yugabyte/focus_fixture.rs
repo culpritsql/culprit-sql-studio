@@ -198,7 +198,7 @@ pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObser
         source: source.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
         original_observed_at: snapshot.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
+        statement_identity: original.statement_identity.clone(),
         original,
     };
     assert!(focus.is_valid());

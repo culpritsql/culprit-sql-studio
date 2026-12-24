@@ -1,7 +1,7 @@
 //! Describe the engine's lock recording settings without opening a connection.
 
 use culprit_check_kit::lock_advice::LockHolder;
-use culprit_model::{Profile, ServerInfo, catalog::Setting, t};
+use culprit_model::{Profile, ServerInfo, catalog::Setting, i18n::Message, message, t};
 
 pub fn log_next_waits(
     server: &ServerInfo,
@@ -40,7 +40,12 @@ pub fn log_next_waits(
     let on = if already { "yes" } else { "no" };
     let logs = match threshold.as_deref() {
         Some(threshold) => {
-            t!("support.lock_holder.postgres.logs_slow", on = on, deadlock = deadlock, threshold = threshold)
+            t!(
+                "support.lock_holder.postgres.logs_slow",
+                on = on,
+                deadlock = deadlock,
+                threshold = culprit_model::format::name(threshold)
+            )
         }
         None => t!("support.lock_holder.postgres.logs", on = on, deadlock = deadlock),
     };
@@ -112,31 +117,31 @@ pub fn decode_deadlock_report(
         since_hours,
         counted,
         counted_since: since,
-        note: Some(note),
+        note: Some(note.into()),
         recent_only: false,
         lock_waits_logged: Some(log_waits),
     }
 }
 
 /// What the deadlock counter says, where the details are, and (with `log_lock_waits` off) how to log waits too.
-pub fn counted_note(counted: Option<f64>, since: Option<&str>, log_waits: bool) -> String {
+pub fn counted_note(counted: Option<f64>, since: Option<&str>, log_waits: bool) -> Message {
     let date = since.map(culprit_model::format::friendly_date_today);
     let count = |n: f64| culprit_model::format::digits(format!("{n:.0}"));
     let mut note = vec![
         match (counted, date) {
-            (Some(n), None) => t!("provider.postgres.deadlocks.counted", n = n, count = count(n)),
+            (Some(n), None) => message!("provider.postgres.deadlocks.counted", n = n, count = count(n)),
             (Some(n), Some(date)) => {
-                t!("provider.postgres.deadlocks.counted_since", n = n, count = count(n), date = date)
+                message!("provider.postgres.deadlocks.counted_since", n = n, count = count(n), date = date)
             }
-            (None, None) => t!("provider.postgres.deadlocks.not_counted"),
-            (None, Some(date)) => t!("provider.postgres.deadlocks.not_counted_since", date = date),
+            (None, None) => message!("provider.postgres.deadlocks.not_counted"),
+            (None, Some(date)) => message!("provider.postgres.deadlocks.not_counted_since", date = date),
         },
-        t!("provider.postgres.deadlocks.details"),
+        message!("provider.postgres.deadlocks.details"),
     ];
     if !log_waits {
-        note.push(t!("provider.postgres.deadlocks.log_lock_waits"));
+        note.push(message!("provider.postgres.deadlocks.log_lock_waits"));
     }
-    note.join(" ")
+    Message::paragraph(note)
 }
 
 #[cfg(test)]
@@ -150,27 +155,27 @@ mod tests {
                        SQL can't read: paste those log lines here to have them explained.";
         let log = "Turning on log_lock_waits also logs any lock wait longer than deadlock_timeout.";
         assert_eq!(
-            counted_note(Some(3.0), None, true),
+            counted_note(Some(3.0), None, true).render(),
             format!("PostgreSQL counted 3 deadlocks in this database. {details}")
         );
         assert_eq!(
-            counted_note(Some(1.0), Some("2024-10-01T00:00:00Z"), false),
+            counted_note(Some(1.0), Some("2024-10-01T00:00:00Z"), false).render(),
             format!(
                 "PostgreSQL counted 1 deadlock in this database since statistics were reset on Oct 1, 2024. {details} {log}"
             )
         );
         assert_eq!(
-            counted_note(Some(0.0), Some("2024-10-01T00:00:00Z"), true),
+            counted_note(Some(0.0), Some("2024-10-01T00:00:00Z"), true).render(),
             format!(
                 "PostgreSQL counted 0 deadlocks in this database since statistics were reset on Oct 1, 2024. {details}"
             )
         );
         assert_eq!(
-            counted_note(None, None, false),
+            counted_note(None, None, false).render(),
             format!("PostgreSQL counted no deadlocks in this database. {details} {log}")
         );
         assert_eq!(
-            counted_note(None, Some("2024-10-01T00:00:00Z"), true),
+            counted_note(None, Some("2024-10-01T00:00:00Z"), true).render(),
             format!(
                 "PostgreSQL counted no deadlocks in this database since statistics were reset on Oct 1, 2024. {details}"
             )

@@ -1,5 +1,5 @@
 {
-  "format": 73,
+  "format": 74,
   "id": "20261024T065249.190547Z",
   "connection": "yugabyte-demo",
   "environment": "local",
@@ -27,9 +27,19 @@
       {
         "capability": "index-usage",
         "reason": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.yugabyte.capability.index_usage.local",
+            "arguments": {}
+          },
           "text": "Node-local index counters cannot establish cluster-wide usage"
         },
         "fix": {
+          "source": {
+            "kind": "catalog",
+            "key": "provider.yugabyte.capability.index_usage.global_views",
+            "arguments": {}
+          },
           "text": "Have an administrator configure and authorize YugabyteDB's global views before collecting cluster-wide index usage."
         }
       }
@@ -262,35 +272,68 @@
           "log_share": null,
           "log_full_pages": null,
           "row_bytes": null,
-          "compile_history": null,
-          "docdb": {
-            "read_requests": 210,
-            "write_requests": 0,
-            "read_operations": 210,
-            "write_operations": 0,
-            "rows_scanned": 600000,
-            "rows_returned": 211230,
-            "read_ms": 151.289,
-            "write_ms": 0,
-            "wait_ms": 161.38412,
-            "catalog_ms": 9.000368,
-            "retries": "0",
-            "conflict_retries": "0",
-            "read_restarts": "0",
-            "obsolete_rows_scanned": 0,
-            "seeks": 212,
-            "nexts": 600182,
-            "prevs": 0
+          "native": {
+            "engine": "yugabyte",
+            "facts": {
+              "read_requests": 210,
+              "write_requests": 0,
+              "read_operations": 210,
+              "write_operations": 0,
+              "rows_scanned": 600000,
+              "rows_returned": 211230,
+              "read_ms": 151.289,
+              "write_ms": 0,
+              "wait_ms": 161.38412,
+              "catalog_ms": 9.000368,
+              "retries": "0",
+              "conflict_retries": "0",
+              "read_restarts": "0",
+              "obsolete_rows_scanned": 0,
+              "seeks": 212,
+              "nexts": 600182,
+              "prevs": 0
+            }
           }
         },
         "rows_affected": null,
         "plan_id": null,
         "plan_history": {
           "source": {
+            "source": {
+              "kind": "catalog",
+              "key": "model.observation.source.ysql",
+              "arguments": {
+                "relation": {
+                  "kind": "keyword",
+                  "value": "yb_pg_stat_plans"
+                },
+                "scope": {
+                  "kind": "keyword",
+                  "value": "node"
+                },
+                "node": {
+                  "kind": "text",
+                  "value": "3d2d9e10555b4ae2a683a8402505e416"
+                },
+                "limited": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "role": {
+                  "kind": "text",
+                  "value": ""
+                }
+              }
+            },
             "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
           },
           "kind": "cache",
           "note": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.plan_history.note",
+              "arguments": {}
+            },
             "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
           },
           "captured_plan_id": "-235985156820883037",
@@ -606,35 +649,68 @@
           "log_share": null,
           "log_full_pages": null,
           "row_bytes": null,
-          "compile_history": null,
-          "docdb": {
-            "read_requests": 30,
-            "write_requests": 0,
-            "read_operations": 30,
-            "write_operations": 0,
-            "rows_scanned": 600000,
-            "rows_returned": 300,
-            "read_ms": 107.91299999999998,
-            "write_ms": 0,
-            "wait_ms": 111.65011900000005,
-            "catalog_ms": 7.763743,
-            "retries": "0",
-            "conflict_retries": "0",
-            "read_restarts": "0",
-            "obsolete_rows_scanned": 0,
-            "seeks": 30,
-            "nexts": 600000,
-            "prevs": 0
+          "native": {
+            "engine": "yugabyte",
+            "facts": {
+              "read_requests": 30,
+              "write_requests": 0,
+              "read_operations": 30,
+              "write_operations": 0,
+              "rows_scanned": 600000,
+              "rows_returned": 300,
+              "read_ms": 107.91299999999998,
+              "write_ms": 0,
+              "wait_ms": 111.65011900000005,
+              "catalog_ms": 7.763743,
+              "retries": "0",
+              "conflict_retries": "0",
+              "read_restarts": "0",
+              "obsolete_rows_scanned": 0,
+              "seeks": 30,
+              "nexts": 600000,
+              "prevs": 0
+            }
           }
         },
         "rows_affected": null,
         "plan_id": null,
         "plan_history": {
           "source": {
+            "source": {
+              "kind": "catalog",
+              "key": "model.observation.source.ysql",
+              "arguments": {
+                "relation": {
+                  "kind": "keyword",
+                  "value": "yb_pg_stat_plans"
+                },
+                "scope": {
+                  "kind": "keyword",
+                  "value": "node"
+                },
+                "node": {
+                  "kind": "text",
+                  "value": "3d2d9e10555b4ae2a683a8402505e416"
+                },
+                "limited": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "role": {
+                  "kind": "text",
+                  "value": ""
+                }
+              }
+            },
             "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
           },
           "kind": "cache",
           "note": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.plan_history.note",
+              "arguments": {}
+            },
             "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
           },
           "captured_plan_id": "-3627985068787917270",
@@ -913,35 +989,68 @@
           "log_share": null,
           "log_full_pages": null,
           "row_bytes": null,
-          "compile_history": null,
-          "docdb": {
-            "read_requests": 30,
-            "write_requests": 0,
-            "read_operations": 30,
-            "write_operations": 0,
-            "rows_scanned": 600000,
-            "rows_returned": 30,
-            "read_ms": 101.75400000000003,
-            "write_ms": 0,
-            "wait_ms": 105.357362,
-            "catalog_ms": 1.561776,
-            "retries": "0",
-            "conflict_retries": "0",
-            "read_restarts": "0",
-            "obsolete_rows_scanned": 0,
-            "seeks": 30,
-            "nexts": 600000,
-            "prevs": 0
+          "native": {
+            "engine": "yugabyte",
+            "facts": {
+              "read_requests": 30,
+              "write_requests": 0,
+              "read_operations": 30,
+              "write_operations": 0,
+              "rows_scanned": 600000,
+              "rows_returned": 30,
+              "read_ms": 101.75400000000003,
+              "write_ms": 0,
+              "wait_ms": 105.357362,
+              "catalog_ms": 1.561776,
+              "retries": "0",
+              "conflict_retries": "0",
+              "read_restarts": "0",
+              "obsolete_rows_scanned": 0,
+              "seeks": 30,
+              "nexts": 600000,
+              "prevs": 0
+            }
           }
         },
         "rows_affected": null,
         "plan_id": null,
         "plan_history": {
           "source": {
+            "source": {
+              "kind": "catalog",
+              "key": "model.observation.source.ysql",
+              "arguments": {
+                "relation": {
+                  "kind": "keyword",
+                  "value": "yb_pg_stat_plans"
+                },
+                "scope": {
+                  "kind": "keyword",
+                  "value": "node"
+                },
+                "node": {
+                  "kind": "text",
+                  "value": "3d2d9e10555b4ae2a683a8402505e416"
+                },
+                "limited": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "role": {
+                  "kind": "text",
+                  "value": ""
+                }
+              }
+            },
             "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
           },
           "kind": "cache",
           "note": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.plan_history.note",
+              "arguments": {}
+            },
             "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
           },
           "captured_plan_id": "1037543280030318267",
@@ -1318,35 +1427,68 @@
           "log_share": null,
           "log_full_pages": null,
           "row_bytes": null,
-          "compile_history": null,
-          "docdb": {
-            "read_requests": 20,
-            "write_requests": 0,
-            "read_operations": 20,
-            "write_operations": 0,
-            "rows_scanned": 200200,
-            "rows_returned": 400,
-            "read_ms": 38.423,
-            "write_ms": 0,
-            "wait_ms": 49.398397,
-            "catalog_ms": 15.34737,
-            "retries": "0",
-            "conflict_retries": "0",
-            "read_restarts": "0",
-            "obsolete_rows_scanned": 0,
-            "seeks": 202,
-            "nexts": 200562,
-            "prevs": 0
+          "native": {
+            "engine": "yugabyte",
+            "facts": {
+              "read_requests": 20,
+              "write_requests": 0,
+              "read_operations": 20,
+              "write_operations": 0,
+              "rows_scanned": 200200,
+              "rows_returned": 400,
+              "read_ms": 38.423,
+              "write_ms": 0,
+              "wait_ms": 49.398397,
+              "catalog_ms": 15.34737,
+              "retries": "0",
+              "conflict_retries": "0",
+              "read_restarts": "0",
+              "obsolete_rows_scanned": 0,
+              "seeks": 202,
+              "nexts": 200562,
+              "prevs": 0
+            }
           }
         },
         "rows_affected": null,
         "plan_id": null,
         "plan_history": {
           "source": {
+            "source": {
+              "kind": "catalog",
+              "key": "model.observation.source.ysql",
+              "arguments": {
+                "relation": {
+                  "kind": "keyword",
+                  "value": "yb_pg_stat_plans"
+                },
+                "scope": {
+                  "kind": "keyword",
+                  "value": "node"
+                },
+                "node": {
+                  "kind": "text",
+                  "value": "3d2d9e10555b4ae2a683a8402505e416"
+                },
+                "limited": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "role": {
+                  "kind": "text",
+                  "value": ""
+                }
+              }
+            },
             "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
           },
           "kind": "cache",
           "note": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.plan_history.note",
+              "arguments": {}
+            },
             "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
           },
           "captured_plan_id": "-8345723963170102064",
@@ -1651,35 +1793,68 @@
           "log_share": null,
           "log_full_pages": null,
           "row_bytes": null,
-          "compile_history": null,
-          "docdb": {
-            "read_requests": 30,
-            "write_requests": 0,
-            "read_operations": 30,
-            "write_operations": 0,
-            "rows_scanned": 2029,
-            "rows_returned": 30,
-            "read_ms": 0.8850000000000002,
-            "write_ms": 0,
-            "wait_ms": 9.362433,
-            "catalog_ms": 6.939964,
-            "retries": "0",
-            "conflict_retries": "0",
-            "read_restarts": "0",
-            "obsolete_rows_scanned": 0,
-            "seeks": 30,
-            "nexts": 2029,
-            "prevs": 0
+          "native": {
+            "engine": "yugabyte",
+            "facts": {
+              "read_requests": 30,
+              "write_requests": 0,
+              "read_operations": 30,
+              "write_operations": 0,
+              "rows_scanned": 2029,
+              "rows_returned": 30,
+              "read_ms": 0.8850000000000002,
+              "write_ms": 0,
+              "wait_ms": 9.362433,
+              "catalog_ms": 6.939964,
+              "retries": "0",
+              "conflict_retries": "0",
+              "read_restarts": "0",
+              "obsolete_rows_scanned": 0,
+              "seeks": 30,
+              "nexts": 2029,
+              "prevs": 0
+            }
           }
         },
         "rows_affected": null,
         "plan_id": null,
         "plan_history": {
           "source": {
+            "source": {
+              "kind": "catalog",
+              "key": "model.observation.source.ysql",
+              "arguments": {
+                "relation": {
+                  "kind": "keyword",
+                  "value": "yb_pg_stat_plans"
+                },
+                "scope": {
+                  "kind": "keyword",
+                  "value": "node"
+                },
+                "node": {
+                  "kind": "text",
+                  "value": "3d2d9e10555b4ae2a683a8402505e416"
+                },
+                "limited": {
+                  "kind": "keyword",
+                  "value": "other"
+                },
+                "role": {
+                  "kind": "text",
+                  "value": ""
+                }
+              }
+            },
             "text": "yb_pg_stat_plans (node 3d2d9e10555b4ae2a683a8402505e416)"
           },
           "kind": "cache",
           "note": {
+            "source": {
+              "kind": "catalog",
+              "key": "provider.yugabyte.plan_history.note",
+              "arguments": {}
+            },
             "text": "Retained plan-cache entries have their own first/last-use dates, resets and evictions. Their calls and timings are independent of this statement's statistics window; a cache entry's first use does not prove when its plan was introduced."
           },
           "captured_plan_id": "1767271698225980175",
@@ -1789,20 +1964,23 @@
         "bloat_bytes": null,
         "counter_hours": null,
         "planner_rows": null,
-        "options": [],
-        "docdb": {
-          "tablets": 1,
-          "hash_key_columns": 1,
-          "colocated": false,
-          "tablegroup": null
-        }
+        "options": []
       },
       "in_row_bytes": null,
       "lob_bytes": null,
       "overflow_bytes": null,
       "partition_of": null,
       "counters_since": null,
-      "kind": "docdb"
+      "kind": "docdb",
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "tablets": 1,
+          "hash_key_columns": 1,
+          "colocated": false,
+          "tablegroup": null
+        }
+      }
     },
     {
       "schema": "public",
@@ -1833,20 +2011,23 @@
         "bloat_bytes": null,
         "counter_hours": null,
         "planner_rows": null,
-        "options": [],
-        "docdb": {
-          "tablets": 1,
-          "hash_key_columns": 1,
-          "colocated": false,
-          "tablegroup": null
-        }
+        "options": []
       },
       "in_row_bytes": null,
       "lob_bytes": null,
       "overflow_bytes": null,
       "partition_of": null,
       "counters_since": null,
-      "kind": "docdb"
+      "kind": "docdb",
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "tablets": 1,
+          "hash_key_columns": 1,
+          "colocated": false,
+          "tablegroup": null
+        }
+      }
     }
   ],
   "indexes": [
@@ -1875,18 +2056,20 @@
       "lookups": null,
       "last_read": null,
       "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING lsm (id HASH)",
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": [
         ""
       ],
       "counters_since": null,
-      "docdb": {
-        "hash_columns": [
-          "id"
-        ],
-        "tablets": 1
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "hash_columns": [
+            "id"
+          ],
+          "tablets": 1
+        }
       }
     },
     {
@@ -1914,18 +2097,20 @@
       "lookups": null,
       "last_read": null,
       "definition": "CREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH)",
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": [
         ""
       ],
       "counters_since": null,
-      "docdb": {
-        "hash_columns": [
-          "created_at"
-        ],
-        "tablets": 1
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "hash_columns": [
+            "created_at"
+          ],
+          "tablets": 1
+        }
       }
     },
     {
@@ -1953,18 +2138,20 @@
       "lookups": null,
       "last_read": null,
       "definition": "CREATE UNIQUE INDEX orders_pkey ON public.orders USING lsm (id HASH)",
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": [
         ""
       ],
       "counters_since": null,
-      "docdb": {
-        "hash_columns": [
-          "id"
-        ],
-        "tablets": 1
+      "native": {
+        "engine": "yugabyte",
+        "facts": {
+          "hash_columns": [
+            "id"
+          ],
+          "tablets": 1
+        }
       }
     }
   ],
@@ -3492,25 +3679,36 @@
     {
       "collector": "YSQL scope",
       "message": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.coverage.node_scope",
+          "arguments": {
+            "node": {
+              "kind": "text",
+              "value": "3d2d9e10555b4ae2a683a8402505e416"
+            }
+          }
+        },
         "text": "Statement totals cover connected YB-TServer 3d2d9e10555b4ae2a683a8402505e416 only. Cluster-wide statistics require configured, enabled global views and pg_read_all_stats; Culprit does not enable the preview automatically."
       }
     },
     {
       "collector": "DocDB measurements",
       "message": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.coverage.docdb_measurements",
+          "arguments": {}
+        },
         "text": "PostgreSQL heap pages, buffer ratios, vacuum/dead tuples and XID ages do not describe DocDB. These fields are unknown; YSQL statistics and native DocDB metrics retain their own units."
       }
     }
   ],
   "pressure": null,
   "query_families": [],
-  "plan_cache": null,
-  "tuning": null,
   "deadlocks": null,
   "constraints": [],
   "histograms": null,
-  "escalations_before": null,
-  "contention_before": null,
   "evictions_before": null,
   "sizes_before": null,
   "sources": [
@@ -3558,7 +3756,12 @@
       "source": "query costs",
       "state": "collected",
       "reason": {
-        "text": "Native counters are recorded only while their YSQL collection flags are enabled; disabled families remain unknown, and their totals do not reconstruct work performed before collection began."
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.coverage.native_flags",
+          "arguments": {}
+        },
+        "text": "YSQL records retries and row counts where the statement source exposes them. Storage wait time and RocksDB measurements depend on their respective collection settings."
       }
     },
     {
@@ -3575,6 +3778,11 @@
       "source": "docdb-index-usage",
       "state": "unavailable",
       "reason": {
+        "source": {
+          "kind": "catalog",
+          "key": "provider.yugabyte.coverage.index_usage_local",
+          "arguments": {}
+        },
         "text": "Node-local index counters cannot prove cluster-wide use or absence. Configured, enabled global views are required."
       }
     },
@@ -3623,6 +3831,32 @@
             "data": {
               "period": {
                 "source": {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "model.observation.source.ysql",
+                    "arguments": {
+                      "relation": {
+                        "kind": "keyword",
+                        "value": "yb_active_session_history"
+                      },
+                      "scope": {
+                        "kind": "keyword",
+                        "value": "node"
+                      },
+                      "node": {
+                        "kind": "text",
+                        "value": "3d2d9e10555b4ae2a683a8402505e416"
+                      },
+                      "limited": {
+                        "kind": "keyword",
+                        "value": "other"
+                      },
+                      "role": {
+                        "kind": "text",
+                        "value": ""
+                      }
+                    }
+                  },
                   "text": "yb_active_session_history (node 3d2d9e10555b4ae2a683a8402505e416)"
                 },
                 "requested_start": "2026-10-17T06:52:49.190547Z",
@@ -3638,12 +3872,27 @@
                 "partial": false,
                 "notes": [
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.activity.weights",
+                      "arguments": {}
+                    },
                     "text": "Weights describe sampled active tasks, not query elapsed time, exclusive wait time, or CPU utilization. YSQL and DocDB components can execute concurrently."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.activity.buffer",
+                      "arguments": {}
+                    },
                     "text": "The circular buffer can evict observations, short tasks can fall between samples, and sampling cadence can change. First/last samples do not prove continuous coverage of the requested period."
                   },
                   {
+                    "source": {
+                      "kind": "catalog",
+                      "key": "provider.yugabyte.activity.scope",
+                      "arguments": {}
+                    },
                     "text": "Database-scoped activity can include administrative and monitoring work. Background records without this database's identity are excluded."
                   }
                 ]
@@ -5979,6 +6228,32 @@
             "kind": "termination-history",
             "data": {
               "source": {
+                "source": {
+                  "kind": "catalog",
+                  "key": "model.observation.source.ysql",
+                  "arguments": {
+                    "relation": {
+                      "kind": "keyword",
+                      "value": "yb_terminated_queries"
+                    },
+                    "scope": {
+                      "kind": "keyword",
+                      "value": "node"
+                    },
+                    "node": {
+                      "kind": "text",
+                      "value": "3d2d9e10555b4ae2a683a8402505e416"
+                    },
+                    "limited": {
+                      "kind": "keyword",
+                      "value": "other"
+                    },
+                    "role": {
+                      "kind": "text",
+                      "value": ""
+                    }
+                  }
+                },
                 "text": "yb_terminated_queries (node 3d2d9e10555b4ae2a683a8402505e416)"
               },
               "requested_start": "2026-10-17T06:52:49.190547Z",
@@ -5988,17 +6263,37 @@
                 "3d2d9e10555b4ae2a683a8402505e416"
               ],
               "visibility": {
+                "source": {
+                  "kind": "catalog",
+                  "key": "provider.yugabyte.terminations.complete_visibility",
+                  "arguments": {}
+                },
                 "text": "Complete monitoring privilege for this database"
               },
               "partial": false,
               "notes": [
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.terminations.scope",
+                    "arguments": {}
+                  },
                   "text": "This evictable buffer records unexpected backend terminations and temporary-file-limit failures, not all SQL errors, timeouts, cancellations or deadlocks. Empty history does not prove that no queries failed."
                 },
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.terminations.dates",
+                    "arguments": {}
+                  },
                   "text": "Records have their own dates and retention, independent of statement-statistics resets. They do not establish a failure rate, failed business requests, or an ongoing incident."
                 },
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.terminations.sigkill",
+                    "arguments": {}
+                  },
                   "text": "SIGKILL alone does not prove an out-of-memory kill; inspect the node's logs. Raw SQL and free-form termination messages were not collected."
                 }
               ],
@@ -6195,6 +6490,11 @@
             "kind": "node-resources",
             "data": {
               "source": {
+                "source": {
+                  "kind": "catalog",
+                  "key": "provider.yugabyte.resources.source",
+                  "arguments": {}
+                },
                 "text": "yb_servers_metrics · shared YB-TServer nodes"
               },
               "observed_from": "2026-10-24T06:52:49.406861Z",
@@ -6203,12 +6503,27 @@
               "partial": false,
               "notes": [
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.resources.shared",
+                    "arguments": {}
+                  },
                   "text": "Host CPU and memory are shared with other databases and processes; these measurements do not grade the selected database's pressure or identify which queries caused load."
                 },
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.resources.cpu",
+                    "arguments": {}
+                  },
                   "text": "CPU fields are user/system fractions from a short native sample. Exact per-node sample timestamps and duration are not returned; the observation interval bounds this read, not a workload history."
                 },
                 {
+                  "source": {
+                    "kind": "catalog",
+                    "key": "provider.yugabyte.resources.memory",
+                    "arguments": {}
+                  },
                   "text": "Host memory can describe the VM or host rather than a container's allocation. The TServer root tracker is neither process RSS nor total YSQL-backend memory; its own limits stay separate from host capacity."
                 }
               ],
@@ -6223,6 +6538,11 @@
                   "host_memory_free_bytes": 13936234496,
                   "process_memory": {
                     "name": {
+                      "source": {
+                        "kind": "catalog",
+                        "key": "provider.yugabyte.resources.root_tracker",
+                        "arguments": {}
+                      },
                       "text": "YB-TServer root memory tracker"
                     },
                     "tracked_bytes": 181338325,

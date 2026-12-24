@@ -1,8 +1,9 @@
 use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
-use crate::redact::{redact_read_context, statement_work};
-use culprit_model::i18n::Message;
-use culprit_protocol::redact::FactShareDisposition;
+use crate::observation::PROVIDER_ACQUISITION;
+use crate::redact::statement_work;
+use culprit_model::{hide_secrets, i18n::Message, without_secrets};
+use culprit_protocol::redact::{FactShareDisposition, ShareRows};
 
 /// Each pass preserves the owners' publication order, including ties.
 #[derive(Default)]
@@ -28,32 +29,17 @@ impl Withdrawals {
     }
 }
 
-impl SnapshotShare<'_, '_> {
+impl SnapshotShare<'_> {
     pub(super) fn withdraw_observations(&mut self, shared: &mut Snapshot) {
         let mut withheld = Withdrawals::default();
         let mut invalid_progress = Vec::new();
         shared.observations.retain_mut(|obs| match &mut obs.body {
-            ObservationBody::ProviderAcquisition(recorded) => {
-                **recorded = crate::RecordedProviderAcquisition::Unavailable {
-                    reason: culprit_model::message!("view.provider_acquisition.sharing_withheld"),
-                };
-                true
-            }
-            ObservationBody::SourceAcquisition(recorded) => {
-                recorded.withhold_for_sharing(culprit_model::message!("view.source_overhead.sharing_withheld"));
-                true
-            }
             ObservationBody::Engine(fact) => {
-                if !withheld.retain(fact.withdraw_for_sharing(self.lookup)) {
+                if !withheld.retain(fact.withdraw_for_sharing(&mut self.hidden)) {
                     return false;
                 }
                 if fact
-                    .redact_maintenance_progress_for_sharing(
-                        &obs.source,
-                        self.profile.grammar(),
-                        self.lookup,
-                        &mut self.labels,
-                    )
+                    .redact_maintenance_progress_for_sharing(&obs.source, self.profile.grammar(), &mut self.labels)
                     .is_err()
                 {
                     invalid_progress.push(obs.source.clone());
@@ -62,10 +48,7 @@ impl SnapshotShare<'_, '_> {
                 true
             }
             ObservationBody::Posture(posture) => {
-                // Control-plane coverage can include a provider error and a hint.
-                if !posture.coverage_notes.is_empty() {
-                    posture.coverage_notes.fill(culprit_model::message!("core.redact.collection_omitted").into());
-                }
+                posture.coverage_notes.iter_mut().for_each(|note| self.labels.reason(note));
                 true
             }
             ObservationBody::Space(_)
@@ -74,6 +57,22 @@ impl SnapshotShare<'_, '_> {
             | ObservationBody::LogFailure(_)
             | ObservationBody::IndexUsageScope(_)
             | ObservationBody::StatementWork(_) => true,
+            // What a read cost holds counts and clocks. Its statements were left out when it was saved.
+            ObservationBody::ProviderAcquisition(summary) => {
+                summary.is_valid()
+                    || withheld.retain(FactShareDisposition::DropAndRecordUnavailable {
+                        order: 6,
+                        source: PROVIDER_ACQUISITION,
+                        message: culprit_model::message!("view.provider_acquisition.invalid"),
+                    })
+            }
+            ObservationBody::SourceAcquisition(recorded) => {
+                recorded.prepare_for_sharing(
+                    culprit_model::message!("view.source_overhead.invalid_saved"),
+                    self.profile.grammar(),
+                );
+                true
+            }
             // A bare sample has no enclosing read to establish its publication
             // policy. Classify by payload, independent of source, key or validity.
             ObservationBody::OperationalSpace(_)
@@ -99,9 +98,12 @@ impl SnapshotShare<'_, '_> {
         self.observation_rows(shared);
         self.log_rates_and_connections(shared);
         let redacted_statement_work = statement_work.map(|read| {
-            // Invalid original evidence must remain an explicit gap after masking.
-            let source = self.labels.name(&read.source);
-            self.labels.try_read(|labels| statement_work::redact(read, self.lookup, labels)).unwrap_or_else(|error| {
+            // Invalid original evidence must remain an explicit gap after masking, also when it names no source.
+            let source = match read.source.as_str() {
+                "" => culprit_model::REDACTED_PLACEHOLDER.to_owned(),
+                source => without_secrets(source).into_owned(),
+            };
+            statement_work::redact(read, &mut self.labels).unwrap_or_else(|error| {
                 Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                     &source,
                     error.code,
@@ -110,11 +112,8 @@ impl SnapshotShare<'_, '_> {
             })
         });
         shared.set_statement_work(redacted_statement_work);
-        if let Some(baseline) = &mut shared.compilations_before {
-            baseline.source = self.labels.name(&baseline.source);
-            if let Some(context) = &mut baseline.context {
-                redact_read_context(context, self.lookup);
-            }
+        if let Some(baseline) = shared.mssql_mut().and_then(|facts| facts.compilations_before.as_mut()) {
+            hide_secrets([&mut baseline.source]);
         }
         shared.render_observation_messages();
     }
@@ -128,7 +127,6 @@ impl SnapshotShare<'_, '_> {
                 &database,
                 &mut observation.source,
                 &mut self.labels,
-                self.lookup,
             )),
             _ => true,
         });

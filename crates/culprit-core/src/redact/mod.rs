@@ -6,15 +6,10 @@
 
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
-#[cfg(test)]
-use culprit_model::RedactionStamps;
-use culprit_model::StampLookup;
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::redact_reference;
-pub(crate) use culprit_model::redact::redact_scoped_message;
+use culprit_model::redact::{is_state_word, redact_reference};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
-mod catalog;
 mod connection_outcomes;
 #[cfg(test)]
 mod page_server_reads;
@@ -27,16 +22,14 @@ mod resources;
 mod snapshot;
 mod sources;
 mod statement_work;
-pub(crate) mod visit;
-mod wait_counters;
+#[cfg(test)]
+mod wait_counters_tests;
 
 pub use plan::redact_plan_in;
 pub use pressure::redact_pressure_signal;
 use snapshot::redact_snapshot_with;
 pub(crate) use sources::SourceLabels;
-pub use sources::public_source_name;
-pub use visit::visit_snapshot_sensitive;
-pub use wait_counters::redact_wait_stat;
+pub use sources::{public_error_label, public_source_name};
 
 /// Validate a live `QueryProgress::wait` token against the owner's `wait_rules()` and closed public progress wait set.
 /// Prefix-wildcard wait classes in `wait_rules()` cannot admit open database, relation, or file identifiers unless the
@@ -62,46 +55,41 @@ fn admit_owner_progress_field(value: &mut Option<String>, allow: impl FnOnce(&st
     }
 }
 
-/// Validate `QueryProgress` `state`, `wait`, `phase`, and `phase_percent_basis` strictly against the owner's declared
-/// session states, `wait_rules()`, and closed progress vocabularies.
+/// The state is the server's own word. A wait or a phase can name a file or a table, so both and the basis of the phase
+/// have to be in the owner's `wait_rules()` and closed progress vocabularies.
 pub fn redact_query_progress_fields(
     profile: &culprit_model::Profile,
     state: &mut Option<String>,
     wait: &mut Option<String>,
     phase: &mut Option<String>,
-    phase_percent_basis: &mut Option<String>,
+    phase_basis: &mut Option<String>,
 ) {
-    admit_owner_progress_field(state, |text| profile.is_public_session_state(text));
+    admit_owner_progress_field(state, is_state_word);
     admit_owner_progress_field(wait, |text| is_public_progress_wait(profile, text));
     admit_owner_progress_field(phase, |text| profile.is_public_progress_phase(text));
-    admit_owner_progress_field(phase_percent_basis, |text| profile.is_public_progress_phase_basis(text));
+    admit_owner_progress_field(phase_basis, |text| profile.is_public_progress_phase_basis(text));
 }
 
 use culprit_protocol::redact::FactShareDisposition;
 
-#[cfg(test)]
-pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
-    visit::test_stamps::stamp_snapshot(snapshot);
-}
-
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
-pub(crate) fn redact_activity_context_for_sharing(
-    observation: &mut crate::telemetry::ActivityObservation,
-    lookup: &StampLookup<'_>,
-) {
-    culprit_model::redact::redact_database_name(&mut observation.database, lookup);
-    observation.client = None;
+pub(crate) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
+    culprit_model::hide_secrets(&mut observation.database);
     if let Some(session) = observation.session_context.as_deref_mut() {
-        session.redact_for_sharing(|native| native.redact_for_sharing(lookup));
+        if let Some(library) = &mut session.client_library {
+            library.hide_secrets();
+        }
+        if let Some(native) = session.native.as_deref_mut() {
+            native.redact_for_sharing();
+        }
     }
 }
 
 pub(crate) fn redact_counter_reference(
     reading: &mut Option<culprit_model::measurement::CounterReading>,
-    lookup: &StampLookup<'_>,
 ) -> FactShareDisposition {
     if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
-        redact_reference(reference, lookup);
+        redact_reference(reference);
     }
     FactShareDisposition::Keep
 }
@@ -124,16 +112,31 @@ fn redact_plan_in_roster(
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
 /// Admit the finding's engine-bearing references, including any statement grant, before masking
 /// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
-/// Display names can survive a literal-looking spelling when the admitted catalog corroborates
-/// them. Use the original for joins.
+/// Use the original for joins.
 pub fn redact_finding_in(
     finding: &Finding,
     snapshot: &crate::ResolvedSnapshot<'_>,
 ) -> culprit_model::error::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
-    let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
-    redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire()), snapshot.engine().spec())
+    let mut shared = redact_finding_with_grammars(finding, &grammars, snapshot.engine().spec())?;
+    // A file of the selected database names it as the shared scan does, so that the finding still opens its row.
+    let selected = snapshot.wire().server.database.as_str();
+    for file in &mut shared.facts.base.storage_files {
+        file.share(selected);
+    }
+    // A quote or a bracket makes a name look like an expression. The scan's list of tables says that it's a name.
+    let is_table = |name: &str| snapshot.wire().tables.iter().any(|t| t.name == name || t.qualified() == name);
+    if shared.subject.name != finding.subject.name && is_table(&finding.subject.name) {
+        shared.base.subject.name.clone_from(&finding.subject.name);
+    }
+    if let (Some(shown), Some(table)) = (&mut shared.facts.base.table, &finding.facts.base.table)
+        && shown != table
+        && is_table(table)
+    {
+        shown.clone_from(table);
+    }
+    Ok(shared)
 }
 
 fn add_finding_evidence_grammars(
@@ -162,83 +165,24 @@ pub(crate) fn redact_finding_for_profile(
     finding: &Finding,
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
-    let grammar = profile.grammar();
-    redact_finding_with_grammars(finding, &[grammar], &[grammar], None, profile)
-}
-
-fn finding_prose_labels(
-    finding: &Finding,
-    snapshot: &Snapshot,
-    profile: &culprit_model::Profile,
-) -> culprit_model::sql::FindingProseLabels {
-    let primary_query = finding
-        .queries
-        .first()
-        .filter(|first| finding.queries.iter().all(|other| other.id == first.id))
-        .and_then(|reference| snapshot.workload.as_ref()?.query(&reference.id))
-        .map(|query| culprit_checks::finding_names::FindingQueryLabelInput {
-            object_name: query.object_name.as_deref(),
-            plan_engine: query.plan.as_ref().map(|plan| &plan.engine),
-            plan_nodes: query.plan.as_ref().map(|plan| plan.nodes()).unwrap_or_default(),
-        });
-    let lookup_table = |schema: &str, relation: &str| {
-        snapshot.table(schema, relation).map(|row| (row.schema.as_str(), row.name.as_str()))
-    };
-    culprit_checks::finding_names::finding_prose_labels(
-        &finding.base,
-        &finding.facts.base,
-        culprit_checks::finding_names::FindingProseInput {
-            database: &snapshot.server.database,
-            engine: &snapshot.server.engine,
-            redaction_stamps: snapshot.redaction_stamps.as_ref(),
-            deadlocks: snapshot.deadlocks.as_ref(),
-            spaces: snapshot.spaces().collect(),
-            primary_query,
-            lookup_table: &lookup_table,
-        },
-        profile,
-    )
+    redact_finding_with_grammars(finding, &[profile.grammar()], profile)
 }
 
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
-    display_grammars: &[&GrammarProfile],
-    snapshot: Option<&Snapshot>,
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
-        database: &snapshot.server.database,
-        storage: snapshot.pressure.as_ref().zip(snapshot.redaction_stamps.as_ref()).map(|(pressure, stamps)| {
-            culprit_checks::slow_storage::StorageEvidence {
-                files: &pressure.files,
-                database: &snapshot.server.database,
-                taken_at: &snapshot.taken_at,
-                grouping: profile.storage_file_grouping(),
-                stamps,
-            }
-        }),
-        prose_labels: finding_prose_labels(finding, snapshot, profile),
-        query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
-        tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
-        columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
-        indexes: snapshot.indexes.iter().map(|i| (i.schema.as_str(), i.table.as_str(), i.name.as_str())).collect(),
-        settings: snapshot.settings.iter().map(|s| s.name.as_str()).collect(),
-        sequences: snapshot.sequences().map(|s| s.name.as_str()).collect(),
-    });
-    if let Some(catalog) = &mut evidence {
-        catalog.bind_display_names(&finding.subject, &finding.facts.base, profile.grammar());
-    }
+    let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,
         |facts| &mut facts.base,
         grammars,
-        display_grammars,
-        evidence.as_ref(),
         profile,
+        &known_error,
     )?;
     Ok(f)
 }
@@ -249,16 +193,13 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
-    let mut snapshot: crate::SnapshotDraft =
+    let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
-    stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("127.0.0.1"));
-    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
-    assert_eq!(shared.redaction_stamps.as_ref().unwrap().len(), 0);
+    assert!(wire.contains("127.0.0.1"));
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }
@@ -266,14 +207,12 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
 #[cfg(test)]
 #[test]
 fn admitted_postgres_snapshot_redaction_matches_saved_output() {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    stamp_snapshot_for_test(&mut snapshot);
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("127.0.0.1"));
-    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
+    assert!(wire.contains("127.0.0.1"));
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }

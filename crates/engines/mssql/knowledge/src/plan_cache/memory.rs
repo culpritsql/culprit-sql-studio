@@ -7,6 +7,7 @@ pub use report::{
 };
 
 use super::runtime::CachedStatementContext;
+use culprit_model::redact::public;
 use culprit_model::{
     Counter, Result,
     ids::valid_evidence_key as valid_key,
@@ -16,10 +17,6 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,13 +125,8 @@ impl CacheEntryMemoryFocus {
                 self.statements.iter().any(|original| {
                     original.identity.same_statement(&current.context.identity)
                         && original.database_id == current.context.database_id
-                        && original.source_text_bytes.as_deref().is_none_or(|bytes| {
-                            current
-                                .context
-                                .source_text_bytes
-                                .as_deref()
-                                .is_some_and(|current| bytes.parse::<u64>().ok() == current.parse::<u64>().ok())
-                        })
+                        && (original.source_text_bytes.is_none()
+                            || original.source_text_bytes == current.context.source_text_bytes)
                         && original.query_hash.as_deref().is_none_or(|hash| {
                             current
                                 .context
@@ -162,11 +154,7 @@ impl CacheEntryStatement {
             && self.statement.is_valid()
             && (!self.statement.is_available()
                 || self.context.source_text_complete
-                    && self
-                        .context
-                        .source_text_bytes
-                        .as_deref()
-                        .is_some_and(|bytes| bytes.parse::<u64>().is_ok_and(|bytes| bytes > 0)))
+                    && self.context.source_text_bytes.is_some_and(|bytes| bytes.get() > 0))
     }
 }
 
@@ -200,12 +188,12 @@ pub struct MssqlCacheEntryMemory {
     pub plan_handle: String,
     pub sql_handle: String,
     /// sys.dm_exec_cached_plans.size_in_bytes for the whole object, counted once for all selected statements.
-    pub size_bytes: String,
+    pub size_bytes: Counter,
     pub cache_object_type: String,
     pub object_type: String,
     /// Native cache lookups. Not executions, compilations or a count of successful plan reuse.
-    pub lookup_count: String,
-    pub reference_count: String,
+    pub lookup_count: Counter,
+    pub reference_count: Counter,
     pub cache_keys: Vec<CacheKeyAttribute>,
     pub statements: Vec<CacheEntryStatement>,
 }
@@ -215,9 +203,6 @@ impl MssqlCacheEntryMemory {
         let mut statements = BTreeSet::new();
         let mut attributes = BTreeSet::new();
         canonical_time(&self.observed_at).is_ok()
-            && valid_counter(&self.size_bytes)
-            && valid_counter(&self.lookup_count)
-            && valid_counter(&self.reference_count)
             && valid_key(&self.cache_object_type)
             && valid_key(&self.object_type)
             && self.cache_keys.len() <= MAX_CACHE_KEY_ATTRIBUTES
@@ -245,8 +230,24 @@ impl MssqlCacheEntryMemory {
     }
 
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
-        for statement in &mut self.statements {
-            statement.statement.redact_for_grammar(grammar);
+        let Self {
+            observed_at,
+            plan_handle,
+            sql_handle,
+            size_bytes,
+            cache_object_type,
+            object_type,
+            lookup_count,
+            reference_count,
+            cache_keys,
+            statements,
+        } = self;
+        public((observed_at, plan_handle, sql_handle, size_bytes, cache_object_type, object_type, lookup_count));
+        // The attributes of a cached plan are settings and IDs, such as `set_options` and `dbid`.
+        public((reference_count, cache_keys));
+        for CacheEntryStatement { context, statement } in statements {
+            public(context);
+            statement.redact_for_grammar(grammar);
         }
     }
 }

@@ -5,8 +5,6 @@ use culprit_model::{
     plan::{PlanNode, PortablePlan},
 };
 
-pub const POSTGRES_ONLY: &[&str] = &["heap_fetches", "lossy_heap_blocks", "exact_heap_blocks"];
-
 pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
     if has_heap_measurements(&plan.root) {
         visitor.claim(&crate::ID)?;

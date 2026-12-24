@@ -2,82 +2,14 @@ use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-use culprit_model::{
-    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
-};
-use culprit_model::{
-    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
-    plan::digest,
-    runtime_measurement::MeasurementValue,
-};
-use culprit_mssql::resources::processor::{
-    MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
-};
+use culprit_model::native_counters::{CounterNature, CounterUnit};
+use culprit_model::plan::digest;
+use culprit_model::runtime_measurement::MeasurementValue;
+use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::processor::{MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
 use culprit_mssql::resources::sample::ResourceSample;
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
-
-fn original() -> (NativeReadContext, NativeCounterSet) {
-    let owner = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("native-machine"),
-        native: NativeIdentity::new("native-instance"),
-    };
-    let epoch = digest(b"original-process");
-    let context = NativeReadContext {
-        target: CollectionTarget::Shared(owner.clone()),
-        partition: SourcePartition::InstanceLocal { member: Some(owner.clone()), epoch: Some(epoch.clone()) },
-        observed_from: "2020-01-01T11:59:59Z".into(),
-        observed_until: "2020-01-01T12:00:01Z".into(),
-        database_writable: None,
-    };
-    let sample = NativeCounterSet {
-        identity: NativeIdentity::new("42")
-            .qualified("kind", MSSQL_PROCESS_CPU_KIND)
-            .qualified("native_object", MSSQL_PROCESS_CPU_OBJECT)
-            .qualified("instance_id", owner.telemetry_id().unwrap())
-            .qualified("instance_epoch", &epoch),
-        scope: culprit_model::MeasurementScope::Server,
-        counters: MSSQL_PROCESS_CPU_COUNTERS
-            .into_iter()
-            .zip([9_007_199_254_740_993, 0])
-            .map(|(name, value)| NativeCounterSample {
-                key: name.into(),
-                value: MeasurementValue::count(value),
-                unit: CounterUnit::Milliseconds,
-                nature: CounterNature::Cumulative,
-                scope: culprit_model::MeasurementScope::Server,
-                reset: culprit_model::time::ResetMarker::Generation(epoch.clone()),
-                native_object: MSSQL_PROCESS_CPU_OBJECT.into(),
-                native_name: name.into(),
-                native_instance: None,
-                native_type: None,
-            })
-            .collect(),
-        ratios: vec![],
-        ratio_gaps: vec![],
-        properties: [
-            ("observed_at".into(), "2020-01-01T12:00:00Z".into()),
-            ("started_at_ticks".into(), "100".into()),
-            ("sample_ms_ticks".into(), "500".into()),
-        ]
-        .into(),
-    };
-    (context, sample)
-}
-
-#[test]
-fn exact_process_totals_zero_and_unknown_roundtrip_without_a_cpu_percentage() {
-    let (context, sample) = original();
-    let sample: NativeCounterSet = serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
-    let point = MssqlProcessCpuPoint::from_original(&sample, &context).unwrap();
-    assert_eq!((point.user_ms(), point.kernel_ms()), (Some(9_007_199_254_740_993), Some(0)));
-    let mut unknown = sample.clone();
-    unknown.counters.clear();
-    let point = MssqlProcessCpuPoint::from_original(&unknown, &context).unwrap();
-    assert_eq!((point.user_ms(), point.kernel_ms()), (None, None));
-    assert!(sample.counters.iter().all(|value| value.unit == CounterUnit::Milliseconds));
-}
+use culprit_mssql::test_support::process_cpu::original;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
 fn process_cpu_totals_cannot_become_portable_by_changing_their_kind() {
@@ -114,25 +46,6 @@ fn a_process_read_cannot_ignore_an_additional_unverified_acquisition_identity() 
         )
         .is_err()
     );
-}
-
-#[test]
-fn changed_member_process_epoch_database_scope_and_outside_clock_cannot_borrow_original_authority() {
-    let (context, sample) = original();
-    let mut wrong_member = context.clone();
-    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong_member.partition else { panic!() };
-    member.native.id = "other-instance".into();
-    let mut restarted = context.clone();
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { panic!() };
-    *epoch = Some(digest(b"restarted"));
-    let mut old_clock = context.clone();
-    old_clock.observed_until = "2020-01-01T11:59:59Z".into();
-    for (name, invalid) in [("member", wrong_member), ("restart", restarted), ("clock", old_clock)] {
-        assert!(MssqlProcessCpuPoint::from_original(&sample, &invalid).is_err(), "{name}");
-    }
-    let mut unknown = context.clone();
-    unknown.partition = SourcePartition::Target;
-    assert!(MssqlProcessCpuPoint::from_original(&sample, &unknown).is_err());
 }
 
 #[test]

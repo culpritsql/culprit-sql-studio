@@ -283,16 +283,16 @@ pub fn metadata_instrument_off() -> String {
     t!("provider.mysql.locks.metadata_instrument_off")
 }
 
-pub fn needs_process_privilege() -> String {
-    t!("provider.mysql.deadlocks.needs_process")
+pub fn needs_process_privilege() -> Message {
+    message!("provider.mysql.deadlocks.needs_process")
 }
 
 /// InnoDB keeps one deadlock; `undated`: its time couldn't be converted from the server's time zone.
-pub fn only_the_latest(undated: bool) -> String {
+pub fn only_the_latest(undated: bool) -> Message {
     if undated {
-        t!("provider.mysql.deadlocks.only_the_latest_undated")
+        message!("provider.mysql.deadlocks.only_the_latest_undated")
     } else {
-        t!("provider.mysql.deadlocks.only_the_latest")
+        message!("provider.mysql.deadlocks.only_the_latest")
     }
 }
 
@@ -393,18 +393,18 @@ mod tests {
     #[test]
     fn deadlock_notes_and_lock_modes_say_what_they_are_in_english() {
         assert_eq!(
-            only_the_latest(false),
+            only_the_latest(false).render(),
             "InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the \
              error log."
         );
         assert_eq!(
-            only_the_latest(true),
+            only_the_latest(true).render(),
             "InnoDB keeps only its most recent deadlock, and Culprit couldn't convert its time from the server's time \
              zone, so when it happened is unknown (it may be from long ago). Turn on innodb_print_all_deadlocks to \
              write every one to the error log."
         );
         assert_eq!(
-            needs_process_privilege(),
+            needs_process_privilege().render(),
             "Reading InnoDB's deadlock report needs the PROCESS privilege. Paste the LATEST DETECTED DEADLOCK section of \
              SHOW ENGINE INNODB STATUS to have it explained."
         );

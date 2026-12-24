@@ -1,5 +1,6 @@
 //! Optional owned concurrent-index cases. Source reads remain read-only; fixture writers are separate.
 
+use culprit_model::Counter;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{PostgresIndexWaitPhase, PostgresMaintenanceWork},
@@ -18,6 +19,7 @@ mod capture;
 use super::retained_activity::original;
 use capture::progress;
 use culprit_postgres_provider::native_test_support::MaintenanceFixture;
+use culprit_postgres_provider::recipes::Route;
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned PostgreSQL smoke fixture; select maintenance_waits:: explicitly"]
@@ -51,12 +53,12 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
             assert_eq!(wait.unresolved_locker_pid, Some(fixture.holder_pid.to_string()));
             let PostgresMaintenanceWork::IndexBuild { progress } = &native.work else { panic!() };
-            assert!(progress.lockers_total.as_deref().is_some_and(|value| value.parse::<u64>().unwrap() >= 1));
-            assert_eq!(progress.lockers_done.as_deref(), Some("0"));
+            assert!(progress.lockers_total.is_some_and(|lockers| lockers.get() >= 1));
+            assert_eq!(progress.lockers_done, Some(Counter::new(0)));
             assert!(native.index_reference().is_some());
             assert!(
                 point.manifest.source_queries
-                    <= culprit_postgres_provider::capture::progress_budget(&CollectionBudget::default()).max_queries
+                    <= Route::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
             );
             let serialized = serde_json::to_value(wait).unwrap();
             assert!(serialized.get("owner_sql").is_none());
@@ -87,7 +89,7 @@ async fn acknowledged_fixture_completion_does_not_turn_a_missing_native_request_
             assert!(!snapshot.sources[0].complete_scope);
             assert!(
                 point.manifest.source_queries
-                    <= culprit_postgres_provider::capture::progress_budget(&CollectionBudget::default()).max_queries
+                    <= Route::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
             );
         })
     })
@@ -144,7 +146,7 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
             assert!(!report.relationships.is_empty());
             assert!(
                 current.manifest.source_queries
-                    <= crate::registry::postgres::telemetry::blocking::bounded_budget(&CollectionBudget::default()).max_queries
+                    <= Route::Blocking.bounded(&CollectionBudget::default()).max_queries
             );
         })
     })

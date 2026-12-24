@@ -6,11 +6,11 @@ use crate::indexes::AdmittedCatalog;
 use crate::large_rows::{large_values, page_bytes};
 use crate::refine::admitted_query_plan;
 use crate::table_catalog::TableCatalogIndex;
-use culprit_model::sql::main_statement;
 use std::cell::OnceCell;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
+    WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::{
         RateBasis, complete_workload, query_stopped,
@@ -18,8 +18,10 @@ use culprit_check_kit::{
     },
     query_health::ImageCompression,
     severity_score as base_score,
-    statement_handle::{Handle, capitalize, first_verb, is_write_statement},
-    workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
+    statement_handle::{Handle, first_verb, is_write_statement},
+    workload_finding::{
+        number, share_words, statement_evidence, workload_at_least, workload_is_dated, workload_ran_phrase,
+    },
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{
@@ -28,7 +30,7 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    CheckId, CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
+    CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -40,7 +42,7 @@ const DOMINANT_LOG_SHARE: f64 = 0.5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("log-volume").expect("declared check ID"),
+        SharedCheck::LogVolume,
         Category::Queries,
         &[Requirement::Query(QueryMeasure::LogBytes)],
         || culprit_check_kit::CheckText {
@@ -48,7 +50,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.log_volume.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().log_volume);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
     declaration
@@ -73,14 +75,18 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         self.catalog.require_scan(scan)?;
         let usage = self.catalog.usage();
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
-        let observed =
-            scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text));
         let grammar = scan.engine().grammar();
+        let observed =
+            scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text, grammar));
         let tables = OnceCell::new();
         let target = |query: &QueryStat| {
             let catalog = tables.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
@@ -241,8 +247,11 @@ impl Contribution {
 /// The full-page images recorded in a statement's write-ahead log.
 #[derive(Clone, Copy)]
 pub enum Images {
-    /// Upper bound on the share of the log from uncompressed pages.
-    Share(f64),
+    /// Upper bound on the share of the log from uncompressed pages of this many bytes.
+    Share {
+        share: f64,
+        page_bytes: f64,
+    },
     /// The uncompressed pages would account for at least half the bytes.
     Count {
         count: f64,
@@ -307,7 +316,9 @@ fn cases<'s>(
             // estimate only for uncompressed pages with a known size.
             let images = match (costs.log_full_pages, page_bytes) {
                 (Some(count), Some(size)) if count > 0.0 && count * size >= 0.5 * bytes => match compression {
-                    Some(ImageCompression::Disabled { .. }) => Images::Share((count * size / bytes).min(1.0)),
+                    Some(ImageCompression::Disabled { .. }) => {
+                        Images::Share { share: (count * size / bytes).min(1.0), page_bytes: size }
+                    }
                     _ => Images::Count { count, compressed: compression == Some(ImageCompression::Enabled) },
                 },
                 _ => Images::None,
@@ -320,14 +331,8 @@ fn cases<'s>(
             let severity = if busy || wide { Severity::Medium } else { Severity::Low };
             // Ranked by the log it writes a day, not by the statement's share of database time: a quarter of a quiet
             // database's time spent writing a few megabytes of log a day is no log problem.
-            let a_day = if profile.workload_window_start_is_exact_reset()
-                && !culprit_model::version_at_least(&server.version, [14, 0, 0])
-                && !workload.is_windowed()
-            {
-                0.0
-            } else {
-                workload.rate_per_day_of(q, bytes).unwrap_or(0.0)
-            };
+            let dated = workload_is_dated(workload, server, profile);
+            let a_day = workload.rate_per_day_of(q, bytes).filter(|_| dated).unwrap_or(0.0);
             let score = base_score(severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
             // The table it changes: whether its rows are mostly large values (then the log is the data itself) and
             // whether it keeps an index nobody reads (then dropping it is advice, not a guess).
@@ -340,11 +345,13 @@ fn cases<'s>(
                 LogFix::LargeValues { table, average: values.size / values.rows, share: values.large / values.size }
             } else if writes_wal {
                 LogFix::Wal(match (images, compression) {
-                    (Images::Share(_), Some(ImageCompression::Disabled { setting })) => ImagesFix::Compress { setting },
+                    (Images::Share { .. }, Some(ImageCompression::Disabled { setting })) => {
+                        ImagesFix::Compress { setting }
+                    }
                     (_, Some(ImageCompression::Enabled)) => ImagesFix::Compressed,
                     _ => ImagesFix::Unknown,
                 })
-            } else if first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "insert") {
+            } else if first_verb(&q.text, profile.grammar()).is_some_and(|(_, verb)| verb == "insert") {
                 // An insert logs the rows it adds: nothing in them is "unchanged columns" to leave out.
                 LogFix::Insert
             } else {
@@ -367,7 +374,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.1.total_cmp(&a.1));
-    cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
 }
 
@@ -417,13 +423,17 @@ fn words(
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
     let log = if writes_wal { "wal" } else { "transaction_log" };
     let mut words = Words::default();
-    let handle = capitalize(&handle.words());
+    let handle = handle.leading_words();
     // A statement that stopped running is told in the past.
     let tense = if w.stopped { "past" } else { "present" };
     words.title = contribution.title(&handle, tense, log);
     let mut summary = vec![contribution.describe(log, bytes, workload_ran_phrase(Some(workload), q))];
     match w.images {
-        Images::Share(s) => summary.push(t!("check.log_volume.summary.images_share", share = format::percent(s))),
+        Images::Share { share, page_bytes } => summary.push(t!(
+            "check.log_volume.summary.images_share",
+            share = format::percent(share),
+            page = format::bytes(page_bytes)
+        )),
         Images::Count { count, compressed: false } => {
             summary.push(t!("check.log_volume.summary.images", count = format::count(count)))
         }
@@ -491,3 +501,6 @@ fn advice(
     }
     Fix { summary: fix.join(" "), sql, cost: None }
 }
+
+#[cfg(test)]
+mod tests;

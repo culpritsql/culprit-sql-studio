@@ -7,37 +7,32 @@ use crate::telemetry::publication::{mssql::page_target_contexts, worker_contexts
 use culprit_model::locate_error;
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_mssql_portable::capture::MssqlQuestion;
-pub(crate) trait MssqlPreparedFact {
-    fn prepare_publication(&self, input: &mut super::PreparedNative) -> Result<()>;
-}
 
-impl MssqlPreparedFact for MssqlFact {
-    fn prepare_publication(&self, input: &mut super::PreparedNative) -> Result<()> {
-        match self {
-            MssqlFact::ReadableSecondaryRecovery(point) => worker_contexts::project_recovery(input, point)?,
-            MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,
-            MssqlFact::MssqlWorkerStarvation(point) => project(
-                input
+pub(crate) fn prepare_publication(fact: &MssqlFact, input: &mut super::PreparedNative) -> Result<()> {
+    match fact {
+        MssqlFact::ReadableSecondaryRecovery(point) => worker_contexts::project_recovery(input, point)?,
+        MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,
+        MssqlFact::MssqlWorkerStarvation(point) => project(
+            input
+                .document
+                .pointer_mut(worker_contexts::FACT_DETAILS)
+                .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_details"))?,
+            point,
+        )?,
+        MssqlFact::PageWait(page) => {
+            if let Some(target) = &page.target
+                && let PageTargetScope::SharedResource { context } = &target.scope
+            {
+                *input
                     .document
-                    .pointer_mut(worker_contexts::FACT_DETAILS)
-                    .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_details"))?,
-                point,
-            )?,
-            MssqlFact::PageWait(page) => {
-                if let Some(target) = &page.target
-                    && let PageTargetScope::SharedResource { context } = &target.scope
-                {
-                    *input
-                        .document
-                        .pointer_mut("/record/data/body/data/fact/data/target/scope/context")
-                        .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.page_target_context"))? =
-                        page_target_contexts::project(context)?;
-                }
+                    .pointer_mut("/record/data/body/data/fact/data/target/scope/context")
+                    .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.page_target_context"))? =
+                    page_target_contexts::project(context)?;
             }
-            _ => {}
         }
-        Ok(())
+        _ => {}
     }
+    Ok(())
 }
 
 fn project(details: &mut Value, point: &MssqlWorkerStarvationPoint) -> Result<()> {

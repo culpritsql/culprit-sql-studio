@@ -30,7 +30,7 @@ test("Health exposes historical selected-table memory without a current-table as
 test("unavailable and withdrawn originals remain separate and never acquire another capture's native identity or zero", () => {
   const unavailable = tableMemoryReport(); unavailable.original = null; unavailable.native_rows = null;
   unavailable.observed_rows = 0; unavailable.read_complete = false; unavailable.metrics = [];
-  unavailable.source.state = "unavailable"; unavailable.summary = t("view.table_memory.sharing_withheld");
+  unavailable.source.state = "unavailable"; unavailable.summary = t("view.table_memory.invalid");
   unavailable.source.reason = { text: unavailable.summary };
   const html = renderToStaticMarkup(<TableMemory reports={[unavailable]} />);
   expect(html).toContain(unavailable.summary); expect(html).toContain(t("ui.dashboard.status.unavailable"));

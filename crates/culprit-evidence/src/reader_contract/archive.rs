@@ -7,8 +7,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, SourcePartition,
-    WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
+    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
+    WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
         CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
         RecordedFinding,
@@ -20,7 +20,6 @@ use serde::Serialize;
 pub trait ArchiveSource: PublishedSource {
     type Collection: Serialize + Send + Sync;
     fn collection(&self) -> Self::Collection;
-    fn partition(&self) -> &SourcePartition;
     fn companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary>;
 }
 
@@ -61,7 +60,7 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn database(&self) -> Option<&IncidentDatabaseSelector>;
     fn entry(&self) -> &IncidentHistoryEntry;
     /// Refresh only the copy returned after authenticating the archived evidence.
-    fn refresh_language(&mut self) -> Result<()>;
+    fn refresh_for_reader(&mut self) -> Result<()>;
     fn original_interval(&self) -> Option<&TelemetryInterval>;
     fn revision_reference(&self) -> &DiagnosticEvidenceRef;
     fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool;
@@ -79,8 +78,8 @@ where
     fn database(&self) -> Option<&IncidentDatabaseSelector> {
         self.database.as_ref()
     }
-    fn refresh_language(&mut self) -> Result<()> {
-        DerivedIncident::refresh_language(self)
+    fn refresh_for_reader(&mut self) -> Result<()> {
+        DerivedIncident::refresh_for_reader(self)
     }
     fn entry(&self) -> &IncidentHistoryEntry {
         &self.entry

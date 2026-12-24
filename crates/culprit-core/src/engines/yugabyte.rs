@@ -22,6 +22,23 @@ impl NativeEngineSpec for Yugabyte {
         statements: NativeStatementCounters,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        cleanup: NativeCleanup,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        requests: NativeRequests,
+        samples: NativeSamples,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
     }
@@ -38,8 +55,16 @@ impl NativeEngineSpec for Yugabyte {
         &super::postgres_family::SessionCensus
     }
 
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        None
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -126,17 +151,17 @@ impl super::NativeCatalogPolicy for Yugabyte {
         primary_key: Option<&crate::IndexStat>,
     ) -> culprit_model::catalog::TableDdlSource {
         culprit_yugabyte_knowledge::schema::table_ddl_source(
-            table.storage.as_ref().and_then(|storage| storage.docdb.as_ref()),
-            primary_key.map(|pk| (&pk.base, pk.docdb.as_ref())),
+            table.docdb(),
+            primary_key.map(|pk| (&pk.base, pk.docdb())),
         )
     }
 
     fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
-        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb())
     }
 
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
-        source.docdb.is_some()
+        source.docdb().is_some()
     }
 }
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Yugabyte {
@@ -152,12 +177,12 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
         &self,
         snapshot: &crate::SnapshotDraft,
         judged: &dyn Fn(&str, &str) -> bool,
-    ) -> Option<String> {
+    ) -> Option<culprit_model::LocalizedText> {
         let missing = snapshot
             .indexes
             .iter()
             .filter(|index| judged(&index.schema, &index.table))
-            .any(|index| index.docdb.is_none());
+            .any(|index| index.docdb().is_none());
         culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
     }
 
@@ -180,15 +205,11 @@ impl super::NativeRetainedSettings for Yugabyte {
 }
 
 impl super::NativeScan for Yugabyte {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES
     }
 }
-impl super::NativeSourceVocabulary for Yugabyte {
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-}
+impl super::NativeSourceVocabulary for Yugabyte {}
 
 impl super::NativeReplication for Yugabyte {
     fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
@@ -246,7 +267,7 @@ fn qualified_query_retries(
     culprit_yugabyte_knowledge::retries::StatementRetryCounts,
 )> {
     let identity = query.native_identity.as_ref()?;
-    let costs = query.costs.as_ref()?.docdb.as_ref()?;
+    let costs = query.costs.as_ref()?.docdb()?;
     let (member, counts) = costs.query_retries(&query.id, identity)?;
     Some((identity, member, counts))
 }
@@ -270,7 +291,6 @@ pub(crate) fn retry_diagnosis(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::dialect::grammar::NewIndex;
     use culprit_yugabyte_portable::session_target;
 
     #[test]
@@ -307,35 +327,7 @@ mod tests {
             "x/".repeat(1000),
         ] {
             assert!(yugabyte_profile.validate_session_id(&id).is_err(), "{id}");
-            assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session(&id).is_none());
+            assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session_advice(&id).is_none());
         }
-    }
-    #[test]
-    fn indexes_preserve_range_access_and_session_actions_require_node_identity() {
-        let keys = vec!["created_at".into(), "id DESC".into()];
-        let sql = culprit_yugabyte_portable::PROFILE
-            .dialect()
-            .create_index(&NewIndex {
-                target: "public.orders",
-                unique: false,
-                name: "by_time",
-                keys: &keys,
-                include: &[],
-                filter: None,
-                online: culprit_model::dialect::grammar::Online::Unknown,
-            })
-            .unwrap();
-        assert!(sql.contains("(created_at ASC, id DESC)"));
-        assert!(!sql.contains("CONCURRENTLY"));
-        assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session("42").is_none());
-        let sql = culprit_yugabyte_portable::PROFILE
-            .dialect()
-            .end_session("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z")
-            .unwrap();
-        assert!(
-            sql.contains("yb_get_local_tserver_uuid")
-                && sql.contains("backend_start")
-                && sql.contains("client backend")
-        );
     }
 }

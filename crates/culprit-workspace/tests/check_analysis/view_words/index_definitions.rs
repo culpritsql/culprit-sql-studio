@@ -27,7 +27,7 @@ fn index_fixture(engine: &str) -> Snapshot {
     index.is_clustered = false;
     index.is_disabled = false;
     index.opclasses = None;
-    index.docdb = None;
+    index.native = None;
     snapshot
 }
 
@@ -204,17 +204,16 @@ fn schema_views_agree_on_partial_index_predicate_spelling() {
 fn schema_views_compare_optional_evidence_when_both_sides_have_it() {
     use Change::*;
     let mut yugabyte = snapshot("yugabyte-demo.json");
-    let hash_index =
-        yugabyte.indexes.iter().find(|i| i.docdb.as_ref().is_some_and(|d| !d.hash_columns.is_empty())).unwrap();
+    let hash_index = yugabyte.indexes.iter().find(|i| i.docdb().is_some_and(|d| !d.hash_columns.is_empty())).unwrap();
     yugabyte.indexes = vec![hash_index.clone()];
-    assert_index_change("storage reading lost", &yugabyte, |_| {}, |i| i.docdb = None, Same);
-    assert_index_change("storage reading gained", &yugabyte, |i| i.docdb = None, |_| {}, Same);
+    assert_index_change("storage reading lost", &yugabyte, |_| {}, |i| i.native = None, Same);
+    assert_index_change("storage reading gained", &yugabyte, |i| i.native = None, |_| {}, Same);
     assert_index_change(
         "known hash to range",
         &yugabyte,
         |_| {},
         |i| {
-            i.docdb.as_mut().unwrap().hash_columns.clear();
+            i.docdb_mut().unwrap().hash_columns.clear();
             i.definition = i.definition.as_ref().map(|d| d.replace(" HASH", " ASC"));
         },
         Redefined,
@@ -225,20 +224,20 @@ fn schema_views_compare_optional_evidence_when_both_sides_have_it() {
 fn missing_sharding_on_another_index_cannot_hide_a_known_redefinition() {
     let mut before = snapshot("yugabyte-demo.json");
     let mut known =
-        before.indexes.iter().find(|i| i.docdb.as_ref().is_some_and(|d| !d.hash_columns.is_empty())).unwrap().clone();
+        before.indexes.iter().find(|i| i.docdb().is_some_and(|d| !d.hash_columns.is_empty())).unwrap().clone();
     known.name = "ix_known".into();
     known.is_primary_key = false;
     known.is_clustered = false;
     known.definition = Some("CREATE UNIQUE INDEX ix_known ON public.customers USING lsm (id HASH)".into());
     let mut unknown = known.clone();
     unknown.name = "ix_unknown".into();
-    unknown.docdb = None;
+    unknown.native = None;
     unknown.definition = Some("CREATE UNIQUE INDEX ix_unknown ON public.customers USING lsm (id HASH)".into());
     before.indexes = vec![known, unknown];
     before.taken_at = "2026-10-12T10:00:00Z".into();
     let mut after = before.clone();
     after.taken_at = "2026-10-12T12:00:00Z".into();
-    after.indexes[0].docdb.as_mut().unwrap().hash_columns.clear();
+    after.indexes[0].docdb_mut().unwrap().hash_columns.clear();
     after.indexes[0].definition = Some("CREATE UNIQUE INDEX ix_known ON public.customers USING lsm (id ASC)".into());
 
     let (drift, history) = index_changes(&before, &after);
@@ -265,20 +264,6 @@ fn missing_sharding_on_another_index_cannot_hide_a_known_redefinition() {
 #[test]
 fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     let mut before = index_fixture("sqlite");
-    // Shared history compares only a stamped file and database. Two unstamped
-    // placeholders must not establish a match.
-    let identity = before.database_identity();
-    let culprit_model::DatabaseLocation::File { path } = identity.location else { panic!("expected a file") };
-    before.redaction_stamps = Some(culprit_model::RedactionStamps::from_entries(
-        [
-            ((culprit_model::SensitiveKind::FilePath, path.clone()), crate::check_analysis::fixture_file_token(&path)),
-            (
-                (culprit_model::SensitiveKind::DatabaseName, identity.database.clone()),
-                crate::check_analysis::fixture_file_token(&identity.database),
-            ),
-        ]
-        .into(),
-    ));
     before.taken_at = "2026-10-12T10:00:00Z".into();
     let mut after = before.clone();
     after.taken_at = "2026-10-12T12:00:00Z".into();
@@ -297,21 +282,13 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
 
     before.indexes[0].filter = Some("amount > 1".into());
     after.indexes[0].filter = Some("amount < 1".into());
-    let mut shared_after = {
+    let shared_after = {
         let snapshot: &culprit_core::SnapshotDraft = &after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
     assert_eq!(shared_after.indexes[0].filter.as_deref(), Some("amount < ?"));
-    let (drift, history) = index_changes(&before, &shared_after);
-    assert_eq!(drift.len(), 1);
-    assert_eq!(drift[0].presence, DriftPresence::Different);
-    assert!(history.is_empty(), "{history:?}");
-
-    // Replay the masked index with the scan's native identity to exercise admitted history.
-    shared_after.server = before.server.clone();
-    shared_after.identity = before.identity.clone();
     let (drift, history) = index_changes(&before, &shared_after);
     assert_eq!(drift.len(), 1);
     assert_eq!(drift[0].presence, DriftPresence::Different);

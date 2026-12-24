@@ -1,7 +1,21 @@
 //! Capture identity, private transaction scopes and durable lifecycle.
+
+/// Turns a journal's SQL error into ours. It's a macro because `locate_error!` records the line that it stands on:
+/// each statement keeps its own, where a function would give them all the same one.
+macro_rules! failed_here {
+    ($($rule:literal)?) => {
+        |cause: rusqlite::Error| {
+            $crate::failure::journal_failure(culprit_model::locate_error!($crate::outbox::storage() $(, $rule)?), &cause)
+        }
+    };
+}
+
+#[cfg(test)]
+mod fixture;
 mod lifecycle;
 pub mod records;
 pub mod repository;
+pub mod room;
 use culprit_model::{Error, Result, error_detail::OutboxProblem, locate_error};
 use culprit_protocol::{OutboxLimits, QuarantineCounts, RecoveredQuarantine};
 pub use lifecycle::{RevisionAuthority, StoreLifecycle};
@@ -35,14 +49,20 @@ pub fn storage() -> Error {
     problem(OutboxProblem::Storage)
 }
 
-/// A single journal-owned roster generation; only that owner can certify local absence.
+/// What the journal knew about local groups when a history was read. Only that owner can certify local absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OriginalHistoryWitness {
     pub(crate) complete: bool,
+    /// Changes with every added group.
     pub(crate) generation: i64,
 }
 impl OriginalHistoryWitness {
     pub fn is_complete(&self) -> bool {
         self.complete
+    }
+    /// Whether a group that was absent then is still known to be absent. An added group could be this one, and a
+    /// complete roster is the only proof when nobody asked the archive.
+    pub fn still_proves_absence(&self, now: &Self) -> bool {
+        self.generation == now.generation && (!self.complete || now.complete)
     }
 }

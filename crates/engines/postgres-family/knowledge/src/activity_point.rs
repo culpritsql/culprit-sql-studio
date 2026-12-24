@@ -40,12 +40,8 @@ impl BackendSample {
         visitor.check_context(Self::fits_engine)
     }
 
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        culprit_model::redact::visit_database_name(self.database_name.as_deref(), visit);
-    }
-
-    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
-        culprit_model::redact::redact_database_name(&mut self.database_name, lookup);
+    pub fn redact_for_sharing(&mut self) {
+        culprit_model::hide_secrets(&mut self.database_name);
     }
 
     pub fn lifecycle(idle: bool) -> SessionLifecycle {

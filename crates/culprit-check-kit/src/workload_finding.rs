@@ -82,6 +82,19 @@ pub fn share_words(share: f64) -> String {
     if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
 }
 
+/// Whether the workload says over which hours it counted, so an amount can be put against a day. PostgreSQL before 14
+/// doesn't record when its statement counters were last reset.
+pub fn workload_is_dated<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    server: &culprit_model::ServerInfo,
+    profile: &Profile,
+) -> bool {
+    let reset_unknown = profile.workload_window_start_is_exact_reset()
+        && !culprit_model::version_at_least(&server.version, [14, 0, 0])
+        && !workload.is_windowed();
+    !reset_unknown && workload.measurement_hours().is_some_and(|hours| hours > 0.0)
+}
+
 pub fn workload_at_least<P, C, V, W>(
     workload: &culprit_model::workload::Workload<P, C, V, W>,
     server: &culprit_model::ServerInfo,
@@ -90,15 +103,9 @@ pub fn workload_at_least<P, C, V, W>(
     total: f64,
     per_day: f64,
 ) -> bool {
-    if profile.workload_window_start_is_exact_reset()
-        && !culprit_model::version_at_least(&server.version, [14, 0, 0])
-        && !workload.is_windowed()
-    {
-        return false;
-    }
-    let Some(hours) = workload.measurement_hours() else { return false };
-    workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
-        || (hours > 0.0 && hours <= 24.0 && total >= per_day)
+    workload_is_dated(workload, server, profile)
+        && (workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
+            || (total >= per_day && workload.measurement_hours().is_some_and(|hours| hours <= 24.0)))
 }
 
 pub fn statement_evidence<P, C, V, W>(
@@ -124,12 +131,14 @@ pub fn statement_evidence<P, C, V, W>(
 pub fn workload_export<P, C, V, W>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
     q: &culprit_model::workload::QueryStat<P, C, V, W>,
+    grammar: &culprit_model::GrammarProfile,
 ) -> bool {
-    let lower = q.text.to_ascii_lowercase();
-    if lower.contains("sql_no_cache") {
+    // MySQL's dump writes the word in a comment that the server runs.
+    if q.text.to_ascii_lowercase().contains("sql_no_cache") {
         return true;
     }
-    let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
+    let code = culprit_model::sql::code_for_grammar(&q.text, grammar);
+    let unfiltered = code.complete && !["where", "limit", "top"].iter().any(|word| code.has(word));
     // A few a day at the pace it ran: a burst's own total, never spread over the window.
     let few_a_day = workload
         .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS))
@@ -239,12 +248,12 @@ pub fn times_in(runs: f64, window: String) -> String {
 pub fn runs_phrase<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, executions: f64) -> String {
     match workload {
         Some(w)
-            if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
+            if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS)
                 && w.per_day(executions).is_some_and(|runs| runs < 1.0) =>
         {
             times_in(executions, w.window_phrase())
         }
-        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= 20.0) => {
+        Some(w) if w.measurement_hours().is_some_and(|hours| hours >= culprit_model::workload::PER_DAY_MIN_HOURS) => {
             about_a_day(w.per_day(executions).expect("a measured positive window"))
         }
         // A window nobody can date (a log without timestamps, counters with no reset time) isn't "1 minute".
@@ -288,6 +297,21 @@ pub fn runs_of<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QuerySta
     }
 }
 
+const HEAVY_SHARE: f64 = 0.05;
+
+/// Many times what a lookup that finds nothing reads (an index's few levels).
+const NOTHING_READS: f64 = 100.0;
+
+/// Whether a statement that takes this share of the database's time is one of the heaviest.
+pub fn is_heavy_share(share: f64) -> bool {
+    share >= HEAVY_SHARE
+}
+
+/// Whether a run reads this many pages (rows examined, MySQL) and returns less than a row for it.
+pub fn reads_for_nothing(pages: f64, rows: f64) -> bool {
+    rows < 1.0 && pages >= NOTHING_READS
+}
+
 /// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
 /// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
 pub fn total_wait(ms: f64) -> String {
@@ -296,7 +320,11 @@ pub fn total_wait(ms: f64) -> String {
         return format::duration(ms);
     }
     let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
+    let minutes = t!("common.duration.min", n = format::digits(format!("{minutes:.0}")));
+    if rest == 0.0 {
+        return minutes;
+    }
+    [minutes, t!("common.duration.s", n = format::digits(format!("{rest:.0}")))].join(" ")
 }
 
 pub fn runs_of_all<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, queries: &[&QueryStat<P, C, V, W>]) -> String {
@@ -336,8 +364,8 @@ pub fn statement_runs<P, C, V, W>(
     let Some(w) = workload else { return (times(q.executions), String::new()) };
     let cadence = w.cadence(q);
     let when = match (cadence.when(), &cadence) {
-        (Some(when), culprit_model::workload::Cadence::Burst { .. }) => format!(", {when}"),
-        (Some(when), _) => format!(" {when}"),
+        (Some(when), culprit_model::workload::Cadence::Burst { .. }) => t!("support.runs.after_comma", when = when),
+        (Some(when), _) => t!("support.runs.after_space", when = when),
         (None, _) => String::new(),
     };
     let count = match cadence {
@@ -438,14 +466,9 @@ pub fn burst_hours<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &Quer
     if ran_in_bursts(workload, q) { hours.max(24.0) } else { hours }
 }
 
-/// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all of it).
-pub fn severity_for_time<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, time_ms: f64, share: f64) -> Severity {
-    let a_day = workload.and_then(|w| w.rate_per_day(time_ms));
-    crate::evidence::severity_for_workload_time(workload, a_day, time_ms, share)
-}
-
-/// [`severity_for_time`] for time spent by statements (`time_ms` of `queries`' time), graded at the pace their runs
-/// came (`rate_per_day_of`): a burst on its total, never extrapolated to a day.
+/// Severity for a finding from the database time behind it: `time_ms` of `queries`' time in the workload's window,
+/// `share` of all of it. Graded at the pace their runs came (`rate_per_day_of`): a burst on its total, never
+/// extrapolated to a day.
 pub fn severity_for_time_of<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     queries: &[&QueryStat<P, C, V, W>],
@@ -479,7 +502,7 @@ pub fn severity_for_impact<P, C, V, W>(
 }
 
 /// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
-/// day, on the basis their share is on, graded as `severity_for_time` grades an amount.
+/// day, on the basis their share is on, graded as `severity_for_time_of` grades an amount.
 pub fn amount_severity_of<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     queries: &[&QueryStat<P, C, V, W>],
@@ -597,4 +620,23 @@ pub fn summary_window_with<P, C, V, W>(
         _ => span_words_message(w.measurement_hours().unwrap_or_default()).into(),
     };
     Some(Message::catalog(key, &[("window", window.into()), ("covered", covered)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_statement_is_heavy_from_a_twentieth_of_the_time() {
+        assert!(is_heavy_share(0.05));
+        assert!(!is_heavy_share(0.049));
+    }
+
+    #[test]
+    fn a_run_reads_for_nothing_from_a_hundred_pages_and_under_a_row() {
+        assert!(reads_for_nothing(100.0, 0.0));
+        assert!(reads_for_nothing(100.0, 0.99));
+        assert!(!reads_for_nothing(99.0, 0.0));
+        assert!(!reads_for_nothing(100.0, 1.0));
+    }
 }

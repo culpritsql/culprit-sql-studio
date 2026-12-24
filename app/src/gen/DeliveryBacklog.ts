@@ -5,4 +5,8 @@ export type DeliveryBacklog = { pending: number, quarantined: number, quarantine
 /**
  * Collector time, not native measurement time or destination arrival time.
  */
-oldest_pending_collection_ms: number | null, };
+oldest_pending_collection_ms: number | null, 
+/**
+ * The oldest one that was never sent in full. The others only wait until the destination shows them.
+ */
+oldest_unsent_collection_ms: number | null, };

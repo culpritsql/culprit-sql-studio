@@ -101,22 +101,12 @@ impl Engine {
         self.spec().abilities()
     }
 
-    pub fn has_server(&self) -> bool {
-        self.abilities().sessions
-    }
-
     pub fn dialect(&self) -> &'static dyn crate::Dialect {
         self.spec().dialect()
     }
 
     pub fn read_safety(&self) -> &'static crate::ReadSafetyProfile {
         self.spec().read_safety()
-    }
-
-    pub fn network_port(&self, explicit: Option<u16>) -> crate::Result<u16> {
-        explicit.or_else(|| self.spec().default_port()).ok_or_else(|| {
-            crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("core.connection.network_port_unavailable"))
-        })
     }
 
     pub fn refused(&self, ability: crate::Ability) -> crate::Error {

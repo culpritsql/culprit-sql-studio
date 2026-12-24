@@ -1,12 +1,12 @@
 use super::*;
 use crate::NewConnection;
-use crate::collector::analytical::test_support::QualificationFixture;
-use crate::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{
     AuthKind,
     error::{Error, ErrorCode},
 };
+use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
+use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::OutboxCaptureState;
 use culprit_protocol::RecipeQualificationState;

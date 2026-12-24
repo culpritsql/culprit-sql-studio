@@ -22,7 +22,9 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const tableSourceState = snapshot.sources?.find((source) => source.source === SOURCE_IDS.TABLES)?.state ?? null;
   const data = table.data_bytes ?? 0;
   const index = table.index_bytes ?? 0;
-  const total = Math.max(1, data + index);
+  // An unknown part is named as such, and leaves nothing to add up or to draw.
+  const total = table.data_bytes == null || table.index_bytes == null ? null : data + index;
+  const split = { data: bytes(table.data_bytes), indexes: bytes(table.index_bytes) };
   // How the rows' own data splits between the rows and the large values kept apart from them, where the engine says.
   const large = table.lob_bytes == null ? null : table.lob_bytes + (table.overflow_bytes ?? 0);
   const own = large == null || table.in_row_bytes == null ? null : table.in_row_bytes + large;
@@ -36,21 +38,24 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   const writes = [table.inserts, table.updates, table.deletes].every((v) => v == null)
     ? null
     : (table.inserts ?? 0) + (table.updates ?? 0) + (table.deletes ?? 0);
-  const health: { label: string; why: string }[] = [];
+  // What the table is and holds. A fact turns amber only when a finding on this table says it needs attention.
+  const facts: { label: string; why: string; warn?: boolean }[] = [];
   if (table.is_heap)
-    health.push({
+    facts.push({
       label: t("ui.table_header.no_clustered_index"),
       why: t("ui.table_header.no_clustered_index_why"),
+      warn: tableSignalWarning(report, table, (f) => f.facts?.refine_role === "heap-table"),
     });
   if (!table.has_primary_key && table.kind !== "virtual")
-    health.push({
+    facts.push({
       label: t("ui.common.no_primary_key"),
       why: t("ui.table_header.no_primary_key_why"),
     });
-  if (table.dead_rows != null && table.rows != null && table.dead_rows > Math.max(10_000, table.rows * 0.2))
-    health.push({
-      label: t("ui.table_header.dead_rows", { count: count(table.dead_rows) }),
+  if (table.dead_rows)
+    facts.push({
+      label: t("ui.table_header.dead_rows", { n: table.dead_rows, count: count(table.dead_rows) }),
       why: t("ui.table_header.dead_rows_why"),
+      warn: tableSignalWarning(report, table, (f) => f.facts?.cause === "dead-rows"),
     });
   const rank = { high: 3, medium: 2, low: 1 } as const;
   const sorted = [...findings].sort((a, b) => rank[b.severity] - rank[a.severity]);
@@ -68,9 +73,9 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         <button type="button" className="btn ghost icon" title={t("ui.table_header.copy_name")} onClick={() => copyAndTell(tableLabel(table), t("ui.table_header.copied_name"))}>
           <Copy size={13} />
         </button>
-        {health.map((h) => (
-          <span key={h.label} className="tag medium" title={h.why}>
-            {h.label}
+        {facts.map((fact) => (
+          <span key={fact.label} className={fact.warn ? "tag medium" : "tag"} title={fact.why}>
+            {fact.label}
           </span>
         ))}
         <NativeSchemaTableTags report={report} table={table} sourceState={tableSourceState} />
@@ -80,17 +85,17 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         {heading?.counts}
         <Fact
           label={t("common.metric.size")}
-          value={bytes(table.total_bytes ?? (data + index || null))}
+          value={bytes(table.total_bytes ?? (total || null))}
           detail={
             data + index > 0 ? (
-              <span className="td-split" title={t("ui.table_header.split", { data: bytes(data), indexes: bytes(index) })}>
-                <span className="td-split-bar">
-                  <span className="d" style={{ width: `${(data / total) * 100}%` }} />
-                  <span className="i" style={{ width: `${(index / total) * 100}%` }} />
-                </span>
-                <span>
-                  {t("ui.table_header.split", { data: bytes(data), indexes: bytes(index) })}
-                </span>
+              <span className="td-split" title={t("ui.table_header.split", split)}>
+                {total != null && (
+                  <span className="td-split-bar">
+                    <span className="d" style={{ width: `${(data / total) * 100}%` }} />
+                    <span className="i" style={{ width: `${(index / total) * 100}%` }} />
+                  </span>
+                )}
+                <span>{t("ui.table_header.split", split)}</span>
               </span>
             ) : null
           }

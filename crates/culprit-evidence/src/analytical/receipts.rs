@@ -99,6 +99,10 @@ impl ReceiptReader {
                 }
                 receipts.push(batch.rows[ordinal - 1].clone());
             }
+            // One missing row decides this look. Asking for the other pages and tables would only cost more queries.
+            if receipts.len() < until - position.after {
+                return Err(locate_error!(DeliveryProblem::NotReady.error()));
+            }
             if until == batch.rows.len() {
                 position.batch += 1;
                 position.after = 0;
@@ -148,6 +152,78 @@ fn invalid() -> culprit_model::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        analytical::{
+            catalog::PhysicalCatalog,
+            indexes::ProjectionIndexWriter,
+            read_store::AnalyticalReadPage,
+            test_support::{Blobs, FixtureRecovery, JsonProjection},
+        },
+        delivery::recovery::reopen,
+    };
+    use culprit_model::{ErrorDetail, plan::digest};
+    use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const DESTINATION: &str = "file:warehouse";
+
+    /// Accepted rows that it doesn't show yet.
+    struct Waiting {
+        asked: AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl AnalyticalReadStore for Waiting {
+        fn destination(&self) -> &str {
+            DESTINATION
+        }
+        fn catalog(&self) -> Arc<dyn ProjectionCatalog> {
+            unreachable!()
+        }
+        fn logical_values(&self, _: TelemetryStream, _: &[Value]) -> Result<serde_json::Map<String, Value>> {
+            unreachable!()
+        }
+        async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
+            Ok(0)
+        }
+        async fn rows(&self, _: &dyn RangeProof, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(AnalyticalReadPage { rows: vec![], response_bytes: 0 })
+        }
+        async fn publication_rows(&self, _: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_look_ends_at_the_first_page_with_a_missing_row() {
+        let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
+        let mut recovery = FixtureRecovery::new(DESTINATION, &*catalog).unwrap();
+        let rows = &mut recovery.manifest.batches[0].rows;
+        let mut second = rows[0].clone();
+        second.key.row_ordinal = 2;
+        second.record_id = Some(digest(b"second"));
+        second.native_key =
+            NativeRecordIdentity::ResourceSample { at: "2024-01-01T10:00:02Z".into(), replica_id: None };
+        rows.push(second);
+        let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+        let batch = &range.batches()[0];
+        let indexes = ProjectionIndexWriter::new(Arc::new(Blobs::default()));
+        let key = IndexKey::for_batch(&range, &batch.batch_id, catalog.schema(batch.stream).unwrap().digest()).unwrap();
+        indexes.put(&key, &[ExpectedRow::new([7; 32], 100).unwrap(); 2]).await.unwrap();
+        let store = Arc::new(Waiting { asked: AtomicUsize::new(0) });
+        let reader = ReceiptReader::new(store.clone(), catalog.clone(), indexes.reader());
+
+        // As the driver does, one row to a page, until the look ends.
+        let mut cursor = None;
+        let ended = loop {
+            match reader.receipts(&range, cursor.as_deref(), 1).await {
+                Ok(page) if page.next_cursor.is_some() => cursor = page.next_cursor,
+                ended => break ended,
+            }
+        };
+        assert_eq!(store.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(ended.err().unwrap().detail, Some(ErrorDetail::Delivery(DeliveryProblem::NotReady)));
+    }
     #[test]
     fn byte_and_row_budgets_both_bound_pages_and_all_rows_remain_reachable() {
         let row = ExpectedRow::new([7; 32], 500_000).unwrap();

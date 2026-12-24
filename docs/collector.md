@@ -69,6 +69,10 @@ Local analysis continues in delivery-only mode and while native collection is fe
 files and CPU. They do not increase a source query budget. Settled analysis failures remain separate from native
 collection and delivery, with pending counts and a durable failure watermark in the health metrics.
 
+Tables, indexes and other catalogs only support an analysis. One that doesn't fit in what is left of the allowance is
+left out, and so are its older versions. The analysis then says that evidence was left out, and checks that need that
+catalog count as not assessed.
+
 List published database observations using the independent warehouse and recovery credentials in an evidence
 configuration:
 
@@ -152,9 +156,12 @@ Incident history links to the original measurements. A complete reading at or be
 Scheduled baseline collection also retains **Culprit's own configured-connection attempts** in the
 `collector-connections` family and `CulpritCollectorConnectionsV1` table. It observes the same bounded reader,
 factory, setup and shutdown already used by that baseline. It adds no connection, ping, `SELECT 1`, retry, native
-query or timer, and creates no new source schedule. Manual scans/probes, qualification experiments and focused
-investigation reads are not this periodic population. Missing instrumentation, including an unhooked provider or
-file-reader path, stays unknown.
+query or timer, and creates no new source schedule. Manual scans/probes and qualification experiments are not
+included. Missing instrumentation, including an unhooked provider or file-reader path, stays unknown.
+
+A focused investigation read or a file read is recorded here only when it fails, because the record carries the
+failed read out of the outbox. So filter on `Purpose == "baseline"` before you compute a failure rate. The other
+reads add failures without the successes beside them.
 
 The subject is a configured connection: its saved name, configured engine, opaque connection ID and frozen route
 revision. It is not a native database/member identity. These records are deliberately excluded from published
@@ -166,6 +173,7 @@ The generated schema contains these fields in addition to the common publication
 | Columns | Meaning |
 |---|---|
 | `ConnectionId`, `RouteRevision`, `ConnectionName`, common `Engine` | Exact configured metadata for this attempt, captured before its lazy factory opens |
+| `Purpose` | What the attempt was for: `baseline`, `investigation` or `file-feed`. Only baseline reads are also recorded when they succeed |
 | `OriginalAttempt`, `OriginalState`, `OriginalStatus`, `OriginalStop` | Original allocated capture/optional terminal-manifest receipt, Outbox state, complete/incomplete manifest status and optional typed stop; absent terminal status stays null |
 | `CollectorOutcome` | The original API returned a manifest, failed with a typed code, or was not retained; `returned` can still accompany an incomplete manifest |
 | `ConnectionOutcome` | `success`, `failure` or `unknown` for the recorded collector connection work; it is not a database-up/down verdict |
@@ -196,15 +204,18 @@ live-provider fallback. Warehouse access can still fail even if a connection-con
 
 The original attempt is pinned until its local canonical control is Ready. That snapshot and its output
 allocation survive restart without regenerating the attempt's clocks or body. Missing terminal manifests retain
-an unknown original-proof state. A remotely acknowledged control can retire only a positively empty preidentity
-original whose work is confirmed quiescent/not started and which has no independent pin. Partial/described or
-unknown-work originals retain their existing owner, and control delivery never clears native cancellation debt.
+an unknown original-proof state.
+
+A failed read frees its outbox slot when three things are true: its record is archived, its database work is
+settled and no investigation refers to it. Whatever the read wrote before it failed is archived with the record, in
+the `partial` part of the range manifest. These files are kept for inspection and are never read as evidence. A read
+whose database work is unconfirmed keeps its slot until its end is confirmed.
+
 SQL Server recognizes the edition check and the statements it uses to establish database identity.
 Azure SQL may deny the identity read or return no visible row for the current database. The collector
 records a missing row separately from an explicit denial. Neither is evidence of an idle database.
-To retire an empty attempt, its sealed receipt must match a known sequence of checks with no native
-session measurement and no saved rows. An unexpected statement, missing receipt or unexplained
-query failure keeps the original on disk.
+`OriginalEvidence` says that a read is empty only when its sealed receipt matches a known sequence of checks with no
+native session measurement and no saved rows.
 
 Both deployment generators include the table, mapping and the same publication/membership-checked `Eligible`
 and `Rows` helpers used by other analytical families. This append-only control family has no native `Current`
@@ -320,8 +331,7 @@ reanalysis; ordinary scans neither discover an outbox nor acquire clerks.
 `culprit scan CONNECTION --evidence-outbox DIRECTORY --hyperscale-log-components-capture OBSERVATION` attaches
 one verified component capture through that same reader and scan owner. Choose exactly one capture attachment.
 The original database incarnation must positively match the scan; the original member, clocks, rows and receipts
-remain unchanged. Saved reports replay the evidence without retaining an outbox connection. Sharing withholds
-the complete carrier and records an explicit gap.
+remain unchanged. Saved and shared reports replay the evidence without retaining an outbox connection.
 
 Selected-database properties use the existing database-settings catalog read during a scan. Selected database
 Operational captures retain the same finite point in their first-clock dispatch; other clock and authority reads
@@ -329,8 +339,7 @@ remain independent. `culprit collect evidence analyze --config FILE --range SHA2
 replays that original Operational evidence without reconnecting to the source. Health folds the same shared
 interpretation under **Selected database properties**. Native codes, descriptions, connected updateability,
 catalog read-only flag and unknown fields remain separate. Query Store enablement is not its actual capture mode;
-no property alone establishes a problem or authorizes a configuration change. Sharing deliberately withholds this
-carrier and records an explicit evidence gap.
+no property alone establishes a problem or authorizes a configuration change.
 
 Recorded diagnostic history is a separate read-only workflow. Use
 `culprit collect evidence analyze --config FILE --range SHA256 --analysis incident-history`
@@ -556,6 +565,10 @@ focused captures, through the scan's pure view. It distinguishes
 memory-page contention from page I/O and references the original request and wait resource. Page mapping and
 request rechecks are independent: checked current page metadata can remain after an original wait or request ends.
 Before/after clocks distinguish a matching statement, a changed request and a wait that is no longer observed.
+SQL Server can show a request as `AWAITING COMMAND`, without an active statement, while it still waits for a page.
+Its wait is followed up like any other. The rechecks compare its login, request and start time, and it stays the
+same request only while it still has no statement. The report says that there is no SQL to show. When SQL Server
+named no session as the holder, the report says that too and offers no current session instead.
 Statement links require matching statement checks and trusted source context; plan links require matching native
 plans too. Unresolved context outside the database remains unowned. Equal page metadata does not establish
 continuous physical identity, a latch holder or an exact causal share. Parallel workers keep separate capture-local
@@ -1048,6 +1061,7 @@ Roll out a new pod to apply a configuration or connection change. The Helm chart
 in the pod template.
 
 Keep the projected AWS or Azure identity token on a dedicated read-only volume so it can rotate during a run.
+When a refresh fails, the collector goes on with its last credential until that one expires.
 Use an absolute token path. Each refresh reopens that path and reads at most 32 KiB of token data. On Unix,
 the two links used for a Kubernetes projection must stay under the token's parent directory. On a writable
 local volume the projection must belong to root or the runtime user and exclude group and other write access.
@@ -1102,8 +1116,8 @@ Runtime admission reserves time for startup, the full source timeout and shutdow
 deadline. Elapsed time, statement count, transferred bytes and available native CPU and logical read counters
 can delay background work. A conflicting or infeasible
 resource assignment stays unscheduled. The service emits a typed `monitoring-enrollment` JSON event, bounded
-text details and a monitoring-gap probe metric; missing standard coverage withholds source readiness. When
-nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
+text details and the metric `culprit_collector_monitoring_gaps`. Missing standard coverage doesn't make the collector
+unready. When nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
 Store history requires separate qualification; an approval for its capture alone does not authorize that work.
 A changed effective inventory retains the existing schedule-journal assignment refusal rather than erasing
 checkpoints or silently resetting pending work.
@@ -1269,6 +1283,22 @@ completion record are separate stages, so this is a historical telemetry pipelin
 Qualify table batching policies and freshness requirements before using it for urgent activity alerts. See
 [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy).
 
+To shorten the delay, [give every Culprit table a shorter window](operator-pack.md#optional-adx-queued-ingestion-batching)
+in ADX, then tell the collector what it is:
+
+```json
+{"delivery": {"credential": "ingestion", "batching_window_seconds": 30}}
+```
+
+The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window below a minute is checked as often as it
+ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
+minutes.
+
+On `/metrics`, `culprit_collector_undelivered_ranges` counts the archived ranges that aren't in the warehouse. It stays
+level while delivery keeps up, and grows for as long as it falls behind. `culprit_collector_delivery_pending_ranges`
+counts those that delivery holds on this machine: 100,000 ranges or 256 MiB of manifests at most. In a very long outage
+the others wait in the archive until there is room.
+
 To keep the Event Grid route, configure its staging identity and container explicitly:
 
 ```json
@@ -1340,26 +1370,82 @@ after dispatch and uncertain failures keep the longer pool delay. When the colle
 timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
 existing pool timers unchanged. A zero query count alone cannot establish that proof.
 
-Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
-Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
-periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
-for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
+When the source refuses an investigation because the login lacks a right, the collector doesn't send that
+investigation to the same connection again for 24 hours. Each new incident records the missing permission
+as its reason, and the collector's log names the investigation and the missing right once. The next incident
+after a day asks once more, so a right that you grant later is noticed.
+A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
+doesn't start it.
 
-Investigations and background reads with a total timeout of at most 30 seconds take turns when both fit
-between polls. Admission reserves the full execution and shutdown time and protects long-running jobs.
+SQL Server can refuse a login or a statement because the database, or its elastic pool, is at its limit: errors 10928,
+10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each
+further refusal, up to 15 minutes. A successful read ends the longer waits; a restart doesn't. Error 40613 is about one
+database that isn't available, so it counts as an ordinary failure.
+While a group waits like that, polls and all other reads take turns, and a restart begins with a poll. So after a pool
+was full for a long time, its first poll can take two waits, about 30 minutes: one until the next read, and one more if
+that read was refused because the login lacks a right. Such a refusal doesn't show that the pool has room again.
+
+Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
+Azure SQL database the example targets 60 seconds between activity and deadlock polls. The same 60 seconds apply to
+these polls on every engine that has them, except that ClickHouse is polled about every 100 seconds, because its longest
+read may take a minute. The planner extends the periods when a pool or a collector has too much to do.
+Activity analysis uses 30 seconds for blocking and 60 seconds for running requests. These thresholds do not filter the
+saved baseline. Short requests can finish between polls.
+
+When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
+look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then late reads, and of those
+the one that is late by the most of its own periods. Everything else comes last.
+Except for polls and investigations, a read waits for an opening between the polls that is seven seconds longer than its
+time limit. Once it has waited for half its period, or for 10 minutes, it is late and starts as soon as no poll is due.
+So a poll waits for one late read at most, and with the example configuration it normally starts less than half a minute
+later.
+When a pool has read no query history for 8 minutes and some is due, the read that has waited longest gets the next
+opening between the polls. After 10 minutes it no longer waits for an opening, and the polls behind it start one read
+later. The other reads, such as tables, indexes or settings, have the same promise with a clock of their own.
+A read with a time limit of more than 30 seconds always waits for an opening, because it could cost several polls.
+If none comes, `culprit_collector_schedule_overdue` is 1 for its schedule. The example configuration limits every read
+to 15 seconds.
+A pool whose polls leave no opening keeps its polls, and gives up part of the rest after them and some hours of query
+history. It takes two turns to read the counters of one hour of one database. The schedule is overdue then too.
+As a rule of thumb, polls every 60 seconds leave time for four databases in a pool, even when each poll takes 200 ms of
+CPU. The other reads then come within about twice their period, query history within about three times its own, and every
+hour gets its SQL and plans. With five databases some hours miss a part of them. This comes from simulated days, with
+read times from an elastic pool where they were measured and one second for every other read.
+An investigation still waits for a read that is already running and for the rest its pool needs.
+Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
-the same pool always start at least 60 seconds apart.
+the same pool start at least 60 seconds apart, except for the first question about a wait that a poll has just seen.
+
+For a long-running query the collector first asks what the query is doing. On a PostgreSQL standby it first asks what
+holds up recovery, because the server cancels a query that does, by default after 30 seconds
+(`max_standby_streaming_delay`). The general question follows at least 60 seconds later. If the server has cancelled the
+query by then, that answer is missing.
+
+A wait can be over in seconds. So after each activity poll the collector plans the follow-ups of that database at once,
+the newest incident first. A first follow-up waits only for the measured rest of its pool, and for 15 seconds after the
+last follow-up of the same kind in its database. With an activity and a deadlock poll every 60 seconds in each of three
+databases, it can start up to 17 seconds after the poll, because other polls that are due at the same moment go first.
+No other read may run past its start, except one that has waited 8 minutes for its turn, as described above. A first
+follow-up that was refused because the server is at its limit stays a first one. A repeated one waits 60 seconds. When a
+complete poll shows that the request has ended, its open question is closed as gone and nothing is read for it.
+
+All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
+needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
+poll and 2 of rest after it, there is room for about 7 polls a minute or 55 in five minutes. A database with an
+activity and a deadlock poll counts twice, so one collector can follow incidents in about 3 databases at 60 seconds
+and in about 27 at five minutes. Beyond that, an incident says that there is no gap between the polls that is long
+enough. Poll less often, or give whole pools to another shard.
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.
-This only orders eligible work. Every job must still fit before the next protected poll and respect
-its saved retry and pool delays.
+This only orders eligible work. Every job must still fit before the next protected poll, except for a late one as
+described above. Every job also respects its saved retry and pool delays.
 
 A longer investigation must fit before every protected deadline, including the resource cooldown.
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at
-five minutes. A restart preserves both the turn order and the original grace period.
+five minutes. A restart preserves the original grace period and what each unfinished Query Store interval reads next.
 
 The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family
 cooldowns, including each catalog's protected deadline. A reservation commits before a backend call can start;
@@ -1369,16 +1455,64 @@ durably before another admission. Completed schedules can credit valid elapsed w
 shortens their saved delays. Missing/corrupt scheduler rows and stale writers stop admission. This protects
 restart behavior; it does not replace the existing native shutdown fence or implement automatic signal escalation.
 
+### SQL Server catalogs in pages
+
+SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one
+second. The first page has 50 rows. Each later one aims at a quarter of that second and has at most 1,000 rows. After a
+page that took more than half a second, the next is half as large. A page of tables or indexes sums the storage of its own
+tables only, not of the whole database. This keeps each statement short. It doesn't make the whole catalog cheaper: four
+pages of 1,000 tables cost more than one statement over all of them.
+
+A capture has at most 10,000 rows, 12 pages and 10 seconds. If it reaches one of these limits or the size limit of its
+file, or if a page of 10 rows still takes more than half a second, it ends in good order with the rows it has. Its source
+is then marked incomplete, with the number of rows that were read. A statement that does run into its second ends the
+connection. Then the capture is incomplete, and its earlier pages are kept for inspection but don't count as evidence.
+
+The next capture of an incomplete catalog goes on behind the last row, and after the end the one after it starts at the
+beginning again. Each capture says which part it has: the object IDs of the row that it starts behind and of its last row.
+A catalog that needs four captures is read once a day, because a catalog is due every six hours. Foreign keys, check
+constraints, triggers, objects and partition boundaries have one statement for each capture and go on in the same way. If
+two captures in a row fail at the same place, the next one starts at the beginning. The operation counters of indexes come
+in no order, so a capture that reaches a limit there always starts at the beginning.
+
+An object that an incomplete capture doesn't have can still exist. It can belong to another part. The findings of the
+collector and the warehouse's functions for the current state therefore use complete captures only. The rows of every part
+are in the tables of the warehouse.
+
+`max_snapshot_rows` and `max_pages` in the configuration can lower the limit of 10,000 rows. The shipped values of 10,000 and
+64 don't. With 250 rows for each page of the file and up to 12 statements, 10,000 rows need at most 53 pages, and the
+32 MiB of a catalog's file leave about 3 KB for each row.
+
+The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
+reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.
+
 ### SQL Server Query Store in Standard mode
 
-The collector discovers closed intervals separately from activity. The current lane reads the latest
-closed interval first. Backfill starts at the oldest eligible interval. Retention and Query Store capture
-policy limit what the database exposes. The collector does not change either setting.
+The collector discovers closed intervals separately from activity. It looks at the last two hours and reads the
+latest closed interval first. Retention and Query Store capture policy limit what the database exposes. The
+collector does not change either setting.
+
+If the collector or its database was away for longer, the intervals that closed meanwhile follow as soon as the
+last two hours are read, the oldest one first. They make way again for every new hour. The collector goes back 24
+hours at most. Each of these intervals can use the database for up to 12 minutes, so a full day takes less than five
+hours of reading beside the current work. Whatever is older becomes a recorded gap, which
+`culprit collect gaps` lists. Before the first start nothing was missed, so the first read covers two hours. If
+Query Store has already deleted an interval, it looks the same as an hour without any query, and no gap says so.
+
+An interval that can't be read holds back no other one. After three failed tries it makes way, and the collector tries it
+again later: first after five minutes, then after longer pauses of up to an hour. A busy or unreachable server, a refused
+login, a full outbox and a stop of the collector don't count as tries. If it still fails after 24 hours, or if Query
+Store deletes it in the meantime, `culprit collect gaps` lists that interval. An interval whose counters were already
+read isn't listed, because only its latest counters or some query texts are missing.
+
+In a schedule of your own, `lookback_seconds` can be longer than `reconcile_seconds`. A second lane then reads the
+older intervals, oldest first, and it replaces the catch-up of 24 hours.
 
 When lookback and reconciliation cover the same window and the total timeout is at most 30 seconds,
 a committed batch can continue after 30 seconds. Separate current and backfill lanes share their
-regular timer. A failed batch must wait for its full retry delay. A missed local start preserves
-the batch size and the next pending definition.
+regular timer. A failed batch must wait for its full retry delay. That delay starts at one minute for the
+costliest queries and at the regular period for the rest, and doubles with each further failure. A missed local
+start preserves the batch size and the next pending definition.
 
 1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
    batches of at most 250 IDs. The first capture can publish counters and definition identities while
@@ -1391,22 +1525,28 @@ the batch size and the next pending definition.
 3. Keep only redacted bodies in the local journal. A new observation must verify the database, native
    identity, permissions and exact revision before the collector reuses a body. A changed route or source
    cannot inherit another owner's cache. A cache miss leaves the execution counts intact. A confirmed
-   timeout permits one smaller retry. If a single body times out, the collector can set it aside for
-   one last pass through the other definitions. The gap stays visible for later reconciliation.
-   Unconfirmed cancellation retains the source fence.
+   timeout permits one smaller retry. If that times out too, the collector sets its bodies aside and
+   goes on with the others. They get one more try after the rest, one at a time. Until then the
+   published capture marks them `not-collected`. After 16 bodies set aside in one pass the server is
+   slow, not the bodies, and the pass ends. Unconfirmed cancellation retains the source fence.
    The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
    statement can hash at most 32 MiB. For plans above their share of that budget, the
    reader checks pressure and requests the headers again in smaller groups. It verifies
    permissions again and never requests XML in a counter query. Unchanged XML survives a
    recompile. Changed XML gets a new revision even if its length and plan shape stay the same.
-4. Recheck the interval and publish the verified revision. When at least one full page of other work
-   remains, publish the priority group first. Read the latest complete revision of a range before summing
+4. Recheck the interval and publish the verified revision, first with the costliest queries and again
+   with the rest. Every capture contains all counters of the interval, and a later one only adds
+   definitions. Read the latest complete revision of a range before summing
    its counters. Later captures of that range are replacements. Recent intervals are eligible for a
    late-counter check 15 minutes after close. Unresolved definitions get another opportunity within
    the reconciliation window. For hourly intervals the collector stops starting definition batches
    five minutes before the next expected close. Once the following interval has closed, catch-up
    work gets up to 12 minutes per turn even when Query Store uses short intervals.
    A recompile can trigger one further pass within the original deadline.
+5. Look for a new interval as soon as one of 30 minutes or more has closed, even if an older one still has
+   definitions to read. After its costliest queries, the newest interval makes way for older ones that have
+   not published theirs yet. An interval that leaves the reconciliation window unfinished keeps its
+   counters, and its last capture marks every definition that is missing.
 
 The workload view separates application queries from internal and monitoring statements. For each
 query and plan it weights average logical reads by the execution count of each fragment. Physical
@@ -1458,9 +1598,34 @@ the source has closed it; it neither advances the checkpoint nor records a reten
 lower history bound permits a native-retention gap. Waiting does not count as a completed capture.
 
 A schedule can skip older history at its backfill limit and then find that the database has expired the
-requested window. The collection event reports the expired window. The journal saves both gaps with their
-separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries the
-original window after restart.
+requested window. The collection event reports everything that the read gave up as one range. The journal saves both
+gaps with their separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries
+the original window after restart.
+
+List the saved gaps, also while the collector runs:
+
+```sh
+culprit collect gaps --state STATE_DIRECTORY
+```
+
+`STATE_DIRECTORY` is the `--state` directory of `collect fleet`, and the `fleet` folder in the configured `state`
+directory of the service. Each line names the connection, the schedule, the time and why nobody read it. `--json` adds
+the record's ID, target and capture. `--after` goes on behind the cursor of the page before. The warehouse doesn't
+have these records.
+
+When part of a resource history has expired, the gap covers only what no read has collected: from the end of the last
+read to where the database says that its history begins. A first read has no earlier one, so its gap starts with its own
+window. An expiry isn't a failure and doesn't lengthen the wait. The schedule reads what survives soon after:
+
+- A full history keeps losing its oldest samples, so that read starts later by the time that has passed, plus 30
+  seconds. The gap includes them, because no read collects them.
+- A history that began anew, for example after a failover, loses nothing yet. That read starts exactly where it begins.
+- A second expiry in a row waits for the schedule's next turn.
+
+The schedule only stays ahead if the history is longer than its period plus one minute, because a read leaves out the
+last minute. With a shorter history, every other read finds that part of its window has expired. Shorten the period then.
+
+A deadlock history doesn't say where it begins, so everything unread in an expired window is recorded as lost.
 
 | Native route | Discovery | Capture | Meaning and limits |
 |---|---|---|---|
@@ -1614,7 +1779,7 @@ SQL detail uses the existing guarded activity reader;
 identity checks and confirmed shutdown precede accepting the result. Scan and collector limits are 200 rows,
 nine queries (at most six on Azure), three seconds per statement and ten seconds overall. These limits do not prove
 low server cost: qualify the source under representative load before scheduling it. Native application, login and host labels follow the
-existing activity collection policy; SQL literals are redacted. Snapshot sharing removes those client labels.
+existing activity collection policy; SQL literals are redacted. A shared snapshot keeps the labels.
 
 ## Session and request census
 
@@ -1701,23 +1866,24 @@ Diagnostics retain private scope bindings for every referenced episode, includin
 analytical projections expose only opaque scope keys. See [SQL Server replica coverage](providers/mssql.md#read-only-replicas)
 for the current native identity gates and remaining source restrictions.
 
-Baseline sources preserve stricter caller budgets and cap retained rows at 500, statement time at one second and
-total native time at five seconds. Their native phase ceilings are eight for SQL Server, six for PostgreSQL,
-twenty for MySQL/MariaDB and eight for YugabyteDB. Setup and prepared-statement phases count toward those limits;
-the counts are not a claim about server work per SQL statement. These hard bounds do not establish production
-overhead under representative load.
+Baseline sources preserve stricter caller budgets and cap retained rows at 500 and statement time at one second. The
+total native time is capped at 15 seconds for SQL Server and at five seconds for the other engines. Their native phase
+ceilings are eight for SQL Server, six for PostgreSQL, twenty for MySQL/MariaDB and eight for YugabyteDB. Setup and
+prepared-statement phases count toward those limits; the counts are not a claim about server work per SQL statement.
+These hard bounds do not establish production overhead under representative load.
 
 After the native source has settled and its capture is sealed, the same source-independent diagnostic worker runs
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
 (`active`, `uncertain`, `resolved`) is independent of analysis status (`pending`, `deferred`, `collecting`, `partial`,
-`analyzed`, `unresolved`). Recovery can leave historical analysis pending. Failed or partial absence cannot clear
+`analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
+recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
 an old epoch is not declared healthy when a different source generation is observed.
 
 An incident can owe several different follow-up questions. Each keeps its own original evidence, admission,
 result and answer. Completing one question does not discard another or replace the original analysis. All questions
-share the existing resource budget, cooldown and scheduler; adding a question does not grant another production-read
+share the existing resource budget and scheduler; adding a question does not grant another production-read
 allowance. Planning resumes within an incident when its per-pass work limit is reached.
 
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned
@@ -1746,7 +1912,8 @@ retire together. Active episodes and resolved episodes with deferred analysis ke
 
 Cold input restoration checks the exact pending obligation in the configured recovery store and verifies the local
 retirement generation before installation. An already acknowledged input cannot become new work after its local
-metadata was removed. An older capture still pending in recovery remains admissible; capture age, native sequence
+metadata was removed. An input whose original is intact in the outbox is not copied from the archive, so its rows count
+once. An older capture still pending in recovery remains admissible; capture age, native sequence
 and owner epoch never substitute for that exact check. A checkpoint from another analysis-controller version cannot
 acknowledge the current version's native obligation.
 
@@ -2061,13 +2228,56 @@ culprit collect service run --config collector.json --source-quiescent
 
 The flag asserts source quiescence for this activation; a Blob epoch or a missing local volume does not prove it.
 The workspace's source journal fences the saved connection ID. A rename or settings edit keeps the same fence.
-Other saved routes and draft connection tests have separate admission. An unconfirmed outbox capture still blocks
-activation of that outbox's native epoch, while archive delivery and health probes remain available. Finite
-`--max-work` runs return that outbox error. A workspace route with an existing fence is unavailable to the scheduler
-before source work starts. Do not force-delete an owner, delete its journals, or treat an expired storage lease as
-permission to resume SQL. Admission status shows the oldest pending observation, including a removed connection.
-Each acknowledgement applies to the observation shown. Follow the explicit admission/outbox acknowledgement
-commands in the [guide](guide.md#collect-native-telemetry-to-files) after verifying native quiescence.
+Other saved routes and draft connection tests have separate admission. Do not force-delete an owner, delete its
+journals, or treat an expired storage lease as permission to resume SQL.
+
+When nobody can confirm that a read has stopped, the collector holds that connection's `admission_group`: one server or
+one pool. None of its databases is read until the workspace's record says that the read has ended, also after a restart.
+Other groups, archive delivery and analysis go on. A finite `--max-work` run goes on with the other groups too. If only
+held groups are left, it waits about seven minutes. It ends with an error if a group is still held then. The log reports
+`source-held` with the group, the connection, the observation, how long it has been held and the next check, and
+`source-released` at the end. `/ready` lists each held group with the reason. It answers 503 only if every group of the
+shard is held, or if a hold needs an operator: the engine can't be asked, its answer can't tell, or an hour has passed.
+`/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds` with the group
+as their label.
+
+SQL Server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
+workspace's record names every session before its first read, so this also works after the collector was killed. The
+question takes two short connections to the same database and one read of `sys.dm_exec_sessions`. The hold ends by itself
+when the lost session sleeps or is gone, when its server process was restarted, or when the read-write replica moved to
+another one. A missing session counts only if the answer shows the second connection: a login without
+`VIEW DATABASE STATE` (Azure SQL Database) or `VIEW SERVER STATE` (elsewhere) doesn't see it.
+
+A database that was dropped during the lost read can't be asked, because the question goes to the same database. Its
+server or pool is then held until somebody acts, although the read is over. After an hour `/ready` answers 503 and names
+the command. Verify on the server that the session has ended, then acknowledge the observation as below.
+
+The log names the reason when the server can't tell, and the other engines can't be asked at all. Then somebody has to
+verify that the read has stopped, and acknowledge its observation with the command in the
+[guide](guide.md#collect-native-telemetry-to-files). The collector can keep running.
+
+If the workspace's record of a connection can't be read, only that connection is refused. The log names the connection
+and the file. If the queue remembers a lost read of it as well, its group is held. Verify that no earlier read still
+runs, then delete that file. A held group gets a new record at the next check, and the acknowledgement works again.
+
+If a saved connection leads to another database than before, for example because the database was restored or created
+again under its name, the collector no longer reads that connection. Its other databases go on, also those in the same
+pool. A renamed database is still the same one. The log reports `database-changed` with both databases, and `/ready`
+names them and answers 503 until somebody decides:
+
+- If the connection is wrong, correct it and restart the collector.
+- If the new database is right, accept it:
+
+  ```sh
+  culprit collect admission accept-database CONNECTION --state STATE_DIRECTORY
+  ```
+
+  `STATE_DIRECTORY` is the state directory that the log and `/ready` show. A running collector notices within a minute
+  and reports `database-accepted`. It reads the new database from the beginning. Everything in the archive and in the
+  warehouse stays, and so do the recorded gaps.
+
+After a restart the collector reads each of these connections once more, and holds it again if it still leads to the
+other database. A finite `--max-work` run ends with an error if only such databases are left.
 
 To recover and deliver data without source credentials or a source-quiescence assertion, run:
 
@@ -2085,7 +2295,8 @@ Startup first acquires recovery ownership, restores the full verified diagnostic
 original native inputs still owed analysis. Those obligations are independent of unfinished warehouse publication;
 an already analyzed input is not requeued merely because its delivery is delayed. Restoration uses bounded pages,
 checksums, cursor checks and local quota, preserving the capture-sequence high-water mark. It runs before source
-credential binding or database sessions. The diagnostic-only epoch then permits bounded, cancellable batches of
+credential binding or database sessions. Only what a full outbox has no room for follows later, while delivery runs, and
+still before the first database session. The diagnostic-only epoch then permits bounded, cancellable batches of
 offline analysis. Only a later, separately admitted native activation can resolve source credentials and promote
 the same epoch without resetting its sequence.
 
@@ -2104,11 +2315,36 @@ available for current observations; exhausting the remaining budget backpressure
 observations and older backlog receive delivery work. Verified
 manifests are cached within bounded process-local limits; restarting reopens their authoritative recovery commits.
 
+An answer from the warehouse that can't be read counts as a failed request, whatever its HTTP status. The range is tried
+again after at most five minutes, like after any failed request. Delivery gives a range up only after 10,000 failures, or
+at once when the warehouse shows other rows than the archive has, or when its tables or the destination have changed.
+
+If the archive lists a range but answers that its manifest is missing or damaged, delivery reports the range once, counts
+it with its own quarantined ranges and goes on with the next one. After a restart it looks at the range again. When the
+archive doesn't answer at all, the search stops and tries again later.
+
+Eight ranges are delivered side by side, so a slow answer from the warehouse holds up only its own range. The archive
+tells delivery about each new range at once. When the warehouse answers that it gets too many requests, all eight pause
+together, and that uses up none of a range's attempts. A large manifest waits until there is memory for it. After half
+a minute nothing else may start ahead of it. It then waits only for the steps that are already running, and each of
+them may take as long as one request to the destination: five minutes at most by default.
+
+On the scratch volume, the files of all batches that are being sent take up to 1 GiB together.
+With the shipped limits, the outbox, the journals and these files take at most about 6 GiB, so they fit the shipped
+volume of 10 GiB. Enlarge the volume before you raise `max_bytes`: the outbox can take three times that much on disk.
+
+Delivery holds up to 128 MiB of manifests in memory. It asks ADX four things at a time and accepts up to 16 MiB for each
+answer, so the answers take up to 64 MiB before they are parsed. The memory limit of 2 GiB in the shipped Kubernetes files
+leaves room for both. The collector doesn't check its memory limit when it starts.
+
 Native archive commits precede analytical dispatch. Successful upload alone does not publish a range: readback
 must establish exact distinct row membership and every projected field, then the exact completion record. Verified
 publication removes the range from the remote unfinished index; native history and captured-range receipts remain.
-Cold recovery therefore follows unfinished work instead of replaying years of published history. The index is bounded
-at 20,000 ranges per namespace; exhaustion stops new remote commits and eventually source admission through quota.
+Cold recovery therefore follows unfinished work instead of replaying years of published history. The index keeps rows
+of commit numbers, and an outage of the warehouse is one row, however long it lasts. So the collector goes on for as
+long as the archive's storage has room, and delivers the oldest ranges first afterwards. The index is bounded at 20,000
+rows per namespace. Only that many ranges that were set aside one by one can fill it; then new remote commits stop, and
+eventually source admission through quota. From 5,000 undelivered ranges on, `/ready` names the warehouse.
 One native range is limited to 100,000 exported records and 1 GiB; background configuration rejects source budgets
 that could exceed the record envelope. These are hard bounds, not measured throughput or memory guarantees.
 
@@ -2126,10 +2362,10 @@ verify the connection and the exact archived capture before a follow-up. If the 
 recovery can restore the evidence, but it cannot grant permission to run that follow-up. The service
 reports unavailable evidence for that question and continues monitoring other databases.
 
-Incomplete captures do not advance native coverage. When a login or a recognized access check fails before
-collection, the outbox can retire the empty attempt after its exact failure receipt is archived. This requires
-confirmed settlement and proof that the attempt contains no native evidence. Partial captures and uncertain
-work remain local and count toward the quota. Inspect retained captures before restarting an exhausted source.
+Incomplete captures do not advance native coverage. The archive gets a record of each failed read, together with what
+the read had fetched until then. After that the attempt leaves the outbox and its slot is free. Two kinds of capture stay
+and count toward the quota: a read whose end nobody has confirmed, until its hold ends, and a quarantined capture, until
+you discard it.
 
 Inspect recorded client work for one local attempt with
 `culprit collect outbox overhead /path/to/outbox <observation-id>` (`--json` returns the same typed report).
@@ -2157,13 +2393,13 @@ The scan's native owner settles before attachment. Saved reports reanalyze only 
 retain up to 32 independent capture revisions, refuse conflicting copies and expose any imported overflow.
 The consistency fingerprint detects changed saved bodies; it supplies no native scope or cost authority.
 The app's existing report reads show this history in a folded Health disclosure without collector credentials or
-an Outbox reader. Sharing withdraws the entire original, including its hash, clock, counters and references.
+an Outbox reader. A shared report keeps it unchanged.
 These historical observations never describe the current scan's acquisition or establish a current DB/member join.
 Normal Provider scans and connection tests now carry their own current acquisition observation. The observation
 starts before authentication and the deferred native factory, follows the existing source gate and admission
 journal, and keeps the original call result separate from actual source settlement. Saved scans retain this input
 for source-free reanalysis; failed attempts return the same typed projection directly. This is not an Outbox
-capture, seal or proof of a current database identity. Sharing withdraws the original observation as a whole.
+capture, seal or proof of a current database identity. A shared report keeps it unchanged.
 
 CLI scan/doctor/connection-test output, MCP `scan`, the app scan failure view, connection tests and the existing
 Health disclosure use the same pure projection. Historical attachments remain separate. Reader query admissions,
@@ -2314,24 +2550,162 @@ Network policy/firewalls must allow only the selected SQL transport, Blob and Ku
 DNS, plus the chosen monitoring path. The examples do not install a cluster-specific network policy.
 
 Expose `/live`, `/ready` and `/metrics` only inside the monitoring network. `/live` is process liveness and stays
-independent of database/ADX availability. `/ready` reflects collector daemon readiness and safety: initialization,
-local synthesis liveness, unconfirmed source shutdown/fencing, fresh local outbox health, and initial scheduler
-liveness—staying independent of informational monitoring gaps or individual remote database failures. Do not use
-readiness to force a replacement owner.
+independent of database/ADX availability. `/ready` answers whether the collector as a whole does its work. One late
+schedule, one held group, a failed analysis or a full outbox doesn't make it 503. Do not use readiness to force a
+replacement owner.
 
-On restart, a failed schedule can still be waiting for its saved retry. Its first-attempt
-readiness check starts when the scheduler allows that retry. The saved delay does not count
-as an attempt or a successful observation. The schedule can still report overdue coverage.
+The body of `/ready` names every reason, also when it answers 200, and puts the ones that need somebody first.
+`culprit_collector_readiness_reason{reason,blocking}` has the same reasons:
+
+| Reason | `/ready` | Meaning |
+|---|---|---|
+| `starting` | 503 | The collector checks its saved state and its configuration. |
+| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. Only the archive can confirm that no other collector owns these databases. The text says so when the collector can't sign in to the archive, and why. |
+| `outbox-unread` | 503 | The outbox couldn't be read for 30 seconds. |
+| `read-unconfirmed` | 503 | The collector only delivers, and a capture's read may still run on its server. Nobody asks that server, so an operator has to. |
+| `group-needs-operator` | 503 | An earlier read of this group may still run, and the collector can't find out. |
+| `database-changed` | 503 | A saved connection leads to another database than before. The collector no longer reads this one until somebody decides. The other databases go on. |
+| `every-group-held` | 503 | Every group is held, so nothing can be read. |
+| `reads-stopped` | 503 | A schedule is overdue, and in the time that it allows the collector neither tried a read nor decided to wait. |
+| `every-read-failing` | 503 | The reads of every database fail, and none has been complete for 15 minutes. |
+| `analysis-silent` | 503 | The analysis worker hasn't reported for 30 seconds. |
+| `analysis-settings` | 503 | The saved analyses belong to other settings, so no analysis runs. |
+| `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
+| `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
+| `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
+| `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
+| `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
+| `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
+| `columns-missing` | 200 | The warehouse lacks a table or a column that delivery writes, or the ClickHouse user has no right on that table, or a column has another type, so nothing is sent. The text names them. Reads and the archive go on. Delivery asks again after at most five minutes, so add them or grant the right, and leave the collector running. |
+| `columns-unverified` | 200 | The warehouse hasn't answered yet which tables and columns it has, so nothing is sent. The text says why. Reads and the archive go on. Delivery asks again after at most five minutes and starts by itself. |
+| `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
+| `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
+| `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
+| `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
+| `analysis-failed` | 200 | Analyses have failed. |
+| `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
+
+A schedule is overdue when it had no attempt for twice its interval plus its jitter and its time limit. A failed
+attempt counts. A rest after a failure or on a busy server, a wait for room in the outbox and a hold don't count against
+it.
+
+The reads of a database fail when at least one failed and none has been complete for longer than its most frequent
+schedule allows, counted in the same way. One refused read, for example of an optional catalog, doesn't count as long as
+another read of the same database is complete. A busy server, history that isn't ready yet and a full outbox don't count
+either. The log names each failed read and its cause.
+
+On restart, a failed schedule can still be waiting for its saved retry. It can become overdue only after that retry was
+allowed. The saved delay does not count as an attempt or a successful observation, so
+`culprit_collector_schedule_overdue` can already be 1: that metric counts from the last complete read.
 
 Monitor both outbox limits. Subtract `culprit_collector_outbox_captures` and
 `culprit_collector_outbox_connection_controls_pending` from `culprit_collector_outbox_limit_captures`
-to get free slots. A baseline read needs one slot for the capture and one for its connection receipt.
-When fewer than two slots remain, check archive failures and pinned evidence even if byte usage is low.
+to get free slots. A read starts only when its connection receipt, one diagnosis and one analysis fit beside it.
+Diagnoses and analyses are written one after the other, so that is enough for any number of waiting samples.
+Any read except an activity or deadlock poll also leaves room for one more poll, so it is the first to wait. It
+goes on as soon as the archive frees room. With the default read budget a poll needs four free slots and 126 MiB,
+and any other read six slots and 191 MiB, plus 4 MiB for each connection with a sample that waits for its diagnosis.
+When less is free, check archive failures and pinned evidence. The collector doesn't start with limits that would
+refuse one of its scheduled reads even in an empty outbox.
+To change `limits`, edit the configuration and restart the collector. An existing outbox takes the new values. The
+collector refuses lower ones only while the outbox holds more than they allow, or while they leave no room to finish
+the diagnoses that its samples wait for. It names what the outbox holds or needs.
+A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
+reports the event `outbox-full` with the limit that ran out: `captures-full` or `bytes-full`. There is no third limit.
+Whatever the outbox keeps about its captures counts towards its bytes.
+At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
+collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases
+again. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event
+`diagnosis-refused`.
+Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
+have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
+not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
+in the [guide](guide.md#collect-native-telemetry-to-files).
+
+An archive that doesn't answer does not stop the collector either. Reads go on for as long as the outbox has room, and a
+database waits with its diagnoses only when the next one needs evidence from the archive. In a test with five databases
+and 115 schedules, the default of 8,192 captures lasted 95 minutes and took about 111 MiB. A new outbox also has 1 GiB,
+which is 128 KiB for each of the 8,192 captures. Whichever limit is reached first counts, so larger captures shorten
+that time. The event `outbox-full` says which one it was. The service reports the event `archive-unreachable` with the
+seconds so far, again every ten minutes, and `archive-reachable` at the next answer.
+`culprit_collector_archive_silent_seconds` is 0 while the archive answers. At a start without the archive the collector
+reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
+every five seconds, reports the event with `collecting` set to `false`, and `/ready` gives
+the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
+
+A failed sign-in to the archive or to the warehouse has the same effect as a store that doesn't answer: nothing ends,
+and the collector tries again. The log and `/ready` name the reason, and the event `archive-unreachable` has it as
+`sign_in`. An outage of the identity service ends by itself. Something that is wrong for good, for example a missing
+token file, stays there until somebody corrects it.
+
+A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
+in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at
+most for each of them. `culprit_collector_diagnosis_refused_total{connection,reason}` counts these samples.
+
+- `clock-went-back`: the server's clock is behind the last sample, for example after a failover. The sample opens and
+  extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows
+  them. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
+  isn't recorded; if a later sample still shows it, it starts there.
+- `history-missing`: the archive answers, but an object that the diagnosis needs is gone, too large or doesn't match its
+  digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
+  about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
+  object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
+- Any other reason is the rule that the sample broke.
+
+The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
+could leave, or has another range in its place, the outbox has the only copy. It stays there as a quarantined capture with the rule
+`delivery.archive.only_copy`. The event `capture-quarantined` names it, as it does for a capture that the archive
+couldn't take. `culprit collect outbox discard` deletes it for good, so copy its folder `captures/OBSERVATION` first if
+you need the data. An archive that doesn't answer never leads there.
+
+An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a
+database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
+
+A capture in the outbox that is damaged stops the collector, because nothing else may have a copy of it. The message
+names the file. Discard that capture as described below for quarantined ones, then start the collector again. If the
+command refuses, start with an empty outbox directory. The archive then restores the open incidents, and only
+captures that it didn't have yet are lost.
+
+Four ages show where evidence is stuck. All of them count from the end of the capture, so a capture keeps its age when it
+moves on:
+
+- `culprit_collector_outbox_oldest_pending_age_seconds`: a finished capture, until the archive has it.
+  `culprit_collector_outbox_pending_captures` counts these captures.
+- `culprit_collector_archive_oldest_pending_age_seconds`: the one of them that is being archived now.
+- `culprit_collector_delivery_oldest_unsent_age_seconds`: an archived range that delivery knows, until it was sent
+  once. When this one grows, delivery can't send.
+- `culprit_collector_delivery_oldest_pending_age_seconds`: the same, until it is published. When only this one grows,
+  the warehouse has the ranges and doesn't show them yet.
+
+A range that is archived but not yet known to delivery is in none of them. Delivery finds it with its next scan of the
+archive.
+
+An empty outbox has a count of 0 and no age. An outbox that couldn't be read for 30 seconds has neither line, and the
+collector isn't ready.
+
+`culprit_collector_diagnosis_stale{moved}` is 1 while analysis can't get past a capture because its saved history keeps
+changing under it. `moved` names what changed, and `culprit_collector_diagnosis_oldest_pending_age_seconds` counts
+from the end of that capture. The later captures of the same database or shared resource wait behind it, and the
+others go on. Both lines are absent when analysis isn't stuck in this way.
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
-gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
-`[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
-not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
+gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
+`culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
+Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
+`connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation
+completing a historical backfill is not proof that current database telemetry is fresh: use the archived native
+coverage and measurement times for that. `culprit_collector_schedule_untracked_sessions{…,missing}` is 1 for a
+database whose activity polls open no session incidents. `missing="epoch"` means that the server's start time couldn't
+be read, and `missing="member"` means that the server that answered couldn't be identified. Without them the collector
+can't tell whether a session in the next poll is still the same one. The polls keep their rows, and the CLI says the
+same after each poll. Each database is checked by itself, so the others keep their session incidents.
+
+`culprit_collector_followup_delay_milliseconds` is the time from the poll that first saw a wait to the start
+of the first read about it. It shows the latest such follow-up of each target and recipe, and the `schedule` label is
+the recipe's ID. The JSON event of that follow-up has the same number as `followup_delay_ms`. The poll's time
+comes from the database's clock and the start of the read from the collector's, so a difference between the two shows up
+in it.
+
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
 message and any known path. Running service events carry the safe diagnostic.
@@ -2346,20 +2720,48 @@ format and records the business status and per-stream results.
 The delivery and archive SQLite journals store `quarantine_rule` in the range state together with its phase and problem.
 The Outbox stores the rule in `captures.quarantine_rule` in the same transaction as the quarantine. Both save the stable
 rule name or null. A module-and-line locator cannot be saved, and a value that fails the rule-name grammar reads as
-absent. The delivery and archive journals require SQLite format marker 1. The Outbox requires marker 36 and its
-application ID. Owners check the format with a read-only connection before opening the journal for writing.
+absent. Each journal requires the SQLite format marker of this version, and the Outbox also its application ID. Owners check the format with a read-only connection before opening the journal for writing.
 A format refusal preserves the main database and any existing WAL byte-for-byte, including committed frames left
 by a crash. Reading those frames can create or update SQLite's `-shm` file, which indexes the WAL and holds reader
 coordination state. A clean Outbox inspection uses a sidecar-free read while it can hold a shared owner lock.
 An inspection alongside an active owner uses SQLite's coordinated WAL reader. During the owner's WAL setup
 SQLite can create empty sidecars to establish the read snapshot.
 
-After reopening, `culprit outbox status` shows the rule beside each quarantined capture on its page and counts across
-the whole Outbox. `culprit outbox recover` shows the counts and rules of captures it quarantined during recovery. Service
-startup reports the current Outbox, archive and delivery quarantines, including each capture quarantined during
-startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal and gives the
-number omitted. Totals by rule cover every quarantined record, including omitted records. Individual details
-beyond the startup limit for archive and delivery are outside the current CLI status surface.
+Delivery also quarantines a range whose saved manifest or state it can no longer read. The other ranges go on, and the
+archive still has the capture.
+
+When the archive can't read the row of a capture in its journal, it reports the rule, deletes the row and registers the
+capture again from the Outbox. A commit that the store already has is recognized, so nothing is committed twice. If the
+new row can't be read either, or if a file of the capture is damaged or missing, the capture is quarantined in the
+Outbox. The archive then goes on with the next one. Other errors while reading a file are tried again.
+
+The files are read once more before they are deleted here. When they no longer match what the archive has, the capture is
+quarantined and nothing is deleted or overwritten on either side. The event reports the detail `only-archive-intact`,
+because the archive still has the complete copy that was committed. The rule `outbox.archive.manifest_matches` means that
+the files are intact, but that this version of the collector prepares another range from them. So start such a version
+with an empty queue. Otherwise it quarantines the captures that were archived but are still here, mainly the newest
+activity sample of each database. Each of them keeps its slot until you discard it.
+
+A quarantined capture keeps its slot, because the archive never takes it. To give one up, stop the collector and run
+`culprit collect outbox discard DIRECTORY OBSERVATION`. The command shows the rule and since when the capture is
+quarantined, and deletes nothing. Add `--quarantined` to delete its files and the analysis it still owed. If it was the
+record of a failed read, what that read had fetched goes too. A capture that a running investigation or a current
+diagnosis needs is refused. The next start of the collector logs what was discarded as `outbox-discarded`, with the ID,
+the rule and the time. The `outbox-full` event and `culprit collect outbox status` count the quarantined captures.
+
+After reopening, `culprit collect outbox status` shows the rule beside each quarantined capture on its page and counts
+across the whole Outbox. `culprit collect outbox recover` shows the counts and rules of captures it quarantined during
+recovery. Service startup reports the current Outbox, archive and delivery quarantines, including each capture
+quarantined during startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal
+and gives the number omitted. Totals by rule cover every quarantined record, including omitted records. Individual
+details beyond the startup limit for archive and delivery are outside the current CLI status surface.
+
+Ranges that delivery has quarantined stay on the archive's list of unfinished ranges, each in a row of its own. To send
+them again, remove the cause that their rule names, stop the collector and run
+`culprit collect service send-again --config collector.json`. The next start finds them in the archive and delivers them
+like new ones. On Kubernetes, set the replicas to 0 and run the command in a one-off pod with the image, the
+configuration, the volume and the user of the collector. The archive's own quarantines are captures in the Outbox, and
+the command doesn't touch them.
 
 `culprit_collector_quarantined_current` is a gauge grouped by `owner` (`archive`, `delivery`, or `outbox`) and `rule`.
 Each owner tracks up to 128 distinct rule names, groups absent or invalid names under `unknown`, and counts entries
@@ -2404,8 +2806,8 @@ bounded completion without unsolicited rows. The stricter writer scenario requir
 remain observable while all five writer/reader controls are checked. Select it explicitly:
 
 ```sh
-python3 -B dev/smoke-providers.py mssql --test culprit-mssql-provider \
-  activity::page_targets::native_tests::writers::local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources
+python3 -B dev/smoke-providers.py mssql --test culprit-workspace \
+  registry::mssql::native_captures::writers::local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources
 ```
 
 An expired or unqualified wait fails that positive qualification; it does not by itself establish a collector regression.
@@ -2459,7 +2861,7 @@ on release tags). The image runs `/usr/local/bin/culprit` directly, so operators
 without installing a local CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 collect schema --store adx --format json
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json
 ```
 
 The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector`, source in
@@ -2468,11 +2870,44 @@ The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector
 one replica with `ReadWriteOncePod` and `OnDelete` updates, rejects inline secrets in `connections`, and requires
 explicit `activation.sourceQuiescent=true` or `activation.deliveryOnly=true` before `replicaCount=1` renders.
 
-Version 0.7.1 uses outbox journal version 41 and scheduler journal version 26. Before moving from an
-older format, drain delivery, stop the old owner and verify that its source work has stopped. Follow
-the [chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused
-`persistence.generation` and a fresh recovery prefix. Keep both values unchanged on subsequent
-restarts. The journal change needs no additional ADX objects once the v2 schema is installed.
+### Move a collector to 0.7.2
+
+Version 0.7.2 can't open the outbox, the journals or the recovery prefix of 0.7.1. Drain delivery, stop the old
+collector and verify that its source work has stopped. Then follow the
+[chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused `persistence.generation` and a
+fresh recovery prefix. Keep both values unchanged on later restarts.
+
+**Update the warehouse before the first start.** Two tables have a new column: `Purpose` in
+`CulpritCollectorConnectionsV1` and `DatabaseIdentified` in `CulpritPublishedRangesV1`. The collector never changes the
+warehouse. Without them it sends nothing, and `/ready` names them as `columns-missing`. Delivery goes on by itself once
+they are there.
+
+`collect schema --store adx` prints commands for an empty database. For an existing one, turn them into commands that add
+what is missing, and run the result as a database admin:
+
+```sh
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json |
+  jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
+    | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
+    | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
+```
+
+Existing rows stay, and the new columns are empty in them. The ingestion mappings belong to the change, and the collector
+can't see whether they are up to date: a row that ADX accepts without its new column never matches the archive, so its
+range is quarantined. The generated functions
+return only rows that were written with the current tables. Read older rows from the tables themselves.
+
+ClickHouse needs both columns too. The printed `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so add them
+yourself, and replace the views:
+
+```sh
+echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
+ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store clickhouse --format json |
+  jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
+```
+
+### Check the image and the chart
 
 To run the offline container and Helm contract checks locally on a glibc-compatible Linux builder:
 

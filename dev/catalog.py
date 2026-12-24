@@ -7,6 +7,7 @@
     python3 dev/catalog.py prune <code>             drop messages English no longer has, or whose arguments it changed
     python3 dev/catalog.py stale [<code>] [--check]   report changed English and translations without a source fingerprint
     python3 dev/catalog.py ownership --check        check materialized fragments and browser ownership
+    python3 dev/catalog.py ownership --write        move messages to the owner the map now names, in every language
     python3 dev/catalog.py bundle --write           publish bundles and build inputs from owner fragments
     python3 dev/catalog.py review <code>            record that this catalog was reviewed against today's English
     python3 dev/catalog.py track <code>             recover source fingerprints from translation history, once
@@ -50,12 +51,13 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
     "crates/culprit-model/src/i18n/recorded.rs": (
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
-        "Self::Catalog", "Self::Catalog", "Self::Catalog", "Self::Catalog",
+        "Self::Catalog", "Self::Catalog", "Self::Catalog",
     ),
+    # The recorder replays the key `t!` was given.
+    "crates/culprit-model/src/i18n/recording.rs": ("Message::catalog(key)",),
     # Rules and variants selected from checked catalog_key! literals.
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
-    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
-    "crates/culprit-plans/src/insights/query.rs": ("i18n::t(key)",),
+    "crates/culprit-plans/src/insights/mod.rs": ("Message::catalog(key)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
 }
 def browser_catalog_source_dirs(root, manifest):

@@ -52,7 +52,7 @@ fn fixture_from(
         class: None,
         identified_resources: vec![],
         native_type: Some("Lock: relation".into()),
-        elapsed_ms: Some("1000".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1000)),
         owners: vec![],
         resources: None,
     });
@@ -78,7 +78,7 @@ fn fixture_from(
         source: original_source.source.clone(),
         epoch: original.epoch.clone().unwrap(),
         original_observed_at: original.at.clone(),
-        statement_identity: waiter.statement_identity.clone().unwrap(),
+        statement_identity: waiter.statement_identity.clone(),
         original: waiter.clone(),
     };
     assert!(focus.is_blocking_focus());
@@ -236,20 +236,15 @@ fn the_same_activity_rows_cannot_authenticate_another_final_request_guard() {
 }
 
 #[test]
-fn a_retained_lock_needs_one_visible_root_and_the_original_request_edge() {
+fn a_frame_with_a_recorded_lock_names_only_the_observed_session_as_owner() {
     let (source, result, mut rows) = fixture(true);
-    let roster = culprit_portable_roster::builtin_roster();
-    let engine = roster.require(&source.target.engine()).unwrap();
     let lock = crate::blocking::LockWait {
         session: rows[0].key.session.id.clone(),
         object: Some("orders".into()),
         ..Default::default()
     };
-    rows[0].wait.as_mut().unwrap().resources = Some(vec![lock.clone()]);
+    rows[0].wait.as_mut().unwrap().resources = Some(vec![lock]);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-    let graph = crate::blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
-    assert_eq!(graph.chains.len(), 2);
-    assert!(graph.focused_root(frame.context(), frame.native(), &result, true).is_none());
     let edges = ActivityEvidence::blocking_for_frame(&frame);
     let named =
         edges.iter().filter_map(|edge| edge.identified_owner_of(&result.focus.original.key)).collect::<Vec<_>>();
@@ -259,16 +254,6 @@ fn a_retained_lock_needs_one_visible_root_and_the_original_request_edge() {
     rows[0].wait.as_mut().unwrap().owners.truncate(1);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(frame.accepts_focused_blocking(&result));
-    let graph = crate::blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
-    let root = graph.focused_root(frame.context(), frame.native(), &result, true).unwrap();
-    assert_eq!(root.direct_lock(), Some((&rows[1].key, "Lock: relation", &lock)));
-    assert!(graph.focused_root(frame.context(), frame.native(), &result, false).is_none());
-    let mut denied = frame.native().clone();
-    denied.coverage.error_code = Some(culprit_model::error::ErrorCode::PermissionDenied);
-    assert!(graph.focused_root(frame.context(), &denied, &result, true).is_none());
-    let mut other = result.clone();
-    other.focus.original.key.session.generation.push_str("-other");
-    assert!(graph.focused_root(frame.context(), frame.native(), &other, true).is_none());
 }
 
 #[test]
@@ -385,11 +370,11 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
     let (_, result, _) = fixture(true);
     let mut source = frames::source(1);
     source.partition = result.focus.partition;
-    for duration in [None, Some("40000")] {
+    for duration in [None, Some(culprit_model::Counter::new(40_000))] {
         let mut row = result.focus.original.clone();
-        row.elapsed_ms = Some("40000".into());
+        row.elapsed_ms = Some(culprit_model::Counter::new(40_000));
         row.blocking_status = ActivityBlockingStatus::Unknown;
-        row.wait.as_mut().unwrap().elapsed_ms = duration.map(str::to_owned);
+        row.wait.as_mut().unwrap().elapsed_ms = duration;
         let refs = frames::references(&source, std::slice::from_ref(&row));
         let update = observe_diagnostic_activity(
             &source,

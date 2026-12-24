@@ -5,6 +5,7 @@
 //! event normalizer in `super::events`.
 use super::events::{Parsed, ParsedEventXml, RawEvent, normalize_raw_event};
 use super::{ImportedEventLocation, MssqlExtendedEventObservation};
+use chrono::Datelike;
 use culprit_model::{
     deadlock::Deadlock,
     plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem},
@@ -621,29 +622,8 @@ fn format_qpc_utc(clock: SessionClock, qpc: u64) -> Option<String> {
     let unix_100ns = total_ft.checked_sub(FILETIME_UNIX_EPOCH)?;
     let total_secs = i64::try_from(unix_100ns.div_euclid(10_000_000)).ok()?;
     let frac_100ns = unix_100ns.rem_euclid(10_000_000) as u32;
-    let days = total_secs.div_euclid(86_400);
-    let sec_of_day = total_secs.rem_euclid(86_400) as u32;
-    let (year, month, day) = civil_from_days(days);
-    if !(1970..=9999).contains(&year) {
-        return None;
-    }
-    let hour = sec_of_day / 3600;
-    let minute = (sec_of_day % 3600) / 60;
-    let second = sec_of_day % 60;
-    Some(format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{frac_100ns:07}Z"))
-}
-
-fn civil_from_days(days_since_1970: i64) -> (i64, u32, u32) {
-    let z = days_since_1970 + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = i64::from(yoe) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let at = chrono::DateTime::from_timestamp(total_secs, 0).filter(|at| (1970..=9999).contains(&at.year()))?;
+    Some(format!("{}.{frac_100ns:07}Z", at.format("%Y-%m-%dT%H:%M:%S")))
 }
 
 fn bounded_count(buf: &[u8], cur: &mut usize) -> Parsed<usize> {

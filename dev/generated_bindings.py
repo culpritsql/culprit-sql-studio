@@ -17,7 +17,7 @@ ROSTER = frozenset({"Engine.ts", "DatabaseProduct.ts", "engines.json",
 PLAN_MODEL = frozenset(name + ".ts" for name in """
     Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
-    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
+    ActualSummary ActivityClient ClientName Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
     Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue
@@ -30,7 +30,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     RelationalInputProvenance TriggerTiming WorkerSkew
 """.split())
 PLANS = frozenset(name + ".ts" for name in """
-    ChangeKind HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind
+    ChangeKind NodeMatch PlanChange PlanDiff PlanDiffOutcome PlanDiffVerdict PlanRegion Scenario ScenarioKind
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
@@ -64,12 +64,11 @@ NATIVE_PLAN = {
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
         ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
         MssqlManagedInstanceResourceLayout
-        MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
+        LabelledSection MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         PerformanceCounterFamily MssqlResourceGovernorCounterContext
         PerformanceCounterAvailability PerformanceCounterEntry PerformanceCounterReport
-        MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
         InstanceResourceField InstanceResourceGroup InstanceResourceReport MssqlNumaNodeKind NumaNodeEntry
         NumaNodeField NumaNodeFieldAvailability NumaNodePopulationReport NumaNodeReport ProcessCpuIntervalReport
         ProcessCpuPopulationReport ProcessCpuReport SchedulerEntry SchedulerField SchedulerFieldAvailability
@@ -78,8 +77,6 @@ NATIVE_PLAN = {
         CompilationReport QueryStoreDefinitionNamespace QueryStoreDefinitionRead QueryStoreStatementBinding
         QueryStoreStatementExplanation
         CdcReport ChangeFeedReport
-        ConfiguredLogRateEntry ConfiguredLogRateReport ConfiguredLogRateScope HyperscaleLogComponentEntry
-        HyperscaleLogComponentReport PoolSettingField PoolSettingsReport
         CacheEntryContextDifference CacheEntryMemoryExplanation CacheEntryMemoryReport
         CacheEntryPopulationComparison CacheEntryRetainedChange
         CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship
@@ -114,7 +111,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     Digest DigestChanges DigestCounts DigestDay DigestDeadlockPattern DigestDeadlocks DigestDetail
     DigestFinding DigestIndexAdvice DigestIndexCreate DigestIndexDrop DigestMetric DigestQuery DigestTopQuery
     PlanBaseline
-    AdviceQuery CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice
+    AdviceGap AdviceList AdviceQuery AdviceTotals CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice UnjudgedAdvice
     TableAdviceKind
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
@@ -131,14 +128,14 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadCount CatalogPart ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
-    CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
-    NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent ComponentVersion
+    NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
@@ -157,8 +154,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SpaceUsage SpacePart
     IndexUsageScope
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
-    WaitStat WaitSample
-    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
+    WaitStat WaitSample WaitSampleCategory
+    DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure PressureReading StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
     Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric
@@ -167,7 +164,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
-    EventKind EventSource EventAction EventTable EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
+    EventKind EventSource EventAction EventTable EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange WorkloadChange WorkloadDirection
     BlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
@@ -186,7 +183,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecoveryReaderEvidence RecoveryReaderRole
     MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
-    ActivityCaptureHeader DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
+    ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry
@@ -199,9 +196,9 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockingClosureDescription BlockingClosureStatus
     ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
-    ReadQueryMetrics ReadStopCount
+    ReadQueryMetrics ReadStopCount StatementTiming
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
-    CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
+    CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase DeliveryTimes QuarantineCounts
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset protocol/DeclaredDataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
@@ -218,11 +215,11 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WarehouseArtifactText WarehouseArtifactTextCursor WarehouseArtifactTextRead WarehouseCollectorTarget WarehouseDefinitionArtifact
     WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
     WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
-    WarehouseWindowGap WarehouseWindowQuery protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    WarehouseWindowComparison WarehouseWindowComparisonQuery WarehouseWindowGap WarehouseWindowQuery WindowPopulationComparison protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
     DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
     CollectionManifest
-    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport
@@ -250,7 +247,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectedWindowComparison CollectedQueryWindowAnalysis CollectedWindowSection
     BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
     RecipeSubject
-    CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
+    AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
     DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
@@ -286,14 +283,14 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SourceReadExecutionScope
     DerivedFinding
     DerivedDiagnosis
-    DiagnosticAnalysisIssue DiagnosticAttemptReceipt DiagnosticInvestigationEvent
+    DiagnosticAnalysisIssue MissingIdentity DiagnosticAttemptReceipt DiagnosticInvestigationEvent
     DiagnosticInvestigationOutcome
     RecipeCostScope
     StatementCounterSnapshot
     ObjectDefinitionRecord
     SourceAcquisitionSeal CapturedSourceAcquisition SourceOverheadCaptureSummary SourceOverheadReport
     CollectedSourceOverheadAnalysis HistoricalSourceOverhead
-    RecordedProviderAcquisition ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
+    ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
     DiagnosticReport
     HeadKind
     ConnectionSecurity ConnectionSecurityInfo
@@ -447,14 +444,14 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
-            ContentionBaseline EscalationBaseline
+            ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
-            ReadPhaseAccounting MssqlQualificationReadWork
+            PhaseSessionWork ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
-            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
+            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation

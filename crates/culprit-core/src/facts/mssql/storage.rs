@@ -4,6 +4,7 @@ use culprit_model::Coverage;
 use culprit_mssql::{
     operations::storage::{FILE_CAPACITY, OperationalSample, OperationalScan, SequenceReading},
     resources::{files::MssqlDatabaseFile, space::SpaceReading},
+    suspect_pages::SuspectPagesRead,
 };
 
 impl OperationalSample for Observation {
@@ -19,8 +20,8 @@ impl OperationalSample for Observation {
 }
 
 impl SnapshotNative {
-    pub(super) fn bind_storage(&mut self, scan: OperationalScan) -> Coverage {
-        let evidence = scan.into_evidence::<Observation>();
+    pub(super) fn bind_storage(&mut self, scan: OperationalScan) -> (Coverage, Option<SuspectPagesRead>) {
+        let evidence = scan.into_evidence();
         if let Some(read) = &evidence.storage {
             self.observations.extend(read.projected_spaces().map(Observation::from_space));
         }
@@ -31,8 +32,7 @@ impl SnapshotNative {
                 ObservationBody::Engine(MssqlFact::Storage(Box::new(read)).into()),
             ));
         }
-        self.suspect_pages = evidence.suspect_pages;
-        evidence.coverage
+        (evidence.coverage, evidence.suspect_pages)
     }
 }
 
@@ -94,6 +94,7 @@ mod tests {
                         result: Ok(OperationalRows::Files {
                             spaces,
                             files: vec![serde_json::from_value(fixture["file"].clone()).unwrap()],
+                            unread_counts: Vec::new(),
                         }),
                     },
                     SettledOperation {
@@ -105,7 +106,7 @@ mod tests {
                 coverage: Coverage::default(),
             };
             let mut bound = SnapshotNative::empty(engine_ids::MSSQL);
-            let coverage = bound.bind_storage(scan);
+            let (coverage, _) = bound.bind_storage(scan);
             let observations = &bound.observations;
             let sequences: Vec<_> = observations.iter().filter_map(|row| row.body.sequence()).collect();
             assert_eq!(sequences, [&sequence.capacity]);
@@ -138,7 +139,7 @@ mod tests {
         use culprit_mssql::operations::storage::OperationalRows;
         use culprit_mssql::sources::SEQUENCE_CAPACITY;
 
-        let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new() };
+        let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new(), unread_counts: Vec::new() };
         let sequences = || OperationalRows::Sequences(Vec::new());
         assert!(files().into_samples::<crate::Observation>(FILE_CAPACITY.name).unwrap().is_empty());
         assert!(files().into_samples::<crate::Observation>(LOG_CAPACITY.name).is_err());

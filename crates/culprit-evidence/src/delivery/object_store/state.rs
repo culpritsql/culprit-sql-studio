@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 pub const ROOT_KEY: &str = "recovery.json";
 pub const MAX_ROOT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_INDEX_BYTES: usize = 2048;
-pub const MAX_RECOVERY_PAGE: u32 = 128;
+/// Goes up whenever a collector would misread the root of the one before it.
+pub const ROOT_FORMAT: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -37,16 +38,23 @@ impl CommitIndex {
         format!("ranges/{}.json", self.range_id)
     }
     pub fn order_key(&self) -> String {
-        format!("commits/{:020}.json", self.order)
+        order_key(self.order)
     }
     pub fn manifest_key(&self) -> String {
-        format!("manifests/{}.json", self.manifest_digest)
+        manifest_key(&self.manifest_digest)
     }
+}
+pub fn order_key(order: u64) -> String {
+    format!("commits/{order:020}.json")
+}
+pub fn manifest_key(digest: &str) -> String {
+    format!("manifests/{digest}.json")
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
+    pub format: u32,
     pub store_id: String,
     pub contract: Contract,
     pub epoch: u64,
@@ -67,6 +75,7 @@ impl Root {
                 .map_err(|_| locate_error!(integrity()))?,
         );
         Ok(Self {
+            format: ROOT_FORMAT,
             store_id,
             contract,
             epoch: 0,
@@ -131,31 +140,20 @@ impl Root {
         }
         Ok(())
     }
-    pub fn head_id(&self) -> Option<&str> {
-        self.head.as_ref().map(|head| head.range_id.as_str())
-    }
-}
-
-/// A traversal freezes its upper boundary. Concurrent commits appear in the next traversal.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecoveryCursor {
-    pub store_id: String,
-    pub after: u64,
-    pub head: CommitIndex,
-    pub high_sequence: u64,
-}
-impl RecoveryCursor {
-    pub fn validate(&self, root: &Root) -> Result<()> {
-        self.head.validate(&root.store_id)?;
-        if self.store_id != root.store_id
-            || self.after >= self.head.order
-            || self.high_sequence != self.head.high_sequence
-            || self.high_sequence > root.high_sequence
-            || root.head.as_ref().is_none_or(|head| head.order < self.head.order)
-        {
-            return Err(locate_error!(integrity()));
+    pub fn require_committed(&self, index: &CommitIndex) -> Result<()> {
+        if self.head.as_ref().is_none_or(|head| index.order > head.order) {
+            return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
         }
         Ok(())
+    }
+    /// The commit of a range, given the index that is saved for it. The newest commit may still lack its own.
+    pub fn committed(&self, range_id: &str, saved: Option<CommitIndex>) -> Result<Option<CommitIndex>> {
+        match saved {
+            Some(index) => self.require_committed(&index).map(|()| Some(index)),
+            None => Ok(self.head.as_ref().filter(|head| head.range_id == range_id).cloned()),
+        }
+    }
+    pub fn head_id(&self) -> Option<&str> {
+        self.head.as_ref().map(|head| head.range_id.as_str())
     }
 }

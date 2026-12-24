@@ -1,5 +1,5 @@
 use culprit_model::cleanup_report::{CleanupExplanation, CleanupMechanism, CleanupReference};
-use culprit_model::{Metric, t};
+use culprit_model::{Counter, Metric, t};
 use culprit_model::{
     i18n::{Message, ReportText},
     message,
@@ -54,7 +54,7 @@ impl DatabaseTransactionContext {
     /// The caller has validated this original row's database qualification and native membership.
     fn classify(transaction: &MssqlCleanupTransaction) -> Self {
         if transaction.snapshot_isolation == Some(true) {
-            match transaction.log_record_count.as_deref().and_then(|value| value.parse::<u64>().ok()) {
+            match transaction.log_record_count.map(Counter::get) {
                 Some(0) => Self::SnapshotWithoutLoggedWork,
                 Some(_) => Self::SnapshotWithLoggedWork,
                 None => Self::SnapshotWithUnknownLoggedWork,
@@ -113,17 +113,17 @@ impl TransactionRole {
 fn context(transaction: &MssqlCleanupTransaction, role: TransactionRole, metrics: &mut Vec<Metric>) {
     let role_label = role.label();
     for (field, value) in [
-        ("session_id", Some(transaction.session.id.as_str())),
-        ("session_generation", Some(transaction.session.generation.as_str())),
-        ("transaction_id", Some(transaction.transaction.id.as_str())),
-        ("transaction_generation", Some(transaction.transaction.generation.as_str())),
-        ("observed_time_without_offset", Some(transaction.observed_time_without_offset.as_str())),
-        ("transaction_age_seconds", transaction.age_seconds.as_deref()),
-        ("log_record_count", transaction.log_record_count.as_deref()),
-        ("log_bytes_used", transaction.log_bytes_used.as_deref()),
-        ("begin_lsn", transaction.begin_lsn.as_deref()),
-        ("transaction_sequence_number", transaction.transaction_sequence_number.as_deref()),
-        ("versioning_age_seconds", transaction.versioning_age_seconds.as_deref()),
+        ("session_id", Some(transaction.session.id.clone())),
+        ("session_generation", Some(transaction.session.generation.clone())),
+        ("transaction_id", Some(transaction.transaction.id.clone())),
+        ("transaction_generation", Some(transaction.transaction.generation.clone())),
+        ("observed_time_without_offset", Some(transaction.observed_time_without_offset.clone())),
+        ("transaction_age_seconds", transaction.age_seconds.map(String::from)),
+        ("log_record_count", transaction.log_record_count.map(String::from)),
+        ("log_bytes_used", transaction.log_bytes_used.map(String::from)),
+        ("begin_lsn", transaction.begin_lsn.clone()),
+        ("transaction_sequence_number", transaction.transaction_sequence_number.map(String::from)),
+        ("versioning_age_seconds", transaction.versioning_age_seconds.map(String::from)),
     ] {
         if let Some(value) = value {
             metrics.push(

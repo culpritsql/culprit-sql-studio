@@ -20,6 +20,7 @@ use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::{ObjectRead, WriteCondition};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite};
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::{
     sync::{Arc, OnceLock},
@@ -32,7 +33,8 @@ pub const STORAGE_AUDIENCE: &str = "https://storage.azure.com/";
 pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_PARALLEL_REQUESTS: usize = 4;
+/// The collector archives as many captures side by side.
+const MAX_PARALLEL_REQUESTS: usize = 8;
 
 #[async_trait]
 trait BlobAuthorization: Send + Sync {
@@ -55,7 +57,8 @@ struct BearerAuthorization(Arc<dyn BearerTokenProvider>);
 #[async_trait]
 impl BlobAuthorization for BearerAuthorization {
     async fn authorize(&self) -> Result<Box<dyn RequestSigner>> {
-        Ok(Box::new(BearerRequestSigner(self.0.bearer_token(STORAGE_AUDIENCE).await?)))
+        let token = self.0.bearer_token(STORAGE_AUDIENCE).await.map_err(|cause| SignIn::Archive.failed(cause))?;
+        Ok(Box::new(BearerRequestSigner(token)))
     }
 }
 
@@ -127,8 +130,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
+        // The wait for a free slot can outlast the token, so it comes first.
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport_error())?;
         let request = http::BlobRequest::new(self.endpoint.clone(), path, self.authorization().await?);
-        reader::download(self.requests.clone(), move || {
+        reader::download(permit, move || {
             request.download().map(|download| {
                 download.map(|(response, etag, bytes)| reader::Download {
                     etag,
@@ -169,25 +174,24 @@ impl From<WriteCondition<'_>> for Condition {
         }
     }
 }
+fn etag(headers: &ureq::http::HeaderMap) -> Option<String> {
+    let etag = headers.get("ETag")?.to_str().ok()?;
+    (!etag.is_empty() && etag.len() <= 256).then(|| etag.to_owned())
+}
 fn response_metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)> {
     let headers = response.headers();
     if headers.contains_key("Content-Range") || headers.get("Content-Encoding").is_some_and(|value| value != "identity")
     {
         return Err(DeliveryProblem::Integrity.error());
     }
-    let etag = headers
-        .get("ETag")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty() && value.len() <= 256)
-        .ok_or_else(transport_error)?
-        .to_owned();
+    let etag = etag(headers).ok_or_else(transport_error)?;
     let bytes = headers
         .get("Content-Length")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(transport_error)?;
     if bytes > MAX_RANGE_BYTES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(DeliveryProblem::Integrity.error());
     }
     Ok((etag, bytes))
 }

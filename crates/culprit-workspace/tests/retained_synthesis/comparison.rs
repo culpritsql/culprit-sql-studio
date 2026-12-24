@@ -1,33 +1,15 @@
 //! Every comparison starts from the existing canonical proof/EOF owner, never a fabricated Workload or capture.
 use super::{analyze_window, capture, case, standard, window};
 use crate::capture_fixtures::query_cohorts::QueryCohortCase;
-use crate::capture_fixtures::window::{move_interval, rebind};
+use crate::capture_fixtures::window::{move_interval, rebind, scale_duration};
 use culprit_core::telemetry::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_core::{CollectedQueryWindowAnalysis, CollectedWindowComparison};
 use culprit_model::derived_diagnosis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
 use culprit_model::workload::TimelineSource;
-use culprit_model::{
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
-    time::canonical_time,
-};
+use culprit_model::{runtime_measurement::RuntimeMetricKey, time::canonical_time};
 use culprit_protocol::CollectedComparisonGap;
 use culprit_protocol::{CollectionTarget, QueryHistoryPopulationBinding};
 
-fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {
-    for row in rows {
-        if let TelemetryRecord::QueryRuntime(runtime) = row {
-            let duration = runtime.metrics.iter_mut().find(|metric| metric.key == RuntimeMetricKey::Duration).unwrap();
-            duration.average = duration.average.map(|value| value * factor);
-            for endpoint in [&mut duration.minimum, &mut duration.maximum, &mut duration.last].into_iter().flatten() {
-                let MeasurementValue::Real(value) = endpoint else {
-                    panic!("this controlled duration corpus uses native float endpoints")
-                };
-                *value *= factor;
-            }
-            duration.standard_deviation = duration.standard_deviation.map(|value| value * factor);
-        }
-    }
-}
 fn comparison(result: &CollectedQueryWindowAnalysis) -> &CollectedWindowComparison {
     assert_eq!(result.sections.len(), 1);
     &result.sections[0].comparison
@@ -96,7 +78,7 @@ async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_
     let (source, mut rows) = case(7, Some("controlled-native-database-epoch"));
     for row in &mut rows {
         if let TelemetryRecord::QueryRuntime(runtime) = row {
-            runtime.executions = (runtime.executions.parse::<u64>().unwrap() * 2).to_string();
+            runtime.executions = culprit_model::Counter::new(runtime.executions.get() * 2);
         }
     }
     let after = capture(source, rows, 2).await;

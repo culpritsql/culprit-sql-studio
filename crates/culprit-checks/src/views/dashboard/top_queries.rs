@@ -30,7 +30,11 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
     let three: f64 = top.iter().take(3).map(|c| c.share).sum();
     let five: f64 = top.iter().map(|c| c.share).sum();
     let takeaway = if first >= 0.3 {
-        t!("view.dashboard.top_queries.one", share = format::percent(first), query = query_handle(top[0].query))
+        t!(
+            "view.dashboard.top_queries.one",
+            share = format::percent(first),
+            query = query_handle(top[0].query, queries.grammar)
+        )
     } else if three >= 0.6 && top.len() >= 3 {
         t!("view.dashboard.top_queries.three", share = format::percent(three))
     } else if top.len() >= 5 {
@@ -39,14 +43,15 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         t!(
             "view.dashboard.top_queries.few",
             n = top.len(),
-            count = top.len().to_string(),
+            count = format::digits(top.len().to_string()),
             share = format::percent(five)
         )
     };
     let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
     let stopped = top.iter().filter(|c| c.is_history && !ran_once(c.query)).count();
     let over = crate::summary::findings::longest_scan_span(w, top.iter().map(|c| c.query));
-    let (n, count) = (w.query_count as usize, (w.query_count as usize).to_string());
+    let n = w.query_count as usize;
+    let count = format::digits(n.to_string());
     let mut detail = vec![match over {
         Some(scans) => t!(
             "view.dashboard.top_queries.tracked_over_scans",
@@ -60,7 +65,7 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
     match stopped {
         0 => {}
         n if n == top.len() => detail.push(t!("view.dashboard.top_queries.all_stopped")),
-        n => detail.push(t!("view.dashboard.top_queries.some_stopped", n = n, count = n.to_string())),
+        n => detail.push(t!("view.dashboard.top_queries.some_stopped", n = n, count = format::digits(n.to_string()))),
     }
     tile.detail = Some(detail.join(" "));
     tile.metrics = vec![
@@ -88,13 +93,13 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         .map(|c| {
             let q = c.query;
             let label = if ran_once(q) {
-                t!("view.dashboard.top_queries.ran_once", query = query_handle(q))
+                t!("view.dashboard.top_queries.ran_once", query = query_handle(q, queries.grammar))
             } else if c.is_history {
-                t!("view.dashboard.top_queries.stopped", query = query_handle(q))
+                t!("view.dashboard.top_queries.stopped", query = query_handle(q, queries.grammar))
             } else {
-                query_handle(q)
+                query_handle(q, queries.grammar)
             };
-            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label).named("query");
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(q.id.clone());
@@ -103,3 +108,6 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         .collect();
     tile
 }
+
+#[cfg(test)]
+mod tests;

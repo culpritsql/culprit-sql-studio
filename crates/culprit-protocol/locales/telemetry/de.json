@@ -2,7 +2,10 @@
   "_meta": {
     "source_hashes": {
       "collection.admission.about": "83ec563b8e202965934a0a448509582f905fdda9bfcf2cc4521e41bc92ccd464",
+      "collection.admission.accept_database": "7d61311fb740591df0ad102c123a6f251696cffee1df0b035b1b5458f3ec2fbc",
+      "collection.admission.accept_database_state": "ca4aa636f5b82ee043d740bfe7bf0bd55f5d8cada30db9f9064fcea3c7530ba8",
       "collection.admission.acknowledge": "fa23be36aeb5a81847b94fe487cfa6ffdc5e4b1b889b6ac6856f0465763357f3",
+      "collection.admission.database_accepted": "afb34a1c0842c84fbe59c417421aa9d35e13ab4c178559c236cf6a556622008a",
       "collection.admission.pending": "599e888073545324c629fb728c4e1877a4d3511efbe445c9efeb34986e1245f2",
       "collection.admission.pending_test": "c69531600f739c9e1683eabaefcb2f956bfc988e549c6604cfc58b542b827df0",
       "collection.admission.quiet": "df3fcba69a40dc3d141c9bf4ab873827328b17539fed62b96aa6daafd995faaf",
@@ -66,7 +69,6 @@
       "native_logs.not_regular_file": "4bbf3d4e5905df935b7bb846d12a082364718f0b8c6136602a1bc1eb118bb5b3",
       "native_logs.partial": "63a6e5877a075b691e9aa3e3c73c5730a232c4a08113661ad70c172bf9687d74",
       "native_logs.read_failed": "c51b95ed7b495f0e4b5ac31d01333ef130625c395100c409ec32369787bacae3",
-      "native_logs.unsupported_format": "fea6b05e32b884296b2fc773f992181879af958dc1decf7c092a1c85a5836187",
       "recipe_qualification.cli.about": "92072fe5d10f3a2cb3d4c6aff71ea93cf0757deb3ebb81238bb903b0d18e7e15",
       "recipe_qualification.cli.inspect": "4348d675a7ddc16fce522a953c9cdb7b05ca6f8fd5435e633fe472774fed76ce",
       "recipe_qualification.cli.revoke": "9a676e81cad6009ea5ba4795859b8d536b2df84cfdd963cccf29768345435f12",
@@ -85,11 +87,15 @@
       "resources.cli.scope": "54d6b119e4759a41e77124f940a42bafc00019f5da3ab058c5c9dd1de52be10f",
       "resources.cli.summary": "8942e69b8bbddb60d0d7ddd29f175eded4819af2b8a19fcb7ff5125b94d9ccd2",
       "resources.cli.unavailable": "28d0f58c8243221d14e6cd8eeb369a17619d5413c84c27de7112c2d14760fa22",
-      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1"
+      "resources.cli.until": "2be2f9b60155cc6dc05faae3886c5b7893dfc51a8fbb8b4b6f07dce48086f0e1",
+      "resources.request.invalid_field": "32370dff78c3026b77fdd9e9f5772b003f508169f7cea159ad7d7612e909d31c"
     }
   },
   "collection.admission.about": "Sicherheitsstatus der Erfassung des Arbeitsbereichs prüfen oder bestätigen.",
+  "collection.admission.accept_database": "Akzeptieren, dass eine gespeicherte Verbindung jetzt zu einer anderen Datenbank führt. Der Collector erfasst sie dann von Anfang an.",
+  "collection.admission.accept_database_state": "Zustandsverzeichnis des wartenden Collectors, wie es sein Protokoll und /ready zeigen.",
   "collection.admission.acknowledge": "Das geprüfte Ende der Datenbankarbeit für eine Beobachtung bestätigen.",
+  "collection.admission.database_accepted": "{database} wurde für {connection} akzeptiert. Ein laufender Collector erfasst sie innerhalb einer Minute von Anfang an, ein angehaltener beim nächsten Start.",
   "collection.admission.pending": "Beobachtung {observation} blockiert die Erfassung für die gespeicherte Verbindung, die als {connection} aufgezeichnet wurde.",
   "collection.admission.pending_test": "Die Erfassung wird durch die Beobachtung {observation} aus einem Test einer ungespeicherten Verbindung blockiert.",
   "collection.admission.quiet": "Für diesen Arbeitsbereich ist keine ungeklärte Datenbankarbeit vermerkt.",
@@ -153,7 +159,6 @@
   "native_logs.not_regular_file": "Wählen Sie eine reguläre lokale Logdatei; Geräte, Pipes und Verzeichnisse werden nicht unterstützt.",
   "native_logs.partial": "Das bereitgestellte Log wurde nicht vollständig decodiert. Erhaltene Zeilen sind nur positive Belege; prüfen Sie die Lese- und Parsinggrenzen.",
   "native_logs.read_failed": "Die bereitgestellte lokale Logdatei konnte nicht gelesen werden.",
-  "native_logs.unsupported_format": "Dieser Build unterstützt das gewählte native Protokollformat nicht.",
   "recipe_qualification.cli.about": "Qualifikationen für eine gespeicherte Verbindung messen und verwalten",
   "recipe_qualification.cli.inspect": "Für diese gespeicherte Verbindung ausgestellte Qualifikationen anzeigen",
   "recipe_qualification.cli.revoke": "Die Qualifikation der Erfassungsroutine dieser gespeicherten Verbindung widerrufen und ihre Nachweisaufbewahrung freigeben",
@@ -172,5 +177,6 @@
   "resources.cli.scope": "Veröffentlichte Datenbankbeobachtungen, die spätestens zu {as_of} erfasst wurden. Diese Seite beschreibt weder einen vollständigen Bestand noch den aktuellen Zustand der Datenbanken.",
   "resources.cli.summary": "{n, plural, one {{count} authentifizierte Beobachtung} other {{count} authentifizierte Beobachtungen}}.",
   "resources.cli.unavailable": "Einige ausgewählte Kandidaten konnten nicht als veröffentlichte Originale authentifiziert werden; ihre Identitäten sind nicht verfügbar.",
-  "resources.cli.until": "Ende des UTC-Erfassungsfensters (erfordert --from)."
+  "resources.cli.until": "Ende des UTC-Erfassungsfensters (erfordert --from).",
+  "resources.request.invalid_field": "Das Archiv kann diese Anfrage nicht beantworten, weil das Feld {field} ungültig ist."
 }

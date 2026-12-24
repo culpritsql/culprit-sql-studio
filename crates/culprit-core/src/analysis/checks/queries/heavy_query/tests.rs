@@ -9,7 +9,7 @@ use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, QueryProof, Remedy, RunsLever, TitleForm, Verify, WaitOn,
-    WaitWords, dominant_wait, or_across_tables, rows_labels, session_fix,
+    WaitWords, dominant_wait, rows_labels, session_fix,
 };
 use culprit_model::fix::Fix;
 use culprit_model::format;
@@ -53,7 +53,7 @@ fn with_context<T>(
     let pair = draft.checked_pair().expect("portable test snapshot");
     let base = pair.base();
     let supplied = culprit_check_kit::Contributions::default();
-    let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
+    let scan = Scan::open(base, access.resolved(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
@@ -83,7 +83,8 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let roster = culprit_portable_roster::builtin_roster();
     let access = test_access(snapshot);
     let supplied = culprit_check_kit::Contributions::default();
-    let scan = Scan::open(pair.base(), access.resolved(), &supplied).unwrap();
+    let scan =
+        Scan::open(pair.base(), access.resolved(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
@@ -100,7 +101,8 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let source = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let supplied = culprit_check_kit::Contributions::default();
     let pair = snapshot.checked_pair().unwrap();
-    let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    let scan =
+        Scan::open(pair.base(), source.engine(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let heavy = bind(source, catalog.clone()).unwrap();
     let log = crate::analysis::checks::signals::log_volume::bind(source, catalog);
@@ -110,7 +112,8 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let mut other = snapshot.clone();
     other.indexes.clear();
     let pair = other.checked_pair().unwrap();
-    let foreign = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    let foreign =
+        Scan::open(pair.base(), source.engine(), &supplied, crate::engines::builtin_analysis_policies()).unwrap();
     assert!(heavy.decide(&foreign).is_err());
     assert!(log.decide(&foreign).is_err());
 }
@@ -596,7 +599,7 @@ fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
         source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
-        reason: Some(culprit_model::LocalizedText::raw("permission denied for pg_index")),
+        reason: Some(culprit_model::LocalizedText::engine("permission denied for pg_index")),
     });
     let unknown = scan_fix_on(&unavailable, 2.0);
     assert!(!unknown.summary.contains("has no index"), "unavailable definitions do not prove absence");
@@ -670,17 +673,6 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     }
     crate::analysis::plan_fixture::edit(&mut plan, |fixture| seek(&mut fixture.root));
     assert!(runs_cheaply(&plan));
-}
-
-#[test]
-fn an_or_across_tables_is_told_from_one_within_a_table() {
-    assert!(or_across_tables("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))"));
-    assert!(or_across_tables(
-        "[db].[app].[messages].[tenant_id]=[@par0] OR [db].[app].[conversations].[account_id]=[@par1]"
-    ));
-    assert!(!or_across_tables("((a.status = 1) OR (a.status = 2)) AND b.id = a.owner_id"));
-    assert!(!or_across_tables("(s.label = 'black or white') AND (a.id = s.app_id)"));
-    assert!(!or_across_tables("(a.deleted_at IS NULL)"));
 }
 
 #[test]
@@ -1082,8 +1074,11 @@ fn with_scans_of(mut s: Snapshot, id: &str, runs: f64, time_ms: f64) -> Snapshot
         }))
         .expect("timeline"),
     );
-    query_mut(&mut s, id).trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    query_mut(&mut s, id).trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(time_ms); 3],
+        executions: vec![Some(runs); 3],
+        ..Default::default()
+    });
     s
 }
 
@@ -1598,11 +1593,8 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
 /// `s` with these triggers on products (`name:events`).
 fn with_triggers(mut s: Snapshot, triggers: &[&str]) -> Snapshot {
     let products = s.tables.iter_mut().find(|t| t.name == "products").expect("products");
-    products.storage = Some(crate::TableStorage {
-        base: culprit_model::catalog::TableStorage {
-            options: triggers.iter().map(|t| format!("trigger={t}")).collect(),
-            ..Default::default()
-        },
+    products.storage = Some(culprit_model::catalog::TableStorage {
+        options: triggers.iter().map(|t| format!("trigger={t}")).collect(),
         ..Default::default()
     });
     s
@@ -1928,7 +1920,9 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     crate::analysis::plan_fixture::edit(plan, |plan| guess(&mut plan.root, hot));
     add("lead/step-costed-highest", s, "5308963031944094559");
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
-    let s = measured_query_on(&culprit_portable_roster::engine_ids::MYSQL, lookups_for_nothing(), "7");
+    let mut s = measured_query_on(&culprit_portable_roster::engine_ids::MYSQL, lookups_for_nothing(), "7");
+    let q = query_mut(&mut s, "7");
+    q.text = q.text.replace(['[', ']'], "`");
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
     crate::analysis::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {

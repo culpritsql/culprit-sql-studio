@@ -5,6 +5,8 @@ use crate::local_source::Context;
 use crate::operations::full_text_populations::{FullTextPopulationFrame, MssqlFullTextPopulationTarget};
 use crate::operations::full_text_populations::{FullTextPopulationOrigin, MAX_FULL_TEXT_POPULATIONS};
 use crate::row::invalid_data;
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
@@ -35,9 +37,10 @@ pub struct Capture {
     original: Option<(Context, String)>,
 }
 
-impl Capture {
-    pub fn new(target: MssqlFullTextPopulationTarget, limit: u32, host: String, port: u16) -> Self {
-        Self { host, port, target, limit, original: None }
+impl FrozenRequest for MssqlFullTextPopulationTarget {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, target: self, limit: budget.max_snapshot_rows, original: None })
     }
 }
 pub fn require_owner(context: &Context, target: &MssqlFullTextPopulationTarget) -> Result<native::StatePermission> {

@@ -16,14 +16,19 @@ mod tests {
     use super::{PlanRegression, run};
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::t;
-    use culprit_mssql::plan_replacement::{recovery_problem, replaced_plan};
 
     fn plan_regression_timeline(snapshot: &Snapshot) -> culprit_model::finding::PlanTimelineWording {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let resolved = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
-        let scan = culprit_checks::open_scan(&roster, inputs.base(), &contributions).unwrap();
+        let scan = culprit_checks::open_scan(
+            &roster,
+            inputs.base(),
+            &contributions,
+            crate::engines::builtin_analysis_policies(),
+        )
+        .unwrap();
         let mut findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
         findings.iter_mut().find(|f| f.id == "plan-regression:8").unwrap().facts.plan_timeline.take().unwrap()
     }
@@ -82,43 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_workload_leaves_plan_recovery_unverified_in_the_requested_language() {
-        let mut snapshot = replaced();
-        snapshot.workload = None;
-        let baseline = culprit_model::reports::digest::PlanBaseline {
-            query: "8".into(),
-            mean_ms: 9.0,
-            observed_until: "2026-10-11T12:13:00Z".into(),
-        };
-        let reason = |language| {
-            culprit_model::i18n::scope(language, || {
-                recovery_problem(&baseline, snapshot.workload.as_ref(), &snapshot.sources).unwrap()
-            })
-        };
-        assert_eq!(
-            reason("en"),
-            "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline."
-        );
-        assert_ne!(reason("de"), reason("en"));
-    }
-
-    #[test]
-    fn a_replacement_needs_distinct_plan_ids_and_chronological_intervals() {
-        let baseline = replaced();
-        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
-        assert!(replaced_plan(query.workload_plans()).is_some());
-        let mut same = query.clone();
-        same.plans[1].id = same.plans[0].id.clone();
-        assert!(replaced_plan(same.workload_plans()).is_none());
-        for index in 0..query.plans.len() {
-            let mut changed = query.clone();
-            let plan = &mut changed.plans[index];
-            std::mem::swap(&mut plan.first_seen, &mut plan.last_seen);
-            assert!(replaced_plan(changed.workload_plans()).is_none());
-        }
-    }
-
-    #[test]
     fn ambiguous_tables_are_not_proof_a_regressed_plan_read_a_dropped_table() {
         let mut snapshot = replaced();
         let mut alias = snapshot.tables.iter().find(|t| t.name == "orders").unwrap().clone();
@@ -129,25 +97,13 @@ mod tests {
             let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
             let slots = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
-            let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+            let scan =
+                culprit_checks::open_scan(&roster, inputs.base(), &slots, crate::engines::builtin_analysis_policies())
+                    .unwrap();
             let findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
             let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
             assert!(regression.facts.nothing_to_check.is_none());
             snapshot.tables.reverse();
-        }
-    }
-
-    #[test]
-    fn unforced_advice_requires_native_false_for_both_observed_plans() {
-        let baseline = replaced();
-        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
-        assert!(replaced_plan(query.workload_plans()).is_some());
-        for index in 0..query.plans.len() {
-            for unknown_or_forced in [None, Some(true)] {
-                let mut changed = query.clone();
-                changed.plans[index].is_forced = unknown_or_forced;
-                assert!(replaced_plan(changed.workload_plans()).is_none());
-            }
         }
     }
 
@@ -179,7 +135,8 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let mut snapshot = replaced();
         let mut observed = |options| {
-            snapshot.tuning = Some(TuningAdvice { automatic_tuning: options, ..Default::default() });
+            snapshot.mssql_mut().unwrap().tuning =
+                Some(TuningAdvice { automatic_tuning: options, ..Default::default() });
             let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = ScanInputs::new(source).unwrap();
             let contributions = inputs.contributions(Default::default()).unwrap();
@@ -223,7 +180,7 @@ mod tests {
             script: Some("EXEC raw_native_plan_script".into()),
             ..Default::default()
         };
-        snapshot.tuning = Some(TuningAdvice {
+        snapshot.mssql_mut().unwrap().tuning = Some(TuningAdvice {
             plan_scope: QueryStoreScope::Local,
             automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
@@ -278,7 +235,9 @@ mod tests {
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
         let slots = inputs.contributions(supplied).unwrap();
-        let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+        let scan =
+            culprit_checks::open_scan(&roster, inputs.base(), &slots, crate::engines::builtin_analysis_policies())
+                .unwrap();
         let regression = PlanRegression::bind(inputs.base());
         assert!(std::ptr::eq(
             crate::analysis::checks::KitCheck::declaration(&super::PlanRegressionCheck),
@@ -287,14 +246,16 @@ mod tests {
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let optimizer = super::super::optimizer_inputs(resolved, catalog).unwrap();
         let advice = culprit_mssql::workload_advice::tuning::TuningCheck::bind(optimizer);
-        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
+        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap().listed;
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
         let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;
         assert!(owner_facts.plan_change.is_some());
         assert_eq!(owner_facts.plan_baseline, live_regression.facts.plan_baseline);
 
         let copy = live.snapshot.checked_pair().unwrap();
-        let other_scan = culprit_checks::open_scan(&roster, copy.base(), &slots).unwrap();
+        let other_scan =
+            culprit_checks::open_scan(&roster, copy.base(), &slots, crate::engines::builtin_analysis_policies())
+                .unwrap();
         assert!(culprit_checks::analyze(&other_scan, &roster, &[&regression]).is_err());
         assert!(culprit_checks::analyze(&other_scan, &roster, &[&advice]).is_err());
     }

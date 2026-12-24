@@ -97,7 +97,11 @@ pub async fn tables(conn: &mut impl crate::reads::session::QueryRead, db: &str) 
         .collect()
 }
 
-pub async fn columns(conn: &mut impl crate::reads::session::QueryRead, db: &str) -> Result<Vec<ColumnInfo>> {
+pub async fn columns(
+    conn: &mut impl crate::reads::session::QueryRead,
+    db: &str,
+    probe: &Probe,
+) -> Result<Vec<ColumnInfo>> {
     let rows = query_with(conn, &catalog::columns_query(true), vec![Value::from(db)]).await?;
     let mut columns = Vec::with_capacity(rows.len());
     let mut collations = Vec::with_capacity(rows.len());
@@ -107,13 +111,16 @@ pub async fn columns(conn: &mut impl crate::reads::session::QueryRead, db: &str)
         else {
             return Err(crate::reads::native::invalid());
         };
+        let default = r.text("default_value").map(|value| {
+            crate::catalog::default_sql(value, &data_type, extra.as_deref(), probe.flavor, &probe.version)
+        });
         columns.push(ColumnInfo {
             schema: db.to_string(),
             table,
             name,
             data_type,
             nullable,
-            default: r.text("default_value"),
+            default,
             generated: extra.is_some_and(|extra| extra.to_ascii_lowercase().contains("auto_increment")),
             ordinal,
         });
@@ -212,6 +219,7 @@ pub async fn indexes(
             filter: None,
             is_unique: unique,
             is_primary_key: primary,
+            is_exclusion: false,
             is_clustered: clustered,
             is_disabled: first.text("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
             state: None,

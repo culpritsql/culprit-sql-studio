@@ -6,6 +6,7 @@ import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";
 import { indexConfigurationReport, selectedIndexConfiguration } from "../test/index-configuration";
 import { IndexConfiguration } from "../views/mssql/IndexConfiguration";
+import { indexFacts } from "../views/mssql/facts";
 import { t } from "./i18n";
 
 
@@ -26,7 +27,7 @@ test("schema disclosure refuses stale generation, ambiguous entries and original
   const entry = configuration.entries[0]!;
   entry.parent_object = { ...entry.parent_object, created_without_offset: "2000-01-01T00:00:00.0000000" };
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
-  entry.parent_object = index.mssql!.configuration!.parent_object; configuration.entries.push(entry);
+  entry.parent_object = indexFacts(index)!.configuration!.parent_object; configuration.entries.push(entry);
   expect(renderToStaticMarkup(<IndexConfiguration report={report} index={index} />)).toBe("");
   configuration.entries.pop();
   configuration.context = partial<NativeReadContext>({ observed_from: "2000-01-01T00:00:00Z", observed_until: "2000-01-01T00:00:01Z" });
@@ -45,7 +46,7 @@ test("native NULL, unavailable and future descriptions remain bounded plain text
 });
 test("withdrawn original remains visible without native entries or a replacement current scope", () => {
   const view = indexConfigurationReport(); view.entries = []; view.dataset = null; view.source_state = "unavailable";
-  view.summary = t("view.index_configuration.sharing_withheld"); view.native_rows = null;
+  view.summary = t("view.index_configuration.invalid"); view.native_rows = null;
   const html = renderToStaticMarkup(<IndexConfigurations reports={[view]} />);
   expect(html).toContain(view.summary); expect(html).toContain(t("ui.dashboard.status.unavailable")); expect(html).not.toContain("9007199254740993");
 });

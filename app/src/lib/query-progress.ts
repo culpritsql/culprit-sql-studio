@@ -2,8 +2,25 @@ import type { Plan } from "../gen/Plan";
 import type { QueryProgress as Progress } from "../gen/QueryProgress";
 import type { CurrentRequestWorkSnapshot } from "../gen/CurrentRequestWorkSnapshot";
 import type { PageServerReadExplanation } from "../gen/PageServerReadExplanation";
+import type { WaitClass } from "../gen/WaitClass";
+import { t } from "./i18n";
 
 export type QueryProgress = Progress<Plan, CurrentRequestWorkSnapshot, PageServerReadExplanation>;
+
+const WAIT_WORDS: Partial<Record<WaitClass, () => string>> = {
+  parallelism: () => t("ui.query_progress.wait.parallel"),
+  io: () => t("ui.query_progress.wait.disk"),
+  lock: () => t("ui.query_progress.wait.lock"),
+  network: () => t("ui.query_progress.wait.client"),
+  memory: () => t("ui.query_progress.wait.memory"),
+  cpu: () => t("ui.query_progress.wait.cpu"),
+  log: () => t("ui.query_progress.wait.log"),
+};
+
+/** The class a running statement's wait came with, in plain words, or the engine's own name for the wait. */
+export function waitWords(wait: string, waitClass: WaitClass | null): string {
+  return (waitClass && WAIT_WORDS[waitClass]?.()) ?? t("ui.query_progress.waiting_on", { wait });
+}
 
 export type ProgressRead = { withPlan: boolean; requestKey: string | null };
 

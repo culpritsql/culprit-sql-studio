@@ -3,6 +3,7 @@ use super::{
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
     MssqlInstanceResourceObservation,
 };
+use culprit_model::Counter;
 use culprit_model::{
     DatabaseIdentity, EngineId, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     StateSourceCoverage,
@@ -39,7 +40,7 @@ fn exact_large_memory_zero_unknown_and_independent_low_flags_survive_serializati
     assert!(encoded.contains("\"9007199254740993\""));
     let restored: MssqlInstanceResourceObservation = serde_json::from_str(&encoded).unwrap();
     assert_eq!(restored, point);
-    assert_eq!(restored.memory.virtual_committed_kib.as_deref(), Some("0"));
+    assert_eq!(restored.memory.virtual_committed_kib, Some(Counter::new(0)));
     assert!(restored.memory.virtual_available_kib.is_none());
     assert_eq!(restored.memory.process_physical_low, Some(true));
 }
@@ -54,7 +55,7 @@ fn capped_or_unknown_native_prefixes_are_retained_without_complete_membership() 
             "grants" => point.grant_rows = MAX_INSTANCE_RESOURCE_GRANT_REQUESTS + 1,
             "pending" => {
                 point.pending_io.observed_rows = MAX_INSTANCE_RESOURCE_PENDING_IOS + 1;
-                point.pending_io.os_pending = Some(point.pending_io.observed_rows.to_string());
+                point.pending_io.os_pending = Some(Counter::new(point.pending_io.observed_rows.into()));
             }
             "waits" => point.io_waits.population_rows = MAX_INSTANCE_RESOURCE_WAITING_TASKS + 1,
             "memory" => {
@@ -80,28 +81,15 @@ fn capped_or_unknown_native_prefixes_are_retained_without_complete_membership() 
 
 #[test]
 fn malformed_or_contradictory_saved_native_values_are_rejected_without_repair() {
-    for changed in [
-        "negative",
-        "decimal",
-        "leading-zero",
-        "overflow",
-        "clock",
-        "unknown-count",
-        "queue-count",
-        "io-count",
-        "empty-wait",
-    ] {
+    for changed in ["overflow", "clock", "unknown-count", "queue-count", "io-count", "empty-wait"] {
         let mut point = recorded_instance_point();
         match changed {
-            "negative" => point.memory.physical_used_kib = Some("-1".into()),
-            "decimal" => point.schedulers.runnable_tasks = Some("0.0".into()),
-            "leading-zero" => point.schedulers.worker_queue = Some("00".into()),
-            "overflow" => point.memory.physical_used_kib = Some((i64::MAX as u64 + 1).to_string()),
+            "overflow" => point.memory.physical_used_kib = Some(Counter::new(i64::MAX as u64 + 1)),
             "clock" => point.observed_at = "2020-01-01T12:00:00.1234567891Z".into(),
             "unknown-count" => point.schedulers.unknown_values = point.schedulers.observed_rows + 1,
-            "queue-count" => point.schedulers.failed_worker_creations = Some("3".into()),
-            "io-count" => point.pending_io.os_pending = Some("1".into()),
-            _ => point.io_waits.longest_wait_ms = Some("0".into()),
+            "queue-count" => point.schedulers.failed_worker_creations = Some(Counter::new(3)),
+            "io-count" => point.pending_io.os_pending = Some(Counter::new(1)),
+            _ => point.io_waits.longest_wait_ms = Some(Counter::new(0)),
         }
         let encoded = serde_json::to_string(&point).unwrap();
         let restored: MssqlInstanceResourceObservation = serde_json::from_str(&encoded).unwrap();

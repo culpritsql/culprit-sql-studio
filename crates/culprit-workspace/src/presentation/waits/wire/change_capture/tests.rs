@@ -4,6 +4,7 @@ use crate::reports::fixtures::{ReportFixture, set_section};
 use crate::reports::mssql::{CdcReport, ChangeFeedReport};
 use culprit_core::Report;
 use culprit_model::coverage::SourceState;
+use culprit_model::i18n::ReportText;
 use culprit_model::sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField};
 
 fn scan() -> Report {
@@ -40,11 +41,11 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
         observation_key: "private-original-reference".into(),
         kind: ChangeCaptureEntryKind::Error,
         observed_at: "2020-01-01T00:00:00Z".into(),
-        title: "Observed error".into(),
-        explanation: "Original context".into(),
+        title: ReportText::display_only("Observed error"),
+        explanation: ReportText::display_only("Original context"),
         fields: vec![field; 13],
-        investigation: "Investigate".into(),
-        verify: "Verify".into(),
+        investigation: ReportText::display_only("Investigate"),
+        verify: ReportText::display_only("Verify"),
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
@@ -107,20 +108,20 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
 }
 
 #[test]
-fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keeping_bounds() {
+fn a_shared_change_capture_keeps_names_and_bounds_and_withholds_free_text() {
     let entry = ChangeCaptureEntry {
         source: "history".into(),
         observation_key: "private-original-reference".into(),
         kind: ChangeCaptureEntryKind::Error,
         observed_at: "2020-01-01T00:00:00Z".into(),
-        title: "CANARY_CDC_TITLE".into(),
-        explanation: "CANARY_CDC_ERROR_TEXT".into(),
+        title: ReportText::display_only("CANARY_CDC_TITLE"),
+        explanation: ReportText::display_only("CANARY_CDC_ERROR_TEXT"),
         fields: vec![
             ChangeCaptureField { key: "table".into(), label: "Table".into(), value: Some("secret_orders".into()) },
             ChangeCaptureField { key: "error_count".into(), label: "Errors".into(), value: Some("42".into()) },
         ],
-        investigation: "CANARY_CDC_INVESTIGATE".into(),
-        verify: "CANARY_CDC_VERIFY".into(),
+        investigation: culprit_model::message!("view.cdc.error.investigate").into(),
+        verify: ReportText::display_only("CANARY_CDC_VERIFY"),
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
@@ -139,13 +140,16 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
             None,
         )],
     }]));
-    let response = crate::presentation::waits::wire::render_redacted_fixture_report(&scan).unwrap();
+    let response = super::super::redacted_sections(&scan);
     let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_model::error::ErrorCode::PermissionDenied));
     assert_eq!(value["entries"][0]["observed_at"], "2020-01-01T00:00:00Z");
     assert_eq!(value["entries"][0]["fields"][1]["value"], "42");
+    assert_eq!(value["entries"][0]["investigation"], culprit_model::t!("view.cdc.error.investigate"));
     let encoded = value.to_string();
-    for secret in ["secret_orders", "CANARY_CDC_TITLE", "CANARY_CDC_ERROR_TEXT", "private-original-reference"] {
+    assert!(encoded.contains("secret_orders"), "{encoded}");
+    // The key of the original row stays on the original, for every reader.
+    for secret in ["CANARY_CDC_TITLE", "CANARY_CDC_ERROR_TEXT", "CANARY_CDC_VERIFY", "private-original-reference"] {
         assert!(!encoded.contains(secret), "redacted change_capture leaked `{secret}`");
     }
 }

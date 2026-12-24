@@ -1,5 +1,6 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
 
+use culprit_model::Counter;
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRelationalInputBinding};
 
@@ -211,6 +212,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(b"controlled-relational-answer-step"),
@@ -424,10 +426,10 @@ async fn custom_retained_gold(
             &padded_sql,
             crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
         ),
-        source_utf16_bytes: Some((padded_sql.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(padded_sql.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(padded_sql.as_bytes())),
     };
-    retained.context.source_text_bytes = retained.statement.source_utf16_bytes.clone();
+    retained.context.source_text_bytes = retained.statement.source_utf16_bytes;
     retained.relational_input_proof = None;
     retained.parameter_context_proof = None;
     if !module_tvp {
@@ -442,7 +444,7 @@ async fn custom_retained_gold(
             &padded_xml,
             crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
         ),
-        source_utf16_bytes: Some((padded_xml.encode_utf16().count() * 2).to_string()),
+        source_utf16_bytes: Some(Counter::new(padded_xml.encode_utf16().count() as u64 * 2)),
         native_sha256: Some(digest(padded_xml.as_bytes())),
     };
     if !bindings.is_empty() {
@@ -528,6 +530,7 @@ async fn custom_retained_gold(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(format!("tvp-track-63-step-{seq}").as_bytes()),

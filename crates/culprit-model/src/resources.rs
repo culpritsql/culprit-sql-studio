@@ -10,6 +10,7 @@ pub use connection_outcomes::{
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;
 
+use crate::ClientName;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -420,20 +421,35 @@ pub struct Signal {
     pub value: f64,
     pub unit: SignalUnit,
     pub scope: SignalScope,
-    /// What healthy looks like, e.g. "under 10% is healthy".
-    pub healthy: Option<String>,
-    /// Source context for replay in the reader's language. Analysis can override its display.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub healthy_message: Option<crate::i18n::Message>,
+    /// What healthy looks like, e.g. "under 10% is healthy". The source records it and analysis can override it.
+    pub healthy: Option<crate::LocalizedText>,
     pub status: SignalStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub measurement_scope: Option<crate::MeasurementScope>,
+    /// For a resource with a cap: how often it reached it. `None` for every other number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<LimitUse>,
     pub label_message: crate::i18n::Message,
 }
 
+/// How often a capped resource ran at its limit.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct LimitUse {
+    /// The percentage of the limit from which the resource counts as at it.
+    pub from: f64,
+    /// The share of the samples that reached it, from 0 to 1.
+    pub share: f64,
+}
+
 impl Signal {
+    /// The label with its recipe, for a view that repeats it.
+    pub fn recorded_label(&self) -> crate::LocalizedText {
+        crate::LocalizedText::from_render(self.label.clone(), self.label_message.clone())
+    }
+
     /// An instantaneous queue depth counts requests in this database. Totals and
     /// observations shared with other databases cannot prove the queue is empty.
     pub fn current_database_queue(&self) -> Option<f64> {
@@ -460,29 +476,30 @@ impl Signal {
             unit,
             scope,
             healthy: None,
-            healthy_message: None,
             status: SignalStatus::Info,
             measurement_scope: None,
+            limit: None,
             label_message: message,
         }
     }
 
-    /// Record the source's explanation without grading or rendering it during acquisition.
+    /// Record the source's explanation without grading the value during acquisition.
     pub fn with_context(mut self, context: crate::i18n::Message) -> Self {
-        self.healthy_message = Some(context);
-        self.healthy = None;
+        self.healthy = Some(context.into());
         self
     }
 
     /// Restore the source wording before applying the current report's scope and finding rules.
     pub fn render_messages(&mut self) {
         self.label = self.label_message.render();
-        self.healthy = self.healthy_message.as_ref().map(crate::i18n::Message::render);
+        if let Some(healthy) = &mut self.healthy {
+            healthy.render();
+        }
     }
 
     /// Record the healthy range for replay and grade the measured value at capture time.
     pub fn graded(mut self, healthy: crate::i18n::Message, thresholds: SignalThresholds) -> Signal {
-        self.healthy_message = Some(healthy);
+        self.healthy = Some(healthy.into());
         self.render_messages();
         self.status = thresholds.status(self.value);
         self
@@ -500,17 +517,6 @@ pub enum CleanupHolder {
     Session,
     ReplicationSlot,
     PreparedTransaction,
-}
-
-impl CleanupHolder {
-    /// The same holder in a summary and its native evidence must receive the same label.
-    pub fn sensitive_kind(self) -> crate::SensitiveKind {
-        match self {
-            Self::Session => crate::SensitiveKind::SessionId,
-            Self::ReplicationSlot => crate::SensitiveKind::Replica,
-            Self::PreparedTransaction => crate::SensitiveKind::NativeIdentity,
-        }
-    }
 }
 
 /// What an open transaction (or a slot, or a prepared transaction) is doing, as its provider establishes it: what
@@ -551,7 +557,9 @@ pub struct OpenTransaction {
     pub session: String,
     /// How long it has been open. Zero when the engine doesn't say (a replication slot).
     pub seconds: f64,
-    pub program: Option<String>,
+    /// A saved scan can still hold a password in it.
+    #[serde(default, deserialize_with = "saved_program")]
+    pub program: Option<ClientName>,
     /// What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
     pub activity: TransactionActivity,
     /// The engine's own word for what it's doing (PostgreSQL's pg_stat_activity.state), shown as data; `None` where
@@ -763,9 +771,6 @@ pub enum FileWriteOperation {
 pub struct FileIo {
     /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     /// The database the file belongs to, when the engine says (tempdb, the scanned database).
@@ -828,9 +833,6 @@ pub struct SpaceUsage {
     pub origin: Option<StoragePointRef>,
     pub parts: Vec<SpacePart>,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub scope: FileScope,
     pub total_bytes: f64,
@@ -844,9 +846,6 @@ pub struct SpaceUsage {
 #[engine_owners(api = crate)]
 pub struct SpacePart {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<crate::RedactionToken>,
     pub bytes: f64,
 }
 
@@ -855,9 +854,6 @@ pub struct SpacePart {
 #[engine_owners(api = crate)]
 pub struct FileReference {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub name_token: Option<crate::RedactionToken>,
     pub kind: FileKind,
     pub context: FileIoContext,
     pub database: Option<String>,
@@ -866,18 +862,10 @@ pub struct FileReference {
     pub write_operation: Option<FileWriteOperation>,
 }
 
-impl file_identity::ProjectedFile {
-    /// Match the canonical wire identity of a fully projected file, excluding measured counters.
-    fn key(self) -> Option<String> {
-        crate::Digest::json(&self).ok().map(crate::Digest::into_string)
-    }
-}
-
 impl FileIo {
     pub fn reference(&self) -> FileReference {
         FileReference {
             name: self.name.clone(),
-            name_token: self.name_token.clone(),
             kind: self.kind,
             context: self.context.clone(),
             database: self.database.clone(),
@@ -886,52 +874,6 @@ impl FileIo {
             write_operation: self.write_operation,
         }
     }
-}
-
-/// The captured files represented by an aggregate log or a single file.
-pub fn merged_from(merged: &FileIo, files: &[FileIo]) -> Vec<FileReference> {
-    if merged.kind != FileKind::Log {
-        return vec![merged.reference()];
-    }
-    files.iter().filter(|f| f.same_log(merged)).map(FileIo::reference).collect()
-}
-
-impl FileIo {
-    /// Comparable pieces of the same log have the same accounting and counter epoch.
-    pub fn same_log(&self, other: &Self) -> bool {
-        self.kind == FileKind::Log
-            && other.kind == FileKind::Log
-            && self.database == other.database
-            && self.scope == other.scope
-            && self.stats_reset == other.stats_reset
-            && self.write_operation == other.write_operation
-            && self.context == other.context
-    }
-
-    /// Combine comparable measurements, leaving the display name to the caller.
-    pub fn merge_log(&mut self, other: &Self) -> bool {
-        if !self.same_log(other) {
-            return false;
-        }
-        // Unknown timing or bytes for part of the log cannot become a zero and dilute its average.
-        let sum = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a + b);
-        self.reads += other.reads;
-        self.writes += other.writes;
-        self.read_ms = sum(self.read_ms, other.read_ms);
-        self.write_ms = sum(self.write_ms, other.write_ms);
-        self.queued_read_ms = sum_exact(self.queued_read_ms, other.queued_read_ms);
-        self.queued_write_ms = sum_exact(self.queued_write_ms, other.queued_write_ms);
-        self.read_bytes = sum(self.read_bytes, other.read_bytes);
-        self.write_bytes = sum(self.write_bytes, other.write_bytes);
-        // File configuration does not describe the aggregate of independently configured files.
-        self.logical_size = None;
-        self.maximum_size = None;
-        true
-    }
-}
-
-fn sum_exact(left: Option<Counter>, right: Option<Counter>) -> Option<Counter> {
-    left?.get().checked_add(right?.get()).map(Counter::new)
 }
 
 impl FileIo {
@@ -1074,7 +1016,8 @@ impl ReplicaCondition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Replica {
-    /// Replica, application or slot name (database text).
+    /// Replica, application or slot name (database text). A saved scan can still hold a password in it.
+    #[serde(deserialize_with = "without_secrets")]
     pub name: String,
     pub role: ReplicaRole,
     /// How it stands, as a fact: what replica-lag decides on, and what [`Replica::state_words`] says.
@@ -1111,11 +1054,21 @@ pub struct Replica {
     pub database: Option<String>,
 }
 
+fn saved_program<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Option<ClientName>, D::Error> {
+    Ok(Option::<ClientName>::deserialize(saved)?.map(|name| name.shown()))
+}
+
+fn without_secrets<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<String, D::Error> {
+    Ok(crate::without_secrets(&String::deserialize(saved)?).into_owned())
+}
+
 impl Replica {
-    /// A replica, slot or this server by name, with nothing measured yet.
+    /// A replica, slot or this server by name, with nothing measured yet. PostgreSQL names a standby after the
+    /// application that it reports.
     pub fn new(name: impl Into<String>, role: ReplicaRole) -> Replica {
+        let name: String = name.into();
         Replica {
-            name: name.into(),
+            name: crate::without_secrets(&name).into_owned(),
             role,
             condition: ReplicaCondition::Reported,
             state: None,
@@ -1338,32 +1291,6 @@ mod tests {
         assert_eq!(baseline.bytes("sales.Unknown"), None);
         assert_eq!(baseline.bytes("sales.Empty"), Some(0.0));
     }
-
-    #[test]
-    fn log_merge_preserves_exact_counters_and_does_not_infer_timings() {
-        let mut log: FileIo = serde_json::from_value(serde_json::json!({
-            "name": "orders",
-            "kind": "log",
-            "context": { "read": "storage-operation", "write": "storage-operation", "replica_id": null },
-            "reads": 0.0,
-            "writes": 3.0,
-            "write_ms": 6.0,
-            "queued_write_ms": "9007199254740993"
-        }))
-        .unwrap();
-        let mut other = log.clone();
-        other.stats_reset = Some("2025-01-01T00:00:00Z".into());
-        assert!(!log.merge_log(&other));
-        assert_eq!(log.writes, 3.0);
-
-        other.stats_reset = None;
-        other.write_ms = None;
-        other.queued_write_ms = Some(Counter::new(1));
-        assert!(log.merge_log(&other));
-        assert_eq!(log.writes, 6.0);
-        assert_eq!(log.avg_write_ms(), None);
-        assert_eq!(log.queued_write_ms, Some(Counter::new(9_007_199_254_740_994)));
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1550,8 +1477,19 @@ mod signal_tests {
         let replica = Replica::new("one", ReplicaRole::Replica);
         let mut saved = serde_json::to_value(&replica).unwrap();
         assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().condition, replica.condition);
+        saved["name"] = "App=orders;Pwd=pa55".into();
+        assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().name, "App=orders;Pwd=…");
         saved.as_object_mut().unwrap().remove("condition");
         assert!(serde_json::from_value::<Replica>(saved).is_err());
+    }
+
+    #[test]
+    fn a_saved_transaction_is_read_without_the_password_in_its_program() {
+        let mut saved = serde_json::to_value(OpenTransaction::default()).unwrap();
+        assert_eq!(serde_json::from_value::<OpenTransaction>(saved.clone()).unwrap().program, None);
+        saved["program"] = "App=orders;Pwd=pa55".into();
+        let read: OpenTransaction = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.program.as_deref(), Some("App=orders;Pwd=…"));
     }
 
     #[test]
@@ -1586,7 +1524,6 @@ mod signal_tests {
     fn log(context: FileIoContext) -> FileIo {
         FileIo {
             name: "native-log".into(),
-            name_token: Some(crate::RedactionToken::parse(&format!("redacted-{}", "c".repeat(64))).unwrap()),
             kind: crate::FileKind::Log,
             context,
             database: Some("shop".into()),
@@ -1631,7 +1568,7 @@ mod signal_tests {
     }
 
     #[test]
-    fn logs_from_different_accounting_domains_or_replicas_never_merge() {
+    fn logs_from_different_accounting_domains_or_replicas_have_their_own_identity() {
         let physical = log(FileIoContext::STORAGE);
         let contexts = [
             FileIoContext { write: IoAccounting::LogServiceWrite, ..FileIoContext::UNKNOWN },
@@ -1641,13 +1578,7 @@ mod signal_tests {
         ];
         for context in contexts {
             let other = log(context);
-            let files = [physical.clone(), other.clone()];
-            let merged = crate::signals::merge_logs(&files);
-            assert_eq!(merged.len(), 2);
-            assert_eq!(merged_from(&merged[0], &files), [physical.reference()]);
-            assert_eq!(merged_from(&merged[1], &files), [other.reference()]);
-            let stamps = StorageIdentities::fixture_stamps("shop", &files);
-            let identities = StorageIdentities::new("shop", Some(&stamps));
+            let identities = StorageIdentities::new("shop");
             assert_ne!(identities.key(&physical.reference()).unwrap(), identities.key(&other.reference()).unwrap());
         }
     }
@@ -1655,8 +1586,7 @@ mod signal_tests {
     #[test]
     fn source_reference_identity_excludes_counters_but_keeps_native_period_and_replica() {
         let original = log(FileIoContext::STORAGE);
-        let stamps = StorageIdentities::fixture_stamps("shop", std::slice::from_ref(&original));
-        let identities = StorageIdentities::new("shop", Some(&stamps));
+        let identities = StorageIdentities::new("shop");
         let mut later = original.clone();
         later.writes = 5000.0;
         later.write_ms = Some(30001.0);
@@ -1680,6 +1610,24 @@ mod signal_tests {
         assert_eq!(file.coverage("shop", "2026-10-11T12:00:00Z"), "this database, over an unknown statistics period");
         let translated = crate::i18n::scope("fr", || file.coverage("culprit_demo", "2026-10-11T12:00:00Z"));
         assert_ne!(translated, file.coverage("culprit_demo", "2026-10-11T12:00:00Z"));
+    }
+
+    #[test]
+    fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {
+        let mut s = SequenceCapacity {
+            name: "items.id".into(),
+            table: None,
+            current: "99999999999999999999999999999999999998".into(),
+            increment: "1".into(),
+            minimum: "-99999999999999999999999999999999999999".into(),
+            maximum: "99999999999999999999999999999999999999".into(),
+            cycles: false,
+            allocated: true,
+        };
+        assert_eq!(s.remaining().unwrap().0, 1);
+        s.current = "-99999999999999999999999999999999999997".into();
+        s.increment = "-2".into();
+        assert_eq!(s.remaining().unwrap().0, 1);
     }
 
     #[test]

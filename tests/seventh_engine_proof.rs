@@ -181,7 +181,7 @@ fn fixture_insights(
             impact: 0.5,
             fixed_weight: true,
             nodes: vec![input.plan.root.id],
-            title: "Fixture access measured".into(),
+            title: culprit_model::i18n::ReportText::display_only("Fixture access measured"),
             detail: culprit_model::i18n::ReportText::display_only(format!("{} examined", facts.examined)),
             fix: culprit_model::i18n::ReportText::display_only(""),
             fix_sql: None,
@@ -254,7 +254,7 @@ fn roster_local_codec_and_companion_flow_through_insights_compare_and_exports() 
     assert!(diff.same_shape);
     assert_eq!(diff.matches.len(), 1);
     assert_eq!(diff.cost_ratio, Some(56.0 / 42.0));
-    let options = ExportOptions { redact: false, notes: Vec::new() };
+    let options = ExportOptions::for_local_reader();
     let markdown = export_plan_in(&reopened, "Fixture plan", ExportFormat::Markdown, &options, TIME, scope).unwrap();
     assert!(markdown.contents.contains(OPERATOR));
     let comparison =
@@ -287,14 +287,15 @@ mod evidence {
     use culprit_model::{EngineOwners, Severity, catalog_key};
 
     use culprit_check_kit::{
-        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-        Verdict, Wording, Words, check,
+        Check, CheckDecl, Contributions, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck,
+        Tense, Verdict, Wording, Words, check,
+        engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
         evidence::RateBasis,
         sections::{SectionDecl, generic},
     };
     use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
     use culprit_model::{
-        Capability, CheckId, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell,
+        Capability, Coverage, DatabaseIdentity, Environment, LocalizedText, SectionBody, SectionCell,
         SectionProvenance, SectionStatus, SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId,
         SourceState, Unit, UtcInstant, WorkloadKind,
         coverage::StateSourceCoverage,
@@ -314,6 +315,18 @@ mod evidence {
     const SOURCE: Source =
         Source { name: "fixture count", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
     const MEASUREMENT: &str = "rows_read";
+    culprit_check_kit::check_list! {
+        /// The checks that only this engine needs. Core doesn't know it, so it has no row for them.
+        enum SeventhCheck {
+            MeasuredAccess = "fixture-measured-access",
+        }
+    }
+
+    /// The owner asks for the shared check it has evidence for, without a change to any shared package.
+    static POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        opt_in_checks: &[SharedCheck::RepeatedRequest],
+        ..EngineAnalysisPolicy::default_for(&OWNER)
+    };
 
     /// Owner-local ICU templates for the seventh engine; omitted locales fall back to English.
     fn seventh_say(key: &str, args: &[(&str, Arg)]) -> String {
@@ -519,8 +532,7 @@ mod evidence {
                 .iter()
                 .find(|section| section.header.id == "fixture-measurement")
                 .and_then(|section| section.body.values.iter().find(|value| value.key == MEASUREMENT));
-            let Some(SectionCell::Number { value: Some(rows), unit: Unit::Count }) =
-                measurement.map(|value| &value.cell)
+            let Some(SectionCell::Number { value: rows, unit: Unit::Count }) = measurement.map(|value| &value.cell)
             else {
                 return Ok(Vec::new());
             };
@@ -553,7 +565,7 @@ mod evidence {
 
         fn word(&self, wording: &Wording<'_>, case: &MeasuredAccessCase<'_>) -> Words {
             Words {
-                title: wording.quote_identifier(case.database),
+                title: wording.qualified_name(&[case.database]),
                 summary: seventh_say("fixture.measured_access.summary", &[("rows", Arg::from(case.rows))]),
                 metric_labels: vec![seventh_say("fixture.measured_access.metric", &[])],
                 ..Default::default()
@@ -582,7 +594,7 @@ mod evidence {
         let sources = [captured.description.source.clone()];
         let declaration = SectionDecl { id: "fixture-measurement", sources: &sources, public_fields: &[MEASUREMENT] };
         let input = declaration.header(
-            LocalizedText::raw("Fixture count"),
+            LocalizedText::engine("Fixture count"),
             SectionProvenance {
                 engine: SEVENTH,
                 scan_id: Some(SCAN_ID.into()),
@@ -600,13 +612,13 @@ mod evidence {
                 values: vec![
                     SectionValue {
                         key: MEASUREMENT.into(),
-                        label: LocalizedText::raw("Rows read"),
-                        cell: SectionCell::Number { value: Some(value), unit: Unit::Count },
+                        label: LocalizedText::engine("Rows read"),
+                        cell: SectionCell::Number { value, unit: Unit::Count },
                     },
                     SectionValue {
                         key: "private".into(),
-                        label: LocalizedText::raw("Private"),
-                        cell: SectionCell::Text { text: LocalizedText::raw("Unpublished") },
+                        label: LocalizedText::engine("Private"),
+                        cell: SectionCell::Text { text: LocalizedText::engine("Unpublished") },
                     },
                 ],
                 ..Default::default()
@@ -617,11 +629,12 @@ mod evidence {
         assert_eq!(section.body.values.len(), 1);
         let contributions = Contributions { sections: vec![section], ..Default::default() };
         let base = snapshot(identity, coverage);
-        let scan = culprit_checks::open_scan(&seventh, &base, &contributions).unwrap();
-        assert!(culprit_checks::open_scan(&other, &base, &contributions).is_err());
+        let policies = AnalysisPolicies::default().with_entry(&POLICY).unwrap();
+        let scan = culprit_checks::open_scan(&seventh, &base, &contributions, &policies).unwrap();
+        assert!(culprit_checks::open_scan(&other, &base, &contributions, &policies).is_err());
 
         let measured = MeasuredAccessCheck(CheckDecl::new(
-            CheckId::parse("fixture-measured-access").unwrap(),
+            SeventhCheck::MeasuredAccess,
             Category::Queries,
             &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {
@@ -638,7 +651,8 @@ mod evidence {
         assert!(culprit_checks::analyze(&scan, &other, &checks).is_err());
 
         // English: both the seventh engine's check and the portable check emit findings; duplicate IDs run once.
-        let mut english = LanguageContext::english().run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let mut english =
+            LanguageContext::english().run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         culprit_checks::rank_findings(&mut english);
         assert_eq!(english.len(), 2);
         let en_portable = english.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
@@ -652,7 +666,7 @@ mod evidence {
 
         // French: explicit LanguageContext localizes both portable and owner-local ICU templates.
         let fr = LanguageContext::try_new("fr").expect("French catalog compiled in");
-        let french = fr.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let french = fr.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         assert_eq!(french.len(), 2);
         let fr_portable = french.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
         let fr_seventh = french.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
@@ -663,7 +677,7 @@ mod evidence {
 
         // German: portable catalog localizes in German while the seventh engine falls back to English.
         let de = LanguageContext::try_new("de").expect("German catalog compiled in");
-        let german = de.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let german = de.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         let de_portable = german.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
         let de_seventh = german.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
         assert_eq!(de_seventh.summary, "The fixture measured zero rows.");
@@ -672,8 +686,8 @@ mod evidence {
         // Explicit LanguageContext never leaks state after exit.
         assert_eq!(LanguageContext::current().code(), "en");
         let absent = Contributions::default();
-        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent).unwrap();
+        let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent, &policies).unwrap();
         let only_portable = culprit_checks::analyze(&empty_scan, &seventh, &[&measured]).unwrap();
-        assert!(only_portable.is_empty());
+        assert!(only_portable.listed.is_empty());
     }
 }

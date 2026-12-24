@@ -1,0 +1,7 @@
+# Changed rules that no test of their own package notices, each with the reason. `rule_mutation.py` fails over every
+# other one, and over an entry here that a test notices by now. It prints the entry to paste.
+# The check began with the commit that added this file: rules that changed before it aren't asked for.
+#
+#   [[survivor]]
+#   rule = '''crates/culprit-checks/src/example.rs `>=` to `<` in `if share >= LIMIT {`'''
+#   reason = "Why no test can notice it, or why none should"

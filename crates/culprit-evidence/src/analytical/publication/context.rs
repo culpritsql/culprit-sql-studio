@@ -2,7 +2,7 @@
 use crate::delivery::range::{RangeDomain, RangeManifest};
 use culprit_model::{Result, SourceContinuity, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, TelemetryRange, source_observation::SourceObservationEnvelope,
+    CollectionTarget, DatasetFields, SourcePartition, TelemetryRange, source_observation::SourceObservationEnvelope,
 };
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ pub trait PublishedSource {
     ) -> SourceObservationEnvelope<'_, DatasetFields<Self::NativeDataset>, Self::DiagnosticScope>;
     fn source_name(&self) -> &str;
     fn continuity(&self) -> &SourceContinuity;
+    fn partition(&self) -> &SourcePartition;
 }
 
 /// Only admitted dimensions needed by both the publication receipt and individual rows.
@@ -43,6 +44,9 @@ pub struct CaptureContext {
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct OptionalDimensions {
+    /// Whether several reads may count as one database. Null for a target that isn't a database.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub database_identified: Value,
     #[serde(skip_serializing_if = "Value::is_null")]
     pub interval_id: Value,
     #[serde(skip_serializing_if = "Value::is_null")]
@@ -125,7 +129,10 @@ pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
         CollectionTarget::ConfiguredConnection(_) => json!("configured-connection"),
         CollectionTarget::Shared(resource) => json!(resource.kind),
     };
-    let mut optional = OptionalDimensions::default();
+    let mut optional = OptionalDimensions {
+        database_identified: json!(target.database().map(|_| source.partition().identifies_database(target))),
+        ..Default::default()
+    };
     if let Some(investigation) = &manifest.investigation {
         optional.investigation = lineage(investigation)?;
     }

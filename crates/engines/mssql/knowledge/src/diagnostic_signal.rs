@@ -159,3 +159,6 @@ impl MssqlDiagnosticSignal {
 fn is_page(resource: &ObservedWaitResource) -> bool {
     resource.is_valid() && matches!(resource.kind, WaitResourceKind::MemoryPage | WaitResourceKind::PageIo)
 }
+
+#[cfg(test)]
+mod tests;

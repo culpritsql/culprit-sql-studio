@@ -26,9 +26,6 @@ pub use type_schema::*;
 
 const MAX_CACHED_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
@@ -37,15 +34,14 @@ fn invalid() -> culprit_model::Error {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCachedPayload {
     /// SQL Server DATALENGTH before redaction, in UTF-16 bytes. No value is inferred for a missing native body.
-    pub source_utf16_bytes: Option<String>,
+    pub source_utf16_bytes: Option<Counter>,
     /// SHA-256 of the original decoded UTF-8 text, independent of redaction and transport representation.
     pub native_sha256: Option<String>,
     pub payload: DefinitionPayload,
 }
 impl MssqlCachedPayload {
     pub fn is_valid(&self) -> bool {
-        self.source_utf16_bytes.as_deref().is_none_or(valid_counter)
-            && self.native_sha256.as_deref().is_none_or(valid_digest)
+        self.native_sha256.as_deref().is_none_or(valid_digest)
             && self.payload.is_valid()
             && (!self.payload.is_available() || self.source_utf16_bytes.is_some() && self.native_sha256.is_some())
             && match &self.payload {
@@ -157,7 +153,7 @@ pub struct MssqlRetainedPlanDefinition {
     #[ts(optional)]
     pub parameter_context_proof: Option<MssqlParameterContextProof>,
     /// Native statement-cache counter; it is not the number of measured executions in the XML batch.
-    pub statement_executions: Option<String>,
+    pub statement_executions: Option<Counter>,
     pub last_start_without_offset: Option<String>,
     /// Database-scoped LAST_QUERY_PLAN_STATS only; server trace flags may enable retention independently.
     pub database_last_query_plan_stats: Option<bool>,
@@ -173,7 +169,6 @@ impl MssqlRetainedPlanDefinition {
                 .current_type_schema
                 .as_ref()
                 .is_none_or(|schema| schema.is_valid_for(&self.context, self.module_parameters.as_ref()))
-            && self.statement_executions.as_deref().is_none_or(valid_counter)
             && self.statement_executions.is_some() == self.context.identity.has_plan_handle()
             && self.last_start_without_offset.as_deref().is_none_or(culprit_model::time::valid_local_time)
             && self.batch_plan.is_valid()
@@ -235,7 +230,7 @@ mod tests {
             query_hash: Some("0x0123456789abcdef".into()),
             origin: culprit_model::workload::StatementOrigin::Application,
             monitoring_template_id: None,
-            source_text_bytes: Some("16".into()),
+            source_text_bytes: Some(Counter::new(16)),
             source_text_complete: true,
         }
     }
@@ -243,7 +238,7 @@ mod tests {
     fn payload(payload: DefinitionPayload) -> MssqlCachedPayload {
         let available = payload.is_available();
         MssqlCachedPayload {
-            source_utf16_bytes: available.then(|| "16".into()),
+            source_utf16_bytes: available.then(|| Counter::new(16)),
             native_sha256: available.then(|| "a".repeat(64)),
             payload,
         }
@@ -300,7 +295,7 @@ mod tests {
             current_type_schema: None,
             relational_input_proof: None,
             parameter_context_proof: None,
-            statement_executions: Some("1".into()),
+            statement_executions: Some(Counter::new(1)),
             last_start_without_offset: None,
             database_last_query_plan_stats: None,
             batch_plan: payload(available_plan),

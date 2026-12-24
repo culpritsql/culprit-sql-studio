@@ -1,6 +1,7 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
 use super::participant::{RequestCapture, RequestObservation};
+use crate::row::valid_counter;
 use culprit_model::{
     ActivityScopeBasis, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
@@ -14,10 +15,6 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod report;
-
-fn valid_counter(value: &str) -> bool {
-    Counter::from_native_decimal(value).is_some()
-}
 
 pub const MAX_TASK_SPACE_OBSERVATIONS: usize = 4096;
 
@@ -107,10 +104,10 @@ pub struct TaskSpaceObservation<Request> {
     /// Native temporary database identifier, not ownership of the selected application database or Azure pool.
     pub native_database_id: String,
     pub bytes_per_page: u32,
-    pub user_allocated_pages: Option<String>,
-    pub user_deallocated_pages: Option<String>,
-    pub internal_allocated_pages: Option<String>,
-    pub internal_deallocated_pages: Option<String>,
+    pub user_allocated_pages: Option<Counter>,
+    pub user_deallocated_pages: Option<Counter>,
+    pub internal_allocated_pages: Option<Counter>,
+    pub internal_deallocated_pages: Option<Counter>,
     /// Native joined request context remains useful even when later checks cannot establish continuity.
     pub request: Option<Request>,
     pub before_check: Option<TaskRequestCheck>,
@@ -126,6 +123,7 @@ pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActiv
 pub struct TaskSpaceRead {
     pub context: culprit_protocol::NativeReadContext,
     pub snapshot: NativeTaskSpaceSnapshot,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub complete_scope: bool,
     pub error_code: Option<culprit_model::ErrorCode>,
 }
@@ -142,7 +140,8 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        let mut coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope);
+        let mut coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope)
+            .with_unread_counts(self.unread_counts.clone());
         coverage.error_code = self.error_code;
         Ok(coverage)
     }
@@ -195,10 +194,10 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
         let request = self.request.as_ref()?.borrow();
         RetainedTaskAllocation {
-            user_allocated: self.user_allocated_pages.as_deref(),
-            user_released: self.user_deallocated_pages.as_deref(),
-            internal_allocated: self.internal_allocated_pages.as_deref(),
-            internal_released: self.internal_deallocated_pages.as_deref(),
+            user_allocated: self.user_allocated_pages,
+            user_released: self.user_deallocated_pages,
+            internal_allocated: self.internal_allocated_pages,
+            internal_released: self.internal_deallocated_pages,
             checked_at_both_bounds: self.request_context() == TaskRequestContext::CheckedAtBounds,
             statement: self.statement_identity.as_ref(),
         }
@@ -243,15 +242,6 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
             && self.native_database_id != "0"
             && self.bytes_per_page.is_power_of_two()
             && (512..=1_048_576).contains(&self.bytes_per_page)
-            && [
-                &self.user_allocated_pages,
-                &self.user_deallocated_pages,
-                &self.internal_allocated_pages,
-                &self.internal_deallocated_pages,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && [&self.before_check, &self.after_check].into_iter().flatten().all(TaskRequestCheck::is_valid)
             && (self.request.is_some()
                 || [&self.before_check, &self.after_check]

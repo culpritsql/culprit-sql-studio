@@ -1,4 +1,5 @@
 use super::*;
+use crate::workload::Spread;
 
 fn ps(value: u64) -> RuntimeDuration {
     RuntimeDuration::Picoseconds { value: Counter::new(value) }
@@ -196,4 +197,28 @@ fn exact_sample_quantiles_must_fit_their_own_histogram_rank_when_both_are_presen
     assert!(!observed.is_valid(), "an exact quantile cannot lie outside its captured histogram");
     observed.p99 = Some(RuntimeQuantile::sample(1.0));
     assert!(!observed.is_valid(), "an exact quantile cannot borrow a faster rank's bucket");
+}
+
+#[test]
+fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
+    use crate::workload::{
+        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeQuantile,
+    };
+    let observed = RuntimeDistribution {
+        source: "native-summary".into(),
+        origin: RuntimeDistributionOrigin::StatementSummary,
+        population: DistributionPopulation::NativeCounters { sample_count: None },
+        p50: None,
+        p95: None,
+        p99: Some(RuntimeQuantile::HistogramUpperBound {
+            lower: None,
+            upper: RuntimeDuration::Picoseconds { value: crate::Counter::new(43700000000) },
+        }),
+        histogram: Vec::new(),
+        issue: None,
+    };
+    let spread = Spread { min_ms: Some(1.0), distributions: vec![observed.clone()], lock_ms: None };
+    assert!(spread.distributions[0].is_usable());
+    assert_eq!(spread.distributions[0], observed);
+    assert_eq!(spread.distributions[0].p99.as_ref().unwrap().upper_ms(), Some(43.7));
 }

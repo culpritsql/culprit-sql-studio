@@ -10,6 +10,9 @@ use culprit_model::{Error, ErrorCode, Result, t, valid_digest};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const SESSION: &str = "culprit_deadlocks";
 const MAX_MEMORY_KIB: i64 = 1024;
 const MAX_EVENTS: usize = crate::deadlock_history::DATABASE_RING_EVENTS as usize;
@@ -259,8 +262,8 @@ fn decode_with_parser(
     until: &str,
     maximum_events: usize,
 ) -> EventRead<(Vec<Event>, RingWitness)> {
-    let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| invalid_data())?;
-    let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| invalid_data())?;
+    let from = culprit_model::parse_utc_instant(from).map_err(|_| invalid_data())?;
+    let until = culprit_model::parse_utc_instant(until).map_err(|_| invalid_data())?;
     if from >= until {
         return Err(invalid_data().into());
     }
@@ -312,7 +315,7 @@ fn decode_with_parser(
             if !sequences.insert(sequence) {
                 return Err(invalid_data());
             }
-            let time = chrono::DateTime::parse_from_rfc3339(&at).map_err(|_| invalid_data())?;
+            let time = culprit_model::parse_utc_instant(&at).map_err(|_| invalid_data())?;
             retained_before_window |= time < from;
             if time < from || time >= until {
                 continue;
@@ -352,3 +355,6 @@ fn decode_with_parser(
     })
     .map_err(|error| ReadFailure { error, parser })
 }
+
+#[cfg(test)]
+mod tests;

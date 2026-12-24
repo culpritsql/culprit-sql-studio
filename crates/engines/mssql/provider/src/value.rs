@@ -1,3 +1,4 @@
+use chrono::{NaiveDate, TimeDelta};
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{ColumnData, Row};
 
@@ -46,26 +47,15 @@ fn numeric_to_f64(n: tiberius::numeric::Numeric) -> f64 {
     n.value() as f64 / 10f64.powi(n.scale().into())
 }
 
-/// Days since 1970-01-01 → (year, month, day). Howard Hinnant's civil_from_days.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
+/// The first day that `datetime` and `smalldatetime` count from, and the one for `date`.
+const YEAR_1900: Option<NaiveDate> = NaiveDate::from_ymd_opt(1900, 1, 1);
+const YEAR_1: Option<NaiveDate> = NaiveDate::from_ymd_opt(1, 1, 1);
 
-const DAYS_1900_TO_1970: i64 = 25_567;
-const DAYS_0001_TO_1970: i64 = 719_162;
-
-fn ymd(days_since_epoch: i64) -> String {
-    let (y, m, d) = civil_from_days(days_since_epoch);
-    format!("{y:04}-{m:02}-{d:02}")
+/// A day outside the calendar can only come from a broken reply. It becomes a text that nothing reads as a date.
+fn ymd(first: Option<NaiveDate>, days: i64) -> String {
+    first
+        .and_then(|first| first.checked_add_signed(TimeDelta::try_days(days)?))
+        .map_or_else(String::new, |day| day.format("%Y-%m-%d").to_string())
 }
 
 fn hms(seconds: u64) -> String {
@@ -74,16 +64,16 @@ fn hms(seconds: u64) -> String {
 
 fn datetime_iso(v: DateTime) -> String {
     let seconds = u64::from(v.seconds_fragments()) / 300;
-    format!("{}T{}", ymd(i64::from(v.days()) - DAYS_1900_TO_1970), hms(seconds))
+    format!("{}T{}", ymd(YEAR_1900, v.days().into()), hms(seconds))
 }
 
 fn small_datetime_iso(v: SmallDateTime) -> String {
     let seconds = u64::from(v.seconds_fragments()) * 60;
-    format!("{}T{}", ymd(i64::from(v.days()) - DAYS_1900_TO_1970), hms(seconds))
+    format!("{}T{}", ymd(YEAR_1900, v.days().into()), hms(seconds))
 }
 
 fn date_iso(v: Date) -> String {
-    ymd(i64::from(v.days()) - DAYS_0001_TO_1970)
+    ymd(YEAR_1, v.days().into())
 }
 
 fn time_seconds(v: Time) -> u64 {
@@ -111,7 +101,8 @@ mod tests {
 
     #[test]
     fn converts_dates() {
-        assert_eq!(ymd(0), "1970-01-01");
+        assert_eq!(small_datetime_iso(SmallDateTime::new(25_567, 61)), "1970-01-01T01:01:00");
+        assert_eq!(datetime_iso(DateTime::new(i32::MAX, 0)), "T00:00:00");
         assert_eq!(datetime_iso(DateTime::new(45_000, 300 * 3_661)), "2023-03-17T01:01:01");
         assert_eq!(date_iso(Date::new(738_000)), "2021-07-30");
         assert_eq!(time_iso(Time::new(36_610_000_000, 7)), "01:01:01");

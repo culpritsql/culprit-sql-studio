@@ -6,7 +6,7 @@ mod depth;
 mod exports;
 mod facts;
 mod failures;
-mod fixture;
+pub(crate) mod fixture;
 mod insight_cases;
 mod saved;
 mod scoped;

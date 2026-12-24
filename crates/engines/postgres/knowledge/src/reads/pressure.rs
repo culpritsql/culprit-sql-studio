@@ -56,11 +56,14 @@ pub async fn collect(
         knowledge::push_checkpoint_signals(&counts, &mut p);
     }
     if let Some(sql) = crate::maintenance::wal_sql(probe.version_num)
-        && let Ok(Some(r)) = query_one(client, sql).await
+        // A view that the server doesn't have leaves nothing to record.
+        && let Some(offered) = crate::probe::if_offered(query_one(client, sql).await).transpose()
+        && let Some(r) = coverage.read(&sources::WAL_BUFFERS, offered)
     {
         knowledge::push_wal_buffers_full_signal(&r, &mut p);
     }
-    if let Ok(Some(r)) = query_one(client, knowledge::CONNECTIONS_SQL).await {
+    let connections = query_one(client, knowledge::CONNECTIONS_SQL).await;
+    if let Some(Some(r)) = coverage.read(&sources::CONNECTIONS, connections) {
         knowledge::push_connections_signal(&r, &mut p);
     }
     let retention = cleanup_holders(client, probe, &mut coverage).await;
@@ -206,6 +209,33 @@ mod tests {
             !read.observation.unwrap().counters.counters.is_empty(),
             "independent native session measurements survive"
         );
+    }
+
+    /// The settings checks need their own sources whole, so what they don't use must not be recorded there.
+    #[tokio::test]
+    async fn a_value_that_could_not_be_read_is_a_gap_of_its_own() {
+        use culprit_model::coverage::{SourceState, source_outcome};
+        use culprit_protocol::{CollectionStop, text_query::Row};
+        let mut probe =
+            crate::probe::decode_probe(&Row::from_fields([]), "db.invalid", crate::reads::fixture_owner()).probe;
+        (probe.version_num, probe.privileged) = (140_000, false);
+        let refused = || Err(CollectionStop::TimedOut.error());
+        let target =
+            culprit_model::DatabaseIdentity::server(culprit_postgres_portable::ID, "shop", "db.invalid", 1, None);
+        let mut reader = culprit_protocol::text_query::scripted::Reader {
+            replies: [refused(), Ok(vec![]), refused(), refused()].into(),
+            ..Default::default()
+        };
+        let (_, coverage) = super::collect(&mut reader, &probe, target).await;
+        assert!(reader.replies.is_empty());
+        let outcomes = coverage.outcomes();
+        for source in [&sources::WAL_BUFFERS, &sources::CONNECTIONS] {
+            let unread = source_outcome(&outcomes, source.name).unwrap();
+            assert_eq!(unread.state, SourceState::Unavailable, "{}", source.name);
+            assert_eq!(unread.reason_text(), Some(CollectionStop::TimedOut.error().message.as_str()));
+        }
+        let needed = crate::analysis_policy::EVIDENCE_POLICY.settings_sources;
+        assert!(needed.iter().all(|source| source_outcome(&outcomes, source).is_none()));
     }
 
     #[test]

@@ -46,3 +46,6 @@ WHERE q.is_internal_query=0 AND q.is_clouddb_internal_query=0 AND {workload} OPT
         workload = crate::statement_origin::application_candidates_sql("t.query_sql_text")
     )
 }
+
+#[cfg(test)]
+mod timing_tests;

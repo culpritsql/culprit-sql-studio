@@ -1,4 +1,4 @@
-use super::{QueryWaitFragmentReport, explain};
+use super::explain;
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -12,7 +12,6 @@ use culprit_model::{
 };
 use culprit_model::{format, t};
 use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
-use culprit_mssql::query_store::wait_fragments::unavailable;
 use culprit_mssql_portable::reports::fragments::QueryWaitFragmentEntry;
 use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::captured_snapshot::history::{CapturedQueryHistoryRow, QueryHistoryFragment};
@@ -137,7 +136,7 @@ fn original_fragments_keep_wide_last_distinct_outcomes_replicas_and_native_devia
     assert!(report.limitations.contains(&t!("view.query_wait_fragments.limit.history")));
 }
 #[test]
-fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_originals() {
+fn native_null_partial_and_empty_are_distinct() {
     let mut read = original(2);
     let mut raw = read.rows[0].fragment.wait().unwrap().clone();
     raw.last = None;
@@ -175,11 +174,6 @@ fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_original
     assert_eq!(empty.selected_rows, Some(0));
     assert!(empty.entries.is_empty());
     assert!(empty.read.is_some());
-    let missing: QueryWaitFragmentReport =
-        unavailable(&culprit_model::message!("view.query_wait_fragments.sharing_withheld"));
-    assert_eq!(missing.selected_rows, None);
-    assert_eq!(missing.source_state, SourceState::Unavailable);
-    assert!(missing.read.is_none() && missing.description.is_none());
 }
 #[test]
 fn source_clocks_original_positions_and_changed_fragment_bytes_cannot_be_repaired_by_display_labels() {

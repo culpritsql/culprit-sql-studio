@@ -13,6 +13,11 @@ pub trait NativeRequests: Send + Sync {
     fn reports_sql_agent_step(&self) -> bool {
         false
     }
+
+    /// Whether a request can still wait after its last statement has ended.
+    fn waits_between_statements(&self) -> bool {
+        false
+    }
 }
 
 impl NativeRequests for super::Portable {}

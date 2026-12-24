@@ -2,10 +2,11 @@ use super::{CollectionDescription, group_point_fits_source, group_replication_co
 use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
-    ReplicationGauge, TelemetryRecord,
+    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ReplicationGauge,
+    TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
@@ -24,14 +25,14 @@ fn point() -> MysqlGroupReplicationPoint {
         channel: "group_replication_applier".into(),
         observed_at: "2020-01-01T00:00:00.5Z".into(),
         view_id: Some("view-original".into()),
-        certification_queue: Some("0".into()),
-        checked: Some("18446744073709551615".into()),
-        conflicts: Some("9007199254740993".into()),
+        certification_queue: Some(Counter::new(0)),
+        checked: Some(Counter::new(u64::MAX)),
+        conflicts: Some(Counter::new(9_007_199_254_740_993)),
         rows_validating: None,
-        applier_queue: Some("3".into()),
+        applier_queue: Some(Counter::new(3)),
         remote_applied: None,
-        local_proposed: Some("17".into()),
-        local_rollback: Some("1".into()),
+        local_proposed: Some(Counter::new(17)),
+        local_rollback: Some(Counter::new(1)),
     }))
 }
 fn source() -> CollectionDescription {
@@ -129,13 +130,7 @@ fn recorded_group_gauges_require_the_original_source_key_and_clock() {
 }
 
 #[test]
-fn malformed_counters_and_missing_required_nullable_fields_cannot_become_zero() {
-    for value in ["-1", "1.5", "01", "NaN", "18446744073709551616", ""] {
-        let mut point = point();
-        let MysqlGroupReplicationPoint::Statistics(stats) = &mut point else { panic!() };
-        stats.conflicts = Some(value.into());
-        assert!(!point.is_valid(), "{value}");
-    }
+fn missing_required_nullable_fields_cannot_become_zero() {
     for field in ["certification_queue", "conflicts", "applier_queue", "view_id"] {
         let mut json = serde_json::to_value(point()).unwrap();
         json["data"].as_object_mut().unwrap().remove(field);
@@ -249,28 +244,6 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
     let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     assert!(wrong.validate().is_err());
-}
-#[test]
-fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
-            .unwrap();
-    crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
-        &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.group_replication.invalid"),
-        }],
-    );
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(
-        matches!(&crate::facts::mysql::GROUP_REPLICATION.copies(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&culprit_model::message!("view.group_replication.sharing_withheld"))
-    );
-    assert_eq!(
-        crate::facts::mysql::GROUP_REPLICATION
-            .copies(&crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()),
-        crate::facts::mysql::GROUP_REPLICATION.copies(&shared)
-    );
 }
 
 #[test]

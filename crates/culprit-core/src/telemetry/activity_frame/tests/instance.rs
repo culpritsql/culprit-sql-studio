@@ -38,7 +38,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
     let mut actor = request("42");
     actor.scope = ActivityScopeBasis::InstanceMember;
     actor.database = Some("observed-other-database".into());
-    actor.elapsed_ms = Some("120000".into());
+    actor.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     actor.statement_identity = Some(
         NativeIdentity::new("AB".repeat(64))
             .qualified("native_object", "sys.dm_exec_requests.sql_handle")
@@ -81,10 +81,10 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
         epoch: source.partition.native_epoch().unwrap().into(),
         original_observed_at: source.observation.activity().unwrap().at.clone(),
         original: actor.clone(),
-        statement_identity: actor.statement_identity.clone().unwrap(),
+        statement_identity: actor.statement_identity.clone(),
     };
-    assert!(focus.statement_identity.is_valid());
-    assert_eq!(focus.original.statement_identity.as_ref(), Some(&focus.statement_identity));
+    assert!(focus.statement_identity.as_ref().is_some_and(NativeIdentity::is_valid));
+    assert_eq!(focus.original.statement_identity, focus.statement_identity);
     assert!(!focus.is_valid(), "a reported database label cannot supply original native DB ownership");
 }
 #[test]

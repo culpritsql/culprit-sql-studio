@@ -132,7 +132,7 @@ mod telemetry_finding {
             self.evidence.as_ref().map_or(&self.snapshot, |e| e.input.as_ref())
         }
 
-        fn coverage(&self) -> culprit_checks::views::verification::Coverage<'_> {
+        pub(crate) fn coverage(&self) -> culprit_checks::views::verification::Coverage<'_> {
             culprit_checks::views::verification::Coverage {
                 locked: &self.locked,
                 assessments: &self.assessments,
@@ -217,25 +217,5 @@ mod tests {
         assert!(json.get("base").is_none());
         assert!(json["facts"].get("base").is_none());
         assert_eq!(serde_json::from_value::<Finding>(json).unwrap(), finding);
-    }
-
-    // What a finding's category and actionability are called, word for word: they come from locales/en.json.
-    #[test]
-    fn categories_and_actionability_are_named_in_english() {
-        assert_eq!(
-            [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture,]
-                .map(|c| c.label()),
-            ["Indexes", "Queries", "Maintenance", "Configuration", "Health"]
-        );
-        assert_eq!(
-            [
-                Actionability::NeedsAttention,
-                Actionability::OptionalImprovement,
-                Actionability::Information,
-                Actionability::History
-            ]
-            .map(|a| a.label()),
-            ["Needs attention", "Optional improvement", "Information", "History"]
-        );
     }
 }

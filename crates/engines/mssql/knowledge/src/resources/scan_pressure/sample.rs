@@ -6,7 +6,11 @@ use crate::resources::reads::performance;
 use crate::resources::reads::performance::PerformanceRead;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::waits::WaitSample;
-use culprit_model::{Result, format, t};
+use culprit_model::{
+    Result,
+    i18n::{MessageValue, ReportText},
+    message,
+};
 
 /// Sampling waits without permission to read them; `grant` gives it.
 pub fn waits_unreadable(grant: String) -> culprit_model::Error {
@@ -76,11 +80,11 @@ impl SampleReading {
 }
 
 /// Describe both readings of the selected view and their requested interval.
-pub fn sample_method(view: &str, seconds: u32) -> String {
-    t!("provider.mssql.sample.method", view = view, seconds = format::digits(seconds.to_string()))
+pub fn sample_method(view: &str, seconds: u32) -> ReportText {
+    message!("provider.mssql.sample.method", view = view, seconds = MessageValue::Digits(seconds.to_string())).into()
 }
 
 /// What a sample's reader should know: on SQL Server the wait counters are the whole instance's.
-pub fn sample_notes(azure: bool) -> Vec<String> {
-    if azure { Vec::new() } else { vec![t!("provider.mssql.sample.instance_wide")] }
+pub fn sample_notes(azure: bool) -> Vec<ReportText> {
+    if azure { Vec::new() } else { vec![message!("provider.mssql.sample.instance_wide").into()] }
 }

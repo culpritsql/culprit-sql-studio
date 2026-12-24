@@ -33,11 +33,10 @@ pub mod wait_counters;
 pub(crate) mod waits;
 
 pub use mssql::{
-    backup_history, cache_entry_memory, columnstore_rowgroups, compilation, completed_spills, configured_log_rates,
-    hyperscale_log_components, index_configuration, indexed_views, instance_resources, memory_clerks,
-    output_grant_retention, page_server_reads, page_waits, performance_counters, pool_settings,
-    query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, storage, suspect_pages,
-    table_catalog, tempdb_metadata_memory, tuning,
+    backup_history, cache_entry_memory, columnstore_rowgroups, compilation, completed_spills, index_configuration,
+    indexed_views, instance_resources, labelled, output_grant_retention, page_server_reads, page_waits,
+    performance_counters, query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, storage,
+    table_catalog, tuning,
 };
 pub use mysql::{galera, group_replication, runtime_distributions};
 pub use postgres::transaction_metadata;

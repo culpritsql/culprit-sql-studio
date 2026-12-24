@@ -1,7 +1,7 @@
 //! SQL Server error capture advice scoped to the selected database.
 
 use culprit_check_kit::query_health::{FailureSource, StatementPolicy};
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Result, SensitiveKind, ServerInfo, SuggestedSql, t};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Result, ServerInfo, SuggestedSql, t};
 use culprit_mssql_portable::{advice_fragments as sql, quote_event_session_identifier, quote_unicode_string};
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
@@ -48,7 +48,7 @@ impl Capture<'_> {
         };
         if let Some(database) = database {
             quote_unicode_string(database)?;
-            statement.sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::UnicodeStringLiteral);
+            statement.identifier(database, AdviceIdentifierQuote::UnicodeStringLiteral);
         }
         statement.fragment(sql::XE_TARGET);
         if matches!(self, Self::Escalations(_)) && !azure {
@@ -74,15 +74,15 @@ pub(crate) fn event_session_sql(name: &str, azure: bool, capture: Capture<'_>) -
     let mut statement = AdviceSql::builder();
     statement
         .fragment(defined)
-        .schema_object(name, UnicodeStringLiteral)
+        .identifier(name, UnicodeStringLiteral)
         .fragment(sql::XE_CREATE)
-        .schema_object(name, EventSession)
+        .identifier(name, EventSession)
         .fragment(scope(azure))
         .push_advice(capture.definition(azure)?)
         .fragment(running)
-        .schema_object(name, UnicodeStringLiteral)
+        .identifier(name, UnicodeStringLiteral)
         .fragment(sql::XE_ALTER)
-        .schema_object(name, EventSession)
+        .identifier(name, EventSession)
         .fragment(scope(azure))
         .fragment(sql::XE_START);
     Ok(statement.build())
@@ -94,7 +94,7 @@ pub(crate) fn event_session_drop(name: &str, azure: bool) -> Result<AdviceSql> {
     let mut statement = AdviceSql::builder();
     statement
         .fragment(sql::XE_DROP)
-        .schema_object(name, AdviceIdentifierQuote::EventSession)
+        .identifier(name, AdviceIdentifierQuote::EventSession)
         .fragment(scope(azure))
         .fragment(sql::SEMICOLON);
     Ok(statement.build())
@@ -131,10 +131,10 @@ mod tests {
     #[test]
     fn capture_errors_omits_sql_for_control_chars_or_batch_splitting_database_name() {
         let escaped = capture_errors(&server("o'brien")).sql.expect("ordinary quoted database name emits DDL");
-        let redacted = escaped.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert!(redacted.contains("sqlserver.database_name = [database])") && !redacted.contains("brien"));
-        let escaped = escaped.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert!(escaped.contains("sqlserver.database_name = N'o''brien')"), "{escaped}");
+        for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            let sql = escaped.render(level, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+            assert!(sql.contains("sqlserver.database_name = N'o''brien')"), "{sql}");
+        }
 
         for bad in [
             "shop')\nGO\nDROP DATABASE master;--",

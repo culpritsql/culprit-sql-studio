@@ -33,7 +33,7 @@ mod tests {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let pair = snapshot.checked_pair().unwrap();
         let contributions = Contributions::default();
-        let scan = Scan::open(pair.base(), owner, &contributions).unwrap();
+        let scan = Scan::open(pair.base(), owner, &contributions, crate::engines::builtin_analysis_policies()).unwrap();
         let check = super::bind(&snapshot).unwrap();
         let id = &check.declaration().id;
         let engines = culprit_model::CheckEngines::Admitted(&roster);

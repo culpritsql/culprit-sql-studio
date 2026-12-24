@@ -52,7 +52,7 @@ pub(crate) struct ReadArgs {
 pub(crate) struct AnalyzeArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long,value_parser=archive_choice(Analysis::ALL, Analysis::name),help=culprit_model::t!("evidence.cli.analysis"))]
+    #[arg(long,value_parser=archive_choice(culprit_workspace::evidence::archive_analyses(), Analysis::name),help=culprit_model::t!("evidence.cli.analysis"))]
     analysis: Analysis,
     #[arg(long, value_name="ID", value_parser=crate::parse_workload_population, help=culprit_model::t!("evidence.cli.workload_population"))]
     workload_population: Option<NativeIdentity>,

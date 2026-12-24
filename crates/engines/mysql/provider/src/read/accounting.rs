@@ -40,9 +40,9 @@ impl Accounting {
             connection_generation: Default::default(),
         }
     }
-    pub(super) fn with_statement_timeout(&self, timeout_ms: u32) -> Self {
+    pub(super) fn with_statement_timeout(&self, timeout: Duration) -> Self {
         let mut accounting = self.clone();
-        accounting.budget.statement_timeout_ms = timeout_ms;
+        accounting.budget.statement_timeout_ms = timeout.as_millis() as u32;
         accounting
     }
     pub(super) fn snapshot(&self) -> Option<ClientReadMetrics> {

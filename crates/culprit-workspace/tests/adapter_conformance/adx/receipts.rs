@@ -9,10 +9,10 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
+use culprit_native_collector::collector::delivery::sink::*;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::projection::ScalarType;
 use culprit_store_adx::sink::AdxStore;
-use culprit_workspace::collector::delivery::sink::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 

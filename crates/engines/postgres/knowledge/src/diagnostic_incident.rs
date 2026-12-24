@@ -107,7 +107,7 @@ impl NativeIncident for PostgresDiagnosticIncident {
             Self::TimescaleMaterializationLate { view, max_lag_minutes } => view.is_valid() && *max_lag_minutes > 0,
             Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, native_run_id, .. } => {
                 TimescaleJobRun::valid_identifiers(job, native_run_id.as_deref(), sql_state.as_deref())
-                    && ObservationBounds::new(started_at, finished_at).is_some()
+                    && ObservationBounds::new(started_at.as_str(), finished_at.as_str()).is_some()
             }
         }
     }

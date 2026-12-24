@@ -23,12 +23,12 @@ pub fn withhold_usage(server: &mut ServerInfo, role: &str) {
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also
 /// lack counters for writes that they replay.
-pub fn clear_usage_counters<'a, S: 'a>(
+pub fn clear_usage_counters<'a>(
     server: &mut ServerInfo,
     role: &str,
     clear_table_writes: bool,
     indexes: impl IntoIterator<Item = &'a mut culprit_model::catalog::IndexStat>,
-    tables: impl IntoIterator<Item = &'a mut culprit_model::catalog::TableStat<S>>,
+    tables: impl IntoIterator<Item = &'a mut culprit_model::catalog::TableStat>,
 ) {
     withhold_usage(server, role);
     for i in indexes {
@@ -39,5 +39,38 @@ pub fn clear_usage_counters<'a, S: 'a>(
         if clear_table_writes {
             (t.inserts, t.updates, t.deletes, t.modifications_since_analyze) = (None, None, None, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
+
+    /// What a replica counted is only its own share of the reads, and maybe none of the writes.
+    #[test]
+    fn a_replica_says_nothing_about_index_usage() {
+        let cleared = |clear_table_writes| {
+            let fixture = ScanFixture::healthy()
+                .table("orders", |table| table.inserts = Some(5.0))
+                .index("orders", "ix", &["day"], |_| {})
+                .admit();
+            let mut fields = fixture.base().fields().clone();
+            clear_usage_counters(
+                &mut fields.server,
+                "standby",
+                clear_table_writes,
+                &mut fields.indexes,
+                &mut fields.tables,
+            );
+            fields
+        };
+        let kept = cleared(false);
+        assert!(!kept.server.capabilities.contains(&Capability::IndexUsage));
+        assert!(kept.server.capabilities.contains(&Capability::TableStats));
+        assert_eq!(kept.server.missing.iter().filter(|gap| gap.capability == Capability::IndexUsage).count(), 1);
+        assert_eq!((kept.indexes[0].reads, kept.tables[0].seq_scans), (None, None));
+        assert_eq!(kept.tables[0].inserts, Some(5.0));
+        assert_eq!(cleared(true).tables[0].inserts, None);
     }
 }

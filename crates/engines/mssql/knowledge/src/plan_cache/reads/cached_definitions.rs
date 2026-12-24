@@ -7,6 +7,9 @@ use culprit_model::Result;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const RECORD_METADATA_BYTES: usize =
     16 * 1024 + MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES + MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES;
 pub const JSON_BYTES_PER_UTF16_BYTE: usize = 3;
@@ -97,3 +100,6 @@ pub fn original(
     }
     Ok(DefinitionRead { definition, evidence })
 }
+
+#[cfg(test)]
+mod tests;

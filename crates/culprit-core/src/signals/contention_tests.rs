@@ -21,14 +21,17 @@ fn scan(taken_at: &str, count: f64) -> SnapshotDraft {
     index.schema = "shop".into();
     index.table = "orders".into();
     index.name = "ix_orders".into();
-    index.contention = Some(IndexContention {
-        source_owner: Some(owner("native-member-a-private")),
-        reset: ResetMarker::Generation("native-index-generation-1".into()),
-        row_lock_waits: count,
-        row_lock_wait_ms: count * 2.0,
-        lock_escalations: count,
-        ..Default::default()
-    });
+    index.native = Some(
+        IndexContention {
+            source_owner: Some(owner("native-member-a-private")),
+            reset: ResetMarker::Generation("native-index-generation-1".into()),
+            row_lock_waits: count,
+            row_lock_wait_ms: count * 2.0,
+            lock_escalations: count,
+            ..Default::default()
+        }
+        .into(),
+    );
     snapshot.indexes = vec![index];
     snapshot.taken_at = taken_at.into();
     snapshot
@@ -43,7 +46,7 @@ fn after() -> SnapshotDraft {
 }
 
 fn counters(snapshot: &mut SnapshotDraft) -> &mut IndexContention {
-    snapshot.indexes[0].contention.as_mut().unwrap()
+    snapshot.indexes[0].contention_mut().unwrap()
 }
 
 fn assert_uncomparable(previous: &SnapshotDraft, current: &SnapshotDraft) {
@@ -204,7 +207,7 @@ fn table_sums_cannot_hide_changed_index_membership_mixed_owners_or_an_individual
     let mut previous = scan("2026-11-14T10:00:00Z", 100.0);
     let mut second = previous.indexes[0].clone();
     second.name = "ix_other".into();
-    second.contention.as_mut().unwrap().reset = ResetMarker::Generation("native-index-generation-2".into());
+    second.contention_mut().unwrap().reset = ResetMarker::Generation("native-index-generation-2".into());
     previous.indexes.push(second);
     let mut current = previous.clone();
     current.taken_at = "2026-11-14T11:00:00Z".into();
@@ -222,15 +225,15 @@ fn table_sums_cannot_hide_changed_index_membership_mixed_owners_or_an_individual
                 changed_snapshot.indexes.push(index);
             }
             "renamed" => changed_snapshot.indexes[1].name = "ix_replacement".into(),
-            "missing" => changed_snapshot.indexes[1].contention = None,
-            "mixed" => changed_snapshot.indexes[1].contention.as_mut().unwrap().source_owner = Some(owner("member-b")),
+            "missing" => changed_snapshot.indexes[1].native = None,
+            "mixed" => changed_snapshot.indexes[1].contention_mut().unwrap().source_owner = Some(owner("member-b")),
             "reset" => {
-                changed_snapshot.indexes[1].contention.as_mut().unwrap().reset =
+                changed_snapshot.indexes[1].contention_mut().unwrap().reset =
                     ResetMarker::Generation("new-index".into())
             }
             "offsetting-shrink" => {
-                changed_snapshot.indexes[0].contention.as_mut().unwrap().lock_escalations = 0.0;
-                changed_snapshot.indexes[1].contention.as_mut().unwrap().lock_escalations = 200.0;
+                changed_snapshot.indexes[0].contention_mut().unwrap().lock_escalations = 0.0;
+                changed_snapshot.indexes[1].contention_mut().unwrap().lock_escalations = 200.0;
             }
             "duplicate" => changed_snapshot.indexes[1].name = changed_snapshot.indexes[0].name.clone(),
             _ => unreachable!(),
@@ -275,19 +278,17 @@ fn retained_baselines_revalidate_current_proof_and_never_accept_invalid_or_shrin
 }
 
 #[test]
-fn shared_snapshots_preserve_native_counter_relationships_without_publishing_native_member_identifiers() {
+fn a_shared_scan_still_compares_its_index_counters() {
     let roster = culprit_portable_roster::builtin_roster();
     let previous = before();
     let mut current = after();
-    current.contention_before = current.index_baselines_from(&previous).contention;
-    current.escalations_before = current.index_baselines_from(&previous).escalations;
-    crate::redact::stamp_snapshot_for_test(&mut current);
+    current.mssql_mut().unwrap().contention_before = current.index_baselines_from(&previous).contention;
+    current.mssql_mut().unwrap().escalations_before = current.index_baselines_from(&previous).escalations;
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
-    let serialized = serde_json::to_string(&shared).unwrap();
-    assert!(!serialized.contains("native-member-a-private"));
-    assert!(!serialized.contains("native-cluster-private"));
     assert_eq!(
         shared
+            .mssql()
+            .unwrap()
             .contention_before
             .as_ref()
             .unwrap()
@@ -297,7 +298,7 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
         100.0
     );
     assert_eq!(
-        shared.escalations_before.as_ref().unwrap().since(&shared.index_counters(), "shop", "orders"),
+        shared.mssql().unwrap().escalations_before.as_ref().unwrap().since(&shared.index_counters(), "shop", "orders"),
         Some(100.0)
     );
     assert_eq!(counters(&mut current).source_owner, Some(owner("native-member-a-private")));

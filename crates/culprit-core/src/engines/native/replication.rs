@@ -14,8 +14,10 @@ pub trait NativeReplication: Send + Sync {
         false
     }
 
-    fn owns_database_source(&self) -> bool {
-        false
+    /// Knows the properties that this engine's readers write about a sender, a slot or a channel. A shared copy hides
+    /// the value of any other. An engine without an answer reads no replication through a database connection.
+    fn known_property(&self) -> Option<fn(&str) -> bool> {
+        None
     }
 
     fn requires_engine_fact(&self, _source: &str) -> bool {

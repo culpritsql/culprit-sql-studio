@@ -1,7 +1,8 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::tables;
-use crate::row::NativeRow;
+use crate::catalog::sql::CatalogWindow;
+use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
@@ -14,9 +15,9 @@ impl CatalogRecipe for Tables {
         Ok(tables::Layout::new(true))
     }
     fn query(&self, layout: &Self::Layout) -> String {
-        tables::select_sql(layout)
+        tables::window_sql(layout, CatalogWindow::Seek)
     }
-    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow> {
+    fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Table(Box::new(tables::decode(row, layout)?)))
     }
 }

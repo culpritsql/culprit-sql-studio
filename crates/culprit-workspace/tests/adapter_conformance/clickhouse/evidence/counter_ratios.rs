@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 async fn collected(case: CounterRatioCase) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
     let (source, records) = crate::capture_fixtures::counter_ratios::counter_ratio_evidence(case);
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = culprit_workspace::collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_native_collector::collector::analytical::test_support::collected_resource_recovery(
         "clickhouse:test",
         catalog.digest(),
         source.clone(),

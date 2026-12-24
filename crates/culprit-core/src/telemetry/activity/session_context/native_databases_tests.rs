@@ -99,7 +99,7 @@ fn malformed_backend_oid_or_unzoned_generation_refuses_binding_without_overridin
     key.session.generation = "2020-01-01T11:50:00".into();
     assert!(!context.is_valid_for(&key, false));
     key.session.generation = "2020-01-01T11:50:00.000000Z".into();
-    context.login_age_ms = Some("1".into());
+    context.login_age_ms = Some(culprit_model::Counter::new(1));
     assert!(
         context.is_valid_for(&key, false),
         "a separately recorded generic clock age is not the native elapsed counter"
@@ -119,25 +119,6 @@ fn mutable_thread_default_and_bound_statement_schema_remain_distinct_with_unknow
     let mut missing = serde_json::to_value(&context).unwrap();
     missing["native"]["data"].as_object_mut().unwrap().remove("default_database");
     assert!(serde_json::from_value::<ActivitySessionContext>(missing).is_err());
-}
-
-#[test]
-fn native_thread_class_and_type_are_required_for_client_eligibility_independently_of_labels() {
-    for (kind, name, command, expected) in [
-        (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Query"), true),
-        (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Sleep"), true),
-        (Some("BACKGROUND"), Some("thread/sql/one_connection"), Some("Query"), false),
-        (Some("FOREGROUND"), Some("thread/sql/slave_sql"), Some("Query"), false),
-        (Some("FOREGROUND"), None, Some("Query"), false),
-        (None, Some("thread/sql/one_connection"), Some("Query"), false),
-        (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("Binlog Dump"), false),
-        (Some("FOREGROUND"), Some("thread/sql/one_connection"), Some("future command"), false),
-    ] {
-        let mut native = mysql();
-        native.thread_type = kind.map(str::to_owned);
-        native.thread_name = name.map(str::to_owned);
-        assert_eq!(native.is_client_thread(command), expected, "{kind:?}/{name:?}/{command:?}");
-    }
 }
 
 #[test]
@@ -393,36 +374,28 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
 }
 
 #[test]
-fn session_database_stamps_preserve_backend_identity_and_distinguish_thread_from_statement_schema() {
-    use culprit_model::{SensitiveKind, StampLookup};
-
+fn a_shared_session_names_the_databases_it_works_in() {
     for session in [SessionNativeContext::Postgres(postgres()), SessionNativeContext::Mysql(mysql())] {
         let (key, mut context) = fixture_context(session, false);
         assert!(context.is_valid_for(&key, false));
-        let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
-            context.native.as_deref().unwrap().visit_sensitive(visit);
-        });
-        let lookup = stamps.lookup();
-        let token = |name| lookup.token(SensitiveKind::DatabaseName, name).unwrap().as_str();
-        context.redact_for_sharing(|native| native.redact_for_sharing(&lookup));
+        context.native.as_deref_mut().unwrap().redact_for_sharing();
         assert!(context.is_valid_for(&key, false));
         match context.native.as_deref().unwrap() {
             SessionNativeContext::Postgres(postgres) => {
-                assert_eq!(postgres.database_name.as_deref(), Some(token("db")));
+                assert_eq!(postgres.database_name.as_deref(), Some("db"));
                 assert_eq!(postgres.database_oid.as_deref(), Some("42"));
                 assert!(postgres.is_client_backend());
             }
             SessionNativeContext::Mysql(mysql) => {
-                assert_eq!(mysql.default_database.as_deref(), Some(token("session-default")));
-                assert_eq!(mysql.request_schema.as_deref(), Some(token("statement-default")));
-                assert_ne!(mysql.default_database, mysql.request_schema);
+                assert_eq!(mysql.default_database.as_deref(), Some("session-default"));
+                assert_eq!(mysql.request_schema.as_deref(), Some("statement-default"));
                 assert!(mysql.is_client_thread(Some("Query")));
             }
             SessionNativeContext::Mssql(_) => unreachable!(),
         }
         let mut reopened: ActivitySessionContext =
             serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
-        reopened.redact_for_sharing(|native| native.redact_for_sharing(&StampLookup::shared()));
+        reopened.native.as_deref_mut().unwrap().redact_for_sharing();
         assert_eq!(reopened, context);
     }
 }

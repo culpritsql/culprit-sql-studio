@@ -1,3 +1,5 @@
+use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_model::plan::NativeRuntimeInputRelation;
 use culprit_model::{
     Severity,
     plan::{
@@ -6,7 +8,10 @@ use culprit_model::{
     },
     t,
 };
-use culprit_mssql_portable::plan::LookupReadComparison;
+use culprit_plans::{
+    Scenario,
+    plan_compare::{NativeRuntimeInputPair, compare_native_pair_in},
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids as ids;
 
@@ -68,13 +73,20 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
     actual(lookup.engine.clone(), scan, 400.0)
 }
 
-fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<LookupReadComparison> {
-    let [a, b] = [a, b].map(crate::fixture_admission::admit_plan);
-    culprit_mssql_portable::plan::lookup_read_comparison(
-        a.wire().portable(),
-        b.wire().portable(),
-        &culprit_mssql_portable::PLAN_POLICY,
-    )
+/// What a comparison of two runs with the same inputs says about the repeated lookup.
+fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<Scenario> {
+    let [a, b] = [a, b].map(|plan| {
+        let mut plan = plan.clone();
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+            plan.statement = Some("SELECT * FROM dbo.orders AS r WHERE r.customer = @customer".into())
+        });
+        plan
+    });
+    let [a, b] = [&a, &b].map(|plan| PlanInput::from_view(crate::fixture_admission::admit_plan(plan)).portable());
+    let pair = NativeRuntimeInputPair::from_native(a.wire(), b.wire(), NativeRuntimeInputRelation::Same);
+    let compared = compare_native_pair_in(pair, a, b, "Reused", "Scan", Default::default());
+    let title = t!("core.plan_compare.scalar_reuse.title", reused = "Reused", scan = "Scan");
+    compared.unwrap().scenarios.into_iter().find(|scenario| scenario.title == title)
 }
 
 #[test]
@@ -87,13 +99,22 @@ fn equal_bound_integers_qualify_only_measured_lookup_work_and_keep_ordinary_sing
         assert_ordinary(&plan, "equal compiled/runtime integers");
         let observed = lookup_read_comparison(&plan, &counterpart_scan(&plan))
             .expect("equal values do not erase original measured operator work");
-        assert_eq!((observed.reused_node, observed.scan_node), (2, 3));
-        assert_eq!((observed.executions, observed.lookup_reads, observed.scan_reads), (10_000.0, 30_000.0, 2_000.0));
-        assert!(observed.compiled_runtime_equal);
+        assert_eq!((observed.a, observed.b), (Some(2), Some(3)));
+        let detail = observed.detail.unwrap();
+        let count = culprit_model::format::count;
+        assert!(detail.starts_with(&t!(
+            "core.plan_compare.scalar_reuse.detail",
+            reused = "Reused",
+            scan = "Scan",
+            executions = count(10_000.0),
+            lookup_reads = count(30_000.0),
+            scan_reads = count(2_000.0)
+        )));
+        assert!(detail.contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
     }
     let unequal = lookup_plan();
     let observed = lookup_read_comparison(&unequal, &counterpart_scan(&unequal)).unwrap();
-    assert!(!observed.compiled_runtime_equal);
+    assert!(!observed.detail.unwrap().contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
     assert_eq!(lookup_insight(&unequal).verify, t!("insight.parameter_lookup.verify"));
 }
 

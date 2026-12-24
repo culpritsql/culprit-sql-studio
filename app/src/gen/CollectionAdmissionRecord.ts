@@ -7,6 +7,6 @@ import type { SavedAdmissionTarget } from "./SavedAdmissionTarget";
  */
 export type CollectionAdmissionRecord = { status: CollectionAdmissionStatus, original_target: SavedAdmissionTarget | null, 
 /**
- * Last write to the pending record, when the filesystem supplies a timestamp.
+ * When the read was recorded, right before it started.
  */
 recorded_at_unix_seconds: number | null, };

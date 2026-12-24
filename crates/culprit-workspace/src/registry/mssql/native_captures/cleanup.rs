@@ -1,5 +1,6 @@
 //! Preserve the native cleanup participants and their canonical before, active and recovered originals.
 
+use culprit_model::Counter;
 use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::session_read::NativeReadSettlement};
 
 use super::{Captured, OwnedCaptures};
@@ -60,12 +61,7 @@ async fn exercise(fixture: &mut Fixture, cancellation: &CancellationToken) -> Re
     let original_horizon = horizon(&original);
     let original_generator = original_horizon.oldest_confirmed.as_ref().expect("live logged generator");
     assert!(generator.matches(original_generator));
-    assert!(
-        original_generator
-            .log_record_count
-            .as_deref()
-            .is_some_and(|count| count.parse::<u64>().is_ok_and(|count| count > 0))
-    );
+    assert!(original_generator.log_record_count.is_some_and(|count| count.get() > 0));
     assert_eq!(original_generator.snapshot_isolation, Some(false));
     assert!(original_generator.row_version_participant);
     fixture.native.finish_generation().await?;
@@ -77,7 +73,7 @@ async fn exercise(fixture: &mut Fixture, cancellation: &CancellationToken) -> Re
     let original_protector = protected_horizon.oldest_confirmed.as_ref().expect("original protecting snapshot");
     assert!(protector.matches(original_protector));
     assert_eq!(original_protector.snapshot_isolation, Some(true));
-    assert_eq!(original_protector.log_record_count.as_deref(), Some("0"));
+    assert_eq!(original_protector.log_record_count, Some(Counter::new(0)));
     assert!(original_protector.row_version_participant);
     assert!(
         version_kibibytes(&protected) > 0,

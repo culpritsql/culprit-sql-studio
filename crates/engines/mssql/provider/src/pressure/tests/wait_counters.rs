@@ -1,10 +1,12 @@
 use super::*;
+use crate::resources::test_support::refusal;
 use crate::{
     read::ReadError,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
 use culprit_model::{Error, ErrorCode, MeasurementScope, ResetMarker, SourceState};
+use culprit_mssql_knowledge::activity::waits;
 use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 
 #[tokio::test]
@@ -13,14 +15,14 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         let mut reader = FakeRead::new(vec![
             Ok(vec![
                 replace(
-                    &crate::waits::tests::row("WRITELOG", 9_007_199_254_740_993),
+                    &culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 9_007_199_254_740_993),
                     &[("waiting_tasks_count", Val::Int(9_007_199_254_740_993))],
                 ),
-                crate::waits::tests::row("LOGBUFFER", 3),
-                crate::waits::tests::row("SLEEP_TASK", 2),
-                crate::waits::tests::row("BACKGROUND_NATIVE_WAIT", 1),
+                culprit_mssql_knowledge::activity::reads::waits::fixture::row("LOGBUFFER", 3),
+                culprit_mssql_knowledge::activity::reads::waits::fixture::row("SLEEP_TASK", 2),
+                culprit_mssql_knowledge::activity::reads::waits::fixture::row("BACKGROUND_NATIVE_WAIT", 1),
             ]),
-            Ok(lifetimes::native_counters("SQLServer")),
+            Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
         ]);
         let history = history_from(&mut reader, azure).await;
         let context = history.wait_context.clone().unwrap();
@@ -33,8 +35,8 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         assert!(matches!(context, ObservationReadContext::Collector { .. }));
         assert_eq!(read.sources[0].records, 4);
         assert_eq!(read.observations.len(), 4);
-        assert_eq!(read.observations[0].wait_time_ms, "9007199254740993");
-        assert_eq!(read.observations[0].waiting_tasks_count, "9007199254740993");
+        assert_eq!(read.observations[0].wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
+        assert_eq!(read.observations[0].waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
         assert!(read.observations.iter().all(|row| row.reset == ResetMarker::Unknown));
         assert!(
             read.observations
@@ -55,7 +57,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         assert!(read.observations.iter().any(|row| row.wait_type == "LOGBUFFER"));
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(reader.closed, 1);
-        assert_eq!(reader.calls[0].limit, crate::waits::MAX_WAIT_TYPES);
+        assert_eq!(reader.calls[0].limit, culprit_mssql_knowledge::activity::reads::waits::MAX_WAIT_TYPES);
     }
 }
 
@@ -65,9 +67,16 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
     for (rows, shutdown, expected) in [
         (Ok(vec![]), SourceShutdown::Quiescent, SourceState::Empty),
         (Err(ReadError::Source(denied)), SourceShutdown::Quiescent, SourceState::Unavailable),
-        (Ok(vec![crate::waits::tests::row("WRITELOG", 10)]), SourceShutdown::Unconfirmed, SourceState::Unavailable),
+        (
+            Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 10)]),
+            SourceShutdown::Unconfirmed,
+            SourceState::Unavailable,
+        ),
     ] {
-        let mut reader = FakeRead::new(vec![rows, Ok(lifetimes::native_counters("SQLServer"))]);
+        let mut reader = FakeRead::new(vec![
+            rows,
+            Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
+        ]);
         reader.shutdown = shutdown;
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
@@ -109,8 +118,8 @@ async fn terminal_wait_stops_do_not_send_followup_counter_queries_or_publish_par
 #[tokio::test]
 async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guards_are_unchanged() {
     let mut reader = FakeRead::new(vec![
-        Ok(vec![crate::waits::tests::row("WRITELOG", 1)]),
-        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "counter denied"))),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 1)]),
+        Err(refusal(ErrorCode::PermissionDenied, 300)),
     ]);
     let history = history_from(&mut reader, false).await;
     let native_waits = history.waits.as_ref().unwrap();
@@ -123,8 +132,8 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     let captured = project_history(&lifetimes::probe(None), history);
     let read = captured.pressure.wait_counters.unwrap();
     assert_eq!(read.sources.len(), 1);
-    assert_eq!(read.observations[0].wait_time_ms, "1");
-    assert_eq!(read.observations[0].signal_wait_time_ms, "2");
+    assert_eq!(read.observations[0].wait_time_ms, culprit_model::Counter::new(1));
+    assert_eq!(read.observations[0].signal_wait_time_ms, culprit_model::Counter::new(2));
     assert_eq!(read.observations[0].scope, MeasurementScope::Server);
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);
     assert_eq!(read.observations[0].reset, ResetMarker::Unknown);

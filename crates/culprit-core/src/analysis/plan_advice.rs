@@ -48,7 +48,7 @@ pub fn annotate_admitted_plans_with_policies(
         if let Some(history) = &mut query.plan_history
             && let Some(plan) = &mut history.captured_plan
         {
-            culprit_checks::plan_advice::present_retained(plan, history.note.text(), PLAN_REGISTRATIONS, |plan| {
+            culprit_checks::plan_advice::present_retained(plan, (&history.note).into(), PLAN_REGISTRATIONS, |plan| {
                 Ok(plans.plan_view(plan).ok().flatten())
             })?;
         }
@@ -58,7 +58,7 @@ pub fn annotate_admitted_plans_with_policies(
 
 pub fn present_retained_plan_in(
     plan: &mut Plan,
-    note: &str,
+    note: culprit_model::i18n::ReportText,
     policy: culprit_model::PlanPolicy,
 ) -> culprit_model::error::Result<()> {
     culprit_checks::plan_advice::present_retained(plan, note, PLAN_REGISTRATIONS, |plan| {
@@ -205,9 +205,9 @@ mod tests {
         let mut snapshot = workload(culprit_portable_roster::engine_ids::MSSQL, 24.0, 500.0);
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
         query.plan_history = Some(crate::PlanHistory {
-            source: culprit_model::LocalizedText::raw("saved plan"),
+            source: culprit_model::LocalizedText::engine("saved plan"),
             kind: culprit_model::workload::PlanHistoryKind::Cache,
-            note: culprit_model::LocalizedText::raw("retained plan"),
+            note: culprit_model::LocalizedText::engine("retained plan"),
             captured_plan_id: query.plan_id.clone(),
             captured_plan: query.plan.clone(),
         });
@@ -555,7 +555,7 @@ mod tests {
         s.sources.push(culprit_model::coverage::SourceOutcome {
             source: culprit_model::SourceId::parse("indexes").expect("a valid source identifier"),
             state: culprit_model::coverage::SourceState::Unavailable,
-            reason: Some(culprit_model::LocalizedText::raw("Index definitions unavailable")),
+            reason: Some(culprit_model::LocalizedText::engine("Index definitions unavailable")),
         });
         let q = &s.queries()[0];
         let found = {
@@ -872,7 +872,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         s.sources.push(culprit_model::coverage::SourceOutcome {
             source: culprit_model::SourceId::parse("indexes").expect("a valid source identifier"),
             state: culprit_model::coverage::SourceState::Unavailable,
-            reason: Some(culprit_model::LocalizedText::raw("Index definitions unavailable")),
+            reason: Some(culprit_model::LocalizedText::engine("Index definitions unavailable")),
         });
         out.push(said(&read(&s)));
         // MySQL's filter above the scan: the scan itself carries no predicate to take keys from.

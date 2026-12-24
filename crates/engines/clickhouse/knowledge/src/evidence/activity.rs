@@ -284,17 +284,17 @@ impl CurrentRequestWork {
             last_request_age_ms: None,
             open_transactions: None,
             transaction_age_ms: None,
-            elapsed_ms: Some((work.elapsed_us.get() / 1000).to_string()),
+            elapsed_ms: Some(Counter::new(work.elapsed_us.get() / 1000)),
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters {
                 resources: Some(Box::new(RequestResourceCounters {
-                    elapsed_us: work.elapsed_us.into(),
-                    read_rows: work.read_rows.into(),
-                    read_bytes: work.read_bytes.into(),
-                    written_rows: work.written_rows.into(),
-                    written_bytes: work.written_bytes.into(),
-                    memory_bytes: work.memory_bytes.map(Into::into),
-                    cpu_us: work.cpu_us.map(Into::into),
+                    elapsed_us: work.elapsed_us,
+                    read_rows: work.read_rows,
+                    read_bytes: work.read_bytes,
+                    written_rows: work.written_rows,
+                    written_bytes: work.written_bytes,
+                    memory_bytes: work.memory_bytes,
+                    cpu_us: work.cpu_us,
                 })),
                 ..Default::default()
             }),
@@ -311,19 +311,21 @@ impl CurrentRequestWork {
     }
 
     pub(super) fn redact_statement(&mut self) {
-        self.statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
+        let Self { observed_at, actor, database, scope, statement_identity, statement, work, interval } = self;
+        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work, interval));
+        statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
-    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
+    pub fn redact_for_sharing(&mut self) -> Result<()> {
         let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         let actor = clickhouse_running_actor(
-            &lookup.mask(culprit_model::SensitiveKind::SessionId, &self.actor.session.id),
-            &lookup.mask(culprit_model::SensitiveKind::QueryId, &request.id),
+            &culprit_model::without_secrets(&self.actor.session.id),
+            &culprit_model::without_secrets(&request.id),
             &request.generation,
         )?;
         let statement_identity =
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        self.database = lookup.mask(culprit_model::SensitiveKind::DatabaseName, &self.database);
+        culprit_model::hide_secrets([&mut self.database]);
         self.actor = actor;
         self.statement_identity = statement_identity;
         self.redact_statement();

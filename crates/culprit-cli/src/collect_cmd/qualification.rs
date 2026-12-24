@@ -2,7 +2,7 @@
 
 use super::*;
 use culprit_model::error::Result;
-use culprit_workspace::collector::outbox::Outbox;
+use culprit_native_collector::collector::outbox::Outbox;
 
 #[derive(Subcommand)]
 pub(crate) enum QualificationCommand {

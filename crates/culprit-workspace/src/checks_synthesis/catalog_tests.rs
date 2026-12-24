@@ -3,6 +3,7 @@ use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::Ca
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::Counter;
 use culprit_model::{
     Capability, MeasurementScope,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
@@ -157,12 +158,12 @@ async fn heap_and_large_value_findings_link_the_measured_table_even_with_dots_in
     };
     table.schema = "owned.schema".into();
     table.name = "orders.archive".into();
-    table.estimated_rows = Some("100000".into());
+    table.estimated_rows = Some(Counter::new(100_000));
     table.is_heap = Some(true);
     table.size_source = culprit_mssql::catalog::tables::MssqlTableSizeSource::PartitionStatistics;
-    table.in_row_bytes = Some("104857600".into());
-    table.lob_bytes = Some("2147483648".into());
-    table.data_bytes = Some("2252341248".into());
+    table.in_row_bytes = Some(Counter::new(104_857_600));
+    table.lob_bytes = Some(Counter::new(2_147_483_648));
+    table.data_bytes = Some(Counter::new(2_252_341_248));
     let tables = capture(description, rows, 308, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
     let result = policy().synthesize_captures(&tables, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
     result.validate().unwrap();
@@ -387,12 +388,12 @@ async fn two_configuration_reads_in_one_millisecond_keep_the_change_and_both_exa
 
 #[tokio::test]
 async fn archived_configuration_comparisons_obey_the_installed_measurement_policy() {
-    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, EngineAnalysisPolicyProvider};
+    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy};
 
     static OWNER: culprit_model::EngineId = engine_ids::MSSQL;
     static EXCLUDING: EngineAnalysisPolicy =
         EngineAnalysisPolicy { non_config_settings: &["maxdop"], ..EngineAnalysisPolicy::default_for(&OWNER) };
-    let policies = AnalysisPolicies::new([&EXCLUDING as &'static dyn EngineAnalysisPolicyProvider]).unwrap();
+    let policies = AnalysisPolicies::new([&EXCLUDING]).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_policies(Arc::new(policies));
     let configured = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
@@ -657,8 +658,10 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_changes_with_zero_native_work() {
-    use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
+        analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest,
+    };
     let query = query().await;
     let primary = query.verified_original().unwrap();
     let (source, records) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("0"), false);
@@ -699,6 +702,57 @@ async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_ch
     assert!(selected(&before).catalog.as_ref().unwrap().native_time.is_some());
     assert!(selected(&after).catalog.as_ref().unwrap().native_time.is_some());
     assert!(sealed.files.iter().any(|file| file.stream == TelemetryStream::DerivedChanges && file.rows == 1));
+}
+
+/// A sealed table capture of one PostgreSQL database that holds this table alone.
+async fn postgres_table(table: NativeCounterSet) -> EvidenceCapture {
+    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "orders_db", "pg.internal", 5432, None);
+    pg_db.incarnation = Some("16384".into());
+    let pg_source = CollectionDescription {
+        target: CollectionTarget::Database(pg_db),
+        partition: SourcePartition::Target,
+        source: "pg_stat_user_tables".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Tables,
+            observed_from: "2020-01-01T10:00:00Z".into(),
+            observed_until: "2020-01-01T10:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected("pg_stat_user_tables".into(), 1)],
+        }),
+    };
+    let pg_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        "pg_stat_user_tables",
+        table.key().unwrap(),
+        culprit_core::ObservationBody::CounterSet(Box::new(table)),
+    ));
+    capture(pg_source, vec![pg_row], 240, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await
+}
+
+/// The collector's own decoder reads the row, so this covers the way from the statement's columns to the finding.
+#[tokio::test]
+async fn a_collected_postgres_table_with_autovacuum_off_reports_high() {
+    use culprit_model::Severity;
+    for (options, severity) in
+        [(Some("autovacuum_enabled=off"), Severity::High), (Some(""), Severity::Low), (None, Severity::Low)]
+    {
+        let row = culprit_protocol::text_query::Row::from_fields(
+            [
+                ("relation_id", Some("24576")),
+                ("native_stats", Some(r#"{"n_dead_tup":150000}"#)),
+                ("rows", Some("100000")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("events")),
+                ("options", options),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let table = culprit_postgres_knowledge::reads::native::relations::table(&row, "16384").unwrap();
+        let captured = postgres_table(table).await;
+        let synthesized = policy().synthesize_captures(&captured, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
+        let found = synthesized.findings.iter().find(|row| row.finding.check == "dead-rows").unwrap();
+        assert_eq!(found.finding.severity, severity, "{options:?}");
+    }
 }
 
 #[tokio::test]
@@ -752,8 +806,6 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
 
     // 2. Standalone PostgreSQL `Tables` capture with severe dead-tuple bloat synthesizes `dead-rows`
     //    without requiring pg_stat_statements.
-    let mut pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "orders_db", "pg.internal", 5432, None);
-    pg_db.incarnation = Some("16384".into());
     let pg_set = NativeCounterSet {
         ratios: vec![],
         ratio_gaps: vec![],
@@ -801,26 +853,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ("size_basis".into(), "catalog-estimate".into()),
         ]),
     };
-    let pg_source = CollectionDescription {
-        target: CollectionTarget::Database(pg_db),
-        partition: SourcePartition::Target,
-        source: "pg_stat_user_tables".into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Tables,
-            observed_from: "2020-01-01T10:00:00Z".into(),
-            observed_until: "2020-01-01T10:00:01Z".into(),
-            records: 1,
-            sources: vec![StateSourceCoverage::collected("pg_stat_user_tables".into(), 1)],
-        }),
-    };
-    let pg_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
-        "pg_stat_user_tables",
-        pg_set.key().unwrap(),
-        culprit_core::ObservationBody::CounterSet(Box::new(pg_set)),
-    ));
-    let pg_capture =
-        capture(pg_source, vec![pg_row], 240, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
+    let pg_capture = postgres_table(pg_set).await;
     let pg_gold = policy().synthesize_captures(&pg_capture, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
     pg_gold.validate().unwrap();
     assert_eq!(pg_gold.description.finding_evaluations.assessments[0].scope, DerivedFindingScope::Catalog);
@@ -1092,6 +1125,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
             ("kind".into(), "btree".into()),
             ("indisunique".into(), "false".into()),
             ("indisprimary".into(), "false".into()),
+            ("indisexclusion".into(), "false".into()),
             ("indisready".into(), "true".into()),
             ("native_valid".into(), "true".into()),
             ("native_live".into(), "true".into()),

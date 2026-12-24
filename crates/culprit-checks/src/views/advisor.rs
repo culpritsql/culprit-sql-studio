@@ -8,7 +8,11 @@ use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
-use culprit_model::{Capability, ServerInfo, SourceOutcome};
+use culprit_model::{
+    Capability, LocalizedText, ServerInfo, SourceOutcome,
+    i18n::{Message, ReportText},
+    message,
+};
 use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
@@ -20,7 +24,7 @@ use culprit_model::{
     workload::{QueryStat, Workload},
 };
 
-use culprit_model::reports::advice::{IndexAdvice, IndexCandidate};
+use culprit_model::reports::advice::{AdviceGap, AdviceList, IndexAdvice, IndexCandidate, UnjudgedAdvice};
 
 mod admission;
 mod candidates;
@@ -109,18 +113,31 @@ pub fn group_engine_built<'a, P, C, V, W>(
     groups
 }
 
-pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String, reason: String) -> IndexAdvice {
+pub fn catalog_incomplete(
+    connection: String,
+    engine: EngineId,
+    taken_at: String,
+    reason: LocalizedText,
+) -> IndexAdvice {
     IndexAdvice {
         connection,
         engine: Some(engine),
         taken_at,
-        counters: String::new(),
+        counters: ReportText::default(),
         candidates: Vec::new(),
         cleanups: Vec::new(),
         tables: Vec::new(),
+        totals: Default::default(),
         rewrites: Vec::new(),
-        notes: vec![t!("view.advisor.note.catalog_incomplete", reason = reason)],
+        notes: vec![message!("view.advisor.note.catalog_incomplete", reason = reason).into()],
+        unjudged: [AdviceList::Candidates, AdviceList::Cleanups, AdviceList::Tables]
+            .map(|list| unjudged(list, AdviceGap::Definitions, message!("view.advisor.unjudged.definitions")))
+            .into(),
     }
+}
+
+fn unjudged(list: AdviceList, gap: AdviceGap, why: Message) -> UnjudgedAdvice {
+    UnjudgedAdvice { list, gap, why: why.into() }
 }
 
 /// Original measurements used to build the advisor's candidate list.
@@ -160,6 +177,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         let mut candidates = optimizer(&links);
         self.merge_plan_scans(&mut candidates, sources.scans, &links);
         let hints = application_plans(statements.queries(), sources.plans).collect::<Vec<_>>();
+        let plans_read = hints.len();
         let built = group_engine_built(
             self.server.wire(),
             profile.grammar(),
@@ -189,14 +207,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             sources.constraints,
             &links,
         );
-        let skipped = admission::prune_and_rank(
-            profile,
-            &self.server.wire().database,
-            observed,
-            self.findings,
-            &statements,
-            &mut candidates,
-        );
+        let skipped = admission::prune_and_rank(observed, self.findings, &statements, &mut candidates);
         let since = self.reading.period.say();
         let mut cleanups = cleanup::index_cleanups(
             self.catalog,
@@ -209,17 +220,61 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
         let tables =
             tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading, &since);
-        IndexAdvice {
+        let unjudged = self.unjudged(plans_read > 0);
+        let mut advice = IndexAdvice {
             connection: self.connection.to_owned(),
             engine: Some(self.server.engine().id()),
             taken_at: self.catalog.taken_at.to_owned(),
-            counters: if self.server.wire().has(Capability::IndexUsage) { since } else { String::new() },
+            counters: if self.server.wire().has(Capability::IndexUsage) { since } else { String::new() }.into(),
             candidates,
             cleanups,
             tables,
+            totals: Default::default(),
             rewrites,
-            notes: self.notes(skipped, small_foreign_keys),
+            notes: self.notes(skipped, small_foreign_keys).into_iter().map(Into::into).collect(),
+            unjudged,
+        };
+        advice.totals = advice.totals();
+        advice
+    }
+
+    /// Which lists stay silent for lack of evidence. The definitions were read, so whatever needs only them is judged.
+    fn unjudged(&self, plans_read: bool) -> Vec<UnjudgedAdvice> {
+        if self.tables.is_empty() {
+            return Vec::new();
         }
+        let has = |capability| self.server.wire().has(capability);
+        let add = match self.workload {
+            None => Some((AdviceGap::NoQueryHistory, message!("view.advisor.unjudged.no_query_history"))),
+            Some(_) if plans_read || has(Capability::MissingIndexes) => None,
+            Some(_) => Some((AdviceGap::NoPlans, message!("view.advisor.unjudged.no_plans"))),
+        };
+        let clean_up = if !has(Capability::IndexUsage) {
+            Some((AdviceGap::NoUsageCounters, message!("view.advisor.unjudged.no_usage")))
+        } else if self.catalog.usage.scope.is_none() {
+            Some((AdviceGap::OtherServers, message!("view.advisor.unjudged.other_servers")))
+        } else if !self.catalog.usage.covers_week() {
+            Some((AdviceGap::YoungUsageCounters, message!("view.advisor.unjudged.young_usage")))
+        } else {
+            None
+        };
+        // Full scans, moved rows and indexes that cost more than they serve all show in counters of the table or its
+        // indexes. An engine that doesn't count full scans still counts the others, and its plans show the scans.
+        let counted = has(Capability::IndexUsage)
+            || self.tables.roots().map(|row| row.table_stat()).any(|table| {
+                table.seq_scans.is_some() || culprit_check_kit::index_findings::table_row_writes(table).is_some()
+            });
+        let tables = if !counted {
+            Some((AdviceGap::NoUsageCounters, message!("view.advisor.unjudged.no_table_usage")))
+        } else if self.reading.days.is_none() {
+            Some((AdviceGap::YoungUsageCounters, message!("view.advisor.unjudged.young_table_usage")))
+        } else {
+            None
+        };
+        [(AdviceList::Candidates, add), (AdviceList::Cleanups, clean_up), (AdviceList::Tables, tables)]
+            .into_iter()
+            .filter_map(|(list, gap)| gap.map(|(gap, why)| unjudged(list, gap, why)))
+            .collect()
     }
 
     fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
@@ -252,7 +307,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             notes.push(t!(
                 "view.advisor.note.partition_copies",
                 n = partition_copies,
-                count = partition_copies.to_string()
+                count = format::digits(partition_copies.to_string())
             ));
         }
         if let Some(aggregate) = self.findings.iter().find(|f| {
@@ -262,14 +317,17 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             let small = small_foreign_keys;
             notes.push(t!(
                 "view.advisor.note.small_foreign_keys",
-                count = small.to_string(),
+                count = format::digits(small.to_string()),
                 rows = format::count(FK_OWN_FINDING_ROWS),
-                finding = aggregate.finding().title.as_str()
+                finding = aggregate.finding().recorded_title().message().render()
             ));
         }
         if skipped > 0 {
-            notes.push(t!("view.advisor.note.skipped", n = skipped, count = skipped.to_string()));
+            notes.push(t!("view.advisor.note.skipped", n = skipped, count = format::digits(skipped.to_string())));
         }
         notes
     }
 }
+
+#[cfg(test)]
+mod tests;

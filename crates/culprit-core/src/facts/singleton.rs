@@ -2,7 +2,7 @@
 //! Keyed samples and recorded histories are separate populations.
 
 use super::{EngineFact, NativeFact, NativeSlot};
-use crate::RecordedProviderAcquisition;
+use crate::ProviderAcquisitionSummary;
 use crate::observation::PROVIDER_ACQUISITION;
 use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::telemetry::StatementCounterSnapshot;
@@ -90,13 +90,13 @@ impl SnapshotDraft {
         Ok(self.single_position(select)?.map(|index| self.observations.remove(index).body))
     }
 
-    pub(super) fn singleton(&self, select: Select) -> Result<Option<&EngineFact>> {
-        Ok(self.single_body(|body| body.engine_fact().is_some_and(select))?.and_then(ObservationBody::engine_fact))
+    pub(super) fn singleton(&self, select: impl Fn(&EngineFact) -> bool) -> Result<Option<&EngineFact>> {
+        Ok(self.single_body(|body| body.engine_fact().is_some_and(&select))?.and_then(ObservationBody::engine_fact))
     }
 
-    pub(super) fn singleton_mut(&mut self, select: Select) -> Result<Option<&mut EngineFact>> {
+    pub(super) fn singleton_mut(&mut self, select: impl Fn(&EngineFact) -> bool) -> Result<Option<&mut EngineFact>> {
         Ok(self
-            .single_body_mut(|body| body.engine_fact().is_some_and(select))?
+            .single_body_mut(|body| body.engine_fact().is_some_and(&select))?
             .and_then(ObservationBody::engine_fact_mut))
     }
 
@@ -128,14 +128,18 @@ impl SnapshotDraft {
         Ok(())
     }
 
-    fn try_replace_singleton(&mut self, select: Select, value: Option<EngineFact>) -> Result<()> {
+    fn try_replace_singleton(&mut self, select: impl Fn(&EngineFact) -> bool, value: Option<EngineFact>) -> Result<()> {
         if value.as_ref().is_some_and(|fact| fact.engine() != self.server.engine) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        self.replace_body(|body| body.engine_fact().is_some_and(select), value.map(ObservationBody::Engine))
+        self.replace_body(|body| body.engine_fact().is_some_and(&select), value.map(ObservationBody::Engine))
     }
 
-    pub(super) fn replace_singleton<T: NativeFact>(&mut self, select: Select, value: Option<T>) -> Result<()> {
+    pub(super) fn replace_singleton<T: NativeFact>(
+        &mut self,
+        select: impl Fn(&EngineFact) -> bool,
+        value: Option<T>,
+    ) -> Result<()> {
         if value.is_none() && T::ENGINE != self.server.engine {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -211,7 +215,7 @@ macro_rules! shared_field {
 
 shared_field!(Posture(PostureSnapshot) => posture, set set_posture, edit posture_mut);
 shared_field!(StatementWork(StatementCounterSnapshot) => statement_work, set set_statement_work, edit statement_work_mut, take take_statement_work);
-shared_field!(ProviderAcquisition(RecordedProviderAcquisition) => provider_acquisition, set set_provider_acquisition);
+shared_field!(ProviderAcquisition(ProviderAcquisitionSummary) => provider_acquisition, set set_provider_acquisition);
 
 impl SnapshotDraft {
     pub fn index_usage_scope(&self) -> Option<IndexUsageScope> {

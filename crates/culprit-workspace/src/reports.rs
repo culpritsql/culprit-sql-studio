@@ -246,7 +246,15 @@ fn locator_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         Some(_) => return None,
         None => id,
     };
-    let time = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ").ok()?;
+    id_time(timestamp)
+}
+
+/// The time a scan writes as its ID.
+pub(crate) fn id_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if id.len() > "YYYYMMDDTHHMMSS.123456789Z".len() {
+        return None;
+    }
+    let time = chrono::NaiveDateTime::parse_from_str(id, "%Y%m%dT%H%M%S%.fZ").ok()?;
     Some(time.and_utc())
 }
 
@@ -469,7 +477,6 @@ impl CounterBaselineSnapshot {
             return None;
         }
         Some(culprit_core::SnapshotDraft {
-            suspect_pages: None,
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),
@@ -494,17 +501,12 @@ impl CounterBaselineSnapshot {
             notes: Vec::new(),
             options: None,
             query_families: Vec::new(),
-            plan_cache: None,
-            tuning: None,
+            native: None,
             deadlocks: None,
             constraints: Vec::new(),
             histograms: None,
-            escalations_before: None,
-            compilations_before: None,
-            contention_before: None,
             evictions_before: None,
             sizes_before: None,
-            redaction_stamps: None,
             observations: self.observations,
         })
     }
@@ -745,7 +747,7 @@ pub(crate) fn load_saved_input_in(
     path: &Path,
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     load_saved_input_for(path, row, roster, storage::ReplayPurpose::Analyze)
 }
 
@@ -753,7 +755,7 @@ pub(crate) fn load_saved_selection_input(
     path: &Path,
     row: Option<&crate::store::StoredConnection>,
     roster: &Roster,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     load_saved_input_for(path, row, Some(roster), storage::ReplayPurpose::Select)
 }
 
@@ -762,7 +764,7 @@ fn load_saved_input_for(
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
-) -> Result<(crate::analysis::Input, bool)> {
+) -> Result<crate::analysis::Input> {
     decode_saved_document(path, read_saved_document(path)?, row, roster, purpose)
 }
 
@@ -779,11 +781,11 @@ pub(crate) fn decode_saved_document(
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
-) -> Result<(crate::analysis::Input, bool)> {
-    let owned = check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
+) -> Result<crate::analysis::Input> {
+    check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
     let input = decode_analysis_input(path, value, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;
-    Ok((input, owned))
+    Ok(input)
 }
 
 pub(crate) fn require_saved_owner(
@@ -817,34 +819,32 @@ pub(crate) fn load_route_input(
     route: &crate::connection::SavedRoute,
     roster: &Roster,
     purpose: ReplayPurpose,
-) -> Result<(crate::analysis::Input, Option<DeferredCollection>, bool)> {
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     let bytes = read_report_bytes(path)?;
     let mut value = analysis_json(path, &bytes)?;
     let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
-    let owned =
-        check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
+    check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
     let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     input.validate_retained_binding()?;
-    Ok((input, collected, owned))
+    Ok((input, collected))
 }
 
-/// Explicit provenance binds every saved reader before replay. A path-based report can be
-/// associated with a directory without acquiring that route's token authority.
+/// A saved report that names its connection is read for no other one. A report that names none can lie in any folder.
 fn check_report_owner(
     owner: Option<&serde_json::Value>,
     row: Option<&crate::store::StoredConnection>,
     denied: impl FnOnce() -> Error,
-) -> Result<bool> {
-    let (Some(owner), Some(row)) = (owner, row) else { return Ok(false) };
+) -> Result<()> {
+    let (Some(owner), Some(row)) = (owner, row) else { return Ok(()) };
     let owner =
         owner.as_str().filter(|value| culprit_model::valid_digest(value)).ok_or(EngineRefusal::InvalidSource)?;
     if owner != report_route(row)? {
         return Err(denied());
     }
-    Ok(true)
+    Ok(())
 }
 
 pub(crate) fn attach_selected_collection(
@@ -854,10 +854,7 @@ pub(crate) fn attach_selected_collection(
     roster: &Roster,
 ) -> Result<()> {
     let evidence = report.evidence.as_mut().ok_or(EngineRefusal::InvalidSource)?;
-    let mut original = collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?;
-    // Only the prepared analysis copy gets route stamps. Deferred evidence follows the same
-    // rule as an eagerly admitted original even when the file claimed it was already shared.
-    crate::redaction_ingress::detach_snapshot(&mut original);
+    let original = collected.admit(&evidence.input, roster).map_err(|error| saved_report_error(path, error))?;
     evidence.collected = Some(original);
     storage::share_native_text(report);
     Ok(())
@@ -1122,7 +1119,11 @@ mod tests {
         let tracker_name = culprit_model::message!("provider.yugabyte.resources.root_tracker");
         let activity = culprit_core::facts::yugabyte::activity_history_mut(&mut snapshot).unwrap();
         activity.period.source.set(activity_source.clone());
-        activity.period.notes = vec!["raw native context".into(), weights.clone().into(), "raw trailing note".into()];
+        activity.period.notes = vec![
+            culprit_model::LocalizedText::engine("raw native context"),
+            weights.clone().into(),
+            culprit_model::LocalizedText::engine("raw trailing note"),
+        ];
         culprit_core::facts::yugabyte::termination_history_mut(&mut snapshot)
             .unwrap()
             .visibility
@@ -1455,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn named_saved_readers_refuse_a_different_engine_even_without_redaction_stamps() {
+    fn named_saved_readers_refuse_a_different_engine() {
         let home = tempfile::tempdir().unwrap();
         let workspace =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1464,7 +1465,7 @@ mod tests {
             "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n",
         )
         .unwrap();
-        let service = crate::Reports { secrets: None, ..workspace.reports() };
+        let service = workspace.reports();
         let report = fixture_report("20261021T100000.000Z", 60);
         save(&service.directory("sample").unwrap(), &report).unwrap();
         assert!(service.latest("sample", crate::ReportOptions::default()).is_err());
@@ -1532,8 +1533,8 @@ mod tests {
             let mut r = fixture_report(id, 60);
             r.snapshot.taken_at = at.into();
             r.snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
-            r.snapshot.indexes[0].contention =
-                Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
+            r.snapshot.indexes[0].native = Some(
+                culprit_mssql::catalog::index_operations::contention::IndexContention {
                     source_owner: Some(culprit_model::identity::SharedResourceIdentity {
                         engine: engine_ids::MSSQL,
                         kind: culprit_model::identity::SharedResourceKind::Node,
@@ -1544,7 +1545,9 @@ mod tests {
                     row_lock_waits: 1.0,
                     row_lock_wait_ms: 13_000.0,
                     ..Default::default()
-                });
+                }
+                .into(),
+            );
             r
         };
         let old = make("20261018T100000Z", "2026-10-18T10:00:00Z");
@@ -1570,9 +1573,11 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
-        assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
+        assert_eq!(current.mssql().unwrap().contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(
             current
+                .mssql()
+                .unwrap()
                 .contention_before
                 .as_ref()
                 .unwrap()
@@ -1584,10 +1589,10 @@ mod tests {
         assert_eq!(contents(), original);
         // A matching probe uptime cannot let the nearest point's unknown counter generation borrow an older one.
         let mut unknown = make("20261018T113000Z", "2026-10-18T11:30:00Z");
-        unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
+        unknown.snapshot.indexes[0].contention_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
-        assert!(current.contention_before.is_none());
+        assert!(current.mssql().unwrap().contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

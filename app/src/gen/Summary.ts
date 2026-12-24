@@ -4,10 +4,10 @@ import type { CategoryCount } from "./CategoryCount";
 import type { ForeignKeyIndex } from "./ForeignKeyIndex";
 import type { IndexNote } from "./IndexNote";
 import type { Message } from "./Message";
+import type { NewPlan } from "./NewPlan";
 import type { PlanIndexUse } from "./PlanIndexUse";
-import type { RunsSaid } from "./RunsSaid";
 import type { SeverityCount } from "./SeverityCount";
-import type { StatementCost } from "./StatementCost";
+import type { StorageReading } from "./StorageReading";
 import type { TableDdl } from "./TableDdl";
 import type { WorkloadAssessment } from "./WorkloadAssessment";
 
@@ -21,20 +21,6 @@ top_share: number | null, headline: string,
  * sentence every surface shows instead of deciding for itself which capability explains it.
  */
 no_workload: string | null, 
-/**
- * How the runs of the statements a rate a day would misstate are said ([`crate::workload::Workload::cadence`]): those that
- * came in bursts, and in a window of a day or more those that ran fewer times than it has days. Every surface
- * that lists statements says these instead of a rate a day ("750 runs on Oct 11, 15:51–15:55 UTC"); the others'
- * runs came a day at a time, or are counted in a window under a day.
- */
-runs_said: Array<RunsSaid>, 
-/**
- * What Culprit's own scans measured of the statements they did, on a source of running totals with a day or more
- * of them ([`crate::workload::Workload::scans_of`]): their share, runs a day and average as every surface states them
- * ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
- * their totals over the window.
- */
-over_scans: Array<StatementCost>, 
 /**
  * One assessment per query in workload order. Absent only when there is no workload.
  */
@@ -54,6 +40,15 @@ index_counting: string,
  * Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
  */
 foreign_key_indexes: Array<ForeignKeyIndex>, 
+/**
+ * What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
+ */
+storage: StorageReading | null, 
+/**
+ * The queries that matter which started using another plan inside the window, biggest share first: what the
+ * dashboard's database-time tile lists and the workload chart flags.
+ */
+new_plans: Array<NewPlan>, 
 /**
  * Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
  */

@@ -11,8 +11,9 @@ use culprit_model::dialect::{
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken as Token};
 use culprit_model::profile::{
-    CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanProfile, RefusalKeys,
-    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters, validate_numeric_session_id,
+    CapabilityProfile, CatalogProfile, ClassifiedLockKind, ConnectValues, ConnectionProfile, EvidenceValues, LockScope,
+    PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
+    validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::profile::{
@@ -20,13 +21,13 @@ use culprit_model::profile::{
     storage_file_name, wait_per_unit,
 };
 use culprit_model::{
-    Ability, Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
-    ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse, EngineAbilities, Fix, HistogramStrategy,
-    IndexState, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail,
-    PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep, ProductDescriptor, Profile,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, ServerPolicyInput, SessionAction,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
+    Ability, Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse,
+    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexVisibility, IndexWriteAccounting, LockCapture,
+    LockHistory, MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy,
+    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    SequenceAllocationAdvice, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
@@ -68,65 +69,6 @@ pub const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
 pub static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
 
 const MYSQL_LOCK_WAIT_STATES: &[&str] = &[
-    "Waiting for commit lock",
-    "Waiting for table level lock",
-    "Waiting for event metadata lock",
-    "Waiting for global read lock",
-    "Waiting for schema metadata lock",
-    "Waiting for stored function metadata lock",
-    "Waiting for stored procedure metadata lock",
-    "Waiting for table metadata lock",
-    "Waiting for trigger metadata lock",
-];
-
-const MYSQL_SESSION_STATES: &[&str] = &[
-    "active",
-    "idle",
-    "idle in transaction",
-    "Query",
-    "Sleep",
-    "Connect",
-    "Init DB",
-    "Execute",
-    "Prepare",
-    "Close stmt",
-    "Reset stmt",
-    "Statistics",
-    "Ping",
-    "Killed",
-    "RUNNING",
-    "LOCK WAIT",
-    "ROLLING BACK",
-    "COMMITTING",
-    "executing",
-    "Executing",
-    "Sending data",
-    "Sorting result",
-    "Creating sort index",
-    "Sending to client",
-    "Writing to net",
-    "Reading from net",
-    "Opening tables",
-    "closing tables",
-    "System lock",
-    "Table lock",
-    "Updating",
-    "updating",
-    "Searching rows for update",
-    "Deleting from main table",
-    "removing tmp table",
-    "copy to tmp table",
-    "altering table",
-    "committing alter table to storage engine",
-    "preparing for alter table",
-    "statistics",
-    "preparing",
-    "init",
-    "end",
-    "query end",
-    "freeing items",
-    "cleaning up",
-    "starting",
     "Waiting for commit lock",
     "Waiting for table level lock",
     "Waiting for event metadata lock",
@@ -195,8 +137,6 @@ fn is_public_mysql_progress_wait(wait: &str) -> bool {
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
-        public_editions: &["MySQL Community Server - GPL", "MySQL Enterprise Server - Commercial", "MariaDB Server"],
-        compatibility_label: None,
         check_family: Some("MySQL/MariaDB"),
         saved_product: Some(|recorded| recorded.contains(MARIADB_PRODUCT.label).then_some(MARIADB_PRODUCT.label)),
         external_history_hint: None,
@@ -397,7 +337,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 
 static PLAN: PlanProfile = PlanProfile {
     system_relation: |_, _, _| false,
-    catalog_numbers: culprit_model::PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
+    logical_table_row_estimates: false,
     plan_work_threshold,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
@@ -412,10 +352,8 @@ static PLAN: PlanProfile = PlanProfile {
     unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
-        args: &[("error", "1213")],
+        args: &[("code", "1213")],
     }),
-    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.mysql.deadlocks"), args: &[] }),
-    keeps_deadlock_collection_sentence: |_| false,
     dialect: &Mysql,
     parent_advice_kinds: &[],
     table_dialects: &[],
@@ -433,9 +371,7 @@ static PLAN: PlanProfile = PlanProfile {
     has_uncosted_plan_sort_and_temp_steps: true,
     supports_memory_grant_feedback: false,
     nested_loop_conditions_support_cross_join_inference: false,
-    redact_database_qualifiers: false,
     preserve_subplan_references: false,
-    redact_function_to_two_parts: false,
     redact_parameter_type: None,
     xml_plan_redaction: None,
     plan_operators: crate::plan::redaction::OPERATORS,
@@ -448,8 +384,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 1,
-    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_ARROW_TREE,
+    plan_text_syntax: culprit_model::plan::PlanTextSyntax::ArrowTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
     plan_table_operators: &[],
@@ -463,27 +398,6 @@ static CATALOG: CatalogProfile = CatalogProfile {
     hide_index,
     unused_index_advice,
     change_setting,
-    public_setting_states: &[
-        "replica",
-        "YES",
-        "NO",
-        "READ-UNCOMMITTED",
-        "READ-COMMITTED",
-        "REPEATABLE-READ",
-        "SERIALIZABLE",
-        "FILE",
-        "TABLE",
-        "FILE,TABLE",
-        "TABLE,FILE",
-        "NONE",
-        "ROW",
-        "MIXED",
-        "STATEMENT",
-        "DISABLED",
-        "DEMAND",
-        "STRICT_ALL_TABLES",
-        "ANSI_QUOTES",
-    ],
     default_setting_values: &[],
     database_setting: no_database_setting,
     supports_online_rebuild: no_online_rebuild,
@@ -506,7 +420,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerTable,
@@ -554,35 +467,9 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         ),
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
-    check_support: CheckSupport {
-        deadlocks: true,
-        over_indexed: true,
-        index_usage: true,
-        filtered_scan: true,
-        scan_heavy: true,
-        duplicate_index: true,
-        unindexed_foreign_key: true,
-        plan_insights: true,
-        repeated_request: true,
-        stale_stats: false,
-        config: true,
-        server_posture: true,
-        network_posture: true,
-        backup_posture: true,
-        operational_signals: true,
-        chatty_query: true,
-        plan_warnings: true,
-        regression: true,
-        big_result: true,
-        failing_query: true,
-        large_rows: false,
-        log_volume: false,
-        planning_time: false,
-    },
     preserves_generated_index_name_case: PLAN_POLICY.preserves_generated_index_name_case,
     requires_sharding_for_index_catalog: PLAN_POLICY.requires_sharding_for_index_catalog,
     counts_per_index_writes: false,
-    foreign_keys_opt_in_per_connection: false,
     enforces_integer_column_bounds: true,
     tracks_heap_hot_updates: false,
     compresses_large_values_out_of_line: false,
@@ -625,9 +512,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         missing_storage_latency_reason,
         missing_connection_signal_reason: default_missing_connection_signal_reason,
         missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
-        retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
-        retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
-        retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -653,11 +537,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         verify_log_key: key!("check.unstable_query.verify.slow_query_log"),
         storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
         referenced_lock: ReferencedKeyLockKind::Shared,
-        query_store_waits_only: false,
         can_log_slow_waits: true,
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
-    connection_churn_spec,
     replica_lag_kind: ReplicaLagKind::BinlogRelay,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
@@ -670,14 +552,13 @@ static REPORTING: ReportingProfile = ReportingProfile {
     reader_lock_rcsi_advice: None,
     session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
-    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
-    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
+    is_lock_wait_type: culprit_model::profile::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::no_wait_match,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: MYSQL_SESSION_STATES,
     is_public_progress_phase: is_public_mysql_progress_phase,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: is_public_mysql_progress_wait,
@@ -814,9 +695,9 @@ fn hide_index(
     let mut statement = culprit_model::AdviceSql::builder();
     statement
         .fragment(frag::ALTER_TABLE)
-        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, Engine)
         .fragment(frag::RESTORE_INDEX)
-        .schema_object(index, Engine)
+        .identifier(index, Engine)
         .fragment(match visibility {
             IndexVisibility::Ignored => frag::INDEX_IGNORED,
             IndexVisibility::Invisible => frag::INDEX_INVISIBLE,
@@ -830,13 +711,16 @@ fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_mod
     let (prefix, how) = if mysql_product(server.product).allows_set_persist
         && culprit_model::version_at_least(server.version, [8, 0, 0])
     {
-        (frag::SET_PERSIST, t!("core.engines.mysql.change_setting.persist", name = name, value = value.display_text()))
+        (
+            frag::SET_PERSIST,
+            t!("core.engines.mysql.change_setting.persist", setting = name, value = value.display_text()),
+        )
     } else {
-        (frag::SET_GLOBAL, t!("core.engines.mysql.change_setting.global", name = name, value = value.display_text()))
+        (frag::SET_GLOBAL, t!("core.engines.mysql.change_setting.global", setting = name, value = value.display_text()))
     };
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(prefix)
-        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
+        .identifier(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_literal(value, &frag::ADVICE_SYNTAX)
         .fragment(frag::SEMICOLON);
@@ -970,27 +854,12 @@ fn counter_start_override(server: ServerPolicyInput<'_>) -> Option<culprit_model
 }
 
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mysql", verb = verb)
+    t!("queries.many_keys.mysql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
     let advice = mysql_product(server.product).sequence_advice.expect("MySQL-family products declare sequence advice");
     SequenceAllocationAdvice::CounterSequence(advice.render())
-}
-
-fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
-    Some(ConnectionChurnSpec {
-        min_per_second: 10.0,
-        check_long_session_length: false,
-        check_high_pooled_reuse: false,
-        check_thread_cache: true,
-        detail: ConnectionChurnDetail::ThreadCacheMisses { fallback: key!("check.connection_churn.detail.mysql") },
-        fix: ConnectionChurnFix::ThreadCache {
-            raise: key!("check.connection_churn.fix.mysql_thread_cache"),
-            kept: key!("check.connection_churn.fix.mysql_cache_kept"),
-            fallback: key!("check.connection_churn.fix.mysql"),
-        },
-    })
 }
 
 fn mutating_function(_: &str) -> bool {
@@ -1013,30 +882,29 @@ fn classify_mysql_lock(
     _wait_type: Option<&str>,
     mode: Option<&str>,
     resource: Option<&str>,
-) -> Option<(u8, u8, Option<String>)> {
-    use culprit_model::profile::blocking_codes::*;
+) -> Option<ClassifiedLockKind> {
     let mode = mode?;
     let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
     let base = parts.first().copied().unwrap_or("");
     let has = |p: &str| parts.iter().any(|x| x.eq_ignore_ascii_case(p));
     let scope = if has("INSERT_INTENTION") {
-        SCOPE_INSERT_INTENTION
+        LockScope::InsertIntention
     } else if has("GAP") {
-        SCOPE_GAP
+        LockScope::Gap
     } else if has("REC_NOT_GAP") {
-        SCOPE_ROW
+        LockScope::Row
     } else if resource.is_some_and(|r| r.eq_ignore_ascii_case("TABLE")) {
-        SCOPE_TABLE
+        LockScope::Table
     } else {
-        SCOPE_NONE
+        LockScope::None
     };
     Some(match base {
-        "X" => (LOCK_EXCLUSIVE, scope, None),
-        "S" => (LOCK_SHARED, scope, None),
-        "IX" => (LOCK_INTENT_EXCLUSIVE, scope, None),
-        "IS" => (LOCK_INTENT_SHARED, scope, None),
-        "U" => (LOCK_UPDATE, scope, None),
-        _ => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
+        "X" => ClassifiedLockKind::Exclusive(scope),
+        "S" => ClassifiedLockKind::Shared(scope),
+        "IX" => ClassifiedLockKind::IntentExclusive(scope),
+        "IS" => ClassifiedLockKind::IntentShared(scope),
+        "U" => ClassifiedLockKind::Update(scope),
+        _ => ClassifiedLockKind::NamedMode(mode.to_string()),
     })
 }
 
@@ -1111,7 +979,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: None,
     redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE", "VALUES", "TABLE"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL"],
-    redact_parameter_header: false,
+    declares_parameters: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
         &["FORMAT", "=", "TREE"],
@@ -1224,8 +1092,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &[],
     redact_parameter_markers: &["?", "@name"],
     redact_pattern_operators: &["LIKE"],
-    two_part_relation_leads_with_database: true,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 
@@ -1324,7 +1190,7 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::DependentPredicate,
         repeated_nodes: not_in_subquery,
-        title: catalog_key!("insight.not_in.title.mysql"),
+        title: || culprit_model::message!("insight.not_in.title.mysql"),
         detail: |_| culprit_model::message!("insight.not_in.detail.mysql"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
@@ -1368,8 +1234,7 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
-        b.fragment(sql::ANALYZE_TABLE).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(if mariadb {
+        b.fragment(sql::ANALYZE_TABLE).relation(target, syntax, Engine).fragment(if mariadb {
             sql::PERSISTENT_COLUMNS
         } else {
             sql::UPDATE_HISTOGRAM
@@ -1469,12 +1334,12 @@ mod tests {
     }
 
     #[test]
-    fn replication_show_status_leads_preserve_closed_verbs_without_echoing_arguments() {
+    fn a_show_status_of_replication_stays_whole_and_loses_only_its_channel() {
         for command in
             ["SHOW REPLICA STATUS", "SHOW SLAVE STATUS", "SHOW ALL REPLICAS STATUS", "SHOW ALL SLAVES STATUS"]
         {
             let redacted = culprit_model::sql::redact_sql_with_grammar(command, &GRAMMAR);
-            assert_eq!(redacted, format!("{command} …"), "{command}");
+            assert_eq!(redacted, command);
         }
         assert_eq!(
             culprit_model::sql::redact_sql_with_grammar("SHOW REPLICA STATUS FOR CHANNEL 'secret'", &GRAMMAR),

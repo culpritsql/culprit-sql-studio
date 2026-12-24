@@ -17,6 +17,8 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 
 pub(crate) use culprit_clickhouse_knowledge::analysis_policy::ANALYSIS_POLICY;
 
+impl super::NativeSourceVocabulary for ClickHouse {}
+
 impl NativeEngineSpec for ClickHouse {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
@@ -24,6 +26,29 @@ impl NativeEngineSpec for ClickHouse {
         evidence: NativeCheckEvidence,
         scan: NativeScan,
         sections: NativeSections,
+        source_vocabulary: NativeSourceVocabulary,
+    }
+
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        commit_pipeline: NativeCommitPipeline,
+        digest: NativeDigest,
+        history: NativeHistory,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        pressure: NativePressure,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        replication: NativeReplication,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        samples: NativeSamples,
+        session_census: NativeCensus,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+        statements: NativeStatementCounters,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -34,12 +59,20 @@ impl NativeEngineSpec for ClickHouse {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        None
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        Some(reads::TERMINAL_HISTORY_WORDING)
+    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
+        Some(reads::HISTORY_WORDING)
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -86,8 +119,8 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
 impl super::NativeCheckEvidence for ClickHouse {}
 
 impl super::NativeScan for ClickHouse {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(reads::SCAN_SOURCES)
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
+        &reads::SCAN_SOURCES
     }
 }
 impl super::NativeDiagnosticInputs for ClickHouse {

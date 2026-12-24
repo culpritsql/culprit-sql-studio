@@ -1,6 +1,9 @@
 //! A retained WAL loss needs the actual slot name, native verdict and observation time.
 use culprit_model::{
-    MeasurementScope, NativeIdentity, ObservationBounds, i18n::Message, ids::valid_evidence_key as valid_key, message,
+    MeasurementScope, NativeIdentity, ObservationBounds,
+    i18n::{Message, MessageValue},
+    ids::valid_evidence_key as valid_key,
+    message,
     replication::NativeReplicationSample,
 };
 
@@ -75,7 +78,7 @@ impl PostgresSlotLoss {
     }
 
     pub fn title(&self) -> Message {
-        match self.reason.as_deref() {
+        match self.reason.as_deref().map(MessageValue::state_word) {
             Some(reason) => message!("incident.native.slot.reason", slot = self.slot.as_str(), reason = reason),
             None => message!("incident.native.slot.lost", slot = self.slot.as_str()),
         }
@@ -89,6 +92,18 @@ impl PostgresSlotLoss {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_copy_shows_why_a_later_postgres_gave_up_a_slot() {
+        let shown = |reason: &str| {
+            let loss = PostgresSlotLoss { slot: "ledger".into(), reason: Some(reason.into()), backend_start: None };
+            loss.title().shared(culprit_postgres_portable::PROFILE.grammar()).unwrap().render()
+        };
+        assert!(shown("wal_removed").contains("wal_removed"));
+        assert!(shown("subscriber_dropped").contains("subscriber_dropped"));
+        assert!(!shown("no row for 'alice'").contains("alice"));
+    }
+
     use culprit_model::native_counters::NativeCounterSet;
 
     #[test]

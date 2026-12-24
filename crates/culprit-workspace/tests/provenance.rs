@@ -273,26 +273,30 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
         None,
     ));
     previous.indexes.truncate(1);
-    previous.indexes[0].contention = Some(IndexContention {
-        source_owner: Some(SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
-            kind: SharedResourceKind::Node,
-            namespace: NativeIdentity::new("controlled-native-cluster"),
-            native: NativeIdentity::new("controlled-native-member"),
-        }),
-        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-        row_lock_waits: 2.0,
-        row_lock_wait_ms: 4.0,
-        ..Default::default()
-    });
+    previous.indexes[0].native = Some(
+        IndexContention {
+            source_owner: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Node,
+                namespace: NativeIdentity::new("controlled-native-cluster"),
+                native: NativeIdentity::new("controlled-native-member"),
+            }),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+            row_lock_waits: 2.0,
+            row_lock_wait_ms: 4.0,
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut current = previous.clone();
     current.id = "20261012T000000.456Z".into();
     current.taken_at = "2026-10-12T00:00:00Z".into();
     current.evictions_before = None;
     current.clear_counters();
     current.workload.as_mut().unwrap().history_inputs.clear();
-    current.escalations_before = Some(current.index_baselines_from(&previous).escalations.unwrap());
-    current.contention_before = Some(current.index_baselines_from(&previous).contention.unwrap());
+    current.mssql_mut().unwrap().escalations_before =
+        Some(current.index_baselines_from(&previous).escalations.unwrap());
+    current.mssql_mut().unwrap().contention_before = Some(current.index_baselines_from(&previous).contention.unwrap());
     current.sizes_before = Some(size_baseline(&previous).unwrap());
     let refs = current.baseline_references();
     for purpose in [BaselinePurpose::Escalations, BaselinePurpose::Contention, BaselinePurpose::TableGrowth] {
@@ -302,8 +306,8 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
         assert!(reference.measurement.is_none(), "index counters do not borrow the workload clock");
     }
     let mut legacy = serde_json::to_value(current).unwrap();
-    for field in ["escalations_before", "contention_before", "sizes_before"] {
-        legacy[field].as_object_mut().unwrap().remove("reference");
+    for field in ["/native/facts/escalations_before", "/native/facts/contention_before", "/sizes_before"] {
+        legacy.pointer_mut(field).unwrap().as_object_mut().unwrap().remove("reference");
     }
     let legacy: Snapshot = serde_json::from_value(legacy).unwrap();
     for reference in legacy.baseline_references() {

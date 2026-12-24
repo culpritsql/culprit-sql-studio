@@ -10,7 +10,7 @@ use crate::{
     scan_sources as sources,
 };
 use culprit_model::{
-    Coverage, ErrorDetail, Result, WorkloadKind, t,
+    Coverage, ErrorDetail, Result, WorkloadKind,
     workload::{CounterScope, CounterSet, Spread},
 };
 use culprit_protocol::text_query::{NoticeRead, Row, query, query_bounded};
@@ -158,7 +158,7 @@ pub async fn read(
         coverage.lacking(
             culprit_model::Capability::StatementStats,
             culprit_model::message!("provider.yugabyte.capability.statements.unavailable"),
-            Some(t!("provider.yugabyte.capability.statements.enable")),
+            Some(culprit_model::message!("provider.yugabyte.capability.statements.enable")),
         );
         return None;
     }
@@ -194,7 +194,7 @@ pub async fn read(
         coverage.lacking(
             culprit_model::Capability::StatementStats,
             culprit_model::message!("provider.yugabyte.capability.statements.visibility_changed"),
-            Some(t!("provider.yugabyte.capability.statements.grant")),
+            Some(culprit_model::message!("provider.yugabyte.capability.statements.grant")),
         );
         return None;
     }

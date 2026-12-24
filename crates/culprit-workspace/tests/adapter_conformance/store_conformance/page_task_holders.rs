@@ -71,7 +71,7 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
         else {
             panic!("original focus")
         };
-        assert_eq!(focus.task.wait_duration_ms.as_deref(), Some("9007199254740993"));
+        assert_eq!(focus.task.wait_duration_ms, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(focus.participant.original.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
         assert_eq!(focus.task.wait_type, "PAGELATCH_EX");
         assert_eq!(capture.records()[0].native_payload_sha256(), capture.records()[0].row().payload_sha256().unwrap());

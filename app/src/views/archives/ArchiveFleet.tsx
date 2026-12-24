@@ -5,10 +5,12 @@ import type { Environment } from "../../gen/Environment";
 import type { WarehouseFleetFreshness } from "../../gen/WarehouseFleetFreshness";
 import type { WarehouseFleetReport } from "../../gen/WarehouseFleetReport";
 import type { WarehouseFleetRow } from "../../gen/WarehouseFleetRow";
-import { type FleetChip, filterFleetRows, groupFleetRows } from "../../lib/archive-fleet";
+import { type FleetChip, filterFleetRows, groupFleetRows, hasOtherPages } from "../../lib/archive-fleet";
+import { ENVIRONMENT_ORDER } from "../../lib/environments";
 import { count } from "../../lib/format";
 import { useHotkeys } from "../../lib/hotkeys";
 import { t } from "../../lib/i18n";
+import { ArchiveGaps } from "./ArchiveGaps";
 
 const text = (value: string) => nativeTextPreview(value, 256);
 
@@ -50,9 +52,9 @@ function freshnessLabel(freshness: WarehouseFleetFreshness): string {
   }
 }
 
-function asEnvironment(value: string | null): Environment {
-  if (value === "production" || value === "staging" || value === "development") return value;
-  return "development";
+/** The archive doesn't know every database's environment, and a badge without one says so. */
+function asEnvironment(value: string | null): Environment | undefined {
+  return ENVIRONMENT_ORDER.find((environment) => environment === value);
 }
 
 export function ArchiveFleet({
@@ -99,6 +101,7 @@ export function ArchiveFleet({
   });
 
   const s = report.summary;
+  const pageOnly = hasOtherPages(report);
 
   return (
     <section className="archive-fleet" aria-label={t("ui.archives.mode.fleet")}>
@@ -109,6 +112,11 @@ export function ArchiveFleet({
           regressions: s.regression_resources,
           stale: s.stale_or_partial_resources,
         })}
+        {pageOnly && (
+          <p className="muted">
+            {t("ui.archives.fleet.page_scope", { n: s.evaluated_resources, count: count(s.evaluated_resources) })}
+          </p>
+        )}
       </div>
 
       <div className="archive-fleet-toolbar">
@@ -156,8 +164,10 @@ export function ArchiveFleet({
         </p>
       ))}
 
+      {report.gaps.length > 0 && <ArchiveGaps gaps={report.gaps} partial={null} />}
+
       {visible.length === 0 ? (
-        <p className="muted">{t("ui.archives.fleet.empty")}</p>
+        <p className="muted">{pageOnly ? t("ui.archives.fleet.empty_page") : t("ui.archives.fleet.empty")}</p>
       ) : (
         groups.map((group) => (
           <div key={group.key} className="archive-fleet-group">

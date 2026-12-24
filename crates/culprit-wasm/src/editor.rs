@@ -15,12 +15,15 @@ fn editor_policy(engine: &str) -> Result<&'static PlanPolicy> {
 #[wasm_bindgen(js_name = prepareEditorSqlJson)]
 pub fn prepare_editor_sql(engine: &str, text: &str, show_writes: bool) -> std::result::Result<String, String> {
     encode(editor_policy(engine).map(|policy| {
-        sql::prepare_editor_sql(text, policy.grammar, |statement| show_writes || is_read_shape(statement))
+        sql::prepare_editor_sql(text, policy.grammar, |statement| {
+            show_writes || is_read_shape(statement, policy.grammar)
+        })
     }))
 }
 
-fn is_read_shape(statement: &str) -> bool {
-    let verb = sql::main_statement(statement).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+fn is_read_shape(statement: &str, grammar: &culprit_model::GrammarProfile) -> bool {
+    let verb =
+        sql::main_statement(statement, grammar).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
     ["select", "values", "explain"].iter().any(|read| verb.eq_ignore_ascii_case(read))
 }
 

@@ -59,3 +59,6 @@ GROUP BY {plan} ws.wait_category,ws.wait_category_desc{population_group}{identit
         population_group = population.group_by("ws"),
     )
 }
+
+#[cfg(test)]
+mod tests;

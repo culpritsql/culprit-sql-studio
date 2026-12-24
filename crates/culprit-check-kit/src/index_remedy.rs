@@ -12,6 +12,7 @@ pub use selection::{CatalogIndex, choose_fix, serving_index};
 pub trait IndexCatalog<'a>: Send + Sync {
     fn base(&self) -> &'a culprit_model::SnapshotBase;
     fn reading(&self) -> crate::counter_period::CounterWindow;
+    /// Whether the counted reads are those of every server that serves any.
     fn all_read_members(&self) -> bool;
     /// Absent when the position is foreign. Disuse and a proven covering index
     /// already have a portable diagnosis for the same catalog row.
@@ -320,7 +321,7 @@ enum Has {
 }
 
 #[cfg(test)]
-fn test_index(name: &str, columns: &[&str], filter: Option<&str>) -> IndexStat {
+pub(crate) fn test_index(name: &str, columns: &[&str], filter: Option<&str>) -> IndexStat {
     serde_json::from_value(serde_json::json!({
         "schema": "dbo", "table": "invoice", "name": name, "kind": "ordered",
         "columns": columns, "include": [], "filter": filter, "is_unique": false,
@@ -354,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_matching_index_blocks_unneeded_work_and_a_refused_widen_uses_only_the_create_path() {
-        let grammar = crate::tests::profile::engine().grammar();
+        let grammar = crate::test_support::profile::engine().grammar();
         let columns = ["tenant", "owner", "status"];
         let existing = test_index("existing", &columns, None);
         let filtered = test_index("filtered", &columns, Some("archived = 0"));
@@ -396,7 +397,7 @@ mod tests {
 
     #[test]
     fn exact_and_overlapping_index_changes_consume_one_assessment_and_retain_its_cost() {
-        let grammar = crate::tests::profile::engine().grammar();
+        let grammar = crate::test_support::profile::engine().grammar();
         let index = test_index("ix_invoice", &["tenant", "owner"], None);
         let indexes = [CatalogIndex::from_observation(8, &index, true, grammar, &[])];
         for (columns, requested) in

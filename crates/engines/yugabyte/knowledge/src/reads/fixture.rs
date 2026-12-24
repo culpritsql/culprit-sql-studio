@@ -39,24 +39,29 @@ impl NoticeRead for Reader {
 pub(super) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
 }
+pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
+    let mut fields = std::collections::BTreeMap::from([
+        ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
+        ("compatibility", Some("150002")),
+        ("database", Some("shop")),
+        ("oid", Some("42")),
+        ("now", Some(NOW)),
+        ("started", Some("2020-01-01T05:00:00Z")),
+        ("global_views", Some("f")),
+        ("statement_schema", None),
+        ("statement_info", Some("f")),
+        ("cluster_statements", Some("f")),
+        ("metrics", Some("f")),
+        ("rpc_metrics", Some("f")),
+        ("role_oid", Some("10")),
+        ("all_stats", Some("t")),
+    ]);
+    fields.extend(changes.iter().copied());
+    row(&fields.into_iter().collect::<Vec<_>>())
+}
 pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
     vec![
-        Ok(vec![row(&[
-            ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
-            ("compatibility", Some("150002")),
-            ("database", Some("shop")),
-            ("oid", Some("42")),
-            ("now", Some(NOW)),
-            ("started", Some(started)),
-            ("global_views", Some("f")),
-            ("statement_schema", None),
-            ("statement_info", Some("f")),
-            ("cluster_statements", Some("f")),
-            ("metrics", Some("f")),
-            ("rpc_metrics", Some("f")),
-            ("role_oid", Some("10")),
-            ("all_stats", Some("t")),
-        ])]),
+        Ok(vec![probe(&[("started", Some(started))])]),
         Ok(vec![row(&[("node", Some(node))])]),
         Ok(vec![row(&[("backend", Some("777"))])]),
     ]

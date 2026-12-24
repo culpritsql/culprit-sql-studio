@@ -10,7 +10,7 @@ const MAX_OUTBOX_CAPTURES: u32 = 10_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct OutboxLimits {
-    /// Payloads, manifests and reservations. The journal has a separate fixed size ceiling.
+    /// Payloads, manifests, reservations and what the journal keeps about them.
     #[ts(type = "number")]
     pub max_bytes: u64,
     pub max_captures: u32,
@@ -23,7 +23,7 @@ impl OutboxLimits {
 }
 impl Default for OutboxLimits {
     fn default() -> Self {
-        Self { max_bytes: 1024 * 1024 * 1024, max_captures: 256 }
+        Self { max_bytes: 1024 * 1024 * 1024, max_captures: 8192 }
     }
 }
 
@@ -99,6 +99,9 @@ pub struct OutboxEntry<Req> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quarantined_at: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -108,6 +111,11 @@ pub struct OutboxStatus<Req> {
     pub limits: OutboxLimits,
     pub captures: u32,
     pub ready: u32,
+    /// Finished captures that no archive has yet.
+    pub unarchived: u32,
+    /// When the oldest of them ended, on the collector's clock.
+    #[ts(type = "number | null")]
+    pub oldest_unarchived_ms: Option<i64>,
     pub quarantine_rules: crate::QuarantineCounts,
     pub source_debts: u32,
     /// Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
@@ -121,12 +129,47 @@ pub struct OutboxStatus<Req> {
     pub next_cursor: Option<String>,
 }
 
+impl<Req> OutboxStatus<Req> {
+    pub fn held(&self) -> HeldCaptures {
+        let crate::QuarantineCounts { by_rule, unknown, overflow } = &self.quarantine_rules;
+        let quarantined = by_rule.values().sum::<u32>() + unknown + overflow;
+        HeldCaptures { unconfirmed: self.unconfirmed_sources, quarantined }
+    }
+}
+
+/// A quarantined capture that an operator gave up.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DiscardedQuarantine {
+    pub observation_id: String,
+    pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+    pub quarantined_at: Option<String>,
+}
+
+/// Captures that keep their slot until an operator decides about them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeldCaptures {
+    /// Nobody knows whether their database work has stopped.
+    pub unconfirmed: u32,
+    /// Their files failed an integrity check.
+    pub quarantined: u32,
+}
+
+/// An input whose saved history moves on during every analysis. The later inputs of its database wait for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaleInput {
+    pub moved: Option<culprit_model::error::NamedRule>,
+    /// When its capture ended. Unknown for an input that was restored without one.
+    pub collected_until_ms: Option<i64>,
+}
+
 impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
     fn health_sample(&self) -> crate::OutboxHealthSample {
         crate::OutboxHealthSample {
             limits: self.limits.clone(),
             charged_bytes: self.charged_bytes,
             captures: self.captures,
+            unarchived: self.unarchived,
+            oldest_unarchived_ms: self.oldest_unarchived_ms,
             connection_controls_pending: self.connection_controls_pending,
             source_debts: self.source_debts,
             unconfirmed_sources: self.unconfirmed_sources,

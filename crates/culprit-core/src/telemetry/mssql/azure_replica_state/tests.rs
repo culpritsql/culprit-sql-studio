@@ -1,6 +1,7 @@
 use crate::telemetry::{
     CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SourceObservation,
 };
+use culprit_model::Counter;
 use culprit_model::StateSourceCoverage;
 use culprit_model::coverage::SourceState;
 use culprit_mssql::replication::samples::{
@@ -32,8 +33,8 @@ fn point() -> MssqlAzureReplicaState {
             is_primary: Some(false),
             state: Some(0),
             is_suspended: Some(true),
-            log_send_queue_kb: Some("9007199254740993".into()),
-            redo_queue_kb: Some("0".into()),
+            log_send_queue_kb: Some(Counter::new(9_007_199_254_740_993)),
+            redo_queue_kb: Some(Counter::new(0)),
             recovery_lsn: Some("1234567890123456789012345".into()),
             last_commit_without_offset: Some("2019-12-31T23:59:59.0030000".into()),
             ..Default::default()
@@ -57,7 +58,7 @@ fn native_local_identity_does_not_require_azure_group_ids_or_replace_null_progre
     assert!(read.is_valid());
     assert_eq!(serde_json::from_value::<MssqlAzureReplicaState>(serde_json::to_value(&point).unwrap()).unwrap(), point);
     assert!(point.group_id.is_none() && point.group_database_id.is_none());
-    assert_eq!(point.progress.redo_queue_kb.as_deref(), Some("0"));
+    assert_eq!(point.progress.redo_queue_kb, Some(Counter::new(0)));
     assert_eq!(point.progress.secondary_lag_seconds, None);
     assert_eq!(read.sources[0].state, SourceState::Partial);
     assert!(!read.sources[0].complete_scope);
@@ -88,7 +89,7 @@ fn replay_keeps_replica_provenance_fields_and_measured_zero_under_the_original_s
 }
 #[test]
 fn local_state_rejects_foreign_database_member_role_clock_nonlocal_rows_and_forged_catalog_mode() {
-    for change in ["database", "member", "role", "clock", "local", "group", "mode", "counter", "position", "source"] {
+    for change in ["database", "member", "role", "clock", "local", "group", "mode", "position", "source"] {
         let mut point = point();
         match change {
             "database" => point.database_id = 8,
@@ -98,7 +99,6 @@ fn local_state_rejects_foreign_database_member_role_clock_nonlocal_rows_and_forg
             "local" => point.is_local = false,
             "group" => point.group_id = Some("display-name".into()),
             "mode" => point.progress.mode = Some(0),
-            "counter" => point.progress.redo_queue_kb = Some("-1".into()),
             "position" => point.progress.recovery_lsn = Some("12345678901234567890123456".into()),
             _ => {}
         }

@@ -403,11 +403,8 @@ mod tests {
         let orders = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         orders.rows = Some(100_000.0);
         orders.dead_rows = Some(50_000.0);
-        orders.storage = Some(crate::TableStorage {
-            base: culprit_model::catalog::TableStorage {
-                options: vec!["autovacuum_enabled=false".into()],
-                ..Default::default()
-            },
+        orders.storage = Some(culprit_model::catalog::TableStorage {
+            options: vec!["autovacuum_enabled=false".into()],
             ..Default::default()
         });
         let findings = crate::analysis::checks::maintenance::dead_rows(&s);

@@ -29,7 +29,8 @@ try {
   const expected = [
     ["GET", "connections", undefined], ["POST", "fleet", { connection, request }],
     ["POST", "resources", { connection, request }], ["POST", "incident", { connection, resource, around }],
-    ["POST", "window", { connection, request }], ["POST", "artifacts", { connection, request }],
+    ["POST", "window", { connection, request }],
+    ["POST", "window-comparison", { connection, request }], ["POST", "artifacts", { connection, request }],
   ];
   const reader = createArchiveClient(async (method, path, body, receivedSignal) => {
     const [verb, route, envelope] = expected.shift();
@@ -42,9 +43,10 @@ try {
   await reader.warehouseResources(connection, request, signal);
   assert.equal(await reader.warehouseIncident(connection, resource, around, signal), "incident");
   await reader.warehouseWindow(connection, request, signal);
+  await reader.warehouseWindowComparison(connection, request, signal);
   await reader.warehouseArtifacts(connection, request, signal);
   assert.equal(expected.length, 0);
-  console.log("Verified the packed archive client, its consumer types and all six transport routes.");
+  console.log("Verified the packed archive client, its consumer types and all seven transport routes.");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

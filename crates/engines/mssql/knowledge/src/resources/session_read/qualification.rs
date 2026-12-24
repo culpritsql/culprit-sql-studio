@@ -9,7 +9,7 @@ use serde::Serialize;
 struct WireReadMetrics<'a, W> {
     #[serde(flatten)]
     client: &'a ClientReadMetrics,
-    native_session_work: Option<NativeSessionEnvelope<W>>,
+    native_session_work: Option<W>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +50,11 @@ struct UnqualifiedWork<'a> {
     interval: Option<&'a super::MssqlSessionReadInterval>,
 }
 
+#[derive(Serialize)]
+struct PhaseSession<'a> {
+    session: UnqualifiedWork<'a>,
+}
+
 impl<'a> From<&'a SourceSessionWork> for UnqualifiedWork<'a> {
     fn from(work: &'a SourceSessionWork) -> Self {
         if let Some(never) = work.qualification_work.as_deref() {
@@ -77,14 +82,14 @@ impl Serialize for Phase {
         #[derive(Serialize)]
         struct WirePhase<'a> {
             queries: u32,
-            metrics: WireReadMetrics<'a, UnqualifiedWork<'a>>,
+            metrics: WireReadMetrics<'a, PhaseSession<'a>>,
             session_setup: WireReadMetrics<'a, ()>,
         }
         WirePhase {
             queries: self.queries,
             metrics: WireReadMetrics {
                 client: &self.client,
-                native_session_work: self.session.as_ref().map(|work| NativeSessionEnvelope::new(work.into())),
+                native_session_work: self.session.as_ref().map(|work| PhaseSession { session: work.into() }),
             },
             session_setup: WireReadMetrics { client: &self.session_setup, native_session_work: None },
         }
@@ -362,17 +367,17 @@ pub fn qualification_gaps(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn assess_captured_qualification<Session>(
+pub fn assess_captured_qualification(
     dataset: Option<crate::dataset::MssqlDataset>,
     description_matches: bool,
     has_unconfirmed_work: bool,
-    work: Option<&super::MssqlSessionReadWork<accounting::MssqlQualificationReadWork<Session>>>,
+    work: Option<&super::MssqlSessionReadWork<accounting::MssqlQualificationReadWork>>,
     summary_work: Option<super::NativeSessionReadSummary>,
     source_database: Option<&culprit_model::DatabaseIdentity>,
     snapshot_bounds: Option<(&str, &str)>,
     request_budget: &CollectionBudget,
     source_queries: u32,
-    covers_source: impl FnOnce(&accounting::MssqlQualificationReadWork<Session>) -> bool,
+    covers_source: impl FnOnce(&accounting::MssqlQualificationReadWork) -> bool,
 ) -> Vec<culprit_protocol::RecipeQualificationGap> {
     let measured = if description_matches && !has_unconfirmed_work {
         work.and_then(|w| w.interval.as_ref()?.context.target.database())
@@ -422,14 +427,14 @@ mod tests {
         }
     }
 
-    fn point(ordinal: u32, cpu: &str) -> MssqlSessionReadPoint {
+    fn point(ordinal: u32, cpu: u64) -> MssqlSessionReadPoint {
         MssqlSessionReadPoint {
             query_ordinal: ordinal,
-            cpu_ms: Some(cpu.into()),
-            reads: Some("10".into()),
-            logical_reads: Some("20".into()),
-            dirty_marks: Some("0".into()),
-            memory_pages: Some("2".into()),
+            cpu_ms: Some(culprit_model::Counter::new(cpu)),
+            reads: Some(culprit_model::Counter::new(10)),
+            logical_reads: Some(culprit_model::Counter::new(20)),
+            dirty_marks: Some(culprit_model::Counter::new(0)),
+            memory_pages: Some(culprit_model::Counter::new(2)),
         }
     }
 
@@ -445,8 +450,8 @@ mod tests {
             context: context("shop", from, until),
             session: NativeActivityIdentity { id: session_id.into(), generation: "2020-01-01T05:00:00".into() },
             reader_generation: reader_generation.into(),
-            initial: point(initial, "10"),
-            latest: latest.map(|ordinal| point(ordinal, "15")),
+            initial: point(initial, 10),
+            latest: latest.map(|ordinal| point(ordinal, 15)),
         }
     }
 
@@ -474,9 +479,10 @@ mod tests {
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "1".into(),
-                charged_value_bytes: "16".into(),
+                rows_decoded: culprit_model::Counter::new(1),
+                charged_value_bytes: culprit_model::Counter::new(16),
                 client_elapsed_ms: 2.0,
+                slowest: None,
             }],
         };
         let base = |session: Option<SourceSessionWork>| Phase {

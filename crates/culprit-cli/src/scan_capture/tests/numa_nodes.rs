@@ -2,7 +2,7 @@ use super::*;
 use culprit_workspace::fixture_admission::cases::NumaNodeCase;
 use culprit_workspace::fixture_admission::recorded::numa_node_evidence;
 #[tokio::test]
-async fn selected_native_node_original_survives_real_cli_save_offline_replay_and_share_withdrawal() {
+async fn selected_native_node_original_survives_real_cli_save_offline_replay_and_sharing() {
     let (source, rows) = numa_node_evidence(NumaNodeCase::PartialMemory);
     let calls = Arc::new(AtomicUsize::new(0));
     let (_home, workspace) = workspace(calls.clone(), None);
@@ -52,9 +52,10 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&snapshot).unwrap();
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
-    let withdrawn = shared.sections.numa_nodes().unwrap()[0].numa_nodes.as_ref().unwrap();
-    assert!(withdrawn.context.is_none() && withdrawn.populations.is_empty());
-    assert!(!withdrawn.read_complete);
+    assert_eq!(
+        serde_json::to_value(shared.sections.numa_nodes()).unwrap(),
+        serde_json::to_value(report.sections.numa_nodes()).unwrap()
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let mut compact = serde_json::json!({});
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(snapshot.engine());

@@ -12,9 +12,9 @@ use culprit_evidence::{
         AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
-use culprit_model::{derived_diagnosis::DerivedInputRole, plan::digest};
+use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
 use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
+    DiagnosticEvidenceRef, EvidenceGap, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     WindowNativeClock, WindowRowPlacement, WindowRowTime,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,17 +34,24 @@ pub(super) async fn read<D: ArchiveDomain>(
         let Some(description) = capture.source().observation_envelope().diagnosis() else { continue };
         let analysis = reference(&capture)?;
         let mut complete = capture.is_read_complete();
+        let mut only_waits = complete || EvidenceGap::not_visible_yet(capture.gaps());
         let mut observation_ids = BTreeSet::new();
         for input in &description.inputs {
             let range = range_id_for(assembly.contract, &input.capture.capture)?;
-            let availability = assembly.authenticate_header(&range, &input.capture).await?;
-            complete &= availability == IncidentEvidenceAvailability::Authenticated;
+            match assembly.authenticate_header(&range, &input.capture).await? {
+                IncidentEvidenceAvailability::Authenticated => {}
+                IncidentEvidenceAvailability::Unavailable { gaps } => {
+                    complete = false;
+                    only_waits &= EvidenceGap::not_visible_yet(&gaps);
+                }
+                IncidentEvidenceAvailability::LimitReached => (complete, only_waits) = (false, false),
+            }
             covered.insert(input.capture.key()?);
             if input.role == DerivedInputRole::Observation && !observation_ids.insert(input.capture.key()?) {
                 return Err(invalid());
             }
         }
-        if !complete {
+        if !complete && !only_waits {
             gaps.push(WarehouseWindowGap::UnavailableAnalysisInputs { analysis: analysis.clone() });
         }
         // Keep the gap's position until the original owners have been admitted and the clock is known.
@@ -70,7 +77,7 @@ pub(super) async fn read<D: ArchiveDomain>(
         for record in capture.records() {
             match D::published(&record.row().record).ok_or_else(invalid)? {
                 ArchivedRow::Finding(finding) => {
-                    let rows_complete = authenticate_rows(assembly, &selected, finding.references())?;
+                    let rows_complete = authenticate_rows(assembly, &selected, finding.references(), &mut only_waits)?;
                     let row_complete = headers_complete && rows_complete;
                     let placement = WindowRowPlacement {
                         time: WindowRowTime::Unknown,
@@ -82,20 +89,22 @@ pub(super) async fn read<D: ArchiveDomain>(
                     findings.push((finding, placement));
                 }
                 ArchivedRow::Change(change) => {
-                    let rows_complete = authenticate_rows(assembly, &selected, change.references())?;
+                    let rows_complete = authenticate_rows(assembly, &selected, change.references(), &mut only_waits)?;
                     let row_complete = headers_complete && rows_complete;
                     let placement = placement::change(change.clock(), row_complete, &request.window)?;
                     complete &= row_complete;
                     changes.push((change, placement));
                 }
                 ArchivedRow::Incident(incident) => {
+                    let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
                     let incident_clock = match incident.original_interval() {
-                        Some(interval) => {
-                            WindowNativeClock::Interval { from: interval.from.clone(), until: interval.until.clone() }
-                        }
+                        Some(interval) => WindowNativeClock::Interval {
+                            from: instant(&interval.from)?,
+                            until: instant(&interval.until)?,
+                        },
                         None => WindowNativeClock::Observation {
-                            from: description.observed_from.clone(),
-                            until: description.observed_until.clone(),
+                            from: instant(&description.observed_from)?,
+                            until: instant(&description.observed_until)?,
                         },
                     };
                     if incident_clock.overlaps(&request.window)? == Some(true) {
@@ -105,7 +114,11 @@ pub(super) async fn read<D: ArchiveDomain>(
             }
         }
         if !complete {
-            gaps.push(WarehouseWindowGap::IncompletePublishedAnalysis { analysis: analysis.clone() });
+            let capture = analysis.clone();
+            gaps.push(match only_waits {
+                true => WarehouseWindowGap::NotVisibleYet { capture },
+                false => WarehouseWindowGap::IncompletePublishedAnalysis { analysis: capture },
+            });
         }
         let body = complete.then(|| body_fingerprint(&capture)).transpose()?;
         let scope = D::captured_range(capture.source())?.scope_id;
@@ -191,11 +204,13 @@ fn authenticate_rows<'a, D: ArchiveDomain>(
     assembly: &mut Assembly<'_, D>,
     selected: &super::super::records::RecordLookup<D>,
     references: impl Iterator<Item = &'a DiagnosticEvidenceRef>,
+    only_waits: &mut bool,
 ) -> Result<bool> {
     let mut complete = true;
     for reference in references {
         if selected.selected(reference)?.is_none() {
             let gaps = selected.gaps(reference)?;
+            *only_waits &= EvidenceGap::not_visible_yet(&gaps);
             assembly.gaps.push(IncidentReadGap::OriginalUnavailable { reference: Box::new(reference.clone()), gaps });
             complete = false;
         }

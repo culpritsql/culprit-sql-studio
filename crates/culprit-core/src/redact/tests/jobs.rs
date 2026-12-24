@@ -19,20 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::SourcePartition;
 fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-        culprit_postgres_knowledge::redact::visit_scheduler_snapshot(&read, record)
-    });
-    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false, &stamps.lookup())?;
-    Ok(read)
-}
-fn redact_shared_jobs(
-    mut read: Box<TimescaleJobsSnapshot>,
-) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(
-        &mut read,
-        false,
-        &culprit_model::StampLookup::shared(),
-    )?;
+    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false)?;
     Ok(read)
 }
 use crate::telemetry::*;
@@ -48,7 +35,7 @@ const FROM: &str = "2026-11-16T10:00:00.123456Z";
 const UNTIL: &str = "2026-11-16T10:00:01.123456Z";
 
 #[test]
-fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_names_and_settings() {
+fn a_shared_continuous_aggregate_names_its_view_and_its_owner() {
     let mut native = read();
     let relation = |name: &str| TimescaleRelationLabel { schema: "public".into(), name: format!("/{name}") };
     let point = TimescaleContinuousAggregate {
@@ -72,17 +59,7 @@ fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_
     ));
     native.sources[2] = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 1);
     assert!(native.is_valid());
-    let shared = redact_jobs(native).unwrap();
-    assert!(shared.is_valid());
-    assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
-    )) = &shared.observations[2].body
-    else {
-        panic!()
-    };
-    assert!(!point.materialized_only && point.compression_enabled && point.granular_refresh_enabled.is_none());
-    assert_eq!(point.source_hypertable.name, "safe_readings");
+    assert_eq!(redact_jobs(native.clone()).unwrap(), native);
 }
 
 fn procedure(name: &str) -> TimescaleJobProcedure {
@@ -228,7 +205,7 @@ fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
-        reason: Some(culprit_model::LocalizedText::raw("JOBS-REDACTION-PRIVATE-prior-source-detail")),
+        reason: Some(culprit_model::LocalizedText::engine("JOBS-REDACTION-PRIVATE-prior-source-detail")),
     });
     snapshot
 }
@@ -274,54 +251,11 @@ fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot>) {
 }
 
 #[test]
-fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
+fn a_shared_job_keeps_its_names_its_state_and_its_runs() {
     let original = read();
     let shared = redact_jobs(original.clone()).unwrap();
-    assert!(shared.is_valid());
-    assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    assert_eq!(shared.sources, original.sources);
-    assert_eq!(shared.metadata, original.metadata);
-    assert_eq!(shared.context.observed_from, FROM);
-    assert_eq!(shared.context.observed_until, UNTIL);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobState(state),
-    )) = &shared.observations[0].body
-    else {
-        panic!()
-    };
-    assert_eq!(state.statistics.as_ref().unwrap().total_runs.as_deref(), Some("9007199254740993"));
-    assert_eq!(state.statistics.as_ref().unwrap().reported_job_state, Some(TimescaleReportedJobState::Running));
-    assert_eq!(state.statistics.as_ref().unwrap().last_run_status, Some(TimescaleJobLastRun::Failed));
-    assert_eq!(state.initial_start, Some(TimescaleJobTimestamp::NegativeInfinity));
-    assert_eq!(state.next_start, Some(TimescaleJobTimestamp::PositiveInfinity));
-    assert!(state.owner.starts_with("redacted-"));
-    assert!(state.configuration_check.is_some());
-    assert_ne!(
-        state.configuration_check,
-        match &original.observations[0].body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(point),
-            )) => point.configuration_check.clone(),
-            _ => panic!(),
-        }
-    );
-    assert_ne!(
-        shared.observations[0].key, original.observations[0].key,
-        "masked procedure labels require the matching new native row key"
-    );
-    assert_eq!(shared.observations[0].key, state.key().unwrap());
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-        crate::facts::PostgresFact::TimescaleJobRun(run),
-    )) = &shared.observations[1].body
-    else {
-        panic!()
-    };
-    assert_eq!(run.native_run_id.as_deref(), Some("9007199254740994"));
-    assert_eq!(run.sql_state.as_deref(), Some("53200"));
-    assert_eq!(run.succeeded, Some(false));
-    assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
-    assert_eq!(shared.observations[1].key, run.key().unwrap());
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(shared, original);
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
@@ -381,11 +315,11 @@ fn genuine_partial_state_and_run_rosters_keep_original_counts_without_becoming_c
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     assert_eq!(shared.sources, original.sources);
     assert_eq!(shared.observations.len(), original.observations.len());
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
-fn unknown_status_text_is_masked_without_changing_classification_counts_or_source_clocks() {
+fn a_shared_job_shows_an_unknown_state_and_hides_a_password_in_it() {
     let roster = culprit_portable_roster::builtin_roster();
     let credential = "postgres://reader:JOBS-REDACTION-PRIVATE@private-host.invalid/jobs";
     let path = "/srv/tenants/JOBS-REDACTION-PRIVATE/job-status";
@@ -416,12 +350,10 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     let Some(TimescaleJobLastRun::Unknown { native: status }) = &statistics.last_run_status else {
         panic!("redaction must preserve unknown last-run classification")
     };
-    assert!(state.starts_with("redacted-") && status.starts_with("redacted-"));
-    assert_ne!(state, credential);
-    assert_ne!(status, path);
+    assert_eq!(state, "postgres://reader:…@private-host.invalid/jobs");
+    assert_eq!(status, path);
     let mut expected_statistics = original_statistics;
     expected_statistics.reported_job_state = statistics.reported_job_state.clone();
-    expected_statistics.last_run_status = statistics.last_run_status.clone();
     assert_eq!(statistics, &expected_statistics, "all other native statistics stay unchanged");
     assert!(shared.is_valid());
     assert_eq!(shared.metadata, original.metadata);
@@ -429,18 +361,14 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     assert_eq!(shared.context.observed_from, original.context.observed_from);
     assert_eq!(shared.context.observed_until, original.context.observed_until);
     let text = serde_json::to_string(&shared).unwrap();
-    for private in [PRIVATE, credential, path] {
-        assert!(!text.contains(private), "{private}");
-    }
-    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
+    assert!(!text.contains(credential));
+    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
     assert_eq!(serde_json::to_value(&original).unwrap(), before, "sharing never rewrites native input");
 
     let shared_snapshot =
         crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot(original))).unwrap();
     let text = serde_json::to_string(&shared_snapshot).unwrap();
-    for private in [PRIVATE, credential, path] {
-        assert!(!text.contains(private), "{private}");
-    }
+    assert!(!text.contains(credential));
     assert_eq!(
         serde_json::to_value(
             crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared_snapshot)).unwrap()

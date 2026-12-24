@@ -1,9 +1,12 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use super::{MssqlCdcData, MssqlCdcObservation};
-use crate::operations::change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample};
+use crate::operations::change_capture::{
+    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, ChangeCaptureSample, digits,
+};
 use culprit_model::{
     ErrorCode, Result, SourceState, format,
-    i18n::Message,
+    i18n::{Message, MessageValue},
+    message,
     sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
     t,
 };
@@ -89,8 +92,8 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlCdcData::Error(error) => (
             ChangeCaptureEntryKind::Error,
-            t!("view.cdc.entry.error", number = format::digits(error.error_number.to_string())),
-            t!("view.cdc.entry.error_context"),
+            message!("view.cdc.entry.error", number = MessageValue::Digits(error.error_number.to_string())),
+            message!("view.cdc.entry.error_context"),
             vec![
                 field("session_id", t!("view.cdc.field.scan_id"), Some(error.session_id.to_string())),
                 field("phase_number", t!("view.cdc.field.phase"), error.phase_number.map(|value| value.to_string())),
@@ -98,43 +101,39 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
                 field("error_state", t!("view.cdc.field.error_state"), Some(error.state.to_string())),
                 field("entry_time", t!("view.cdc.field.entered"), error.entered_without_offset.clone()),
             ],
-            t!("view.cdc.error.investigate"),
-            t!("view.cdc.error.verify"),
+            message!("view.cdc.error.investigate"),
+            message!("view.cdc.error.verify"),
         ),
         MssqlCdcData::ScanSession(scan) => {
             let aggregate = scan.session_id == 0;
             (
                 if aggregate { ChangeCaptureEntryKind::Aggregate } else { ChangeCaptureEntryKind::ScanSession },
                 if aggregate {
-                    t!("view.cdc.entry.aggregate")
+                    message!("view.cdc.entry.aggregate")
                 } else {
-                    t!("view.cdc.entry.scan", id = format::digits(scan.session_id.to_string()))
+                    message!("view.cdc.entry.scan", id = MessageValue::Digits(scan.session_id.to_string()))
                 },
-                if aggregate { t!("view.cdc.entry.aggregate_context") } else { t!("view.cdc.entry.scan_context") },
+                if aggregate {
+                    message!("view.cdc.entry.aggregate_context")
+                } else {
+                    message!("view.cdc.entry.scan_context")
+                },
                 vec![
                     field("scan_phase", t!("view.cdc.field.phase"), scan.native_phase.clone()),
                     field("start_time", t!("view.cdc.field.started"), scan.started_without_offset.clone()),
                     field("end_time", t!("view.cdc.field.ended"), scan.ended_without_offset.clone()),
-                    field(
-                        "tran_count",
-                        t!("view.cdc.field.transactions"),
-                        scan.transactions.clone().map(format::digits),
-                    ),
-                    field(
-                        "log_record_count",
-                        t!("view.cdc.field.records"),
-                        scan.log_records.clone().map(format::digits),
-                    ),
-                    field("error_count", t!("view.cdc.field.errors"), scan.error_count.clone().map(format::digits)),
-                    field("latency", t!("view.cdc.field.latency"), scan.latency_seconds.clone().map(format::digits)),
+                    field("tran_count", t!("view.cdc.field.transactions"), scan.transactions.map(digits)),
+                    field("log_record_count", t!("view.cdc.field.records"), scan.log_records.map(digits)),
+                    field("error_count", t!("view.cdc.field.errors"), scan.error_count.map(digits)),
+                    field("latency", t!("view.cdc.field.latency"), scan.latency_seconds.map(digits)),
                     field(
                         "last_commit_cdc_time",
                         t!("view.cdc.field.last_commit"),
                         scan.last_cdc_commit_without_offset.clone(),
                     ),
                 ],
-                t!("view.cdc.scan.investigate"),
-                t!("view.cdc.scan.verify"),
+                message!("view.cdc.scan.investigate"),
+                message!("view.cdc.scan.verify"),
             )
         }
         MssqlCdcData::Status(_) => unreachable!("only native error and scan variants render entries"),
@@ -144,11 +143,11 @@ fn entry(row: &ChangeCaptureRow<'_, &MssqlCdcObservation>) -> ChangeCaptureEntry
         observation_key: row.key.to_owned(),
         kind,
         observed_at: point.observed_at.clone(),
-        title,
-        explanation,
+        title: title.into(),
+        explanation: explanation.into(),
         fields,
-        investigation,
-        verify,
+        investigation: investigation.into(),
+        verify: verify.into(),
     }
 }
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {

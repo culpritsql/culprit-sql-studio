@@ -8,7 +8,6 @@ pub type CapturedQueryHistoryRead = culprit_protocol::captured_snapshot::history
     CollectionDescription,
     PageServerReadStatistics,
 >;
-pub type RecordedQueryHistoryRead = culprit_protocol::capture_history::RecordedRead<CapturedQueryHistoryRead>;
 
 impl HistorySource for CollectionDescription {
     fn history_scope(&self) -> Option<HistoryScope<'_>> {

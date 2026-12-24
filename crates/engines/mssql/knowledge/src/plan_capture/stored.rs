@@ -21,7 +21,7 @@ pub(super) enum Definition<'a> {
 
 pub struct StoredStatement<'a>(Definition<'a>);
 
-impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub fn stored_statement(&self, source: &impl OriginalDefinitions) -> Result<Option<StoredStatement<'_>>> {
         let definition = match self {
             Self::MssqlCachedDefinition(row) => Definition::Cached(row),

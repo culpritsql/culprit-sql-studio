@@ -1,12 +1,35 @@
-use crate::{builtin_roster, engine_ids};
-use culprit_model::ServerInfo;
+use crate::{builtin_roster, engine_ids, engine_suite::granted_advice};
 use culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes;
 use culprit_model::dialect::{
-    CatalogIdentifier, catalog_identifier_parts_for_grammar,
-    grammar::{NewIndex, Online},
+    CatalogIdentifier, NewIndex, catalog_identifier_parts_for_grammar, grammar::Online,
     statement_identifier_prefix_for_grammar,
 };
+use culprit_model::{AdviceIndexKeys, AdviceRelation, NewIndexSpec, Profile, ServerInfo};
 use engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+
+/// The interruption suite holds what every engine promises about a statement that is cancelled, times out or loses its
+/// connection. This reads the sources because the roster can't depend on a provider.
+#[test]
+fn every_engine_runs_the_interruption_suite() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+    let roster = read(&root.join("crates/culprit-portable-roster/engines.toml"));
+    let portable: Vec<_> =
+        roster.lines().filter_map(|line| line.strip_prefix("path = \"")?.strip_suffix("/portable\"")).collect();
+    assert_eq!(portable.len(), builtin_roster().engines().count());
+    for engine in portable {
+        let source = root.join(engine).join("provider/src");
+        let tests = read(&source.join("interactive_tests.rs"));
+        // Engines that speak one protocol share their side of the suite.
+        let shared = tests.lines().filter_map(|line| line.strip_prefix("#[path = \"")?.strip_suffix("\"]"));
+        let runs = shared.map(|path| read(&source.join(path))).chain([tests.clone()]);
+        assert!(
+            read(&source.join("lib.rs")).contains("\n#[cfg(test)]\nmod interactive_tests;\n")
+                && runs.into_iter().any(|text| text.lines().any(|line| line.starts_with("interruptions!("))),
+            "{engine} doesn't run tests/support/interruptions.rs"
+        );
+    }
+}
 
 #[test]
 fn entra_tokens_only_go_to_azure_database_hosts() {
@@ -41,46 +64,36 @@ fn core_review_platform_refuses_a_foreign_owner_without_mutation() {
 }
 
 #[test]
-fn scoped_platform_label_matches_saved_for_each_engine() {
-    let mut expected = [
-        "5800351063aeb5ae41eb4f2a5d7f1264f5abf0cbabd45a269ee32ee8f1395d24",
-        "2f79533e89435fb3a5be1d851e85bf9600eb741ebccef3ac9e08f059f5512140",
-        "2b7a9b466a85747987995b2060cfe4054182a2a025289aeee4fd9a328e2478a8",
-        "78c806fe61004fe19c75dfe313344f6976d9bc2903f677dea4a4d2c9bf990c80",
-        "c5426951af059dda97698889bb9d969903a463c1e27b23381802b490beb30a11",
-        "f371e062de1ba28853665a809e1c394c41233a1f85f321bd397939a08ae09c89",
-        "5de9a794c0403a327be4fb796c6a682ca28822008b8280b225c47921a6e1bc95",
-        "7861a57369da2cf95c938748d24ede471355d0a5bced45ca36dc6204c1db9f66",
-        "c7a7573fa4a0beda2f66a7669757e6d1f779c6a8a2a91f386a2acbf43e725bc7",
-        "d42f58d15e040c45b14f3bd9e887eaf648812bc98b594f31b205677822540ad2",
-        "1273039f8d8cda3a6de715332fc24cd944d19529154b4f0fdf082674619597c1",
-        "cced0b996ccdc53aee8dd384029fc3763b72ba43d6b1df986623776938a0f992",
-        "643356a6eef21f1c0c414e60121afc4e819c428206f52de867a67068a4402a82",
-        "ba9cb5f8c96e5d13d8dab941788451f67f9cf3ddf4aa4b6074ae422666ed6888",
-        "6b9521a358b06230e345edad5c8507e4b2d5ca6ec429f4be61fd58a7eca36466",
-        "efaafa996b1f9de71117e96507893f828d0c7906f4e8c83f0fc63dfe9972e808",
-        "9d8641c2b5f1fccf77943464e5f13a7feaf08fd2d7d7346cfa6a90c9caaf63fe",
-        "16152f43f55800a4f3c4adc5554d557bafa0fb58082fe9daf75fcb6eb067cebd",
-    ]
-    .into_iter();
-    let wire: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
-    let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
-    for owner in builtin_roster().engines() {
-        let mut scoped = server.clone();
-        scoped.engine = owner.id();
-        for platform in [
-            Some(culprit_model::platform::Platform::AzureDatabase),
-            Some(culprit_model::platform::Platform::AmazonRds),
-            None,
-        ] {
-            scoped.set_platform_in(platform, owner).unwrap();
-            assert_eq!(
-                culprit_model::plan::digest(&serde_json::to_vec(&serde_json::to_value(&scoped).unwrap()).unwrap()),
-                expected.next().unwrap()
-            );
+fn a_server_is_named_after_the_managed_service_it_runs_on() {
+    use culprit_model::platform::Platform::{AmazonRds, AzureDatabase};
+
+    let roster = builtin_roster();
+    let wire: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+    let mut server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
+    let azure_labels = [
+        (POSTGRES, "Azure Database for PostgreSQL"),
+        (YUGABYTE, "YugabyteDB on Azure"),
+        (MYSQL, "Azure Database for MySQL"),
+        (MSSQL, "Azure SQL"),
+        (CLICKHOUSE, "ClickHouse on Azure"),
+        (SQLITE, "SQLite"),
+    ];
+    assert_eq!(azure_labels.len(), roster.engines().count());
+    for (engine, azure) in azure_labels {
+        server.engine = engine.clone();
+        let before = serde_json::to_value(&server).unwrap();
+        for (platform, label) in
+            [(Some(AzureDatabase), Some(azure)), (Some(AmazonRds), Some("Amazon RDS")), (None, None)]
+        {
+            server.set_platform_in(platform, roster.require(&engine).unwrap()).unwrap();
+            assert_eq!((server.platform(), server.cloud.as_deref()), (platform, label), "{engine:?}");
+            let mut after = serde_json::to_value(&server).unwrap();
+            for field in ["platform", "cloud"] {
+                after[field] = before[field].clone();
+            }
+            assert_eq!(after, before, "{engine:?}: only the platform and its label change");
         }
     }
-    assert!(expected.next().is_none());
 }
 
 #[test]
@@ -149,36 +162,66 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
     let clickhouse_profile = roster.require(&engine_ids::CLICKHOUSE).unwrap().spec();
     let keys = vec!["customer_id".to_string()];
     let include = vec!["total".to_string(), "customer_id".to_string()];
-    let index = |online| NewIndex {
-        target: "x",
+    let index = |online| NewIndexSpec {
+        target: AdviceRelation::Table("x"),
         unique: false,
         name: "ix_t_customer_id",
-        keys: &keys,
+        keys: AdviceIndexKeys::Catalog(&keys),
         include: &include,
         filter: None,
         online,
     };
-    let ms = roster.require(&engine_ids::MSSQL).unwrap().spec().dialect();
-    assert!(ms.create_index(&index(Online::Yes)).unwrap().ends_with("INCLUDE ([total])\n    WITH (ONLINE = ON);"));
-    assert!(ms.create_index(&index(Online::Unknown)).unwrap().contains("-- Add WITH (ONLINE = ON)"));
-    assert!(
-        postgres_profile.dialect().create_index(&index(Online::No)).unwrap().starts_with("CREATE INDEX CONCURRENTLY")
-    );
-    assert!(
-        mysql_profile.dialect().create_index(&index(Online::No)).unwrap().ends_with("ALGORITHM=INPLACE LOCK=NONE;")
-    );
-    let filtered = NewIndex { filter: Some("([is_deleted]=(0))"), ..index(Online::Yes) };
-    assert_eq!(postgres_profile.dialect().end_session("42").as_deref(), Some("SELECT pg_terminate_backend(42);"));
-    assert_eq!(
-        mysql_profile.dialect().refresh_statistics("`shop`.`orders`").as_deref(),
-        Some("ANALYZE TABLE `shop`.`orders`;")
-    );
-    assert!(ms.create_index(&filtered).unwrap().contains("\n    WHERE ([is_deleted]=(0))\n    WITH (ONLINE = ON);"));
+    let create =
+        |spec: &Profile, index: &NewIndexSpec| granted_advice(spec, spec.dialect().create_index_advice(index).as_ref());
+    let analyze = |spec: &Profile, schema, table| {
+        let target = AdviceRelation::Qualified { schema, table };
+        granted_advice(spec, spec.dialect().refresh_statistics_advice(target).as_ref())
+    };
+    let ms = roster.require(&engine_ids::MSSQL).unwrap().spec();
+    assert!(create(ms, &index(Online::Yes)).unwrap().ends_with("INCLUDE ([total])\n    WITH (ONLINE = ON);"));
+    assert!(create(ms, &index(Online::Unknown)).unwrap().contains("-- Add WITH (ONLINE = ON)"));
+    assert!(create(postgres_profile, &index(Online::No)).unwrap().starts_with("CREATE INDEX CONCURRENTLY"));
+    assert!(create(mysql_profile, &index(Online::No)).unwrap().ends_with("ALGORITHM=INPLACE LOCK=NONE;"));
+    let filtered = NewIndexSpec { filter: Some("([is_deleted]=(0))"), ..index(Online::Yes) };
+    assert_eq!(analyze(mysql_profile, "shop", "orders").as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
+    assert!(create(ms, &filtered).unwrap().contains("\n    WHERE ([is_deleted]=(0))\n    WITH (ONLINE = ON);"));
 
     // Unsupported operations return None rather than SQL comments masquerading as executable DDL.
-    assert!(clickhouse_profile.dialect().create_index(&index(Online::No)).is_none());
-    assert!(clickhouse_profile.dialect().refresh_statistics("`analytics`.`events`").is_none());
-    assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session("1").is_none());
+    assert!(create(clickhouse_profile, &index(Online::No)).is_none());
+    assert!(analyze(clickhouse_profile, "analytics", "events").is_none());
+    assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session_advice("1").is_none());
+}
+
+/// A rewrite keeps the statement's own tokens for the table and the keys. Only the index name is quoted.
+#[test]
+fn a_statement_gets_the_index_its_engine_can_build() {
+    let roster = builtin_roster();
+    let create = |engine: &culprit_model::EngineId, kind, online| {
+        let index = NewIndex { target: "Sales", table_schema: "main", name: "ix_new", keys: &["A", "b"], online };
+        roster.require(engine).unwrap().spec().table_dialect(kind).create_index_with_keys(&index)
+    };
+    for (engine, kind, online, expected) in [
+        (POSTGRES, None, Online::No, "CREATE INDEX CONCURRENTLY ix_new\n    ON Sales (A, b);"),
+        (
+            POSTGRES,
+            Some("hypertable"),
+            Online::No,
+            "CREATE INDEX ix_new\n    ON Sales (A, b)\n    WITH (timescaledb.transaction_per_chunk);",
+        ),
+        (YUGABYTE, None, Online::No, "CREATE INDEX ix_new\n    ON Sales (A ASC, b ASC);"),
+        (MYSQL, None, Online::No, "CREATE INDEX `ix_new`\n    ON Sales (A, b)\n    ALGORITHM=INPLACE LOCK=NONE;"),
+        (MSSQL, None, Online::No, "CREATE NONCLUSTERED INDEX [ix_new]\n    ON Sales (A, b);"),
+        (MSSQL, None, Online::Yes, "CREATE NONCLUSTERED INDEX [ix_new]\n    ON Sales (A, b)\n    WITH (ONLINE = ON);"),
+        (
+            SQLITE,
+            None,
+            Online::No,
+            "CREATE INDEX IF NOT EXISTS \"ix_new\"\n    ON Sales (A, b);\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        ),
+    ] {
+        assert_eq!(create(&engine, kind, online).as_deref(), Some(expected));
+    }
+    assert_eq!(create(&CLICKHOUSE, None, Online::No), None);
 }
 
 #[test]

@@ -1,0 +1,155 @@
+name: Guards
+
+# The checks that keep the architecture in place. Unlike CI, every push to main gets its own complete run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Read-only token, no secrets; third-party actions are pinned to commit SHAs (the comment says which tag).
+permissions:
+  contents: read
+
+concurrency:
+  group: guards-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CULPRIT_KEYCHAIN: "off"
+
+jobs:
+  fmt:
+    name: Format and repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Budgets compare each limit with every one committed before it.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Budgets only go down
+        run: |
+          python3 -B -m unittest discover -s dev -p test_budgets.py
+          python3 -B dev/budgets.py
+      - name: Every test runs in some job
+        run: |
+          python3 -B -m unittest discover -s dev -p test_gated_tests.py
+          python3 -B dev/gated_tests.py
+      - name: Python tooling and translation freshness
+        run: |
+          python3 -B -m unittest discover -s dev -p test_catalog.py
+          python3 -B -m unittest discover -s dev -p test_smoke_providers.py
+          python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
+          python3 -B -m unittest discover -s dev -p test_mysql_group_replication_fixture.py
+          python3 -B -m unittest discover -s dev -p test_engine_roster.py
+          python3 -B -m unittest discover -s dev -p test_check_boundaries.py
+          python3 -B dev/warehouse-read-boundary.py --self-test
+          python3 -B -m unittest discover -s dev -p test_generated_bindings.py
+          python3 -B -m unittest discover -s dev -p test_dependency_page.py
+          python3 -B -m unittest discover -s dev -p test_coverage.py
+          python3 -B -m unittest discover -s dev -p test_rule_mutation.py
+          python3 -B dev/dependency_page.py --check
+          python3 -B -m unittest discover -s dev -p test_browser_builders.py
+          python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+          python3 dev/catalog.py stale --check
+          python3 -B dev/catalog.py ownership --check
+      # weekly.yml runs both with --full, which also compiles.
+      - name: Forgotten steps of a new check or SQL Server read still get noticed
+        run: |
+          python3 -B -m unittest discover -s dev -p test_shared_check_trial.py
+          python3 -B dev/shared_check_trial.py "$RUNNER_TEMP"
+          python3 -B dev/captured_read_trial.py "$RUNNER_TEMP"
+
+  boundaries:
+    name: Package boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: python3 -B dev/check-boundaries.py
+
+  # An engine that stops answering one of Core's questions looks like an engine that never could.
+  answers:
+    name: Every engine answer has a test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - run: python3 -B dev/rule_mutation.py --answers
+
+  # Shared code that asks every engine something new makes the next engine dearer.
+  new-engine:
+    name: New engine trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - run: python3 -B dev/new_engine_trial.py "$RUNNER_TEMP"
+
+  # What no test of a changed rule's own package notices needs a test, or a line in rule_mutation.toml with the reason.
+  rules:
+    name: Every changed rule has a test
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      # A failed or cancelled run leaves its list too, so nothing that it didn't get to is forgotten.
+      - name: Take over what the last push left
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run list --workflow guards.yml --branch main --event push --status completed --limit 100 \
+              --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs"
+          while read -r run commit; do
+            if [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$commit" HEAD \
+                && gh run download "$run" --name changed-rules; then
+              break
+            fi
+          done < "$RUNNER_TEMP/runs"
+      - name: Change each edited rule and run its owner's tests
+        timeout-minutes: 75
+        env:
+          FROM: ${{ github.event_name == 'pull_request' && '--since=HEAD^1' || '--state=changed-rules.json' }}
+        run: python3 -B dev/rule_mutation.py "$FROM" --minutes 45
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        with:
+          name: changed-rules
+          path: changed-rules.json

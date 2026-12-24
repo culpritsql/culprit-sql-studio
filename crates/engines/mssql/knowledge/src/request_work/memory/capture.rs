@@ -8,6 +8,9 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub struct GrantLookup {
     pub origin: NativeRequestOrigin,
     pub epoch: String,
@@ -93,3 +96,6 @@ impl GrantParticipants {
         result.matches_observations(grants).then_some(result).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }
+
+#[cfg(test)]
+mod tests;

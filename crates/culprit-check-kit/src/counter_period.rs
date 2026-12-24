@@ -1,7 +1,8 @@
 //! Wording for a measured counter period and its established reset source.
 
+use culprit_model::catalog::IndexStat;
 use culprit_model::i18n::{CatalogKey, Message};
-use culprit_model::{EngineOwners, format, t};
+use culprit_model::{EngineOwners, format, key, t};
 
 /// The measured rate window and the source-specific reset policy for a set of counters.
 #[derive(Clone, Copy, EngineOwners)]
@@ -23,6 +24,15 @@ impl CounterWindow {
             fields.taken_at.as_str(),
             scan.engine().spec(),
         )
+    }
+
+    /// The window of the index usage counters. Where the scan has no clock for all counters, they bring their own
+    /// (`settings::watched_days`). It started no later than that, so it's the denominator of no rate.
+    pub fn of_index_usage(mut self, watched_days: Option<f64>) -> Self {
+        if watched_days.is_some() && self.period.start == key!("support.since.unknown") {
+            self.period = CounterPeriod { start: key!("support.since.counted"), days: watched_days };
+        }
+        self
     }
 
     pub fn how_many(self, total: f64, days: f64, noun: &str) -> String {
@@ -55,6 +65,13 @@ pub struct CounterPeriod {
 }
 
 impl CounterPeriod {
+    /// How long one index has been counted, where that is shorter than the scan's period: it may be newer than the
+    /// counters, or its own may have started over.
+    pub fn of_index(index: &IndexStat, taken_at: &str, watched_days: Option<f64>) -> Option<Self> {
+        let age = crate::index_findings::age_days(index, taken_at)?;
+        (age < watched_days?).then_some(Self { start: key!("support.since.own"), days: Some(age) })
+    }
+
     pub fn say(self) -> String {
         let since = Message::catalog(self.start, &[]).render();
         match self.days {
@@ -75,5 +92,42 @@ impl CounterPeriod {
         } else {
             t!("common.how_many.since", count = format::count(total), noun = counted(total), since = self.say())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_counters_bring_their_own_period_only_where_the_scan_has_none() {
+        let unknown = key!("support.since.unknown");
+        let restart = key!("support.since.restart");
+        let counted = key!("support.since.counted");
+        for (start, days, watched, expected) in [
+            (unknown, None, Some(9.0), (counted, Some(9.0))),
+            (unknown, None, None, (unknown, None)),
+            (restart, Some(30.0), Some(9.0), (restart, Some(30.0))),
+            (restart, Some(30.0), None, (restart, Some(30.0))),
+        ] {
+            let period = CounterPeriod { start, days };
+            let window = CounterWindow { period, days: None, say_per_day: false, may_have_reset: false };
+            let period = window.of_index_usage(watched).period;
+            assert_eq!((period.start, period.days), expected);
+        }
+    }
+
+    #[test]
+    fn an_index_has_a_period_of_its_own_only_when_that_is_shorter() {
+        let own = |created: Option<&str>, watched| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            index.created_at_latest = created.map(Into::into);
+            CounterPeriod::of_index(&index, "2026-10-11T12:00:00Z", watched).map(|period| (period.start, period.days))
+        };
+        let ten_days_ago = Some("2026-10-01T12:00:00Z");
+        assert_eq!(own(ten_days_ago, Some(10.1)), Some((key!("support.since.own"), Some(10.0))));
+        assert_eq!(own(ten_days_ago, Some(10.0)), None);
+        assert_eq!(own(ten_days_ago, None), None);
+        assert_eq!(own(None, Some(30.0)), None);
     }
 }

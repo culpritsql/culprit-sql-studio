@@ -77,7 +77,8 @@ pub struct ReplicationEntry {
     pub reference: ReplicationReference,
     pub scope: MeasurementScope,
     pub conditions: Vec<ReplicationCondition>,
-    pub title: String,
+    #[ts(as = "String")]
+    pub title: ReportText,
     pub explanation: ReportText,
     pub fields: Vec<ReplicationField>,
     pub groups: Vec<ReplicationFieldGroup>,

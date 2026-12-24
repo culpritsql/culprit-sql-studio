@@ -3,18 +3,19 @@
 use std::sync::LazyLock;
 
 use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, Verdict, Wording,
-    Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, SharedCheck,
+    Verdict, Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
     table_advice::{NativeTableAdvice, TableAdvice},
-    workload_finding::{number, query_impact, runs_of_all, share_words},
+    workload_finding::{number, query_impact, runs_of_all, share_words, workload_is_dated},
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::{
-    CheckId, CheckPlans, Fix, Profile, Result, SectionProvenance, ServerInfo, Severity, Unit, UtcInstant,
+    CheckPlans, Fix, Profile, Result, SectionProvenance, ServerInfo, Severity, Unit, UtcInstant,
     catalog::{ColumnInfo, TableStat},
     finding::{
         Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingLargeRows,
@@ -23,7 +24,8 @@ use culprit_model::{
     format, key,
     resources::SizeBaseline,
     t,
-    workload::{PlanVariant, QueryCosts, QueryStat, Workload},
+    time::RATE_MIN_HOURS,
+    workload::{PER_DAY_MIN_HOURS, PlanVariant, QueryCosts, QueryStat, Workload},
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -40,7 +42,7 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
-        CheckId::parse("large-rows").expect("declared check ID"),
+        SharedCheck::LargeRows,
         Category::Maintenance,
         &[Requirement::Tables(TableMeasure::RowSize)],
         || culprit_check_kit::CheckText {
@@ -48,7 +50,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.large_rows.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().large_rows);
+    declaration.applicability = Applicability::OptIn;
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 });
@@ -74,6 +76,10 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
     type Case<'s> = Case<'s>;
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
@@ -116,7 +122,6 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
             culprit_check_kit::severity_score(self.verdict(&b.case).severity)
                 .total_cmp(&culprit_check_kit::severity_score(self.verdict(&a.case).severity))
         });
-        cases.truncate(5);
         Ok(cases)
     }
 
@@ -173,8 +178,7 @@ fn linked_statements<'s>(
         }
     }
     found.sort_by(|a, b| b.logical_reads.unwrap_or(0.0).total_cmp(&a.logical_reads.unwrap_or(0.0)));
-    found.truncate(5);
-    found
+    first_few(5, found)
 }
 
 fn runs_at_least<P, C, V, W>(
@@ -182,16 +186,9 @@ fn runs_at_least<P, C, V, W>(
     statements: &[&QueryStat<P, C, V, W>],
     per_day: f64,
 ) -> bool {
-    let Some(w) = context.workload else {
+    let Some(w) = context.workload.filter(|w| workload_is_dated(w, context.server, context.profile)) else {
         return false;
     };
-    if (context.profile.workload_window_start_is_exact_reset()
-        && !culprit_model::version_at_least(&context.server.version, [14, 0, 0])
-        && !w.is_windowed())
-        || w.window_unknown()
-    {
-        return false;
-    }
     let runs = statements.iter().map(|entry| entry.executions).sum::<f64>();
     let rate = statements.iter().map(|entry| w.rate_per_day_of(entry, entry.executions)).sum::<Option<f64>>();
     rate.is_some_and(|rate| rate >= per_day)
@@ -208,7 +205,9 @@ fn metrics<P, C, V, W, T>(case: &LargeTable<'_, P, C, V, W, T>) -> Vec<MetricEvi
     if let Some(runs) = case.runs_a_day {
         metrics.push(number(key!("check.large_rows.metric.whole_row_a_day"), runs, Unit::Count));
     }
-    if let Some(growth) = case.growth.as_ref().filter(|growth| growth.delta >= MB && growth.days >= 20.0 / 24.0) {
+    if let Some(growth) =
+        case.growth.as_ref().filter(|growth| growth.delta >= MB && growth.days >= PER_DAY_MIN_HOURS / 24.0)
+    {
         metrics.push(number(key!("check.large_rows.metric.growth"), growth.delta / growth.days, Unit::Bytes));
     }
     metrics
@@ -336,6 +335,7 @@ struct StatementsBelow {
 fn statements_below<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     statements: &[&QueryStat<P, C, V, W>],
+    grammar: &culprit_model::GrammarProfile,
 ) -> Option<StatementsBelow> {
     if statements.is_empty() {
         return None;
@@ -344,7 +344,7 @@ fn statements_below<P, C, V, W>(
     let reads: Vec<f64> = statements.iter().filter_map(|entry| entry.logical_reads).collect();
     let writes = statements
         .iter()
-        .filter(|query| query.text.len() <= MAX_REFINE_SQL_BYTES && is_write_statement(&query.text))
+        .filter(|query| query.text.len() <= MAX_REFINE_SQL_BYTES && is_write_statement(&query.text, grammar))
         .count();
     let one = statements.len() == 1;
     let verb = match (writes, one) {
@@ -432,7 +432,7 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
     let growth = admission.earlier.and_then(|b| {
         let then = b.bytes(&name)?;
         let days = (format::epoch_seconds(admission.taken_at)? - format::epoch_seconds(&b.taken_at)?) / 86400.0;
-        let days = (days >= 1.0 / 24.0).then_some(days)?;
+        let days = (days >= RATE_MIN_HOURS / 24.0).then_some(days)?;
         Some(Growth { taken_at: b.taken_at.clone(), delta: size - then, days })
     });
     let fast = growth.as_ref().is_some_and(|g| {
@@ -470,7 +470,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     let (rows_said, size_said, average_said) = (format::count(rows), format::bytes(size), format::bytes(average));
     f.title =
         t!("check.large_rows.title", table = &t.name, size = &size_said, rows = &rows_said, average = &average_said);
-    let shown: Vec<String> = large.columns.iter().take(6).cloned().collect();
+    let shown = first_few(6, large.columns.iter().cloned());
     let mut summary = vec![match (shown.as_slice(), large.columns.len()) {
         ([], _) => t!(
             "check.large_rows.summary.size",
@@ -497,7 +497,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
             average = &average_said,
             share = share_words(share),
             columns = names.join(", "),
-            more = (n - names.len()).to_string()
+            more = format::digits((n - names.len()).to_string())
         ),
         (names, _) => t!(
             "check.large_rows.summary.size_columns",
@@ -515,15 +515,15 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     if let Some(dead) = large.dead {
         summary.push(t!("check.large_rows.summary.dead", share = format::percent(dead)));
     }
-    if let Some(below) = statements_below(large.workload, &large.statements) {
-        summary.push(match below.pages {
-            Some(p) => t!(
+    if let Some(below) = statements_below(large.workload, &large.statements, large.profile.grammar()) {
+        summary.push(match below.pages.zip(page_bytes(large.profile)) {
+            Some((pages, page)) => t!(
                 "check.large_rows.summary.statements_pages",
                 n = below.count,
                 verb = below.verb,
                 how_often = &below.how_often,
-                pages = format::count(p),
-                bytes = format::bytes(p * 8192.0)
+                pages = format::count(pages),
+                bytes = format::bytes(pages * page)
             ),
             None => t!(
                 "check.large_rows.summary.statements",
@@ -536,7 +536,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     if let Some(g) = &large.growth {
         let when = format::when_phrase(&g.taken_at);
         let a_day = g.delta / g.days;
-        summary.push(if g.delta >= MB && g.days >= 20.0 / 24.0 {
+        summary.push(if g.delta >= MB && g.days >= PER_DAY_MIN_HOURS / 24.0 {
             t!(
                 "check.large_rows.summary.grew_a_day",
                 delta = format::bytes(g.delta),
@@ -599,3 +599,6 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     f.caveats = vec![t!("check.large_rows.caveat.reserved")];
     f
 }
+
+#[cfg(test)]
+mod tests;

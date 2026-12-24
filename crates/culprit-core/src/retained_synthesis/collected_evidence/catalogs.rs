@@ -1,6 +1,6 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 
-use super::{DeliveryProblem, Result, RetainedAccess, Roster};
+use super::{DeliveryProblem, Result, RetainedAccess};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
@@ -26,10 +26,11 @@ pub struct CatalogContext {
     pub(in crate::retained_synthesis) provenance: CatalogProvenance,
 }
 impl CatalogContext {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_originals_in(
         primary: &NativeProjection<'_>,
         originals: &[&NativeProjection<'_>],
-        roster: &Roster,
+        roster: &super::Roster,
     ) -> Result<Self> {
         Self::from_originals_with(
             primary,
@@ -49,10 +50,11 @@ impl CatalogContext {
         Self::project_selection(selection, &engine.id(), projection)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_catalog_primary_in(
         primary: &NativeProjection<'_>,
         originals: &[&NativeProjection<'_>],
-        roster: &Roster,
+        roster: &super::Roster,
     ) -> Result<Self> {
         Self::select_catalog_primary(primary, originals, || {
             RetainedAccess::resolve(roster, primary.source().target.engine())
@@ -60,6 +62,7 @@ impl CatalogContext {
         .map(|(context, _)| context)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn select_catalog_primary<'r>(
         primary: &NativeProjection<'_>,
         originals: &[&NativeProjection<'_>],
@@ -110,6 +113,7 @@ impl CatalogContext {
     pub fn inputs(&self) -> &[u16] {
         self.coverage.inputs()
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn projected_datasets(&self) -> &[SnapshotDataset] {
         self.coverage.datasets()
     }

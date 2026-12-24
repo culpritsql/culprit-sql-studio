@@ -71,12 +71,10 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
         assert_eq!(analysis.context.source, source);
         let read = StorageRead::from_source(
             &source,
-            rows.into_iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { panic!() };
-                    row
-                })
-                .collect(),
+            rows.iter().map(|row| {
+                let TelemetryRecord::Operational(row) = row else { panic!() };
+                row
+            }),
             true,
         )
         .unwrap();
@@ -104,7 +102,7 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
 }
 
 #[tokio::test]
-async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_indivisibly_for_sharing() {
+async fn saved_and_shared_storage_keep_the_original_census() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::FileCensus);
@@ -119,12 +117,10 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
         Some(Box::new(
             StorageRead::from_source(
                 &source,
-                rows.into_iter()
-                    .map(|row| {
-                        let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                        row
-                    })
-                    .collect(),
+                rows.iter().map(|row| {
+                    let TelemetryRecord::Operational(row) = row else { unreachable!() };
+                    row
+                }),
                 true,
             )
             .unwrap(),
@@ -154,16 +150,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
         &culprit_core::ResolvedSnapshot::open(&restored, &roster, owner).unwrap(),
     )
     .unwrap();
-    assert!(culprit_core::facts::mssql::storage_read(&shared).is_none());
-    assert!(
-        culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner)
-            .unwrap()
-            .sections
-            .storage()
-            .is_none()
-    );
-    assert!(
-        shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY
-            && source.state == SourceState::Unavailable)
-    );
+    assert_eq!(culprit_core::facts::mssql::storage_read(&shared), culprit_core::facts::mssql::storage_read(&restored));
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    assert_eq!(serde_json::to_value(shared.sections.storage()).unwrap(), serde_json::to_value(&report).unwrap());
 }

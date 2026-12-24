@@ -1,203 +1,106 @@
-//! SQL Server keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
+//! What a shared copy of SQL Server's own facts says.
 
 pub mod snapshot;
 
-use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
-use culprit_model::redact::{
-    ReplicaStatuses, redact_native_identity, redact_native_qualifiers, redact_resource_identity,
+use crate::catalog::index_operations::contention::{
+    IndexEscalationCounts, IndexLockCounts,
+    history::{ContentionBaseline, EscalationBaseline},
 };
-use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
-use culprit_model::resources::ReplicaRole;
-use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};
-use culprit_protocol::redact::{redact_read_context, visit_read_context};
+use crate::query_store::compilation::baseline::CompilationBaseline;
+use culprit_model::redact::{redact_native_identity, redact_resource_identity};
+use culprit_model::sql::ProseSource;
+use culprit_model::{Result, hide_secrets};
+use culprit_protocol::redact::redact_read_context;
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
-use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope};
+use crate::request_work::page_waits::{MappedPageIdentity, MappedPageTarget, PageScopeAdmission, PageTargetScope};
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
+use crate::resources::performance::{
+    DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+};
+use crate::resources::schedulers::MSSQL_SCHEDULER_FIELDS;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 
-pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
-    if role != ReplicaRole::Replica {
-        return ReplicaStatuses::default();
-    }
-    ReplicaStatuses {
-        states: &[
-            "NOT SYNCHRONIZING",
-            "SYNCHRONIZING",
-            "SYNCHRONIZED",
-            "REVERTING",
-            "INITIALIZING",
-            "PENDING",
-            "SEEDING",
-            "CATCH_UP",
-            "SUSPENDED",
-        ],
-        sync_modes: &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
-        wal_states: &[],
-    }
+/// Whether each performance counter fits the list that Culprit reads. Other counters have checks of their own.
+pub fn valid_performance_counters(samples: &[culprit_model::native_counters::NativeCounterSet]) -> bool {
+    use crate::resources::performance::PROFILE;
+    samples.iter().filter(|sample| PROFILE.matches(sample)).all(|sample| PROFILE.validate(sample).is_ok())
 }
 
-/// An unavailable source retains only its own fixed, argument-free reason after publication.
-pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-    use crate::read_sources::{activity, query_store, resources};
-    use culprit_model::catalog_key;
-    const ISSUES: &[(&str, &[culprit_model::i18n::CatalogKey<'static>])] = &[
-        (resources::CONFIGURED_LOG_RATES.id, &[catalog_key!("view.configured_log_rates.invalid")]),
-        (
-            resources::HYPERSCALE_LOG_COMPONENTS.id,
-            &[
-                catalog_key!("view.hyperscale_log_components.invalid"),
-                catalog_key!("view.hyperscale_log_components.sharing_withheld"),
-            ],
-        ),
-        (
-            resources::PERFORMANCE_COUNTERS.id,
-            &[catalog_key!("view.counter_ratios.invalid"), catalog_key!("view.performance_counters.invalid")],
-        ),
-        (
-            resources::TEMPDB_METADATA_MEMORY.id,
-            &[
-                catalog_key!("view.tempdb_metadata_memory.invalid"),
-                catalog_key!("view.tempdb_metadata_memory.sharing_withheld"),
-            ],
-        ),
-        (
-            resources::MEMORY_CLERKS.id,
-            &[
-                catalog_key!("collected.memory_clerks.invalid"),
-                catalog_key!("collected.memory_clerks.sharing_withheld"),
-            ],
-        ),
-        (
-            crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-            &[
-                catalog_key!("view.database_properties.invalid"),
-                catalog_key!("view.database_properties.sharing_withheld"),
-            ],
-        ),
-        (resources::INSTANCE_RESOURCES.id, &[catalog_key!("view.instance_resources.invalid")]),
-        (
-            crate::operations::storage::FILE_CAPACITY.name,
-            &[catalog_key!("view.storage.invalid"), catalog_key!("view.storage.sharing_withheld")],
-        ),
-        (
-            crate::suspect_pages::SOURCE,
-            &[catalog_key!("view.suspect_pages.invalid"), catalog_key!("view.suspect_pages.sharing_withheld")],
-        ),
-        (
-            crate::agent_jobs::JOBS,
-            &[catalog_key!("view.jobs.invalid"), catalog_key!("view.mssql_agent_jobs.sharing_withheld")],
-        ),
-        (crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE, &[catalog_key!("view.completed_spills.invalid")]),
-        (query_store::COMPILATION_GATEWAYS.id, &[catalog_key!("view.compiler_admission.invalid")]),
-        (query_store::QUERY_COMPILATION.id, &[catalog_key!("view.compilation.invalid")]),
-        (activity::PAGE_WAIT_TARGETS.id, &[catalog_key!("view.page_waits.invalid_capture")]),
-        (activity::TASK_SPACE.id, &[catalog_key!("view.task_space.invalid_capture")]),
-        (culprit_model::Source::CURRENT_REQUEST_MEMORY.name, &[catalog_key!("view.request_memory.invalid_capture")]),
-        (query_store::QUERY_STORE.id, &[catalog_key!("view.page_server_reads.invalid")]),
-        (crate::read_sources::replication::REPLICATION.id, &[catalog_key!("view.replication.invalid")]),
-    ];
-    ISSUES.iter().find_map(|&(id, keys)| (id == source).then_some(keys)).unwrap_or_default()
+/// What our readers write beside a counter: names, clocks, states and counts. Schedulers list their own fields.
+#[rustfmt::skip]
+const COUNTER_PROPERTIES: &[&str] = &[
+    // Memory clerks.
+    "aggregation", "memory_node_id", "name", "type",
+    // Performance counters and Resource Governor.
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    DATABASE_PERFORMANCE_NAME_PROPERTY, "catalog_name_matches", "catalog_visibility",
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, "resource_governor_native_rows", "resource_governor_instance_id",
+    "resource_governor_instance_epoch", "resource_governor_elastic_pool_id", "resource_governor_anchor_id",
+    "resource_governor_pool_process_epoch", "group_id", "pool_id", "resource_name",
+    // Processors.
+    "observed_at", "started_at_ticks", "sample_ms_ticks", "engine_edition", "major", "host_logical_processors",
+    "host_platform", "process_utilization", "record_ms_ticks", "statistics_started_without_offset", "system_idle",
+    "native_null_columns", "unavailable_columns",
+];
+
+pub fn known_counter_property(name: &str) -> bool {
+    COUNTER_PROPERTIES.contains(&name) || MSSQL_SCHEDULER_FIELDS.iter().any(|field| field.name == name)
 }
 
-pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample, lookup: &StampLookup<'_>) {
+pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample) {
     // Native GUIDs are already opaque identifiers with a validated representation. Keep their equality/key.
-    pseudonymize(&mut sample.database_name, SensitiveKind::DatabaseName, lookup);
-    pseudonymize(&mut sample.native_name, SensitiveKind::Replica, lookup);
+    hide_secrets(&mut sample.database_name);
+    hide_secrets(&mut sample.native_name);
     if let Some(group) = &mut sample.group {
-        pseudonymize(&mut group.name, SensitiveKind::AvailabilityGroup, lookup);
-        pseudonymize(&mut group.primary_replica, SensitiveKind::Replica, lookup);
+        hide_secrets(&mut group.name);
+        hide_secrets(&mut group.primary_replica);
     }
     if let Some(replica) = &mut sample.replica {
         for url in [&mut replica.endpoint_url, &mut replica.read_only_routing_url, &mut replica.read_write_routing_url]
         {
-            pseudonymize(url, SensitiveKind::EndpointUrl, lookup);
+            hide_secrets(url);
         }
     }
 }
 
-pub fn visit_availability_replica(sample: &AvailabilityReplicaSample, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(name) = &sample.database_name {
-        visit(SensitiveKind::DatabaseName, name);
-    }
-    if let Some(name) = &sample.native_name {
-        visit(SensitiveKind::Replica, name);
-    }
-    if let Some(group) = &sample.group {
-        if let Some(name) = &group.name {
-            visit(SensitiveKind::AvailabilityGroup, name);
-        }
-        if let Some(primary) = &group.primary_replica {
-            visit(SensitiveKind::Replica, primary);
-        }
-    }
-    if let Some(replica) = &sample.replica {
-        for url in [&replica.endpoint_url, &replica.read_only_routing_url, &replica.read_write_routing_url]
-            .into_iter()
-            .flatten()
-        {
-            visit(SensitiveKind::EndpointUrl, url);
-        }
-    }
+pub fn redact_geo_link(sample: &mut GeoReplicationSample) {
+    hide_secrets(&mut sample.partner_server);
+    hide_secrets(&mut sample.partner_database);
 }
 
-pub fn redact_geo_link(sample: &mut GeoReplicationSample, lookup: &StampLookup<'_>) {
-    pseudonymize(&mut sample.partner_server, SensitiveKind::HostEndpoint, lookup);
-    pseudonymize(&mut sample.partner_database, SensitiveKind::DatabaseName, lookup);
+pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica) {
+    hide_secrets(&mut replica.replica_server_name);
+    hide_secrets(&mut replica.replica_database_name);
 }
 
-pub fn visit_geo_link(sample: &GeoReplicationSample, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(server) = &sample.partner_server {
-        visit(SensitiveKind::HostEndpoint, server);
-    }
-    if let Some(database) = &sample.partner_database {
-        visit(SensitiveKind::DatabaseName, database);
-    }
-}
-
-pub fn redact_instance_resources(
-    mut read: Box<InstanceResourceRead>,
-    lookup: &StampLookup<'_>,
-) -> Result<Box<InstanceResourceRead>> {
+pub fn redact_instance_resources(mut read: Box<InstanceResourceRead>) -> Result<Box<InstanceResourceRead>> {
     if !read.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
     if let ObservationReadContext::Native { context } = &mut read.context {
-        redact_read_context(context, lookup);
+        redact_read_context(context);
     }
     read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-pub fn visit_instance_resources(read: &InstanceResourceRead, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let ObservationReadContext::Native { context } = &read.context {
-        visit_read_context(context, visit);
-    }
-}
-
-pub fn redact_page_target(target: &mut MappedPageTarget, lookup: &StampLookup<'_>) -> bool {
+pub fn redact_page_target(target: &mut MappedPageTarget) -> bool {
     if !target.is_valid() {
         return false;
     }
-    // Fixed system coordinates, native kinds and the creation clock are structural facts. Preserve them only
-    // after validating this narrow basis; physical identifiers and the native process epoch remain opaque.
-    let primary = target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
     if let PageTargetScope::SharedResource { context } = &mut target.scope {
-        redact_read_context(context, lookup);
+        redact_read_context(context);
     }
-    if primary {
-        redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"], lookup);
-        redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"], lookup);
-    } else {
-        target.database.id = lookup.mask(SensitiveKind::NativeIdentity, &target.database.id);
-        redact_qualifiers_except(&mut target.database, &[], lookup);
-        redact_native_identity(&mut target.file, lookup);
-    }
+    redact_native_identity(&mut target.database);
+    redact_native_identity(&mut target.file);
     if let Some(object) = &mut target.object {
-        redact_native_qualifiers(&mut object.native, lookup);
+        redact_native_identity(&mut object.native);
     }
     let Ok((database, file)) = target.scope.bind_identities(target.database.clone(), target.file.clone()) else {
         return false;
@@ -205,21 +108,6 @@ pub fn redact_page_target(target: &mut MappedPageTarget, lookup: &StampLookup<'_
     target.database = database;
     target.file = file;
     target.is_valid()
-}
-
-pub fn visit_page_target(target: &MappedPageTarget, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let PageTargetScope::SharedResource { context } = &target.scope {
-        visit_read_context(context, visit);
-    }
-    visit(SensitiveKind::NativeIdentity, &target.database.id);
-    for (key, value) in &target.database.qualifiers {
-        let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-        visit(kind, value);
-    }
-    visit_native_identity(&target.file, visit);
-    if let Some(object) = &target.object {
-        visit_native_qualifiers(&object.native, visit);
-    }
 }
 
 pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> Result<()> {
@@ -232,133 +120,115 @@ pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> R
     Ok(())
 }
 
-/// Partition memory-clerk candidates from MSSQL performance-counter sets and mask remaining counters.
-pub fn redact_mssql_resource_counters(
-    samples: Vec<culprit_model::native_counters::NativeCounterSet>,
-    profile: &culprit_model::Profile,
-    lookup: &StampLookup<'_>,
-) -> (bool, Result<Vec<culprit_model::native_counters::NativeCounterSet>>) {
-    let (clerks, counters): (Vec<_>, Vec<_>) =
-        samples.into_iter().partition(crate::resources::memory_clerks::memory_clerk_candidate);
-    let perf_profile = crate::resources::performance::profile_for_owner(profile);
-    let redacted = culprit_model::redact::redact_resource_counters(
-        counters,
-        crate::resources::performance::PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
-        |sample| match perf_profile.filter(|profile| profile.matches(sample)) {
-            Some(profile) => {
-                profile.validate(sample)?;
-                Ok(true)
+/// Every fact is masked here or said to be public.
+pub fn redact_snapshot_facts(
+    facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+) {
+    let crate::snapshot_facts::MssqlSnapshotFacts {
+        plan_cache,
+        tuning,
+        suspect_pages,
+        escalations_before,
+        compilations_before,
+        contention_before,
+    } = facts;
+    culprit_model::redact::public((plan_cache, suspect_pages));
+    if let Some(tuning) = tuning {
+        redact_tuning_advice(tuning, grammar);
+    }
+    if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
+        culprit_model::redact::public(taken_at);
+        for IndexEscalationCounts { source_owner, reset, count } in
+            tables.values_mut().flat_map(|indexes| indexes.values_mut())
+        {
+            culprit_model::redact::public((reset, count));
+            redact_resource_identity(source_owner);
+        }
+        redact_scan(reference);
+    }
+    if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
+        // The snapshot masks the source's name by its own list of sources.
+        culprit_model::redact::public((source, source_state, points));
+        if let Some(context) = context {
+            culprit_protocol::redact::redact_read_context(context);
+        }
+        redact_scan(reference);
+    }
+    if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
+        culprit_model::redact::public(taken_at);
+        for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
+            culprit_model::redact::public((reset, waits, wait_ms));
+            if let Some(owner) = source_owner {
+                redact_resource_identity(owner);
             }
-            None => Ok(false),
-        },
-        lookup,
-    );
-    (!clerks.is_empty(), redacted)
+        }
+        redact_scan(reference);
+    }
 }
 
-pub fn redact_tuning_advice(
+fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>) {
+    if let Some(reference) = reference {
+        culprit_model::redact::redact_reference(reference);
+    }
+}
+
+fn redact_tuning_advice(
     tuning: &mut crate::workload_advice::TuningAdvice,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    failure_omitted: impl Fn() -> String,
-    recommendation_reason_omitted: impl Fn() -> String,
 ) {
+    use crate::workload_advice::{AutomaticTuningReason, FailureReason};
+    // The server's own words can quote a value. Only the codes that it documents are known not to.
+    let words = |text: &str| culprit_model::sql::redact_prose_for_grammar(text, grammar, ProseSource::Engine);
+    let failure = |reason: &str| match FailureReason::classify(reason) {
+        FailureReason::Code(code) => code.as_str().into(),
+        FailureReason::Other(other) => words(&other),
+    };
     for option in &mut tuning.automatic_tuning {
-        option.reason = option.reason.as_deref().map(|reason| {
-            match crate::workload_advice::AutomaticTuningReason::classify(reason) {
-                crate::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::AutomaticTuningReason::Other(_) => failure_omitted(),
-            }
+        option.reason = option.reason.as_deref().map(|reason| match AutomaticTuningReason::classify(reason) {
+            AutomaticTuningReason::Code(code) => code.as_str().into(),
+            AutomaticTuningReason::Other(other) => words(&other),
         });
     }
     for recommendation in &mut tuning.recommendations {
         recommendation.script =
             recommendation.script.as_deref().map(|sql| culprit_model::sql::redact_sql_for_grammar(sql, grammar));
-        recommendation.reason = recommendation
-            .reason
-            .as_deref()
-            .map(|reason| if reason.is_empty() { String::new() } else { recommendation_reason_omitted() });
+        recommendation.reason = recommendation.reason.as_deref().map(words);
     }
     for forced in &mut tuning.forced_plans {
-        forced.last_failure_reason = forced.last_failure_reason.as_deref().map(|reason| {
-            match crate::workload_advice::FailureReason::classify(reason) {
-                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
-            }
-        });
+        forced.last_failure_reason = forced.last_failure_reason.as_deref().map(failure);
     }
     for hint in &mut tuning.hints {
         hint.hint = culprit_model::sql::redact_expression_for_grammar(&hint.hint, grammar);
-        hint.last_failure_reason = hint.last_failure_reason.as_deref().map(|reason| {
-            match crate::workload_advice::FailureReason::classify(reason) {
-                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
-                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
-            }
-        });
+        hint.last_failure_reason = hint.last_failure_reason.as_deref().map(failure);
     }
 }
 
-pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead, lookup: &StampLookup<'_>) -> Result<()> {
-    read.redact_for_sharing(|ctx| redact_read_context(ctx, lookup), |inc| lookup.mask(SensitiveKind::Incarnation, inc))
+pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead) -> Result<()> {
+    read.redact_for_sharing(redact_read_context)
 }
 
-pub fn visit_configured_log_rates(read: &ConfiguredLogRateRead, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_read_context(&read.context, visit);
-    if let Some(point) = &read.observation {
-        visit(SensitiveKind::Incarnation, &point.database_incarnation);
-    }
-}
-
-pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot, lookup: &StampLookup<'_>) {
+pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
     for row in &mut evidence.observations {
         row.redact_for_sharing();
     }
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
+        redact_resource_identity(resource);
     }
 }
 
-pub fn visit_memory_failures(evidence: &MemoryFailureSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &evidence.source);
-    if let Some(resource) = &evidence.resource {
-        visit_resource_identity(resource, visit);
-    }
-}
-
-pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot, lookup: &StampLookup<'_>) {
+pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot) {
     evidence.redact_for_sharing();
     if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource, lookup);
-    }
-}
-
-pub fn visit_extended_events(evidence: &MssqlExtendedEventsSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &evidence.source);
-    if let Some(resource) = &evidence.resource {
-        visit_resource_identity(resource, visit);
-    }
-}
-
-fn redact_qualifiers_except(identity: &mut NativeIdentity, structural: &[&str], lookup: &StampLookup<'_>) {
-    for (key, value) in &mut identity.qualifiers {
-        if !structural.contains(&key.as_str()) {
-            let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-            *value = lookup.mask(kind, value);
-        }
-    }
-}
-
-fn pseudonymize(value: &mut Option<String>, kind: SensitiveKind, lookup: &StampLookup<'_>) {
-    if let Some(value) = value {
-        *value = lookup.mask(kind, value);
+        redact_resource_identity(resource);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
+    use culprit_model::Counter;
     use culprit_model::time::canonical_time;
-    use culprit_model::{DatabaseIdentity, RedactionStamps, RedactionToken, StateSourceCoverage};
+    use culprit_model::{DatabaseIdentity, NativeIdentity, StateSourceCoverage};
     use culprit_protocol::{NativeReadContext, SourcePartition};
 
     use super::*;
@@ -366,22 +236,10 @@ mod tests {
     use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits};
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
-    fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
-        let mut entries = BTreeMap::new();
-        let mut next = 0u64;
-        visit_fn(&mut |kind, raw| {
-            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
-                next += 1;
-                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
-            });
-        });
-        RedactionStamps::from_entries(entries)
-    }
-
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
-        let secret = "credential-and-path-canary:/private/db/password";
-        let mut database = DatabaseIdentity::server(crate::ID, "app", "private-host-canary", 1433, None);
-        database.incarnation = Some(secret.into());
+        let incarnation = "2019-07-04T08:15:30.123";
+        let mut database = DatabaseIdentity::server(crate::ID, "app", "db.example", 1433, None);
+        database.incarnation = Some(incarnation.into());
         Box::new(ConfiguredLogRateRead {
             context: NativeReadContext {
                 target: database.into(),
@@ -394,51 +252,37 @@ mod tests {
             observation: Some(Box::new(ConfiguredLogRateLimits {
                 observed_at: Some(canonical_time("2020-01-01T12:00:00Z").unwrap()),
                 database_id: "7".into(),
-                database_incarnation: secret.into(),
+                database_incarnation: incarnation.into(),
                 workload_group_id: None,
-                workload_group_bytes_per_second: Some("9007199254740993".into()),
-                resource_pool_bytes_per_second: Some("0".into()),
+                workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
+                resource_pool_bytes_per_second: Some(Counter::new(0)),
                 instance_bytes_per_second: None,
             })),
         })
     }
 
     #[test]
-    fn sharing_keeps_exact_values_and_source_clocks_while_opaque_native_namespace_is_idempotent() {
+    fn a_shared_log_rate_keeps_its_database_its_values_and_its_clocks() {
         let original = configured_log_rate_read();
         assert!(original.is_valid_read(true));
-        let stamps = stamps_for(|record| visit_configured_log_rates(&original, record));
-        let lookup = stamps.lookup();
-        let mut shared = original;
-        redact_configured_log_rates(&mut shared, &lookup).unwrap();
-        let text = serde_json::to_string(&shared).unwrap();
-        for secret in ["private-host-canary", "credential-and-path-canary", "/private/db/password"] {
-            assert!(!text.contains(secret));
-        }
-        assert!(text.contains("9007199254740993"));
-        assert_eq!(shared.observation.as_ref().unwrap().resource_pool_bytes_per_second.as_deref(), Some("0"));
-        assert_eq!(shared.context.observed_from, "2020-01-01T12:00:00Z");
-        let already_shared = RedactionStamps::shared();
-        let repeat = already_shared.lookup();
-        redact_configured_log_rates(&mut shared, &repeat).unwrap();
-        assert_eq!(serde_json::to_string(&shared).unwrap(), text);
+        let mut shared = original.clone();
+        redact_configured_log_rates(&mut shared).unwrap();
+        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
     }
 
     #[test]
     fn sharing_does_not_repair_a_foreign_original_namespace_or_invalid_rate() {
         let mut foreign = configured_log_rate_read();
         foreign.observation.as_mut().unwrap().database_incarnation = "another-original-database".into();
-        let foreign_stamps = stamps_for(|record| visit_configured_log_rates(&foreign, record));
-        assert!(redact_configured_log_rates(&mut foreign, &foreign_stamps.lookup()).is_err());
+        assert!(redact_configured_log_rates(&mut foreign).is_err());
 
         let mut invalid = configured_log_rate_read();
-        invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some("-1".into());
-        let invalid_stamps = stamps_for(|record| visit_configured_log_rates(&invalid, record));
-        assert!(redact_configured_log_rates(&mut invalid, &invalid_stamps.lookup()).is_err());
+        invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some(Counter::new(u64::MAX));
+        assert!(redact_configured_log_rates(&mut invalid).is_err());
     }
 
     #[test]
-    fn replication_samples_visit_and_redact_consistently() {
+    fn a_shared_replica_keeps_its_names_and_hides_a_password_in_an_address() {
         let mut ag = AvailabilityReplicaSample {
             group_id: "11111111-1111-1111-1111-111111111111".into(),
             group_database_id: "22222222-2222-2222-2222-222222222222".into(),
@@ -493,7 +337,7 @@ mod tests {
                 native_secondary_role_allow_connections: None,
                 seeding_mode: None,
                 native_seeding_mode: None,
-                endpoint_url: Some("TCP://private-node.invalid:5022".into()),
+                endpoint_url: Some("TCP://sync:pa55@node.invalid:5022".into()),
                 read_only_routing_url: Some("TCP://ro-node.invalid:1433".into()),
                 read_write_routing_url: Some("TCP://rw-node.invalid:1433".into()),
                 backup_priority: None,
@@ -510,25 +354,12 @@ mod tests {
             partner_database: Some("private-db".into()),
             ..Default::default()
         };
-        let stamps = stamps_for(|visit| {
-            visit_availability_replica(&ag, visit);
-            visit_geo_link(&geo, visit);
-        });
-        redact_availability_replica(&mut ag, &stamps.lookup());
-        redact_geo_link(&mut geo, &stamps.lookup());
-        assert_eq!(ag.database_name, geo.partner_database);
-        assert_eq!(ag.native_name, ag.group.as_ref().unwrap().primary_replica);
-        let wire = format!("{} {}", serde_json::to_string(&ag).unwrap(), serde_json::to_string(&geo).unwrap());
-        for secret in [
-            "private-db",
-            "private-ag",
-            "primary-node.invalid",
-            "ro-node.invalid",
-            "rw-node.invalid",
-            "partner.private.invalid",
-        ] {
-            assert!(!wire.contains(secret), "leaked {secret}");
-        }
+        let wire =
+            |ag: &AvailabilityReplicaSample, geo: &GeoReplicationSample| serde_json::to_string(&(ag, geo)).unwrap();
+        let expected = wire(&ag, &geo).replace("pa55", "…");
+        redact_availability_replica(&mut ag);
+        redact_geo_link(&mut geo);
+        assert_eq!(wire(&ag, &geo), expected);
     }
 
     #[test]

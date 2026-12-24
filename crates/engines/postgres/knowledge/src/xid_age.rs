@@ -1,5 +1,6 @@
 //! PostgreSQL's transaction age, freeze threshold, and the qualified holder of the data horizon.
 
+use crate::PostgresCheck;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -7,20 +8,24 @@ use culprit_check_kit::{
     Wording, Words,
     evidence::requirements::{Requirement, TableMeasure},
     maintenance::cleanup_holders_phrase,
+    severity_score,
 };
 use culprit_model::catalog::TableStat;
+use culprit_model::coverage::sources;
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::OpenTransaction;
-use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
+use culprit_model::{Capability, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let id = CheckId::parse("xid-age").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, &[Requirement::Tables(TableMeasure::Xid)], || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        PostgresCheck::XidAge,
+        Category::Maintenance,
+        &[Requirement::Tables(TableMeasure::Xid), Requirement::Source(sources::SETTINGS)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.xid_age.info.title"),
             description: culprit_model::t!("check.xid_age.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
     declaration
@@ -94,7 +99,8 @@ fn decide<'a>(base: &'a SnapshotBase, holders: &[OpenTransaction]) -> Vec<XidAge
         .max_by(|a, b| a.xid_age.unwrap_or(0.0).total_cmp(&b.xid_age.unwrap_or(0.0)));
     // Autovacuum starts freezing a table on its own once its age passes autovacuum_freeze_max_age (200M by default,
     // and often raised on big databases): an age a little past it is freezing in progress. Twice it, or 500M when the
-    // setting is unknown or low, means freezing is falling behind; never later than 1.2B, with 2B the hard stop.
+    // setting is low, means freezing is falling behind; never later than 1.2B, with 2B the hard stop. Where nobody read
+    // the setting, 500M may still be on time.
     let freeze_max = base.setting("autovacuum_freeze_max_age").and_then(|s| s.value.trim().parse::<f64>().ok());
     let Some(risk) = crate::checks::xid_age(db_age, oldest.and_then(|table| table.xid_age), freeze_max) else {
         return Vec::new();
@@ -110,8 +116,10 @@ fn decide<'a>(base: &'a SnapshotBase, holders: &[OpenTransaction]) -> Vec<XidAge
             95.0
         } else if age >= 1_200_000_000.0 {
             70.0
-        } else {
+        } else if risk.severity == Severity::Medium {
             35.0
+        } else {
+            severity_score(risk.severity)
         },
     }]
 }
@@ -161,7 +169,7 @@ fn words(xid: &XidAge<'_>) -> Words {
         summary.push(t!(
             "check.xid_age.summary.freeze_max",
             freeze_max = format::count(m),
-            times = format!("{:.1}", age / m.max(1.0))
+            times = format::digits(format!("{:.1}", age / m.max(1.0)))
         ));
     }
     if let Some(holder) = &holder {

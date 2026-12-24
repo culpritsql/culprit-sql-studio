@@ -4,7 +4,7 @@ use culprit_core::{Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::reports::drift::Drift;
 use culprit_model::{Engine, EngineId, Roster, error::Result};
-use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
+use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata};
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
 
@@ -18,23 +18,8 @@ pub(super) fn for_current_grant(engine: Engine, current: &AgentConnectionMetadat
     SqlDisclosure::at_publication(engine, &CurrentGrant(current))
 }
 
-/// Withhold fixes that carry no evidence of the SQL grammar that produced them.
-pub(super) fn unproven_fix_sql(
-    sql: Option<&culprit_model::SuggestedSql>,
-    policy: SqlDisclosure,
-) -> Result<Option<String>> {
-    sql.filter(|_| policy.allows_original()).map(|value| policy.present_suggested(value)).transpose()
-}
-
-pub(super) fn drift(
-    drift: &mut Drift,
-    a: SqlDisclosure,
-    b: SqlDisclosure,
-    masker_a: &IdentityMasker<'_>,
-    masker_b: &IdentityMasker<'_>,
-    roster: &Roster,
-) -> Result<()> {
-    culprit_workspace::presentation::disclosure::drift(drift, a, b, masker_a, masker_b, roster)
+pub(super) fn drift(drift: &mut Drift, a: SqlDisclosure, b: SqlDisclosure, roster: &Roster) -> Result<()> {
+    culprit_workspace::presentation::disclosure::drift(drift, a, b, roster)
 }
 
 /// Render the selected finding and its original query links. A redacted export
@@ -43,7 +28,6 @@ pub(super) fn finding_markdown(
     report: &ResolvedReport<'_>,
     original: &Finding,
     policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
 ) -> Result<String> {
-    culprit_workspace::export::finding_markdown_at_publication(report, original, policy, masker)
+    culprit_workspace::export::finding_markdown_at_publication(report, original, policy)
 }

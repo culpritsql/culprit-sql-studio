@@ -1,5 +1,6 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
 
+use culprit_model::Counter;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
@@ -13,14 +14,16 @@ use culprit_model::{
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_provider::{CatalogCapture, CatalogRead, sources};
+use culprit_mssql_provider::{CatalogRead, CatalogRequest, StreamedCapture, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
+#[cfg(feature = "collector")]
+mod parts;
 mod records;
 
-type Source = SnapshotSource<BuiltinCaptureFiles, CatalogCapture, CatalogBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRequest>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -39,7 +42,8 @@ fn identity() -> NativeRow {
 fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    let (capture, trace) = script.catalog(read, &request.budget).unwrap();
+    let after = request.selection.catalog_position().cloned();
+    let (capture, trace) = script.catalog(CatalogRequest { read, after }, &request.budget).unwrap();
     let binding = prepare_catalog_capture(&request, read).unwrap();
     (SnapshotSource::new(capture, binding, &request).unwrap(), trace)
 }
@@ -50,6 +54,21 @@ fn azure_catalog_source(
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
+) -> (Source, Arc<ReadTrace>) {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
+        budget,
+    };
+    azure_catalog_capture(read, &request, vec![row], visible, final_visible)
+}
+
+fn azure_catalog_capture(
+    read: CatalogRead,
+    request: &CollectionRequest,
+    rows: Vec<NativeRow>,
+    visible: bool,
+    final_visible: bool,
 ) -> (Source, Arc<ReadTrace>) {
     let metadata_at =
         |at, visible| replace(&native::clock(at), &[("metadata_visibility", Val::Int(i64::from(visible)))]);
@@ -67,13 +86,8 @@ fn azure_catalog_source(
         Ok(vec![identity()]),
         Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)]),
     ]);
-    let script = StreamScript { replies, batches: vec![batch(row, true)], ..Default::default() };
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
-        budget,
-    };
-    bind(read, &request, script)
+    let batches = vec![Ok(ReadBatch { rows, complete: true })];
+    bind(read, request, StreamScript { replies, batches, ..Default::default() })
 }
 
 #[tokio::test]
@@ -141,7 +155,7 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
         else {
             panic!("table")
         };
-        assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
+        assert_eq!(table.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(table.full_text.index.as_ref().unwrap().enabled, Some(false));
         assert_eq!(table.full_text.index.as_ref().unwrap().last_crawl_completed, Some(true));
         assert_eq!(observation.key, table.identity.key().unwrap());
@@ -185,7 +199,7 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         };
         assert_eq!(table.full_text.availability, expected);
         assert!(table.full_text.index.is_none());
-        assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
+        assert_eq!(table.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
         assert_eq!(trace.stream_count(), 1);
@@ -346,7 +360,7 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
     assert_eq!(record.key, index.key().unwrap());
     assert_eq!(index.columns[0].name, "owner\u{1f}name");
     let MssqlIndexUsage::Observed(usage) = &index.usage else { panic!("usage") };
-    assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
+    assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
     let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
@@ -498,14 +512,19 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 }
 
 #[tokio::test]
-async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
+async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it() {
     let roster = culprit_portable_roster::builtin_roster();
-    for fingerprint in [true, false] {
-        let row = if fingerprint {
-            native::row(CatalogRead::Partitions)
-        } else {
-            replace(&native::row(CatalogRead::Partitions), &[("native_value_sha256", Val::Null)])
-        };
+    for typed in [true, false] {
+        let value = "N'804512'";
+        let row = replace(
+            &native::row(CatalogRead::Partitions),
+            &[
+                ("parameter_type", Val::Text("int".into())),
+                ("native_value_type", if typed { Val::Text("int".into()) } else { Val::Null }),
+                ("boundary_bytes", Val::Int(value.len() as i64 * 2)),
+                ("boundary_value", Val::Text(value.into())),
+            ],
+        );
         let (mut source, _) = azure_catalog_source(CatalogRead::Partitions, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
@@ -522,7 +541,14 @@ async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing
         )
         .unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
-        assert!(!encoded.contains("2026-11-10T00:00:00.1234567"));
+        assert!(!encoded.contains("804512"));
+        // The text, its UTF-16 as the server stores it, and the server's binary conversion of an int.
+        for text in ["804512", value] {
+            let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for bytes in [text.as_bytes(), &utf16, &804_512_i32.to_be_bytes()] {
+                assert!(!encoded.to_ascii_lowercase().contains(&culprit_model::plan::digest(bytes)));
+            }
+        }
         let TelemetryRecord::ObjectDefinition(definition) = &exported.record else { panic!("partition definition") };
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
@@ -531,13 +557,13 @@ async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing
             panic!("partition boundary")
         };
         assert!(boundary.boundary_on_right);
-        assert_eq!(boundary.native_value_sha256.is_some(), fingerprint);
+        assert_eq!(boundary.value_identity_complete(), typed);
         let DefinitionPayload::Available { text, .. } = &boundary.display_value.as_ref().unwrap().payload else {
-            panic!("date bound")
+            panic!("number bound")
         };
         assert_eq!(text, "'?'");
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-        assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, fingerprint);
+        assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, typed);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

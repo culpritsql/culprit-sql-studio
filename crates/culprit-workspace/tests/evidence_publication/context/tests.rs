@@ -57,7 +57,7 @@ fn focused_source() -> CollectionDescription {
         class: None,
         identified_resources: vec![resource.clone()],
         native_type: Some("PAGELATCH_EX".into()),
-        elapsed_ms: Some("1".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1)),
         owners: vec![],
         resources: None,
     });
@@ -82,7 +82,7 @@ fn focused_source() -> CollectionDescription {
             source: baseline.source.clone(),
             epoch,
             original_observed_at: at,
-            statement_identity: original.statement_identity.clone().unwrap(),
+            statement_identity: original.statement_identity.clone(),
             original,
         },
         resource,
@@ -216,6 +216,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let description = DiagnosticCaptureDescription {
+        refusal: None,
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),
@@ -348,6 +349,18 @@ async fn native_source_work_publication_and_capture_context_never_embed_private_
         "the native proof and manifest digest remain immutable"
     );
     assert!(String::from_utf8(original).unwrap().contains("native-cost-reader-process-canary"));
+}
+
+#[test]
+fn a_publication_says_whether_reads_under_its_name_are_certainly_of_one_database() {
+    use crate::capture_fixtures::{managed_instance_resources::managed_instance_resource_evidence, window::case};
+    let identified = |(source, rows)| {
+        let recovery = crate::capture_fixtures::Recovery::capture("fixture", &digest(b"schema"), source, rows, 2);
+        capture_context(&recovery.manifest, &digest(b"manifest")).unwrap().optional.database_identified
+    };
+    assert_eq!(identified(case(6, Some("epoch"))), true);
+    assert_eq!(identified(case(6, None)), false);
+    assert!(identified(managed_instance_resource_evidence()).is_null(), "an instance isn't a database");
 }
 
 #[test]

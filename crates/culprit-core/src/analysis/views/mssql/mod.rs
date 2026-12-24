@@ -13,13 +13,23 @@ mod compiler_admission {
     mod tests;
 }
 pub mod completed_spills;
-pub mod configured_log_rates;
+#[cfg(test)]
+mod configured_log_rates {
+    mod tests;
+}
 pub(crate) mod file_summary;
-pub mod hyperscale_log_components;
+#[cfg(test)]
+mod hyperscale_log_components {
+    mod tests;
+}
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod instance_resources;
-pub mod memory_clerks;
+pub mod labelled;
+#[cfg(test)]
+mod memory_clerks {
+    mod tests;
+}
 #[cfg(test)]
 mod memory_failures {
     mod tests;
@@ -28,8 +38,10 @@ pub mod output_grant_retention;
 pub mod page_server_reads;
 pub mod page_waits;
 pub mod performance_counters;
-pub(crate) mod pool_operational_context;
-pub mod pool_settings;
+#[cfg(test)]
+mod pool_settings {
+    mod tests;
+}
 mod query_history;
 pub mod query_runtime_fragments;
 #[cfg(test)]
@@ -42,22 +54,13 @@ mod replication;
 pub mod request_memory;
 pub mod statement_grants;
 pub mod storage;
-pub mod suspect_pages;
-pub mod table_catalog;
 #[cfg(test)]
-mod task_space {
+mod suspect_pages {
     mod tests;
 }
-pub mod tempdb_metadata_memory;
-pub mod tuning;
-
-/// Simulate a producer stamping the original SQL and matching digest without changing the ingress facts.
+pub mod table_catalog;
 #[cfg(test)]
-fn restore_raw_statement(payload: &mut culprit_model::plan::DefinitionPayload, raw: &str) {
-    let culprit_model::plan::DefinitionPayload::Available { text, sha256, .. } = payload else {
-        panic!("fixture requires an available statement")
-    };
-    assert_ne!(text.as_str(), raw, "fixture must exercise SQL redaction");
-    *text = raw.into();
-    *sha256 = culprit_model::Digest::sha256(raw.as_bytes());
+mod tempdb_metadata_memory {
+    mod tests;
 }
+pub mod tuning;

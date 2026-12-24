@@ -1,0 +1,301 @@
+//! An index rebuild that holds memory others wait for.
+use crate::{
+    activity::MssqlActivityPoint,
+    request_work::memory::{
+        ExecutionGrantResourceObservation, ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+        report::RequestMemoryEvidence,
+    },
+    test_support::request_memory::{access, associated, context, instance_context, observation},
+};
+use culprit_model::{
+    Counter, NativeIdentity, SourceOutcome, SourceState,
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    reports::memory_participants::{
+        MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
+    },
+    t,
+};
+use culprit_mssql_portable::{PROFILE, reports::admission::GrantStatementRelationship};
+use culprit_protocol::{
+    SourcePartition,
+    activity::{ActivitySessionContext, ActivityWait},
+};
+
+const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
+
+fn set_mssql_statement(request: &mut MssqlActivityPoint, raw: &str) {
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, PROFILE.grammar());
+    request.statement_maintenance =
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, PROFILE.grammar()));
+}
+
+fn rows() -> Vec<NativeExecutionGrant> {
+    let mut waiter = observation("waiter", ExecutionGrantState::Waiting);
+    associated(&mut waiter);
+    waiter.granted_kibibytes = None;
+    waiter.used_kibibytes = None;
+    waiter.required_kibibytes = Some(Counter::new(64));
+    waiter.requested_kibibytes = Some(Counter::new(1024));
+    waiter.queue.next_candidate = Some(true);
+    let mut rebuild = observation("rebuild", ExecutionGrantState::Granted);
+    associated(&mut rebuild);
+    set_mssql_statement(rebuild.request.as_mut().unwrap(), REBUILD);
+    let mut rows = vec![waiter, rebuild];
+    for row in &mut rows {
+        row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
+        row.resource_observation = Some(ExecutionGrantResourceObservation {
+            available_kibibytes: Some("0".into()),
+            granted_kibibytes: Some(Counter::new(8192)),
+            grantee_count: Some(Counter::new(4)),
+            waiter_count: Some(Counter::new(1)),
+        });
+        assert!(row.is_valid());
+    }
+    rows
+}
+
+fn report(rows: &[NativeExecutionGrant], state: SourceState) -> MemoryParticipantsReport {
+    RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(
+            Some(&SourceOutcome {
+                source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
+                state,
+                reason: None,
+            }),
+            access(),
+        )
+        .unwrap()
+}
+
+fn entry<'a>(report: &'a MemoryParticipantsReport, row: &NativeExecutionGrant) -> &'a MemoryParticipantExplanation {
+    report.entries.iter().find(|entry| entry.observation_identity == row.identity).unwrap()
+}
+
+#[test]
+fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_allocating_statement_verdict() {
+    let rows = rows();
+    let original = rows.clone();
+    let report = report(&rows, SourceState::Collected);
+    let waiter = entry(&report, &rows[0]);
+    let rebuild = entry(&report, &rows[1]);
+    assert!(waiter.explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+    assert!(!waiter.explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+    assert!(rebuild.explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+    assert!(rebuild.explanation.contains(&t!("view.request_memory.request.observed_statement")));
+    for participant in [waiter, rebuild] {
+        assert!(participant.investigation.ends_with(&t!("view.request_memory.maintenance.investigate")));
+        assert!(participant.verify.ends_with(&t!("view.request_memory.maintenance.verify")));
+        assert_eq!(participant.mechanism, None);
+    }
+    assert_eq!(waiter.grant_admission, rebuild.grant_admission);
+    assert_eq!(report.admission_resources[0].participants.len(), 2);
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
+    assert_eq!(rows, original);
+    let json = serde_json::to_string(&report).unwrap();
+    for absent in [REBUILD, "SELECT payload", "9264", "causal_share", "severity", "fix_sql"] {
+        assert!(!json.contains(absent), "{absent}");
+    }
+}
+
+#[test]
+fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer() {
+    let mut rows = rows();
+    set_mssql_statement(rows[0].request.as_mut().unwrap(), REBUILD);
+    set_mssql_statement(rows[1].request.as_mut().unwrap(), "SELECT 1");
+    let report = report(&rows, SourceState::Collected);
+    assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.waiting")));
+    for entry in &report.entries {
+        assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+        assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+    }
+    assert_eq!(report.entries[0].mechanism, None);
+    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.ownership")));
+}
+
+#[test]
+fn healthy_maintenance_and_unmeasured_or_zero_reservations_do_not_create_a_queue_contributor() {
+    let mut healthy_rows = rows();
+    for row in &mut healthy_rows {
+        let sample = row.resource_observation.as_mut().unwrap();
+        sample.available_kibibytes = Some("8192".into());
+        sample.waiter_count = Some(Counter::new(0));
+    }
+    let healthy = report(&healthy_rows[1..], SourceState::Collected);
+    assert!(healthy.entries[0].explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+    assert!(!healthy.entries[0].explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+    assert!(!healthy.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
+    for grant in [None, Some("0")] {
+        let mut rows = rows();
+        rows[1].granted_kibibytes = grant.and_then(Counter::from_native_decimal);
+        let report = report(&rows, SourceState::Collected);
+        assert!(
+            report
+                .entries
+                .iter()
+                .all(|entry| !entry.explanation.contains(&t!("view.request_memory.maintenance.reserved")))
+        );
+        assert!(
+            report
+                .entries
+                .iter()
+                .all(|entry| !entry.explanation.contains(&t!("view.request_memory.maintenance.same_resource")))
+        );
+    }
+}
+
+#[test]
+fn partial_visibility_retains_observed_roles_without_claiming_a_complete_population() {
+    for state in [SourceState::Collected, SourceState::Partial] {
+        let rows = rows();
+        let report = report(&rows, state);
+        assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+        assert_eq!(report.source_state, Some(state));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.population")));
+        if state == SourceState::Partial {
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == t!("view.memory_participants.limit.source_partial"))
+            );
+        }
+    }
+}
+
+#[test]
+fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a_waiter() {
+    let mut foreign = rows();
+    foreign[1].resource.as_mut().unwrap().qualifiers.insert("resource_semaphore_id".into(), "1".into());
+    let report = report(&foreign, SourceState::Collected);
+    assert!(!entry(&report, &foreign[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+    assert!(entry(&report, &foreign[1]).explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+    for missing in ["member", "epoch", "instance", "resource"] {
+        let mut native = instance_context();
+        let mut rows = rows();
+        match missing {
+            "member" => native.partition = SourcePartition::InstanceLocal { member: None, epoch: Some("epoch".into()) },
+            "epoch" => native.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
+            "instance" => native = context(),
+            "resource" => {
+                rows[1].resource = None;
+                rows[1].resource_observation = None;
+            }
+            _ => unreachable!(),
+        }
+        let report = RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }
+            .explain_in(None, access())
+            .unwrap();
+        assert!(
+            report
+                .entries
+                .iter()
+                .all(|entry| !entry.explanation.contains(&t!("view.request_memory.maintenance.reserved"))),
+            "{missing}"
+        );
+        assert!(
+            !entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")),
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_rebuild() {
+    for missing in ["payload", "relationship", "statement", "changed", "command", "multiple", "other-maintenance"] {
+        let mut rows = rows();
+        let rebuild = &mut rows[1];
+        match missing {
+            "payload" => {
+                let request = rebuild.request.as_mut().unwrap();
+                request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+                request.statement_maintenance = None;
+            }
+            "relationship" => rebuild.statement_relationship = GrantStatementRelationship::Unresolved,
+            "statement" => rebuild.request.as_mut().unwrap().statement_identity = None,
+            "changed" => {
+                rebuild.request = None;
+                rebuild.scope = None;
+                rebuild.request_association = RequestGrantAssociation::ChangedRequest;
+                rebuild.statement_relationship = GrantStatementRelationship::Unresolved;
+            }
+            "command" => {
+                let request = rebuild.request.as_mut().unwrap();
+                request.command = Some("ALTER INDEX".into());
+                set_mssql_statement(request, "SELECT 1");
+            }
+            "multiple" => set_mssql_statement(rebuild.request.as_mut().unwrap(), &format!("{REBUILD}; SELECT 1")),
+            "other-maintenance" => {
+                set_mssql_statement(rebuild.request.as_mut().unwrap(), "UPDATE STATISTICS dbo.orders")
+            }
+            _ => unreachable!(),
+        }
+        assert!(rebuild.is_valid(), "{missing}");
+        let report = report(&rows, SourceState::Partial);
+        for entry in &report.entries {
+            assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.reserved")), "{missing}");
+            assert!(!entry.explanation.contains(&t!("view.request_memory.maintenance.same_resource")), "{missing}");
+        }
+    }
+}
+
+#[test]
+fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_maintenance_syntax() {
+    for changed in ["clock", "source", "database", "duplicate-request"] {
+        let mut rows = rows();
+        match changed {
+            "clock" => rows[1].observed_at = "2020-01-01T08:01:01Z".into(),
+            "source" => rows[1].source = "foreign-source".into(),
+            "database" => rows[1].request.as_mut().unwrap().database = Some("foreign-db".into()),
+            "duplicate-request" => {
+                rows[1].request.as_mut().unwrap().key = rows[0].request.as_ref().unwrap().key.clone()
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            RequestMemoryEvidence { context: &instance_context(), observations: &rows.iter().collect::<Vec<_>>() }
+                .explain_in(None, access())
+                .is_err(),
+            "{changed}"
+        );
+    }
+    let mut rows = rows();
+    let mut peer = rows[1].clone();
+    peer.identity.id = "negative-peer".into();
+    let request = peer.request.as_mut().unwrap();
+    request.key.request.as_mut().unwrap().id = "1".into();
+    request.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::PoolResetPrelogin,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    }));
+    rows.push(peer);
+    let report = report(&rows, SourceState::Partial);
+    assert!(!entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+    assert!(entry(&report, &rows[1]).qualified_request.is_none());
+    assert!(entry(&report, &rows[1]).explanation.contains(&t!("view.request_memory.request.unqualified")));
+    assert_eq!(report.entries.len(), 3);
+}
+
+#[test]
+fn an_observed_output_wait_keeps_its_existing_mechanism_and_advice_without_a_second_maintenance_case() {
+    let mut rows = rows();
+    rows[1].request.as_mut().unwrap().wait = Some(ActivityWait {
+        class: None,
+        native_type: Some("ASYNC_NETWORK_IO".into()),
+        elapsed_ms: Some(Counter::new(3000)),
+        owners: vec![],
+        identified_resources: vec![],
+        resources: None,
+    });
+    let report = report(&rows, SourceState::Collected);
+    let output = entry(&report, &rows[1]);
+    assert_eq!(output.mechanism, Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait));
+    assert_eq!(output.investigation, t!("view.request_memory.output_wait.investigation"));
+    assert_eq!(output.verify, t!("view.request_memory.output_wait.verify"));
+    assert!(!output.explanation.contains(&t!("view.request_memory.maintenance.reserved")));
+    assert!(!entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.same_resource")));
+}

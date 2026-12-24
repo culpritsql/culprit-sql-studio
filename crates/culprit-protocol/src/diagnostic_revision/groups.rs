@@ -129,7 +129,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         &self.input
     }
 
-    pub(super) fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
+    pub fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
         self.acquisition.observed_at()
     }
 
@@ -172,6 +172,27 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             .ok()
             .and_then(|key| self.groups.get(&key))
             .is_some_and(|group| group.verdict == verdict && &group.observation == observation && group.peers == peers)
+    }
+
+    /// Leave out the historical groups that `known` says nothing about. True when there are any.
+    pub fn leave_out_unknown(
+        &mut self,
+        scope: &DiagnosticScope<impl DiagnosticSource>,
+        known: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        let scope = scope.key()?;
+        let mut unknown = Vec::new();
+        for (key, group) in &self.groups {
+            if matches!(group.signal.original_span(), Some(OriginalSpan::Historical))
+                && !known(&group_key(&scope, key)?)
+            {
+                unknown.push(key.clone());
+            }
+        }
+        for key in &unknown {
+            self.groups.remove(key);
+        }
+        Ok(!unknown.is_empty())
     }
 
     pub fn historical_keys(&self, scope: &DiagnosticScope<impl DiagnosticSource>) -> Result<Vec<String>> {

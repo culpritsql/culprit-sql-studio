@@ -4,7 +4,7 @@ use culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Counter, EngineOwners, MeasurementScope, Result, UtcInstant,
+    Counter, EngineOwners, MeasurementScope, Result,
     measurement::CounterUnit as MeasurementUnit,
     native_counters::{CounterNature as MeasurementNature, NativeCounterSet},
     resources::{
@@ -101,10 +101,6 @@ fn show_global(kind: &str, names: impl Iterator<Item = &'static str>) -> String 
         .collect::<Vec<_>>()
         .join(", ");
     format!("/* culprit */ SHOW GLOBAL {kind} WHERE Variable_name IN ({names})")
-}
-
-pub fn settings_query(flavor: Flavor) -> String {
-    show_global("VARIABLES", setting_names(flavor))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -361,53 +357,6 @@ pub fn status_counter_set(
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct StatusRow {
-    pub name: String,
-    pub value: Counter,
-}
-impl StatusRow {
-    pub fn spec(&self) -> Option<&'static Status> {
-        status_spec(&self.name)
-    }
-    pub fn scope(&self) -> MeasurementScope {
-        MeasurementScope::Server
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct InnoDbMetricRow {
-    pub name: String,
-    pub enabled: bool,
-    pub value: Option<Counter>,
-    pub reset_value: Option<Counter>,
-    pub enabled_at: Option<UtcInstant>,
-    pub reset_at: Option<UtcInstant>,
-    pub observed_at: UtcInstant,
-    pub purge_limit: Option<Counter>,
-}
-impl InnoDbMetricRow {
-    pub fn measurement(&self) -> Option<(Counter, CounterNature)> {
-        let nature = match self.name.as_str() {
-            INNODB_HISTORY_LENGTH => CounterNature::Gauge,
-            "lock_deadlocks" | "lock_timeouts" | "log_waits" | "buffer_pool_wait_free" => CounterNature::Cumulative,
-            _ => return None,
-        };
-        self.value.filter(|_| self.enabled).map(|value| (value, nature))
-    }
-
-    pub fn is_valid(&self) -> bool {
-        matches!(
-            self.name.as_str(),
-            INNODB_HISTORY_LENGTH | "lock_deadlocks" | "lock_timeouts" | "log_waits" | "buffer_pool_wait_free"
-        ) && (self.purge_limit.is_none() || self.name == INNODB_HISTORY_LENGTH)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct WaitRow {
     pub event: String,
     pub tasks: Counter,
@@ -437,12 +386,6 @@ pub struct FileIoRow {
     pub read_bytes: Option<Counter>,
     pub write_bytes: Option<Counter>,
 }
-impl FileIoRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.file = mask_name(&self.file);
-        self
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -453,12 +396,6 @@ pub struct TableIoRow {
     pub inserts: Option<Counter>,
     pub updates: Option<Counter>,
     pub deletes: Option<Counter>,
-}
-impl TableIoRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -472,24 +409,6 @@ pub struct TransactionRow {
     pub age_ms: Option<Counter>,
     pub rows_locked: Option<Counter>,
     pub rows_modified: Option<Counter>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct SettingRow {
-    pub name: String,
-    pub value: Option<String>,
-}
-
-impl SettingRow {
-    pub fn valid_for(&self, flavor: Flavor) -> bool {
-        setting_names(flavor).any(|name| name.eq_ignore_ascii_case(&self.name))
-    }
-
-    pub fn compiled_default(&self, flavor: Flavor) -> Option<&'static str> {
-        global_variables(flavor).find(|field| field.name.eq_ignore_ascii_case(&self.name))?.compiled_default
-    }
 }
 
 pub use crate::replication::ReplicationRow;
@@ -514,6 +433,13 @@ impl GroupLayout {
             }
         }
         Ok(Self { columns })
+    }
+    /// Every column that a read can use. A server without an optional one returns NULL in its place.
+    pub(crate) fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
+        let members = ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_STATE", "MEMBER_ROLE", "MEMBER_VERSION"];
+        let statistics =
+            ["CHANNEL_NAME", "MEMBER_ID", "VIEW_ID"].into_iter().chain(GroupCounter::ALL.map(GroupCounter::native));
+        members.map(|column| (MEMBERS, column)).into_iter().chain(statistics.map(|column| (STATISTICS, column)))
     }
     fn has(&self, table: &str, column: &str) -> bool {
         self.columns.get(table).is_some_and(|set| set.contains(column))
@@ -629,7 +555,6 @@ pub const GROUP_STATISTICS_SOURCE: &str = "group-replication-statistics";
 pub const GROUP_LAYOUT: &str = "/* culprit */ SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='performance_schema'
     AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65";
-pub use crate::galera::galera_status_query;
 
 /// Each range option belongs to the parent table and records its native partition name after the bound.
 pub const PARTITION_BOUNDS: culprit_check_kit::partition_tail::PartitionBounds =
@@ -668,58 +593,14 @@ pub fn redo_counter(
     }
 }
 
-/// Aggregate label for combined InnoDB redo log files.
-pub fn merged_redo_log_label(name: &str) -> Option<&'static str> {
-    (name.contains("ib_redo") || name.contains("ib_logfile")).then_some("redo log")
-}
-
 #[cfg(test)]
 mod redo_tests {
-    use super::{CommitPipelineCounterKind, merged_redo_log_label, redo_counter};
+    use super::{CommitPipelineCounterKind, redo_counter};
     use culprit_model::{
-        FileKind, MeasurementScope,
+        MeasurementScope,
         measurement::CounterUnit,
         native_counters::{CounterNature, NativeCounterSample},
-        resources::{FileIo, FileIoContext, merged_from},
-        signals::merge_logs_with,
     };
-
-    #[test]
-    fn redo_files_add_up_to_one_log() {
-        let file = |name: &str, kind: FileKind, writes: f64, write_ms: f64| FileIo {
-            context: FileIoContext::STORAGE,
-            name: name.into(),
-            name_token: None,
-            kind,
-            database: None,
-            reads: 0.0,
-            read_ms: None,
-            read_bytes: None,
-            writes,
-            write_ms: Some(write_ms),
-            write_bytes: None,
-            scope: None,
-            stats_reset: None,
-            queued_read_ms: None,
-            queued_write_ms: None,
-            logical_size: None,
-            maximum_size: None,
-            write_operation: None,
-        };
-        let files = vec![
-            file("#ib_redo10", FileKind::Log, 600.0, 3.0),
-            file("#ib_redo11", FileKind::Log, 900.0, 6.0),
-            file("shop/orders.ibd", FileKind::Data, 10.0, 1.0),
-        ];
-        let merged = merge_logs_with(&files, merged_redo_log_label);
-        let log = merged.iter().find(|f| f.kind == FileKind::Log).unwrap();
-        assert_eq!((log.name.as_str(), log.writes, log.write_ms), ("redo log", 1_500.0, Some(9.0)));
-        assert_eq!(merged.len(), 2);
-        // What it was made of, by the names the snapshot gives them.
-        assert_eq!(merged_from(log, &files), [files[0].reference(), files[1].reference()]);
-        let data = merged.iter().find(|f| f.kind == FileKind::Data).unwrap();
-        assert_eq!(merged_from(data, &files), [data.reference()]);
-    }
 
     #[test]
     fn redo_totals_require_the_native_source_counter_name_unit_and_nature() {

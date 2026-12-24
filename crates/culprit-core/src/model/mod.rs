@@ -3,6 +3,7 @@ use ts_rs::TS;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 
+mod native_facts;
 #[cfg(test)]
 mod snapshot_admission_tests;
 mod snapshot_pair;
@@ -10,16 +11,16 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
+pub use native_facts::{NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeTableFacts};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{
-    PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative, QueryStat, Workload, WorkloadNative,
-    WorkloadPlanSlot,
+    PlanAttachment, PlanHistory, PlanVariant, QueryNative, QueryStat, Workload, WorkloadNative, WorkloadPlanSlot,
 };
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
-pub const SNAPSHOT_FORMAT: u32 = 73;
+pub const SNAPSHOT_FORMAT: u32 = 74;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 mod current_format {
@@ -44,11 +45,11 @@ mod current_format {
 
 mod telemetry_model {
     use super::current_format;
-    use super::{Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, snapshot_pair};
+    use super::{
+        Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, native_facts::validate_native_facts,
+    };
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
-
-    use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -56,11 +57,11 @@ mod telemetry_model {
     pub struct TableStat {
         #[serde(flatten)]
         #[ts(flatten)]
-        pub base: culprit_model::catalog::TableStat<crate::signals::TableStorage>,
-        /// SQL Server table-scoped catalog metadata; absent on other engines or when none was collected.
+        pub base: culprit_model::catalog::TableStat,
+        /// What only this table's own engine knows about it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub mssql: Option<MssqlTableExt>,
+        pub native: Option<super::NativeTableFacts>,
     }
     impl TableStat {
         pub(crate) fn lookup(tables: &[Self], schema: &str, name: &str) -> Option<culprit_model::catalog::TableMatch> {
@@ -70,14 +71,10 @@ mod telemetry_model {
                 name,
             )
         }
-
-        pub fn mssql_mut(&mut self) -> &mut MssqlTableExt {
-            self.mssql.get_or_insert_with(MssqlTableExt::default)
-        }
     }
 
     impl std::ops::Deref for TableStat {
-        type Target = culprit_model::catalog::TableStat<crate::signals::TableStorage>;
+        type Target = culprit_model::catalog::TableStat;
 
         fn deref(&self) -> &Self::Target {
             &self.base
@@ -94,25 +91,16 @@ mod telemetry_model {
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
     pub struct IndexStat {
-        /// SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub mssql: Option<MssqlIndexExt>,
         #[serde(flatten)]
         #[ts(flatten)]
         pub base: culprit_model::catalog::IndexStat,
-        /// Lock and latch waits on this index (SQL Server).
-        pub contention: Option<culprit_mssql::catalog::index_operations::contention::IndexContention>,
+        /// What only this index's own engine knows about it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>,
+        pub native: Option<super::NativeIndexFacts>,
     }
 
     impl IndexStat {
-        pub fn mssql_mut(&mut self) -> &mut MssqlIndexExt {
-            self.mssql.get_or_insert_with(MssqlIndexExt::default)
-        }
-
         /// Catalog key layout as interpreted by the owning engine specification.
         pub fn key_layout_for(
             &self,
@@ -157,9 +145,6 @@ mod telemetry_model {
             $visibility struct $name {
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]
                 pub observations: Vec<crate::Observation>,
-                #[serde(default, skip_serializing_if = "Option::is_none")]
-                #[ts(optional)]
-                pub suspect_pages: Option<culprit_mssql::suspect_pages::SuspectPagesRead>,
                 #[serde(with = "current_format")]
                 #[ts(as = "u32")]
                 pub format: u32,
@@ -191,25 +176,16 @@ mod telemetry_model {
                 $($request)*
                 /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
                 pub query_families: Vec<culprit_model::workload::QueryFamily>,
-                /// Single-use plans in the plan cache (SQL Server).
-                pub plan_cache: Option<culprit_mssql::plan_cache::PlanCacheUse>,
-                /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
-                pub tuning: Option<culprit_mssql::workload_advice::TuningAdvice>,
+                /// Facts only this snapshot's engine has.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub native: Option<super::NativeSnapshotFacts>,
                 /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
                 pub deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
                 /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
                 pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
                 /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
                 pub histograms: Option<Vec<culprit_model::catalog::ColumnHistogram>>,
-                /// The lock escalations an earlier scan counted (SQL Server), set from the scans Culprit keeps or a previous
-                /// digest: what tells escalations since then from old ones. `None` without an earlier scan to compare with.
-                pub escalations_before: Option<culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline>,
-                /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
-                #[serde(skip_serializing_if = "Option::is_none")]
-                #[ts(optional)]
-                pub compilations_before: Option<culprit_mssql::query_store::compilation::baseline::CompilationBaseline>,
-                /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
-                pub contention_before: Option<culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline>,
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
                 /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
                 /// that read them.
@@ -224,10 +200,6 @@ mod telemetry_model {
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub identity: Option<culprit_model::identity::DatabaseIdentity>,
-                // Pre-stamped workspace redaction tokens (cleared on sharing; omitted from TypeScript).
-                #[serde(default, skip_serializing_if = "culprit_model::RedactionStamps::omit_from_snapshot")]
-                #[ts(skip)]
-                pub redaction_stamps: Option<culprit_model::RedactionStamps>,
             }
         };
     }
@@ -264,12 +236,7 @@ mod telemetry_model {
             visitor.check_integrity(
                 self.identity_names_this_database()
                     && crate::facts::validate_snapshot_facts(&self.observations).is_ok()
-                    && snapshot_pair::validate_suspect_pages(
-                        &self.server,
-                        self.identity.as_ref(),
-                        self.suspect_pages.as_ref(),
-                    )
-                    .is_ok(),
+                    && validate_native_facts(&self.server, self.identity.as_ref(), self.native.as_ref()).is_ok(),
             )
         }
 
@@ -343,6 +310,31 @@ mod telemetry_model {
         }
     }
 
+    /// What only the finished read can say, so no engine says it. [`LiveState::finish_read`] fills it in.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+    pub struct FinishedRead {
+        /// The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
+        /// while running nothing. Nothing downstream infers it from the native `state` text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<String>>", optional)]
+        pub idle_in_transaction: Vec<String>,
+        /// Someone who waits for a lock may be missing from `blocking`, so no chains doesn't mean that nobody waits.
+        #[serde(default)]
+        pub blocking_incomplete: bool,
+        /// The one part the engine's read says itself: its notes are about something else than who waits for whom.
+        /// Without it, a note means that a waiting session may be missing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        pub notes_beside_blocking: bool,
+    }
+
+    impl FinishedRead {
+        /// For a read whose notes never concern blocking.
+        pub fn notes_beside_blocking() -> Self {
+            Self { notes_beside_blocking: true, ..Self::default() }
+        }
+    }
+
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
@@ -353,15 +345,11 @@ mod telemetry_model {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub session_census: Option<Box<culprit_protocol::reports::session_census_report::SessionCensusReport>>,
-        pub notes: Vec<String>,
+        pub notes: Vec<culprit_model::i18n::ReportText>,
         pub taken_at: String,
         pub sessions: Vec<Session>,
-        /// The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
-        /// while running nothing. Set when the read is bound to its engine (`classify_sessions`), so nothing
-        /// downstream infers it from the native `state` text.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[ts(as = "Option<Vec<String>>", optional)]
-        pub idle_in_transaction: Vec<String>,
+        #[serde(flatten)]
+        pub finished: FinishedRead,
         pub waits: Vec<WaitStat>,
         /// What Live may do to other sessions on this connection; empty on production connections.
         pub session_actions: Vec<SessionAction>,
@@ -376,9 +364,10 @@ mod telemetry_model {
     }
 
     impl LiveState {
-        /// Records which sessions `profile`, the engine's own classifier, calls idle in a transaction.
-        pub fn classify_sessions(&mut self, profile: &culprit_model::Profile) {
-            self.idle_in_transaction = self
+        /// Records what only the finished read can say: which sessions `profile`, the engine's own classifier, calls
+        /// idle in a transaction, and whether everyone who waits was found.
+        pub fn finish_read(&mut self, profile: &culprit_model::Profile) {
+            let idle_in_transaction = self
                 .sessions
                 .iter()
                 .filter(|session| {
@@ -386,11 +375,21 @@ mod telemetry_model {
                 })
                 .map(|session| session.id.clone())
                 .collect();
+            self.finished.blocking_incomplete = self.blocking_incomplete();
+            self.finished.idle_in_transaction = idle_in_transaction;
         }
 
+        /// How many sessions wait for another one. Every answer about live sessions gives this number.
+        pub fn waiting(&self) -> u32 {
+            self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
+        }
+
+        /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
+        /// for a lock and the read names no other session that holds it.
         pub fn blocking_incomplete(&self) -> bool {
-            !self.notes.is_empty()
-                || self.sessions.iter().any(|s| s.blocked_by.is_none() && s.waiting_on_lock == Some(true))
+            let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
+            let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
+            limited || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
         }
 
         pub fn action_request_in(
@@ -432,5 +431,5 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    IndexStat, LiveState, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    FinishedRead, IndexStat, LiveState, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };

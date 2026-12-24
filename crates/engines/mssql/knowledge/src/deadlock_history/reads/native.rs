@@ -8,6 +8,9 @@ use culprit_model::Deadlock;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const SERVER: &str = "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,DB_NAME() AS db,CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,3 +125,6 @@ pub fn decode_with_parser(row: &NativeRow) -> EventRead<Event> {
     })?;
     Ok(Event { position, file_id: digest(file.as_bytes()), offset: offset.to_string(), at, graphs })
 }
+
+#[cfg(test)]
+mod tests;

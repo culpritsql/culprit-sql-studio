@@ -196,3 +196,27 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
     raw.query.replies.lock().unwrap().push_back(Reply::Rows(vec![raw.publication.clone()]));
     assert!(raw.reader().resource_candidates(&raw.range.manifest().contract, &request, budget()).await.is_err());
 }
+
+#[tokio::test]
+async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_since_the_window_began() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    assert!(reader.unanalyzed_intervals(&contract, &request, budget()).await.is_err(), "one database only");
+    let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap();
+    request.database = Some(database);
+    query.replies.lock().unwrap().push_back(Reply::Rows(vec![vec![serde_json::json!(3)]]));
+    let (intervals, metrics) = reader.unanalyzed_intervals(&contract, &request, budget()).await.unwrap();
+    assert_eq!((intervals, metrics.queries), (3, 1));
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query") };
+    assert_eq!(sent.row_limit, 1);
+    for bound in ["CollectedUntil >= pFrom", "CollectedUntil <= pAsOf"] {
+        assert_eq!(sent.text.matches(bound).count(), 2, "history and analyses are both bounded: {bound}");
+    }
+    assert!(!sent.text.contains(&request.recovery_store_id) && !sent.text.contains("2026-11-22"));
+}

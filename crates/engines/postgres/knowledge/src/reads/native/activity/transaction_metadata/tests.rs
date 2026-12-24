@@ -1,5 +1,6 @@
 use super::*;
 use crate::reads::progress::test_support::{self as fixture, AT, Reader};
+use culprit_model::Counter;
 use culprit_protocol::activity::ActivityWaitClass;
 
 use crate::fixtures::cache_rows::{cache_row, slrus};
@@ -60,7 +61,7 @@ async fn direct_native_overflow_remains_true_below_sixty_four_and_backend_index_
         assert_eq!(read.caches[0].actor.key.session.id, "42");
         assert_eq!(read.caches[0].overflowed, expected);
         assert_eq!(read.caches[0].cached_subxids, count.map(|count| count.parse().unwrap()));
-        assert_eq!(read.slrus[0].blocks_hit.as_deref(), Some("9223372036854775807"));
+        assert_eq!(read.slrus[0].blocks_hit, Some(Counter::new(9_223_372_036_854_775_807)));
         assert!(
             read.frame.observations()[0].wait.as_ref().unwrap().class
                 == Some(ActivityWaitClass::SubtransactionMetadata)

@@ -43,7 +43,7 @@ impl ClickHouseWorkerPoolWindow {
         self.complete() && self.minutes.iter().all(|minute| minute.wait_us >= MATERIAL_WAIT_US_PER_MINUTE)
     }
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {
-        DateTime::parse_from_rfc3339(observed_from)
+        culprit_model::parse_utc_instant(observed_from)
             .is_ok_and(|at| at.timestamp().div_euclid(60) * 60 == self.until_minute)
     }
     pub fn summary(&self) -> String {
@@ -55,7 +55,7 @@ impl ClickHouseWorkerPoolWindow {
         let minimum = self.minutes.iter().map(|minute| minute.wait_us).min().unwrap_or_default();
         culprit_model::message!(
             "provider.clickhouse.pressure.worker_queue.summary",
-            node = MessageValue::private_engine_text(&self.node),
+            node = self.node.as_str(),
             minutes = MessageValue::Count(self.minutes.len() as f64),
             wait = MessageValue::Duration(minimum as f64 / 1000.)
         )

@@ -1,7 +1,7 @@
 //! Connected-instance optional-read safety. Queues/flags are native point facts, not Azure utilization,
 //! database pressure grades, owner attribution or source-cost approval. The caller owns identity and shutdown.
 use crate::row::{NativeRow as Rec, Val};
-use culprit_model::time::canonical_time;
+use culprit_model::{Error, MeasurementScope::Server, error::PressureReading, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
 mod observation;
@@ -118,29 +118,35 @@ impl InstancePressurePoint {
     pub fn is_complete(&self) -> bool {
         self.observation().is_ok_and(|point| point.has_complete_population())
     }
-    pub fn admit(&self) -> Result<(), CollectionStop> {
+    /// The point comes straight from the server, so its sample is always new.
+    pub fn admit(&self) -> Result<(), Error> {
         if !self.is_complete() {
-            return Err(CollectionStop::PressureUnavailable);
+            return Err(PressureReading::without_sample(Server, Some(0)).refusal());
         }
-        let runnable_limit = self
-            .schedulers
-            .observed_rows
-            .checked_mul(RUNNABLE_TASKS_PER_SCHEDULER)
-            .ok_or(CollectionStop::PressureUnavailable)?;
-        if self.schedulers.runnable_tasks.is_some_and(|tasks| tasks >= runnable_limit)
-            || self.schedulers.worker_queue.is_some_and(|tasks| tasks > 0)
-            || self.schedulers.failed_worker_creations.is_some_and(|failed| failed > 0)
-            || self.memory.process_physical_low == Some(true)
-            || self.memory.process_virtual_low == Some(true)
-            || self.memory.system_low == Some(true)
-            || self.grant_waiters > 0
-            || self.pending_io.os_pending.is_some_and(|pending| pending >= OS_PENDING_IO_PRESSURE)
-            || self.io_waits.longest_wait_ms.is_some_and(|wait| wait >= IO_RELATED_WAIT_PRESSURE_MS)
-        {
-            Err(CollectionStop::Pressure)
-        } else {
-            Ok(())
+        let runnable_limit = self.schedulers.observed_rows.saturating_mul(RUNNABLE_TASKS_PER_SCHEDULER);
+        for (metric, value, limit) in [
+            ("runnable_tasks", self.schedulers.runnable_tasks, runnable_limit),
+            ("worker_queue", self.schedulers.worker_queue, 1),
+            ("failed_worker_creations", self.schedulers.failed_worker_creations, 1),
+            ("process_physical_low", self.memory.process_physical_low.map(u64::from), 1),
+            ("process_virtual_low", self.memory.process_virtual_low.map(u64::from), 1),
+            ("system_memory_low", self.memory.system_low.map(u64::from), 1),
+            ("grant_waiters", Some(self.grant_waiters), 1),
+            ("os_pending_io", self.pending_io.os_pending, OS_PENDING_IO_PRESSURE),
+            ("longest_io_related_wait_ms", self.io_waits.longest_wait_ms, IO_RELATED_WAIT_PRESSURE_MS),
+        ] {
+            if let Some(value) = value.filter(|value| *value >= limit) {
+                let reading = PressureReading {
+                    scope: Server,
+                    metric: Some(metric.into()),
+                    value: Some(value as f64),
+                    limit: Some(limit as f64),
+                    sample_age_seconds: Some(0),
+                };
+                return Err(reading.refusal());
+            }
         }
+        Ok(())
     }
 }
 fn value<'a>(row: &'a Rec, name: &str) -> Option<&'a Val> {

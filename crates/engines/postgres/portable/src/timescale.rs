@@ -1,7 +1,7 @@
 //! DDL for TimescaleDB-managed hypertables. Ordinary PostgreSQL tables keep the PostgreSQL dialect.
 
 use crate::dialect::Postgres;
-use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
 
 /// Table kind attached to plan nodes referencing a TimescaleDB managed chunk.
 pub const CHUNK_TABLE_KIND: &str = "timescale-chunk";
@@ -21,38 +21,16 @@ impl Dialect for Timescale {
         Postgres.quote(ident)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(self, index, false).ok()?;
-        let mut sql = format!("CREATE {}INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        // CONCURRENTLY is unsupported on hypertables. Per-chunk transactions are supported for non-unique indexes.
-        if self.per_chunk && !index.unique {
+        let keys = index.keys.join(", ");
+        let mut sql = format!("CREATE INDEX {name}\n    ON {} ({keys})", index.target);
+        // CONCURRENTLY is unsupported on hypertables.
+        if self.per_chunk {
             sql.push_str("\n    WITH (timescaledb.transaction_per_chunk)");
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push(';');
         Some(sql)
-    }
-
-    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
-        match self.qualified(&[schema, index]) {
-            Ok(name) => format!("DROP INDEX {name};"),
-            Err(_) => String::new(),
-        }
-    }
-
-    fn refresh_statistics(&self, target: &str) -> Option<String> {
-        Postgres.refresh_statistics(target)
-    }
-
-    fn end_session(&self, session: &str) -> Option<String> {
-        Postgres.end_session(session)
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -64,19 +42,14 @@ impl Dialect for Timescale {
             b.fragment(fam::UNIQUE_KW);
         }
         b.fragment(fam::INDEX_KW)
-            .schema_object(index.name, Engine)
+            .identifier(index.name, Engine)
             .fragment(fam::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::CLOSE_PAREN)
             .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+        // Per-chunk transactions are supported for non-unique indexes.
         if self.per_chunk && !index.unique {
             b.fragment(frag::TIMESCALE_TX_PER_CHUNK);
         }
@@ -92,13 +65,7 @@ impl Dialect for Timescale {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::DROP_INDEX)
-            .qualified_relation(
-                &[schema, index],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .qualified_object(&[schema, index], &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }
@@ -122,7 +89,8 @@ impl Dialect for Timescale {
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::dialect::{NewIndex, Online};
+    use culprit_model::dialect::{Dialect, Online};
+    use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexSpec};
 
     use crate::PROFILE;
 
@@ -138,24 +106,32 @@ mod tests {
     #[test]
     fn hypertable_index_policy_preserves_per_chunk_and_concurrency_rules() {
         let keys = vec!["device_id".into()];
-        let index = NewIndex {
-            target: "public.sensor_readings",
+        let granted = |dialect: &dyn Dialect, sql: Option<AdviceSql>| {
+            sql.unwrap().render(AdviceDisclosure::Granted, dialect, PROFILE.grammar()).unwrap()
+        };
+        let create = |kind, index: &NewIndexSpec| {
+            let dialect = PROFILE.table_dialect(kind);
+            granted(dialect, dialect.create_index_advice(index))
+        };
+        let index = NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "public", table: "sensor_readings" },
             unique: false,
             name: "sensor_device_idx",
-            keys: &keys,
+            keys: AdviceIndexKeys::Catalog(&keys),
             include: &[],
             filter: Some("device_id > 0"),
             online: Online::Unknown,
         };
-        let hypertable = PROFILE.table_dialect(Some("hypertable"));
-        let sql = hypertable.create_index(&index).unwrap();
+        let sql = create(Some("hypertable"), &index);
         assert!(!sql.contains("CONCURRENTLY"));
         assert!(sql.contains("WITH (timescaledb.transaction_per_chunk)\n    WHERE device_id > 0"));
-        let unique = hypertable.create_index(&NewIndex { unique: true, ..index }).unwrap();
+        let unique = create(Some("hypertable"), &NewIndexSpec { unique: true, ..index });
         assert!(!unique.contains("transaction_per_chunk") && unique.starts_with("CREATE UNIQUE INDEX"));
-        assert!(PROFILE.table_dialect(None).create_index(&index).unwrap().contains("CONCURRENTLY"));
-        let unresolved = PROFILE.table_dialect(Some("timescale-unresolved")).create_index(&index).unwrap();
+        assert!(create(None, &index).contains("CONCURRENTLY"));
+        let unresolved = create(Some("timescale-unresolved"), &index);
         assert!(!unresolved.contains("CONCURRENTLY") && !unresolved.contains("transaction_per_chunk"));
-        assert!(!hypertable.drop_index("public", "sensor_readings", "sensor_device_idx").contains("CONCURRENTLY"));
+        let hypertable = PROFILE.table_dialect(Some("hypertable"));
+        let drop = hypertable.drop_index_advice("public", "sensor_readings", "sensor_device_idx");
+        assert_eq!(granted(hypertable, drop), "DROP INDEX public.sensor_device_idx;");
     }
 }

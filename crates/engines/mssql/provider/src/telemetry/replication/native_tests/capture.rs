@@ -56,7 +56,7 @@ pub(super) struct Capture<B> {
 }
 
 pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget) -> Result<Reader<MeasuredRead>> {
-    let limit = budget.max_snapshot_rows as usize;
+    let declaration = super::super::declaration(budget.clone(), "127.0.0.1", fixture.port)?;
     let io = crate::test_support::measured_read_with_observer(
         fixture.pool.clone(),
         fixture.port,
@@ -64,10 +64,7 @@ pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget)
         budget,
     )
     .await?;
-    Ok(Reader::bind(
-        io,
-        culprit_mssql_knowledge::replication::reads::capture::Capture::new(limit, "127.0.0.1".into(), fixture.port),
-    ))
+    Ok(Reader::bind(io, declaration))
 }
 
 pub(super) async fn capture<H: ReplicationQualificationHost>(

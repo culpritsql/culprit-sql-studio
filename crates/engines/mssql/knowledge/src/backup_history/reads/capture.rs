@@ -3,6 +3,8 @@ use super::{Authority, Metadata};
 use crate::backup_history::{
     BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MAX_ROWS, MssqlBackupHistoryProfile, SOURCE,
 };
+use crate::session::FrozenRequest;
+use crate::session::Opening;
 use crate::{
     row::invalid_data,
     session::{ReadError, SqlServerSession, source_failure, stops_remaining_reads},
@@ -36,9 +38,6 @@ pub struct Capture {
     original: Option<(Authority, BackupWitness)>,
 }
 impl Capture {
-    pub fn new(host: String, port: u16, limit: u32) -> Self {
-        Self { host, port, limit, original: None }
-    }
     async fn read(
         io: &mut impl SqlServerSession,
         authority: &Authority,
@@ -54,6 +53,17 @@ impl Capture {
         };
         admission.map_err(ReadError::into_error)?;
         super::read(io, authority, metadata, limit).await
+    }
+}
+
+/// The recorded backups of the selected database.
+#[derive(Clone, Copy)]
+pub struct BackupHistoryRequest;
+
+impl FrozenRequest for BackupHistoryRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, limit: budget.max_snapshot_rows, original: None })
     }
 }
 

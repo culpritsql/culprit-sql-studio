@@ -19,6 +19,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 
 use super::super::MssqlBinding;
+use crate::registry::mssql::recipes::tests::in_any_order;
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{source_id, telemetry::*};
 use culprit_model::{
@@ -43,8 +44,8 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
         .unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(
-        resources[0].collections,
-        [
+        in_any_order(resources[0].collections.clone()),
+        in_any_order(vec![
             TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
@@ -54,7 +55,7 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
-        ]
+        ])
     );
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     resources[0].identity.clone()
@@ -243,9 +244,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         match space.population {
                             StoragePopulation::SharedTempdbTransactionLog => {
                                 assert_eq!(source, source_id::LOG_CAPACITY);
-                                let total = space.total_bytes.as_ref().unwrap().parse::<u64>().unwrap();
-                                let used = space.used_bytes.as_ref().unwrap().parse::<u64>().unwrap();
-                                assert!(total > 0 && used <= total);
+                                let total = space.total_bytes.unwrap();
+                                let used = space.used_bytes.unwrap();
+                                assert!(total.get() > 0 && used <= total);
                                 assert!(space.parts.is_empty());
                                 tempdb_log_points += 1;
                             }

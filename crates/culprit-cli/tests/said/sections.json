@@ -14,7 +14,17 @@
         "provenance": {
           "engine": "mssql",
           "scan_id": "20261011T120001.000Z",
-          "database": null,
+          "database": {
+            "engine": "mssql",
+            "database": "culprit_demo",
+            "incarnation": null,
+            "location": {
+              "kind": "server",
+              "host": "agent.example",
+              "port": 14333,
+              "instance": null
+            }
+          },
           "taken_at": "2026-10-11T12:00:01Z"
         },
         "status": "collected",
@@ -30,43 +40,38 @@
       },
       "body": {
         "summary": {
-          "text": "…"
+          "text": "Retained page-error entries: 3. Still marked with an error: 0."
         },
         "values": [
           {
             "key": "database",
             "label": {
-              "text": "…"
+              "text": "Database selected for this read"
             },
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "[redacted]"
-              }
+              "kind": "name",
+              
+              "value": "culprit_demo"
             }
           },
           {
             "key": "retained_rows",
             "label": {
-              "text": "…"
+              "text": "All retained history entries"
             },
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "3"
-              }
+              "kind": "counter",
+              "value": "3"
             }
           },
           {
             "key": "active_rows",
             "label": {
-              "text": "…"
+              "text": "Entries still marked with an error"
             },
             "cell": {
-              "kind": "text",
-              "text": {
-                "text": "0"
-              }
+              "kind": "counter",
+              "value": "0"
             }
           }
         ],
@@ -90,7 +95,17 @@
       "provenance": {
         "engine": "mssql",
         "scan_id": "20261011T120001.000Z",
-        "database": null,
+        "database": {
+          "engine": "mssql",
+          "database": "culprit_demo",
+          "incarnation": null,
+          "location": {
+            "kind": "server",
+            "host": "agent.example",
+            "port": 14333,
+            "instance": null
+          }
+        },
         "taken_at": "2026-10-11T12:00:01Z"
       },
       "status": "collected",
@@ -107,16 +122,16 @@
     "rows": [
       {
         "source": "mssql-agent-job-history",
-        "job_id": "[redacted]",
-        "observation_key": "[redacted]",
+        "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+        "observation_key": "original-agent-history",
         "state": "failed",
         "occurred_at": null,
         "entry": {
           "title": {
-            "text": "…"
+            "text": "Retained SQL Server Agent execution"
           },
           "explanation": {
-            "text": "…"
+            "text": "This retained execution failed."
           },
           "values": [],
           "investigation": [],

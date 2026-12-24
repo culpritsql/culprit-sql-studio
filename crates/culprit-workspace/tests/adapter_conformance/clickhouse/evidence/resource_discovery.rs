@@ -191,3 +191,34 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_since_the_window_began() {
+    let query = Arc::new(Queries::default());
+    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
+            .unwrap();
+    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+    let mut request = request();
+    assert!(
+        reader.unanalyzed_intervals(&contract, &request, EvidenceReadBudget::default()).await.is_err(),
+        "one database only"
+    );
+    let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap();
+    request.database = Some(database);
+    query.replies.lock().unwrap().push_back(vec![vec![serde_json::json!(3)]]);
+    let (intervals, metrics) =
+        reader.unanalyzed_intervals(&contract, &request, EvidenceReadBudget::default()).await.unwrap();
+    assert_eq!((intervals, metrics.queries), (3, 1));
+    let requests = query.requests.lock().unwrap();
+    let [sent] = requests.as_slice() else { panic!("one query") };
+    assert_eq!(sent.row_limit, 1);
+    for bound in [
+        "CollectedUntil>=fromUnixTimestamp64Nano({from:Int64})",
+        "CollectedUntil<=fromUnixTimestamp64Nano({as_of:Int64})",
+    ] {
+        assert_eq!(sent.text.matches(bound).count(), 2, "history and analyses are both bounded: {bound}");
+    }
+    assert!(!sent.text.contains(&request.recovery_store_id) && !sent.text.contains("2026-11-22"));
+}

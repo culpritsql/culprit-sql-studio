@@ -1,6 +1,8 @@
 //! Explicit task tempdb allocation/deallocation counters shared by scans and collection. Native request IDs are
 //! joined context, not a task incarnation or proof that the displayed statement allocated these pages.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-task-space-usage-transact-sql
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 
 use super::participants::{Check, RequestState};
@@ -9,12 +11,13 @@ use crate::request_work::task_space::{
     NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
     TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
-use crate::row::NativeRow;
-use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text};
+use crate::row::{
+    NativeRow, RowError, boolean, decode_rows, integer, invalid_data, optional_count, optional_counter, optional_text,
+};
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ObservationBounds, Result};
+use culprit_model::{ObservationBounds, Result, coverage::UnreadCount};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +27,7 @@ const NATIVE_PAGE_BYTES: u32 = 8192;
 pub struct TaskSpaceCapture {
     pub context: super::database_context::Context,
     pub snapshot: TaskSpaceSnapshot,
+    pub unread_counts: Vec<UnreadCount>,
     pub limited: bool,
     pub context_complete: bool,
     pub context_error_code: Option<culprit_model::ErrorCode>,
@@ -92,20 +96,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
             self.port,
             self.options.identity,
         )?;
-        if !initial.activity.same_source(&context) || initial.activity.at > context.at {
+        if !initial.activity.same_source(&context)
+            || ObservationBounds::new(&initial.activity.at, &context.at).is_none()
+        {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limited = native.len() > limit;
         let mut observations = Vec::new();
         let mut requests = BTreeMap::new();
         let mut identities = BTreeSet::new();
-        for row in native.iter().take(limit) {
+        let mut unread_counts = Vec::new();
+        let tasks = decode_rows(native.iter().take(limit), &mut unread_counts, |row| {
             if context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)? {
-                return Err(CollectionStop::SourceChanged.error());
+                return Err(CollectionStop::SourceChanged.error().into());
             }
-            let Some((task, request)) = decode(row, &context)? else {
-                continue;
-            };
+            decode(row, &context)
+        })?;
+        for (task, request) in tasks.into_iter().flatten() {
             if !identities.insert(task.task.clone()) {
                 return Err(invalid_data());
             }
@@ -144,7 +151,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let final_context = self.task_space_context(Some(&initial)).await?;
-        if !initial.same_source(&final_context) || context.at > final_context.activity.at {
+        if !initial.same_source(&final_context)
+            || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
+        {
             return Err(CollectionStop::SourceChanged.error());
         }
         let detail_error = match details {
@@ -163,7 +172,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !snapshot.is_valid() {
             return Err(invalid_data());
         }
-        Ok(TaskSpaceCapture { context: initial, snapshot, limited, context_complete, context_error_code })
+        Ok(TaskSpaceCapture {
+            context: initial,
+            snapshot,
+            unread_counts,
+            limited,
+            context_complete,
+            context_error_code,
+        })
     }
 
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
@@ -257,7 +273,7 @@ fn same_statement(before: &ActivityRecord, after: &ActivityRecord) -> bool {
 fn decode(
     row: &NativeRow,
     context: &ActivityContext,
-) -> Result<Option<(TaskSpaceObservation, Option<ActivityRecord>)>> {
+) -> Result<Option<(TaskSpaceObservation, Option<ActivityRecord>)>, RowError> {
     let Some(session) = optional_counter(row, "task_session_id")? else {
         return Ok(None);
     };
@@ -282,10 +298,10 @@ fn decode(
         task,
         native_database_id: integer(row, "task_database_id")?.to_string(),
         bytes_per_page: NATIVE_PAGE_BYTES,
-        user_allocated_pages: optional_counter(row, "user_allocated_pages")?,
-        user_deallocated_pages: optional_counter(row, "user_deallocated_pages")?,
-        internal_allocated_pages: optional_counter(row, "internal_allocated_pages")?,
-        internal_deallocated_pages: optional_counter(row, "internal_deallocated_pages")?,
+        user_allocated_pages: optional_count(row, "user_allocated_pages")?,
+        user_deallocated_pages: optional_count(row, "user_deallocated_pages")?,
+        internal_allocated_pages: optional_count(row, "internal_allocated_pages")?,
+        internal_deallocated_pages: optional_count(row, "internal_deallocated_pages")?,
         request: request.as_ref().map(|record| record.facts.clone()),
         before_check: None,
         after_check: None,
@@ -293,7 +309,7 @@ fn decode(
         plan_identity: None,
     };
     if !observation.is_valid() {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(Some((observation, request)))
 }
@@ -345,3 +361,6 @@ fn attach_requests(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
