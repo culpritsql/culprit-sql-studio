@@ -286,6 +286,7 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
     plan.raw = None;
     plan.props.clear();
     plan.view = None;
+    let names = plan.facts.virtual_indexes.iter();
     plan.facts = crate::plan::PlanFacts {
         constants_redacted: true,
         estimated_cost_unavailable: plan.facts.estimated_cost_unavailable,
@@ -293,6 +294,7 @@ pub fn publish_plan<F: crate::plan::NativePlanFacts>(
         cpu_ms: plan.facts.cpu_ms,
         memory_granted_kb: plan.facts.memory_granted_kb,
         memory_max_used_kb: plan.facts.memory_max_used_kb,
+        virtual_indexes: names.filter_map(|name| policy.plan_schema_object(name)).collect(),
         ..Default::default()
     };
     for hint in &mut plan.index_hints {

@@ -1,8 +1,9 @@
-//! The same rule for what a database says right now, and for two periods of it. A provider gives a recorded answer back
-//! as the server gave it, and the app, the command line and an agent each ask for it in their own way.
+//! The same rule for what a database says right now, for two periods of it and for its timeline. A provider gives a
+//! recorded answer back as the server gave it, and the app, the command line and an agent each ask for it in their own
+//! way.
 
 use super::{DEMOS, EveryStatement, SavedWorkspace, ask, compare};
-use culprit_core::{Changes, LiveState, QueryProgress, SnapshotAcquisition};
+use culprit_core::{ChangeEvent, Changes, LiveState, QueryProgress, SnapshotAcquisition};
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_model::changes::{ChangeRequest, ChangeStatus, Period, PeriodData, QueryPeriods};
 use culprit_model::disclosure::SqlDisclosure;
@@ -11,7 +12,8 @@ use culprit_portable_roster::BuiltinPlan;
 use culprit_protocol::{Session, SourceShutdown};
 use culprit_workspace::presentation::{disclosure, records};
 use culprit_workspace::{
-    AgentAccess, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration,
+    AgentAccess, EventsRequest, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads,
+    ProviderRegistration,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +21,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The tools asked here.
-pub(super) const ASKED: [&str; 4] = ["live", "blocking", "query_progress", "what_changed"];
+pub(super) const ASKED: [&str; 6] = ["live", "blocking", "query_progress", "what_changed", "events", "mark"];
+
+/// The hours around the recorded scans, and a moment in them to mark.
+const SINCE: &str = "2026-10-11T09:00:00Z";
+const MARKED: &str = "2026-10-11T11:00:00Z";
+const UNTIL: &str = "2026-10-11T13:00:00Z";
 
 /// Each recording of sessions, with the demo that has its scan, a recorded run and two recorded periods.
 const RECORDINGS: [[&str; 4]; 4] = [
@@ -140,7 +147,7 @@ impl ProviderReads for Recorded {
         &self,
         _: &str,
         _: culprit_model::engine_access::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+    ) -> Result<Vec<ChangeEvent>> {
         Ok(self.changes.events.clone())
     }
 }
@@ -226,20 +233,6 @@ fn at_the_periods_of(record: &Value, mut printed: Value) -> Value {
     printed
 }
 
-/// An agent reads each event as sentences, and its table by the one name that a tool takes back.
-fn events_in_words(record: &mut Value) {
-    for event in record["events"].as_array_mut().unwrap() {
-        for words in ["title", "detail"] {
-            if let Some(sentence) = event[words].get_mut("text").map(Value::take) {
-                event[words] = sentence;
-            }
-        }
-        if let [Some(schema), Some(name)] = ["schema", "name"].map(|part| event["table"][part].as_str()) {
-            event["table"] = json!(format!("{schema}.{name}"));
-        }
-    }
-}
-
 /// How far each step is, in the order of the plan, as a person reads it.
 fn steps_as_read(progress: &QueryProgress) -> Vec<String> {
     let steps = progress.plan.iter().flat_map(|plan| plan.nodes());
@@ -283,6 +276,11 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
             NewConnection { name: "demo".into(), input: (*input).into(), engine: Some(id), ..Default::default() };
         ws.connections().add(connection).unwrap();
         culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
+        // A scan before it that lacks one of its indexes, so that the timeline has a change that Culprit noticed.
+        saved.snapshot.id = "20261011T100000.000Z".into();
+        saved.snapshot.taken_at = "2026-10-11T10:00:00Z".into();
+        saved.snapshot.indexes.pop().unwrap();
+        culprit_workspace::reports::save_for_connection(&ws, "demo", &saved).unwrap();
         let server = CulpritMcp::new(ws.clone(), Options::default());
         let redacted = SqlDisclosure::redacted(engine);
 
@@ -315,6 +313,17 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let record = json!(masked);
         let printed = workspace.json(&["--format", "json", "changes", "demo"]).await;
         hold("culprit changes", &at_the_periods_of(&record, printed), &record);
+
+        let last_mark = || json!(ws.timeline().marks("demo").unwrap().last().unwrap());
+        let printed = workspace.json(&["--format", "json", "mark", "demo", "deploy v2", "--at", MARKED]).await;
+        hold("culprit mark", &printed, &last_mark());
+        let around = EventsRequest { start: Some(SINCE.into()), end: Some(UNTIL.into()), ..Default::default() };
+        let log = ws.timeline().events(&selected, &around).await.unwrap();
+        assert!(log.events.iter().any(|event| event.mark_id.is_some()), "{live}: the timeline lacks the mark");
+        let noticed = |event: &ChangeEvent| event.table.is_some() && event.detail.is_some() && event.after.is_some();
+        assert!(log.events.iter().any(noticed), "{live}: the timeline lacks the change between two scans");
+        let printed = workspace.json(&["--format", "json", "events", "demo", "--since", SINCE, "--until", UNTIL]).await;
+        hold("culprit events", &printed, &json!(log));
 
         let blocked = Blocked::of(&json!(app));
         let board = workspace.json(&["--format", "json", "dashboard", "demo"]).await;
@@ -372,9 +381,15 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
                 hold("query_progress", &printed, json!(running), 2_000);
             }
             let printed = ask(&server, "what_changed", &json!({})).await;
-            let mut record = json!(compared);
-            events_in_words(&mut record);
+            let record = json!(compared);
             hold("what_changed", &at_the_periods_of(&record, printed), record, 400);
+            let mut log = ws.timeline().events(&connections.select("demo").unwrap(), &around).await.unwrap();
+            log.events.iter_mut().for_each(|event| disclosure::change_event(event, policy));
+            log.notes.iter_mut().for_each(|note| *note = policy.report_text(note));
+            let printed = ask(&server, "events", &json!({ "since": SINCE, "until": UNTIL })).await;
+            hold("events", &printed, json!(log), 400);
+            let printed = ask(&server, "mark", &json!({ "text": "deploy v3", "at": MARKED })).await;
+            hold("mark", &printed, last_mark(), 400);
         }
     }
     assert!(unknown_steps > 0, "no recorded run has a step whose progress is unknown");

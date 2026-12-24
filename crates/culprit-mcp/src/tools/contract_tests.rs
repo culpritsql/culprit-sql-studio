@@ -2170,7 +2170,7 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             } else {
                 let reply = request.await.unwrap();
                 if committed {
-                    assert_eq!(body(&reply)["marked"]["text"], "deploy");
+                    assert_eq!(body(&reply)["text"], "deploy");
                 } else {
                     assert_eq!(body(&reply)["error"]["detail"]["collection-stopped"], "cancelled");
                 }

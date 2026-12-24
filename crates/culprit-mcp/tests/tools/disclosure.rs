@@ -465,13 +465,13 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     for (tool, digest) in [
-        ("query_plan", "3fdf3a5ccd24df48dff9eb31a34a34aed160cadb27cc20614fe69855f631b5a7"),
-        ("plan_insights", "aa367ed72a15c5008d0fdf6306ce3c17f5e8fed2774e90bffc3d72eb8dd2d328"),
+        ("query_plan", "7788dd034fc5c922443e6f2e5feb6091b31470fd38097660fc03829a15e3312e"),
+        ("plan_insights", "9ea8781c317c6e5ce5450e29b9eb6f5614182685b9c3546dde85430b88e6c228"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let mut original = success(&s, tool, args.clone()).await;
         assert_base_response(&original, digest);
-        let insights = original["insights"].as_array().unwrap();
+        let insights = original["insights"]["items"].as_array().unwrap();
         let rules_and_nodes: Vec<_> = insights.iter().map(|insight| (&insight["rule"], &insight["nodes"])).collect();
         assert_eq!(json!(rules_and_nodes), json!([["nested-loops", [1, 4]], ["parallelism-blocked", [0]]]));
         assert!(original["tree"].as_str().is_some_and(|tree| !tree.is_empty()));
@@ -482,7 +482,7 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         let mut stats = success(&s, tool, args.clone()).await;
         assert_no_literals(&stats);
         if tool == "plan_insights" {
-            assert!(original["note"].as_str().is_some_and(|note| !note.is_empty()));
+            assert!(original["insights"]["note"].as_str().is_some_and(|note| !note.is_empty()));
         }
         let tree = stats.as_object_mut().unwrap().remove("tree").unwrap();
         let tree = tree.as_str().unwrap();
@@ -521,14 +521,14 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let detail = success(&s, "plan_insights", args.clone()).await;
     let summary = success(&s, "query_plan", args.clone()).await;
-    let note = &detail["note"];
-    assert_eq!(note, &summary["note"]);
+    let note = &detail["insights"]["note"];
+    assert_eq!(note, &summary["insights"]["note"]);
     assert!(note.as_str().unwrap().contains("2026-11-22T12:00:00Z"));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     for tool in ["plan_insights", "query_plan"] {
         let reply = success(&s, tool, args.clone()).await;
-        assert_eq!(&reply["note"], note, "{tool}");
-        let items = reply["insights"].as_array().unwrap();
+        assert_eq!(&reply["insights"]["note"], note, "{tool}");
+        let items = reply["insights"]["items"].as_array().unwrap();
         assert!(items.iter().any(|i| i["rule"] == "missing-index-hint"));
         assert!(items.iter().all(|i| i["severity"] == "low" && i["fix_sql"].is_null()));
     }

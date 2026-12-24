@@ -11,7 +11,9 @@ use culprit_model::Roster;
 use culprit_model::deadlock::DeadlockReport;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
-use culprit_model::plan::PlanWarning;
+use culprit_model::plan::actual::ActualSummary;
+use culprit_model::plan::{PlanInsights, PlanWarning};
+use culprit_model::without_secrets;
 use culprit_plans::view::{StepShare, hottest_step_in};
 use culprit_portable_roster::{BuiltinPlan, PlanView};
 use serde::Serialize;
@@ -227,7 +229,7 @@ pub fn foreign_key(key: &culprit_model::catalog::ForeignKey) -> Result<Value> {
     value(key)
 }
 
-/// What changed between two periods, without each side's totals. The caller adds the events.
+/// What changed between two periods, without each side's totals.
 pub fn changes(changes: &culprit_core::Changes) -> Result<Value> {
     const CHANGES: &[&str] = &[
         "connection",
@@ -243,6 +245,7 @@ pub fn changes(changes: &culprit_core::Changes) -> Result<Value> {
         "notes",
         "unchanged",
         "queries",
+        "events",
     ];
     const QUERY: &[&str] = &[
         "query_id",
@@ -266,7 +269,33 @@ pub fn changes(changes: &culprit_core::Changes) -> Result<Value> {
     for query in record["queries"].as_array_mut().into_iter().flatten() {
         *query = Value::Object(keep(query.take(), QUERY));
     }
-    Ok(Value::Object(record))
+    let mut record = Value::Object(record);
+    keep_in_rows(&mut record, "/events", EVENT);
+    Ok(record)
+}
+
+/// What happened at one moment, in sentences without the recipes that translate them.
+const EVENT: &[&str] = &[
+    "id",
+    "kind",
+    "source",
+    "action",
+    "at",
+    "after",
+    "until",
+    "title.text",
+    "detail.text",
+    "table",
+    "object",
+    "minor",
+    "by",
+];
+
+/// What happened around a connection.
+pub fn events(log: &crate::EventLog) -> Result<Value> {
+    let mut record = value(log)?;
+    keep_in_rows(&mut record, "/events", EVENT);
+    Ok(record)
 }
 
 /// What the cloud measured of the server, with each series as its mean, its worst and its latest value.
@@ -286,8 +315,37 @@ pub fn cloud(signals: &culprit_model::cloud::CloudSignals) -> Result<Value> {
     Ok(record)
 }
 
-/// The headline numbers of a plan that ran.
-pub fn actual(summary: &culprit_model::plan::actual::ActualSummary) -> Result<Value> {
+/// A plan as `policy` lets its reader see it, with what was found in it and, if it ran, its headline numbers.
+pub fn plan(view: PlanView<'_>, found: &PlanInsights, policy: SqlDisclosure) -> Result<Value> {
+    let policy = policy.for_owner(view.policy());
+    let shown = culprit_model::disclosure::publish_plan(view.wire(), policy)?;
+    let mut found = found.clone();
+    culprit_model::disclosure::project_insights(&mut found, policy)?;
+    let presentation = policy.advice_presentation();
+    let mut record = culprit_model::present_json_value(&shown, presentation)?;
+    record["raw"] = Value::Null;
+    record["insights"] = culprit_model::present_json_value(&found, presentation)?;
+    if let Some(summary) = actual(view) {
+        record["actual"] = value(summary)?;
+    }
+    Ok(record)
+}
+
+/// The headline numbers of a plan that ran. They come from the plan before masking, because a masked one doesn't say
+/// which steps were stopped early, and the estimates of those would look wrong.
+pub fn actual(view: PlanView<'_>) -> Option<ActualSummary> {
+    let mut summary = culprit_model::actual::actual_summary_in(view)?;
+    for trigger in &mut summary.triggers {
+        trigger.name = without_secrets(&trigger.name).into_owned();
+        trigger.relation = trigger.relation.as_deref().map(|name| without_secrets(name).into_owned());
+    }
+    Some(summary)
+}
+
+/// A [`plan`] for a reader who gets its steps as text.
+pub fn plan_listed(plan: Value) -> Value {
+    const PLAN: &[&str] =
+        &["engine", "kind", "total_cost", "warnings", "index_hints", "facts.virtual_indexes", "insights", "actual"];
     const ACTUAL: &[&str] = &[
         "elapsed_ms",
         "cpu_ms",
@@ -303,7 +361,23 @@ pub fn actual(summary: &culprit_model::plan::actual::ActualSummary) -> Result<Va
         "worst_estimate",
         "last_run_at",
     ];
-    Ok(Value::Object(keep(value(summary)?, ACTUAL)))
+    let mut record = keep(plan, PLAN);
+    if let Some(actual) = record.get_mut("actual") {
+        *actual = Value::Object(keep(actual.take(), ACTUAL));
+    }
+    // Only a plan with indexes that don't exist has anything to say here.
+    record.retain(|_, field| *field != json!({}));
+    let mut record = Value::Object(record);
+    keep_in_rows(&mut record, "/insights/items", &["rule", "severity", "nodes", "title"]);
+    record
+}
+
+/// What was found in a [`plan`], with the fixes.
+pub fn plan_insights(plan: Value) -> Value {
+    const INSIGHT: &[&str] = &["rule", "severity", "nodes", "title", "detail", "fix", "fix_sql", "verify"];
+    let mut record = Value::Object(keep(plan, &["engine", "kind", "insights"]));
+    keep_in_rows(&mut record, "/insights/items", INSIGHT);
+    record
 }
 
 /// How much of a statement a row holds.

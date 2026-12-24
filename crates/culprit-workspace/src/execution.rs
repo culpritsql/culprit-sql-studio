@@ -16,7 +16,7 @@ use culprit_model::{
     deadlock::DeadlockReport,
     engine_access::EngineAccess,
     error::{Error, ErrorCode, Result},
-    i18n::{Message, MessageValue, ReportText},
+    i18n::{Message, MessageValue},
     interactive::{ExplainMode, ResultSet},
     message, t,
     workload::{QueryMatch, select_query},
@@ -144,7 +144,6 @@ pub(crate) struct QueryPlanSelection {
     pub plan: Plan,
     pub policy: PlanPolicy,
     pub from_report: bool,
-    retained: bool,
 }
 
 /// A checked plan and the presentation Workspace prepared for its acquisition.
@@ -152,12 +151,11 @@ pub(crate) struct QueryPlanSelection {
 pub struct PreparedPlan {
     plan: Plan,
     policy: PlanPolicy,
-    retained: bool,
 }
 
 impl std::fmt::Debug for PreparedPlan {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("PreparedPlan").field("retained", &self.retained).finish_non_exhaustive()
+        formatter.debug_struct("PreparedPlan").finish_non_exhaustive()
     }
 }
 
@@ -178,10 +176,6 @@ impl PreparedPlan {
     pub fn stated_share(&self, insight: &culprit_model::plan::PlanInsight) -> Option<f64> {
         let index = self.insights().items.iter().position(|item| std::ptr::eq(item, insight))?;
         self.plan.view.as_ref()?.insights.get(index)?.share
-    }
-
-    pub fn acquisition_note(&self) -> Option<&ReportText> {
-        self.insights().note.as_ref().filter(|_| self.retained)
     }
 }
 
@@ -420,7 +414,7 @@ impl Execution<'_> {
                 message!("engine.execution.retained.actual_independent").into(),
                 policy,
             )?;
-            Ok(PreparedPlan { plan, policy, retained: true })
+            Ok(PreparedPlan { plan, policy })
         })
         .await;
         observed.finish(result).await
@@ -514,7 +508,7 @@ impl Execution<'_> {
     ) -> Result<PreparedPlan> {
         let report = self.query_report_on(route, request.report_id).await?;
         let selection = self.select_query_plan_on(route, report.as_ref(), request.query_id, request.plan_id).await?;
-        Ok(PreparedPlan { plan: selection.plan, policy: selection.policy, retained: selection.retained })
+        Ok(PreparedPlan { plan: selection.plan, policy: selection.policy })
     }
 
     async fn query_report_on(&self, route: &SavedRoute, report_id: Option<&str>) -> Result<Option<Report>> {
@@ -543,7 +537,7 @@ impl Execution<'_> {
         let result = self.query_plan_from(route, query_id, plan_id, saved).await;
         self.connections.require_current_route(route)?;
         let mut selected = self.connections.forget_rejected(route, result)?;
-        (selected.plan, selected.retained) = self.contextual_plan(selected.plan, selected.policy, saved, plan_id)?;
+        selected.plan = self.contextual_plan(selected.plan, selected.policy, saved, plan_id)?;
         self.connections.require_current_route(route)?;
         Ok(selected)
     }
@@ -554,7 +548,7 @@ impl Execution<'_> {
         policy: PlanPolicy,
         saved: Option<SavedPlanQuery<'_>>,
         plan_id: Option<&str>,
-    ) -> Result<(Plan, bool)> {
+    ) -> Result<Plan> {
         #[cfg(all(test, feature = "collector"))]
         CONTEXTUAL_PLAN_ENTERED.set(true);
         if let Some(execution) = &plan.facts.recorded_execution {
@@ -564,7 +558,7 @@ impl Execution<'_> {
                 end = MessageValue::Timestamp(execution.end.clone())
             );
             culprit_core::analysis::present_retained_plan_in(&mut plan, note.into(), policy)?;
-            return Ok((plan, true));
+            return Ok(plan);
         }
         if let Some(SavedPlanQuery { snapshot, query: q }) = saved {
             if let Some(history) = q.plan_history.as_ref().filter(|h| {
@@ -573,7 +567,7 @@ impl Execution<'_> {
                     && h.captured_plan_id.as_deref() == plan_id
             }) {
                 culprit_core::analysis::present_retained_plan_in(&mut plan, (&history.note).into(), policy)?;
-                return Ok((plan, true));
+                return Ok(plan);
             }
             // Catalog context belongs to the selected query; its workload timings belong to an exact plan.
             let engine = self.reports.roster.require(&snapshot.server.engine)?;
@@ -601,7 +595,7 @@ impl Execution<'_> {
                         Ok(())
                     })?;
                     present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
-                    return Ok((plan, false));
+                    return Ok(plan);
                 }
             } else {
                 plan = culprit_core::analysis::plan_catalog::mark_plan_in(view, admitted)?;
@@ -626,7 +620,7 @@ impl Execution<'_> {
             Ok(())
         })?;
         present_plan_in(&mut plan, policy, None)?;
-        Ok((plan, false))
+        Ok(plan)
     }
 
     fn bind_plan(&self, route: &SavedRoute, plan: Plan) -> Result<(Plan, PlanPolicy)> {
@@ -648,12 +642,7 @@ impl Execution<'_> {
         saved: Option<SavedPlanQuery<'_>>,
     ) -> Result<QueryPlanSelection> {
         let bind = |plan, from_report| {
-            self.bind_plan(route, plan).map(|(plan, policy)| QueryPlanSelection {
-                plan,
-                policy,
-                from_report,
-                retained: false,
-            })
+            self.bind_plan(route, plan).map(|(plan, policy)| QueryPlanSelection { plan, policy, from_report })
         };
         if let Some(id) = plan_id
             && let Some(history) = saved.and_then(|saved| saved.query.plan_history.as_ref())

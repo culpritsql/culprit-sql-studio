@@ -45,7 +45,6 @@ const OWN_WORDS: &[(&str, &str)] = &[
 /// Tools that neither this test nor the one of the live answers asks, with the reason. This list only gets shorter.
 const NOT_ASKED: &[(&str, &str)] = &[
     ("list_connections", "connections, not a scan"),
-    ("mark", "writes a mark, prints no scan"),
     ("export_finding", "Markdown for a person"),
     ("dashboard", "one shared record already, except the tool each tile leads to"),
     ("index_advice", "one shared record already"),
@@ -55,7 +54,6 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("query_plan", "a plan drawn as text, not the report's tree"),
     ("plan_insights", "a plan drawn as text, not the report's tree"),
     ("last_actual_plan", "needs a measured run"),
-    ("events", "changes over time, not one scan"),
     ("cloud_metrics", "needs a cloud account"),
     ("explain", "needs a database"),
     ("deadlocks", "needs a database"),

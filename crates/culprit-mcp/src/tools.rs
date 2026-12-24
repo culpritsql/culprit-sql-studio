@@ -1086,7 +1086,7 @@ impl CulpritMcp {
                 }
                 source.current()?;
                 let mark = mark.map_err(|error| self.agent_route_error(error, &a.connection))?;
-                Ok(Disclosed::without_evidence(json!({ "marked": mark, "compare_since": mark.at })))
+                Ok(Disclosed::without_evidence(json!(mark)))
             }
             Saved::Schema => {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;

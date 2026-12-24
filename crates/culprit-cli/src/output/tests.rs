@@ -237,6 +237,26 @@ fn an_operator_without_a_measured_time_has_no_share() {
 }
 
 #[test]
+fn a_plan_says_which_indexes_it_assumes_when_it_ran_and_with_which_triggers() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let said = |plan: &str, edit: &dyn Fn(&mut culprit_model::plan::PlanFacts)| {
+        let mut plan = culprit_workspace::plan_io::read(plan, &roster).unwrap();
+        edit(plan.facts_mut());
+        let owner = roster.require(&plan.engine).unwrap().plan_policy();
+        let view = culprit_portable_roster::PlanView::open(&plan, owner).unwrap();
+        lines(|out| out.plan_in(view).unwrap()).join("\n")
+    };
+    let assumed = said(r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5}}"#, &|facts| {
+        facts.virtual_indexes = vec!["orders_by_day".into()];
+    });
+    assert!(assumed.contains("orders_by_day"), "{assumed}");
+    let ran = r#"{"Plan":{"Node Type":"Seq Scan","Total Cost":12.5,"Actual Rows":3,"Actual Loops":1},
+        "Triggers":[{"Trigger Name":"orders_audit","Relation":"orders","Time":1.5,"Calls":3}]}"#;
+    let ran = said(ran, &|facts| facts.last_run_at = Some("2026-10-11T12:00:00Z".to_owned().try_into().unwrap()));
+    assert!(ran.contains("2026-10-11 12:00:00") && ran.contains("orders_audit"), "{ran}");
+}
+
+#[test]
 fn cli_report_publication_refuses_excluded_builtins_and_nested_progress_plans() {
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 

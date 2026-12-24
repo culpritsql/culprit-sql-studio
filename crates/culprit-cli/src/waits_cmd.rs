@@ -17,7 +17,6 @@ use culprit_model::{
 use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
 use culprit_workspace::{Workspace, presentation::waits::wire};
-use serde_json::json;
 
 use crate::output::{Format, Out};
 use crate::report_target::ReportTarget;
@@ -57,10 +56,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
-        Format::Json => {
-            let sample = records::wait_sample(&publication.shared())?;
-            out.value(&json!({ "connection": connection, "sample": sample }));
-        }
+        Format::Json => out.value(&records::wait_sample(&publication.shared())?),
         format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication.shared()))),
     }
     Ok(0)

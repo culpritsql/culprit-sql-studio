@@ -10,20 +10,6 @@ use serde_json::{Value, json};
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
-fn plan_json(
-    view: culprit_portable_roster::PlanView<'_>,
-    found: &culprit_model::plan::PlanInsights,
-) -> culprit_model::error::Result<Value> {
-    let presentation = SqlDisclosure::redacted(view.policy()).advice_presentation();
-    let mut value = culprit_model::present_json_value(view.wire(), presentation)?;
-    value["raw"] = Value::Null;
-    value["insights"] = culprit_model::present_json_value(found, presentation)?;
-    if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
-        value["actual"] = json!(summary);
-    }
-    Ok(value)
-}
-
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
@@ -62,19 +48,19 @@ impl Out {
         stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
     ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(view.policy());
+        if self.format == Format::Json {
+            self.json(&records::plan(view, source, policy)?);
+            return Ok(());
+        }
+        let summary = records::actual(view);
         let published = publish_plan(view.wire(), policy)?;
         let view = culprit_portable_roster::PlanView::open(&published, view.policy())?;
         let mut found = source.clone();
         project_insights(&mut found, policy)?;
-        if self.format == Format::Json {
-            self.json(&plan_json(view, &found)?);
-            return Ok(());
-        }
         // Shares are tied to the original prepared items by identity.
         let insights = self.plan_insights_text(&found, policy, |index| stated_share(&source.items[index]))?;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
-        let summary = culprit_model::actual::actual_summary_in(view);
         let own = culprit_model::plan::actual::self_times(plan);
         match (&summary, &own) {
             (Some(s), Some(_)) => {
@@ -100,9 +86,9 @@ impl Out {
                     self.line(self.paint(YELLOW, &format!("⚠ {}", t!("cli.plan.spilled"))));
                 }
             }
-            (Some(_), None) => {
-                let line = match plan.facts().last_run_at.as_ref() {
-                    Some(at) => t!("cli.plan.last_run_at", at = at.as_str().replace('T', " ")),
+            (Some(s), None) => {
+                let line = match &s.last_run_at {
+                    Some(at) => t!("cli.plan.last_run_at", at = at.replace('T', " ")),
                     None => t!("cli.plan.last_run"),
                 };
                 self.line(self.paint(DIM, &line));
@@ -231,7 +217,7 @@ impl Out {
     ) -> culprit_model::error::Result<(Value, String)> {
         let policy = SqlDisclosure::redacted(plan.view().policy());
         Ok((
-            plan_json(plan.view(), plan.insights())?,
+            records::plan(plan.view(), plan.insights(), policy)?,
             self.plan_insights_text(plan.insights(), policy, |index| plan.stated_share(&plan.insights().items[index]))?,
         ))
     }
@@ -711,12 +697,10 @@ mod tests {
         let mut item =
             InsightDraft::new(PlanRuleId::from_static("missing-index"), InsightArea::Index, 0.5, vec![plan.root.id]);
         item.fix_sql = owner.index_advice(&["sales", "shop", "orders"], &["customer_id".into()], &[], None);
-        let mut found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
+        let found = PlanInsights { items: vec![item.finish(&plan, &owner)], ..Default::default() };
         let wire = culprit_portable_roster::BuiltinPlan::new(plan).unwrap();
-        let published = publish_plan(&wire, policy).unwrap();
-        project_insights(&mut found, policy).unwrap();
-        let view = culprit_portable_roster::PlanView::open(&published, owner).unwrap();
-        let value = plan_json(view, &found).unwrap();
+        let view = culprit_portable_roster::PlanView::open(&wire, owner).unwrap();
+        let value = records::plan(view, &found, policy).unwrap();
         assert!(!value.to_string().contains("CANARY") && !value.to_string().contains('\u{202e}'), "{value}");
         assert_eq!(value["root"]["object"], "sales.shop.orders");
         assert!(value["root"]["index"].is_null());

@@ -334,7 +334,7 @@ async fn read_tools_answer_from_the_saved_report() {
 
     let (err, body) = call(&s, "explain", json!({ "connection": "replay-demo", "sql": "SELECT 1;" })).await;
     assert!(!err, "{body}");
-    assert!(body["operators"].as_u64().unwrap() > 0);
+    assert!(!body["tree"].as_str().unwrap().is_empty(), "{body}");
 
     let (err, body) = call(&s, "schema", json!({ "connection": "replay-demo" })).await;
     assert!(!err);

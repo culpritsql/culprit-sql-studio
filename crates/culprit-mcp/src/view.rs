@@ -14,7 +14,6 @@ use culprit_model::{
     interactive::ResultSet,
     plan::PlanNode,
 };
-use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
@@ -22,7 +21,6 @@ use culprit_workspace::presentation::{
     catalog::NativeCatalog,
     findings,
     records::{self, FindingDetail, QueryDetail},
-    text::compact_label as clip,
 };
 use serde_json::{Value, json};
 
@@ -37,6 +35,7 @@ mod type_schema_tests;
 pub(crate) const TEXT_SHORT: usize = 300;
 const TEXT_FULL: usize = 8_000;
 const STATEMENT: usize = 2_000;
+const SENTENCE: usize = 400;
 const CELL: usize = 1_000;
 
 pub fn findings(
@@ -155,19 +154,6 @@ pub fn query_at_publication(
     Ok(answer)
 }
 
-/// The codes of the record, of the plan and of its steps, each once.
-fn warnings(plan: &Plan) -> Vec<culprit_model::plan::PlanWarning> {
-    let mut all = plan.warnings.clone();
-    for node in plan.nodes() {
-        for w in &node.warnings {
-            if !all.contains(w) {
-                all.push(*w);
-            }
-        }
-    }
-    all
-}
-
 fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
     let mut label = policy.plan_step(node).to_owned();
     let (object, index) = policy.plan_labels(node);
@@ -216,36 +202,15 @@ fn plan_insights_with(
     found: &culprit_model::plan::PlanInsights,
     policy: SqlDisclosure,
     stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
-) -> culprit_model::error::Result<Value> {
-    let policy = plan_disclosure(view, policy);
-    let plan = view.wire();
-    let insights = found
-        .items
-        .iter()
-        .map(|item| {
-            let fix_sql = item.fix_sql.as_ref().map(|sql| policy.present_advice(sql)).transpose()?;
-            Ok(json!({
-                "rule": item.rule,
-                "severity": item.severity,
-                // The record's `impact` can be a ranking weight. An agent gets only a measured share, under its own name.
-                "stated_share": stated_share(item),
-                "nodes": item.nodes,
-                "title": policy.report_text(&item.title),
-                "detail": policy.report_text(&item.detail),
-                "fix": policy.report_text(&item.fix),
-                "fix_sql": fix_sql,
-                "verify": policy.report_text(&item.verify),
-            }))
-        })
-        .collect::<culprit_model::error::Result<Vec<_>>>()?;
-    let mut answer = json!({
-        "engine": plan.engine,
-        "kind": plan.kind,
-        "insights": insights,
-        "note": found.note.as_ref().map(|text| policy.report_text(text)),
-        "tree": plan_tree_in(view, policy)?,
-    });
+) -> Result<Value> {
+    let mut answer = records::plan_insights(records::plan(view, found, policy)?);
+    let printed = answer["insights"]["items"].as_array_mut().into_iter().flatten();
+    for (printed, insight) in printed.zip(&found.items) {
+        // The record's `impact` can be a ranking weight. An agent gets only a measured share, under its own name.
+        printed["stated_share"] = json!(stated_share(insight));
+    }
     records::shorten(&mut answer, policy, STATEMENT);
+    answer["tree"] = json!(plan_tree_in(view, policy)?);
     Ok(answer)
 }
 
@@ -255,12 +220,7 @@ pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::erro
 }
 
 pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Result<Value> {
-    let view = plan.view();
-    let mut value = plan_with_insights(view, plan.insights(), policy)?;
-    if let Some(note) = plan.acquisition_note() {
-        value["note"] = json!(plan_disclosure(view, policy).report_text(note));
-    }
-    Ok(value)
+    plan_with_insights(plan.view(), plan.insights(), policy)
 }
 
 fn plan_with_insights(
@@ -268,18 +228,20 @@ fn plan_with_insights(
     found: &culprit_model::plan::PlanInsights,
     policy: SqlDisclosure,
 ) -> Result<Value> {
-    let mut value = plan_value(view, found, policy)?;
-    if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
-        value["actual"] = records::actual(&summary)?;
-        records::shorten(&mut value["actual"], policy, STATEMENT);
-        // The tree gives each operator a share: of the measured time when there is one, else of the estimated cost.
-        value["actual"]["shares"] = json!(if summary.timed {
-            culprit_model::t!("mcp.plan.shares_time")
-        } else {
-            culprit_model::t!("mcp.plan.shares_estimated_cost")
-        });
+    let record = records::plan(view, found, policy)?;
+    // The tree gives each operator a share: of the measured time when there is one, else of the estimated cost.
+    let shares = record["actual"]["timed"].as_bool().map(|timed| match timed {
+        true => culprit_model::t!("mcp.plan.shares_time"),
+        false => culprit_model::t!("mcp.plan.shares_estimated_cost"),
+    });
+    let mut answer = records::plan_listed(record);
+    records::shorten(&mut answer, policy, STATEMENT);
+    answer["current_type_schema"] = json!(culprit_workspace::presentation::plan_schema::type_schema(view, policy));
+    answer["tree"] = json!(plan_tree_in(view, policy)?);
+    if let Some(shares) = shares {
+        answer["shares"] = json!(shares);
     }
-    Ok(value)
+    Ok(answer)
 }
 
 pub fn progress_at_publication(
@@ -302,40 +264,6 @@ pub fn progress_at_publication(
     }
     answer["tree"] = json!(plan.map(|view| plan_tree_in(view, policy)).transpose()?);
     Ok(answer)
-}
-
-fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Result<Value> {
-    let policy = plan_disclosure(view, policy);
-    let plan = view.wire();
-    let mut value = json!({
-        "insights": found.items.iter().map(|i| json!({
-            "rule": i.rule,
-            "severity": i.severity,
-            "nodes": i.nodes,
-            "title": policy.report_text(&i.title),
-        })).collect::<Vec<_>>(),
-        "engine": plan.engine,
-        "kind": plan.kind,
-        "total_cost": plan.total_cost,
-        "operators": plan.nodes().len(),
-        "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| {
-            plan.facts().virtual_indexes.iter().filter_map(|name| policy.plan_schema_object(name)).collect::<Vec<_>>().join(", ")
-        }),
-        "current_type_schema": culprit_workspace::presentation::plan_schema::type_schema(view, policy),
-        "warnings": warnings(plan),
-        "index_hints": plan.index_hints.iter().map(|h| policy.plan_index_hint(h)).map(|h| json!({
-            "target": h.target,
-            "equality": h.equality,
-            "inequality": h.inequality,
-            "include": h.include,
-            "impact_pct": h.impact_pct,
-        })).collect::<Vec<_>>(),
-        "tree": plan_tree_in(view, policy)?,
-    });
-    for numbers in ["total_cost", "index_hints"] {
-        records::shorten(&mut value[numbers], policy, STATEMENT);
-    }
-    Ok(value)
 }
 
 pub fn live(live: &LiveState, policy: SqlDisclosure) -> Result<Value> {
@@ -557,60 +485,21 @@ pub fn changes(c: &Changes, policy: SqlDisclosure, roster: &culprit_model::Roste
     let mut disclosed = c.clone();
     culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, roster)?;
     let mut answer = records::changes(&disclosed)?;
-    records::shorten(&mut answer, policy, 400);
-    answer["events"] = disclosed.events.iter().map(event_value).collect();
+    records::shorten(&mut answer, policy, SENTENCE);
     Ok(answer)
 }
 
-/// One timeline event, compact: exact `at`, or `after`..`at` when Culprit noticed it between two scans.
-fn event_value(e: &culprit_core::ChangeEvent) -> Value {
-    let mut v = json!({
-        "id": e.id,
-        "kind": e.kind,
-        "title": clip(e.title.text(), 300),
-        "at": e.at,
-        "source": e.source,
-    });
-    let map = v.as_object_mut().expect("object");
-    for (key, value) in [("after", &e.after), ("until", &e.until)] {
-        if let Some(value) = value {
-            map.insert(key.into(), json!(clip(value, 200)));
-        }
-    }
-    if let Some(table) = &e.table {
-        map.insert("table".into(), json!(clip(&table.qualified(), 200)));
-    }
-    for (key, value) in [("object", &e.object), ("by", &e.by)] {
-        if let Some(value) = value {
-            map.insert(key.into(), json!(clip(value, 200)));
-        }
-    }
-    if let Some(detail) = &e.detail {
-        map.insert("detail".into(), json!(clip(detail.text(), 400)));
-    }
-    if e.action.is_some() {
-        map.insert("action".into(), json!(e.action));
-    }
-    if e.minor {
-        map.insert("minor".into(), json!(true));
-    }
-    v
-}
-
-fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure) -> Value {
-    let mut disclosed = e.clone();
-    culprit_workspace::presentation::disclosure::change_event(&mut disclosed, policy);
-    event_value(&disclosed)
-}
-
 pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure) -> Result<Value> {
-    Ok(json!({
-        "connection": log.connection,
-        "start": log.start,
-        "end": log.end,
-        "events": log.events.iter().map(|e| event(e, policy)).collect::<Vec<_>>(),
-        "notes": log.notes.iter().map(|note| policy.report_text(note)).collect::<Vec<_>>(),
-    }))
+    let mut disclosed = log.clone();
+    for event in &mut disclosed.events {
+        culprit_workspace::presentation::disclosure::change_event(event, policy);
+    }
+    for note in &mut disclosed.notes {
+        *note = policy.report_text(note);
+    }
+    let mut answer = records::events(&disclosed)?;
+    records::shorten(&mut answer, policy, SENTENCE);
+    Ok(answer)
 }
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
@@ -657,39 +546,53 @@ mod tests {
 
     use super::*;
 
+    /// Whether `printed` is `record` with fields left out.
+    fn is_part_of(printed: &Value, record: &Value) -> bool {
+        match (printed, record) {
+            (Value::Object(printed), Value::Object(record)) => {
+                printed.iter().all(|(name, value)| record.get(name).is_some_and(|known| is_part_of(value, known)))
+            }
+            (Value::Array(printed), Value::Array(record)) => {
+                printed.len() == record.len() && printed.iter().zip(record).all(|pair| is_part_of(pair.0, pair.1))
+            }
+            _ => printed == record,
+        }
+    }
+
     #[test]
-    fn a_plans_cost_and_warnings_are_those_of_its_record() {
-        fn collect<'a>(record: &'a Value, codes: &mut std::collections::BTreeSet<&'a str>) {
-            match record {
-                Value::Object(fields) => {
-                    let warnings = fields.get("warnings").and_then(Value::as_array).into_iter().flatten();
-                    codes.extend(warnings.map(|code| code.as_str().unwrap()));
-                    fields.values().for_each(|value| collect(value, codes));
+    fn a_plans_answers_are_parts_of_its_record() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let (mut warned, mut found) = (0, 0);
+        for report in [
+            include_str!("../../../fixtures/mssql-demo.report.json"),
+            include_str!("../../../fixtures/pg-demo.report.json"),
+        ] {
+            let report: Report = serde_json::from_str(report).unwrap();
+            for plan in report.snapshot.queries().iter().filter_map(|query| query.plan.as_ref()) {
+                let mut plan = plan.clone();
+                plan.facts_mut().virtual_indexes = vec!["orders_by_day".into()];
+                let view = PlanView::resolve(&plan, &roster).unwrap();
+                let policy = SqlDisclosure::redacted(view.policy());
+                let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view).unwrap();
+                let mut record = records::plan(view, admitted.insights(), policy).unwrap();
+                records::shorten(&mut record, policy, STATEMENT);
+                let mut answer = plan_in(view, policy).unwrap();
+                assert_eq!(answer["facts"]["virtual_indexes"], json!(["orders_by_day"]));
+                let own = answer.as_object_mut().unwrap();
+                assert!(own.remove("tree").is_some() && own.remove("current_type_schema").is_some());
+                own.remove("shares");
+                assert!(is_part_of(&answer, &record), "{answer}");
+                let mut answer = plan_insights_in(view, policy).unwrap();
+                answer.as_object_mut().unwrap().remove("tree").unwrap();
+                for insight in answer["insights"]["items"].as_array_mut().unwrap() {
+                    insight.as_object_mut().unwrap().remove("stated_share").unwrap();
+                    found += 1;
                 }
-                Value::Array(rows) => rows.iter().for_each(|row| collect(row, codes)),
-                _ => {}
+                assert!(is_part_of(&answer, &record), "{answer}");
+                warned += record["warnings"].as_array().unwrap().len();
             }
         }
-        let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
-        let roster = culprit_portable_roster::builtin_roster();
-        let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
-        let mut warned = 0;
-        for plan in report.snapshot.queries().iter().filter_map(|query| query.plan.as_ref()) {
-            let (record, mut codes) = (json!(plan), Default::default());
-            collect(&record, &mut codes);
-            let answer = plan_in(PlanView::resolve(plan, &roster).unwrap(), policy).unwrap();
-            let mut cost = record["total_cost"].clone();
-            records::shorten(&mut cost, policy, STATEMENT);
-            assert_eq!(answer["total_cost"], cost);
-            let printed = answer["warnings"].as_array().unwrap();
-            assert_eq!(printed.len(), codes.len());
-            assert_eq!(
-                printed.iter().map(|code| code.as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),
-                codes
-            );
-            warned += usize::from(!codes.is_empty());
-        }
-        assert!(warned > 0);
+        assert!(warned > 0 && found > 0);
     }
 
     #[test]
@@ -928,22 +831,17 @@ mod tests {
         });
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let value = event(&recorded, test_policy(engine, AgentAccess::Query));
-        assert_eq!(value["id"], recorded.id);
-        assert_eq!(value["at"], recorded.at);
-        assert_eq!(value["source"], "database");
-        assert_eq!(value["title"], recorded.title.text());
-        assert_eq!(value["detail"], "native <detail>");
-        assert!(value["title"].is_string());
-        assert!(value.get("title_message").is_none());
-        assert!(value.get("detail_message").is_none());
+        let log = culprit_workspace::EventLog {
+            connection: "shop".into(),
+            start: recorded.at.clone(),
+            end: recorded.at.clone(),
+            events: vec![recorded.clone()],
+            notes: Vec::new(),
+        };
+        let value = events(&log, test_policy(engine, AgentAccess::Query)).unwrap()["events"][0].take();
+        assert_eq!(value["title"], json!({ "text": recorded.title.text() }));
+        assert_eq!(value["detail"], json!({ "text": "native <detail>" }));
         assert!(!value.to_string().contains("engine.history.restarted"));
-    }
-
-    #[test]
-    fn clipping_collapses_whitespace_and_marks_the_cut() {
-        assert_eq!(clip("SELECT  a,\n  b\tFROM t", 100), "SELECT a, b FROM t");
-        assert_eq!(clip("abcdef", 3), "abc…");
     }
 
     #[test]
@@ -1032,13 +930,13 @@ mod tests {
         let labels = node_label(&wire.root, stats);
         assert!(labels.contains("sales.shop.orders") && labels.contains("[customer index]"), "{labels}");
         refused(&labels);
-        let summary = plan_value(view, insights, stats).unwrap();
+        let summary = plan_with_insights(view, insights, stats).unwrap();
         refused(&summary.to_string());
         assert_eq!(summary["index_hints"][0]["equality"], json!(["customer_id"]));
         assert_eq!(summary["index_hints"][0]["target"]["catalog"], "sales");
         let result = plan_insights_with(view, insights, stats, |_| Some(0.5)).unwrap();
         refused(&result.to_string());
-        assert!(result["insights"][0]["fix_sql"].as_str().unwrap().contains("customer_id"));
+        assert!(result["insights"]["items"][0]["fix_sql"].as_str().unwrap().contains("customer_id"));
         assert!(node_label(&wire.root, granted).contains("CANARY_INDEX"));
 
         let mut invalid = insights.clone();
