@@ -459,13 +459,17 @@ pub(super) fn free_address() -> SocketAddr {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
 }
 
-/// None while the service starts.
-pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
+pub(super) async fn get(address: SocketAddr, path: &str) -> Option<String> {
     let mut socket = TcpStream::connect(address).await.ok()?;
-    socket.write_all(b"GET /metrics HTTP/1.1\r\n\r\n").await.ok()?;
+    socket.write_all(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes()).await.ok()?;
     let mut reply = String::new();
     socket.read_to_string(&mut reply).await.ok()?;
-    reply.contains("culprit_collector_uptime_seconds").then_some(reply)
+    Some(reply)
+}
+
+/// None while the service starts.
+pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
+    get(address, "/metrics").await.filter(|reply| reply.contains("culprit_collector_uptime_seconds"))
 }
 
 /// Without new samples nothing is on its way any more after a while.

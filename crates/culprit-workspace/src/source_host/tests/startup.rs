@@ -16,6 +16,7 @@ mod lost_history;
 mod server_clock;
 mod shard;
 mod simulated_day;
+mod troubled_pool;
 mod unfinished_restore;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {
