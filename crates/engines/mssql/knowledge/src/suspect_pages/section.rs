@@ -1,11 +1,12 @@
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
-    SourceOutcome, catalog_key, message,
+    SourceOutcome, SourceState, catalog_key, message,
 };
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
 use super::{READ, SOURCE, SuspectPagesRead, SuspectPagesScope};
+use crate::labelled::ScannedRows;
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: SOURCE,
@@ -93,7 +94,22 @@ pub fn from_retained(read: &SuspectPagesRead) -> Result<GenericSection> {
     word_read(read, origin)
 }
 
-pub fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
+/// The rows that the scan read, or why it has none.
+pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
+    let Some(read) = scanned.suspect_pages else {
+        return scanned
+            .outcome
+            .filter(|_| scanned.scan.engine == crate::ID)
+            .map(|outcome| coverage_only(scanned.scan.clone(), outcome))
+            .transpose();
+    };
+    if !read.rows.is_empty() && scanned.outcome.is_some_and(|outcome| outcome.state == SourceState::Unavailable) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    from_scan(scanned.scan.clone(), scanned.database, read).map(Some)
+}
+
+fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
     if origin.engine != crate::ID || origin.scan_id.is_none() || source.source != SOURCE {
         return Err(CollectionStop::InvalidPage.error());
     }

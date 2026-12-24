@@ -87,13 +87,12 @@ pub use scan::{
 mod snapshot;
 mod storage;
 mod telemetry;
-pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
     FULL_TEXT_POPULATIONS, INDEX_CONFIGURATIONS, INDEXED_VIEW_ORIGINALS, NUMA_NODES, PROCESS_CPU_ORIGINALS,
-    TABLE_MEMORY, agent_jobs, append_change_capture, append_memory_clerks, cached_runtime, cached_runtime_mut,
-    cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups, compiler_admission,
-    compiler_admission_mut, database_performance_counters, database_performance_counters_mut, database_properties,
-    extended_events, extended_events_mut, has_instance_resource_inputs, hyperscale_log_components,
+    TABLE_MEMORY, agent_jobs, append_change_capture, append_memory_clerks, attached_section, cached_runtime,
+    cached_runtime_mut, cached_runtime_sources, change_capture, change_capture_originals, cleanups, clear_cleanups,
+    compiler_admission, compiler_admission_mut, database_performance_counters, database_performance_counters_mut,
+    database_properties, extended_events, extended_events_mut, has_instance_resource_inputs, hyperscale_log_components,
     hyperscale_log_components_mut, indexed_views, indexed_views_mut, managed_instance_resources, memory_clerks,
     memory_failures, memory_failures_mut, page_waits, page_waits_mut, pool_settings, push_cleanup, query_compilation,
     query_compilation_mut, set_agent_jobs, set_cached_runtime, set_change_capture, set_cleanups,

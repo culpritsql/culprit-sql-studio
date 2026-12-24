@@ -90,8 +90,8 @@ impl SnapshotDraft {
         Ok(self.single_position(select)?.map(|index| self.observations.remove(index).body))
     }
 
-    pub(super) fn singleton(&self, select: Select) -> Result<Option<&EngineFact>> {
-        Ok(self.single_body(|body| body.engine_fact().is_some_and(select))?.and_then(ObservationBody::engine_fact))
+    pub(super) fn singleton(&self, select: impl Fn(&EngineFact) -> bool) -> Result<Option<&EngineFact>> {
+        Ok(self.single_body(|body| body.engine_fact().is_some_and(&select))?.and_then(ObservationBody::engine_fact))
     }
 
     pub(super) fn singleton_mut(&mut self, select: Select) -> Result<Option<&mut EngineFact>> {

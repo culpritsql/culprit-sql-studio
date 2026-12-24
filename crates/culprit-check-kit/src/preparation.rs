@@ -21,6 +21,12 @@ pub struct PreparationStep<Run> {
     run: Run,
 }
 
+impl<Run> PreparationStep<Run> {
+    pub fn map<Other>(self, run: impl FnOnce(Run) -> Other) -> PreparationStep<Other> {
+        self.slot.bind(run(self.run))
+    }
+}
+
 pub fn ordered<Run>(steps: impl IntoIterator<Item = PreparationStep<Run>>) -> Result<Vec<Run>, EngineRefusal> {
     let mut positions = std::collections::BTreeMap::new();
     for step in steps {

@@ -1,6 +1,6 @@
 use super::{LabelledSection, SectionStatus, explain, read, source_rows};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::{hyperscale_log_components::explain_snapshot, labelled::explain_captured};
+use crate::analysis::labelled::{explain_captured, explain_scan};
 use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_model::plan::digest;
@@ -65,12 +65,12 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     );
     let original = read.clone();
     let mut scan = scan(read);
-    assert!(explain_snapshot(&scan).unwrap().is_some());
+    assert!(explain_scan(LabelledSection::HyperscaleLogComponents, &scan).unwrap().is_some());
     let captured = crate::facts::mssql::hyperscale_log_components_mut(&mut scan).unwrap();
     captured.observations.clear();
     captured.origin.positions.clear();
     captured.read_complete = false;
-    let report = explain_snapshot(&scan).unwrap().unwrap();
+    let report = explain_scan(LabelledSection::HyperscaleLogComponents, &scan).unwrap().unwrap();
     assert_eq!(report.value("source_rows"), Some(&source_rows(1)));
     assert_eq!(report.header.observed_rows, Some(0));
     assert_eq!(report.header.status, SectionStatus::Partial);
@@ -108,6 +108,10 @@ fn attaching_historical_components_requires_known_native_database_incarnation_no
             }
             _ => unreachable!(),
         }
-        assert_eq!(explain_snapshot(&snapshot).is_ok(), change == "alias", "{change}");
+        assert_eq!(
+            explain_scan(LabelledSection::HyperscaleLogComponents, &snapshot).is_ok(),
+            change == "alias",
+            "{change}"
+        );
     }
 }

@@ -16,8 +16,8 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionBudget, NativeReadContext};
 
-use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_source_is_valid, owns_population};
-use crate::labelled::{Authority, LabelledRead};
+use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_candidate, memory_clerk_source_is_valid, owns_population};
+use crate::labelled::{Authority, LabelledRead, ScannedRows};
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: "memory_clerks",
@@ -58,7 +58,18 @@ pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
     Ok(section)
 }
 
-pub fn explain_captured_samples(
+pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
+    let samples = scanned.counters.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
+    if scanned.attached {
+        return if samples.is_empty() { Ok(None) } else { Err(locate_error!(invalid())) };
+    }
+    if samples.is_empty() && scanned.outcome.is_none() {
+        return Ok(None);
+    }
+    explain_snapshot_samples(&samples, scanned.outcome, scanned.scan.clone()).map(Some)
+}
+
+fn explain_captured_samples(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     samples: &[&NativeCounterSet],
@@ -89,7 +100,7 @@ pub fn explain_captured_samples(
     Ok(report)
 }
 
-pub fn explain_snapshot_samples(
+fn explain_snapshot_samples(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
     origin: SectionProvenance,

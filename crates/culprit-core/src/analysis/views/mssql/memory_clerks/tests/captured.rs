@@ -1,9 +1,8 @@
 use super::{
     CapturedOperationalRead, CollectionDescription, Snapshot, SnapshotDataset, SourceObservation, SourceState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, explain_snapshot, observation, sample,
-    snapshot,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, observation, sample, snapshot,
 };
-use crate::analysis::labelled::explain_captured;
+use crate::analysis::labelled::{explain_captured, explain_scan};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SectionStatus,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -87,7 +86,7 @@ fn original_shared_capture_reanalysis_preserves_scope_clocks_and_unrelated_rows(
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(raw.clone()))).unwrap();
     let decoded: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let report = explain_snapshot(&decoded).unwrap().unwrap();
+    let report = explain_scan(LabelledSection::MemoryClerks, &decoded).unwrap().unwrap();
     let original_context = raw.context().unwrap();
     assert_eq!(report.header.provenance, original_context.section_origin().unwrap());
     assert_eq!(report.value("observed_from").unwrap().shown(), original_context.observed_from);
@@ -124,7 +123,7 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
     let mut snapshot = snapshot();
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(8)]);
-    assert!(explain_snapshot(&snapshot).is_err());
+    assert!(explain_scan(LabelledSection::MemoryClerks, &snapshot).is_err());
     let report = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
@@ -198,6 +197,8 @@ fn a_shared_scan_keeps_captured_memory_clerks() {
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
     let shared = crate::test_support::shared(&snapshot);
     assert_eq!(crate::facts::mssql::memory_clerks(&shared), crate::facts::mssql::memory_clerks(&snapshot));
-    let section = |snapshot| serde_json::to_value(explain_snapshot(snapshot).unwrap().unwrap()).unwrap();
+    let section = |snapshot| {
+        serde_json::to_value(explain_scan(LabelledSection::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
+    };
     assert_eq!(section(&shared), section(&snapshot));
 }

@@ -1,17 +1,17 @@
 //! Hand one saved read of labels and values to the engine that words it. The engine's table says how, so nothing here
 //! names a section.
 
-use crate::Observation;
 use crate::telemetry::{
     CapturedOperationalRead, CollectionDescription, TelemetryRecord, mssql_pool_current_authority,
     mssql_pool_settings_membership,
 };
+use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_evidence::original_projection::state::{
     SnapshotRow,
     reports::{SnapshotEvidence, SnapshotSources},
 };
 use culprit_model::{
-    GenericSection, Result,
+    GenericSection, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
 };
@@ -19,7 +19,7 @@ use culprit_model::{
 pub use culprit_mssql::labelled::{AgentView, Archive, labelled};
 use culprit_mssql::{
     facts::snapshot::SnapshotSample,
-    labelled::{Authority, Explain, LabelledRead, LabelledRow},
+    labelled::{Attach, AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},
     resources::{
         pool::operational::PoolPopulation,
         sample::{ResourcePoint, ResourceSample},
@@ -27,6 +27,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{
+    capture_history::RecordedRead,
     captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
     settings::SettingObservation,
 };
@@ -79,6 +80,57 @@ where
         return Err(locate_error!(invalid()));
     }
     sources(section).interpret_local(read, |rows| explain_recorded(section, rows))
+}
+
+/// Explain what a scan has for a section: the saved read that it carries, or the rows that it read itself.
+pub fn explain_scan(section: LabelledSection, snapshot: &Snapshot) -> Result<Option<GenericSection>> {
+    let row = labelled(section);
+    let attached = crate::facts::mssql::attached_section(snapshot, section);
+    let own = match row.in_scan {
+        InScan::Nothing => None,
+        InScan::Rows(explain) => explain(&scanned_rows(snapshot, row.decl.source, attached.is_some())?)?,
+    };
+    match attached {
+        None => Ok(own),
+        Some(AttachedRead::Samples(read)) => {
+            if row.attach == (Attach::Allowed { same_database: true })
+                && !snapshot.matches_captured_database(&read.description.target)
+            {
+                return Err(locate_error!(invalid()));
+            }
+            explain_captured(section, read).map(Some)
+        }
+        Some(AttachedRead::Settings(RecordedRead::Captured { read })) => explain_captured(section, read).map(Some),
+        Some(AttachedRead::Settings(RecordedRead::Unavailable { reason })) => {
+            let outcome = SourceOutcome {
+                source: row.decl.source_id(),
+                state: SourceState::Unavailable,
+                reason: Some(reason.clone().into()),
+            };
+            Ok(Some(row.decl.without_read(snapshot.section_origin()?, &outcome)))
+        }
+    }
+}
+
+fn scanned_rows<'a>(snapshot: &'a Snapshot, source: &str, attached: bool) -> Result<ScannedRows<'a>> {
+    let pressure = snapshot.pressure.as_ref().map(|pressure| &pressure.native);
+    Ok(ScannedRows {
+        scan: snapshot.section_origin()?,
+        database: &snapshot.server.database,
+        outcome: snapshot.sources.iter().find(|outcome| outcome.source == source),
+        attached,
+        counters: pressure.and_then(|native| native.resource_counters.as_deref()).unwrap_or_default(),
+        log_rates: pressure
+            .and_then(|native| native.configured_log_rates.as_deref())
+            .map(|read| (read, snapshot.compare_target_namespace(&read.context.target))),
+        suspect_pages: snapshot.mssql_suspect_pages(),
+    })
+}
+
+/// What a saved read recorded about the section's own source, if the read holds up as that section.
+pub fn captured_coverage(section: LabelledSection, read: &CapturedOperationalRead) -> Result<&StateSourceCoverage> {
+    explain_captured(section, read)?;
+    read.source_coverage(labelled(section).decl.source).ok_or_else(|| locate_error!(invalid()))
 }
 
 /// The same for a read whose receipt the caller has just checked.

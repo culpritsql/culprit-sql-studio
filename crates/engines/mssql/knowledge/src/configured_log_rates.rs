@@ -1,6 +1,6 @@
 //! Configured limits keep the scope each one is measured in and the integer the engine reported.
 
-use crate::labelled::{LabelledRead, LabelledRow};
+use crate::labelled::{LabelledRead, LabelledRow, ScannedRows};
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
@@ -19,19 +19,17 @@ pub const SECTION: GenericDecl = GenericDecl {
     fields: &["source_rows", "observed_at", "bytes_per_second"],
 };
 
-pub fn explain_for_namespace(
-    read: &ConfiguredLogRateRead,
-    comparison: Comparison,
-    namespace_limitation: impl FnOnce() -> Message,
-) -> Result<GenericSection> {
-    match comparison {
-        Comparison::Compatible => explain(read, true),
-        Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true).map(|mut section| {
-            section.header.limitations.push(namespace_limitation().into());
-            section
-        }),
-        _ => Err(locate_error!(invalid())),
+/// Configured limits say nothing about use, about what holds a commit back now or about a query.
+pub(crate) fn explain_scanned(scanned: &ScannedRows<'_>) -> Result<Option<GenericSection>> {
+    let Some((read, comparison)) = &scanned.log_rates else { return Ok(None) };
+    let mut section = match comparison {
+        Comparison::Compatible | Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true)?,
+        Comparison::Incompatible(_) => return Err(locate_error!(invalid())),
+    };
+    if *comparison != Comparison::Compatible {
+        section.header.limitations.push(message!("view.observations.limit.namespace").into());
     }
+    Ok(Some(section))
 }
 
 pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {

@@ -625,7 +625,14 @@ async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
 async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_clerk_coverage() {
     let report = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::MemoryClerks).await.unwrap();
     let snapshot = &report.snapshot;
-    assert!(culprit_core::analysis::memory_clerks::explain_snapshot(snapshot).unwrap().is_some());
+    assert!(
+        culprit_core::analysis::labelled::explain_scan(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+            snapshot
+        )
+        .unwrap()
+        .is_some()
+    );
     assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();

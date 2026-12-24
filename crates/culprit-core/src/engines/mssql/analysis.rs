@@ -6,6 +6,7 @@ use crate::engines::{
     OperationalDashboard,
 };
 use culprit_model::key;
+use culprit_mssql_portable::capture::LabelledSection;
 
 impl NativeScan for Mssql {
     fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
@@ -31,7 +32,7 @@ impl NativeScan for Mssql {
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || mssql::memory_clerks(snapshot).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
-                            && crate::analysis::memory_clerks::captured_coverage(read)
+                            && crate::analysis::labelled::captured_coverage(LabelledSection::MemoryClerks, read)
                                 .is_ok_and(|coverage| answers(&coverage.source))
                     })
             }

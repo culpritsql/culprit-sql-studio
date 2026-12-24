@@ -1,7 +1,7 @@
-use super::{Snapshot, StateSourceCoverage, explain_snapshot};
-use crate::analysis::labelled::explain_rows;
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::labelled::{explain_rows, explain_scan};
 use crate::telemetry::*;
-use culprit_model::coverage::SourceState;
+use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::{DatabaseIdentity, MeasurementScope, SectionStatus};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -156,7 +156,7 @@ fn snapshot() -> Snapshot {
 fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipeline_gap() {
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
-    let report = explain_snapshot(&snapshot).unwrap().unwrap();
+    let report = explain_scan(LabelledSection::MemoryClerks, &snapshot).unwrap().unwrap();
     for unknown in ["observed_from", "observed_until", "source_rows"] {
         assert!(report.value(unknown).is_none(), "{unknown}");
     }
@@ -182,7 +182,9 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
 fn a_shared_scan_names_its_memory_clerks() {
     let mut original = snapshot();
     original.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
-    let section = |snapshot| serde_json::to_value(explain_snapshot(snapshot).unwrap().unwrap()).unwrap();
+    let section = |snapshot| {
+        serde_json::to_value(explain_scan(LabelledSection::MemoryClerks, snapshot).unwrap().unwrap()).unwrap()
+    };
     let shared = crate::test_support::shared(&original);
     assert!(section(&shared).to_string().contains("private clerk name"));
     assert_eq!(section(&shared), section(&original));

@@ -10,7 +10,7 @@ use culprit_model::{
     Engine, EngineId, EngineOwners, EngineRefusal, GenericSection, JobEntryRow, JobsSection, Result, Roster,
     SectionProvenance,
 };
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 pub(super) struct ReportPreparation<'a> {
     pub(super) snapshot: &'a mut Snapshot,
@@ -87,8 +87,8 @@ impl ReportPreparation<'_> {
     }
 }
 
-type Contribute = fn(&mut ReportPreparation<'_>);
-pub(super) type Step = PreparationStep<Contribute>;
+pub(super) type Contribute = Arc<dyn Fn(&mut ReportPreparation<'_>) + Send + Sync>;
+pub(super) type Step = PreparationStep<fn(&mut ReportPreparation<'_>)>;
 
 const SHARED: &[Step] = &[
     PreparationSlot::new(2).bind(|report| {
@@ -132,7 +132,8 @@ static STEPS: LazyLock<std::result::Result<Vec<Contribute>, EngineRefusal>> = La
             .iter()
             .chain(super::mssql::operational_sections::STEPS)
             .chain(super::mysql::operational_sections::STEPS)
-            .copied(),
+            .map(|step| step.map(|run| Arc::new(run) as Contribute))
+            .chain(super::mssql::operational_sections::LABELLED.iter().cloned()),
     )
 });
 
@@ -178,9 +179,11 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 mod tests {
     use super::super::mssql::{database_properties, instance_resources, performance_counters};
     use super::Snapshot;
+    use crate::analysis::labelled::explain_scan;
     use crate::{source_id, telemetry};
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
+    use culprit_mssql_portable::capture::LabelledSection;
 
     fn snapshot_with_placeholders(engine: EngineId) -> Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine);
@@ -304,9 +307,9 @@ mod tests {
         let unavailable = (
             instance_resources::explain(&mut raw).unwrap(),
             performance_counters::explain(&mut raw, access),
-            crate::analysis::memory_clerks::explain_snapshot(&raw).unwrap().unwrap(),
+            explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
             database_properties::explain(&mut raw, access).unwrap(),
-            crate::analysis::suspect_pages::explain_snapshot(&raw).unwrap().unwrap(),
+            explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
         assert_eq!(unavailable.1.len(), 1);

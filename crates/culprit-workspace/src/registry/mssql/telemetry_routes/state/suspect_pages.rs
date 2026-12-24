@@ -8,7 +8,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mssql::suspect_pages;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_mssql_provider::native_test_support::suspect_pages_scan;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
@@ -160,7 +160,8 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         let scan = snapshot.mssql_suspect_pages().unwrap();
         assert_eq!(scan.rows, retained.rows);
         assert_eq!(scan.rows.len(), usize::from(native_error == 0));
-        let live = culprit_core::analysis::suspect_pages::explain_snapshot(&snapshot).unwrap().unwrap();
+        let live =
+            culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &snapshot).unwrap().unwrap();
         let replay = suspect_pages::from_retained(&retained).unwrap();
         assert_eq!(live.header.status, replay.header.status);
         assert_eq!(live.header.observed_rows, replay.header.observed_rows);

@@ -13,14 +13,23 @@ mod compiler_admission {
     mod tests;
 }
 pub mod completed_spills;
-pub mod configured_log_rates;
+#[cfg(test)]
+mod configured_log_rates {
+    mod tests;
+}
 pub(crate) mod file_summary;
-pub mod hyperscale_log_components;
+#[cfg(test)]
+mod hyperscale_log_components {
+    mod tests;
+}
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod instance_resources;
 pub mod labelled;
-pub mod memory_clerks;
+#[cfg(test)]
+mod memory_clerks {
+    mod tests;
+}
 #[cfg(test)]
 mod memory_failures {
     mod tests;
@@ -29,7 +38,10 @@ pub mod output_grant_retention;
 pub mod page_server_reads;
 pub mod page_waits;
 pub mod performance_counters;
-pub mod pool_settings;
+#[cfg(test)]
+mod pool_settings {
+    mod tests;
+}
 mod query_history;
 pub mod query_runtime_fragments;
 #[cfg(test)]
@@ -42,7 +54,10 @@ mod replication;
 pub mod request_memory;
 pub mod statement_grants;
 pub mod storage;
-pub mod suspect_pages;
+#[cfg(test)]
+mod suspect_pages {
+    mod tests;
+}
 pub mod table_catalog;
 #[cfg(test)]
 mod tempdb_metadata_memory {

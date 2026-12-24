@@ -10,7 +10,8 @@ use culprit_mssql::{
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_mssql::labelled::AttachedRead;
+use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
 
 use super::MssqlFact;
 use crate::facts::{
@@ -59,16 +60,17 @@ snapshot_field!(Mssql, MssqlFact::CachedRuntime(CachedRuntimeRead) => cached_run
     set set_cached_runtime(Box<CachedRuntimeRead>)
 );
 
-pub(crate) fn memory_clerk_samples(
+/// The saved read of a section of labels and values that the scan carries.
+pub fn attached_section(
     snapshot: &Snapshot,
-) -> impl Iterator<Item = &culprit_model::native_counters::NativeCounterSet> {
-    snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.resource_counters.as_deref())
-        .unwrap_or_default()
-        .iter()
-        .filter(|sample| culprit_mssql::resources::memory_clerks::memory_clerk_candidate(sample))
+    section: LabelledSection,
+) -> Option<AttachedRead<'_, CollectionDescription, Observation>> {
+    fn attached(fact: &EngineFact) -> Option<(LabelledSection, AttachedRead<'_, CollectionDescription, Observation>)> {
+        let EngineFact::Mssql(fact) = fact else { return None };
+        fact.attached_section()
+    }
+    let fact = snapshot.singleton(|fact| attached(fact).is_some_and(|(owner, _)| owner == section)).ok()??;
+    attached(fact).map(|(_, read)| read)
 }
 
 /// A shared historical read cannot supplement a second memory-clerk population or

@@ -14,6 +14,7 @@ use culprit_model::{
 };
 use culprit_mssql::resources::space::read::StoragePoint;
 use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
     scripted::{self, ScriptError, file_row, replace, space_row, temp_space_row},
@@ -201,7 +202,8 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 .unwrap()
                 .is_empty()
         );
-        let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
+        let report =
+            culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
         assert_eq!(
             report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(),
             Some(active.to_string().as_str())
@@ -249,7 +251,8 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     assert!(!previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
     assert!(current.counters().next().is_none());
-    let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
+    let report =
+        culprit_core::analysis::labelled::explain_scan(LabelledSection::SuspectPages, &current).unwrap().unwrap();
     assert_eq!(report.value("active_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("20"));
     assert_eq!(report.value("retained_rows").map(culprit_model::SectionCell::shown).as_deref(), Some("22"));
     assert!(

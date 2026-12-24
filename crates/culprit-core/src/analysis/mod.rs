@@ -40,11 +40,11 @@ pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};
 pub use views::{
     backup_history, cache_entry_memory, cleanup, columnstore_rowgroups, compilation, completed_spills,
-    configured_log_rates, connection_outcomes, current_request_work, focused_blocking, history_diff,
-    hyperscale_log_components, instance_resources, jobs, labelled, maintenance, maintenance_blocking,
-    maintenance_progress, memory_clerks, native_failures, page_server_reads, page_waits, performance_counters,
-    query_runtime_fragments, query_wait_fragments, replication, request_memory, runtime_distributions, session_census,
-    source_overhead, statement_grants, statement_work, storage, suspect_pages, table_catalog, wait_counters,
+    connection_outcomes, current_request_work, focused_blocking, history_diff, instance_resources, jobs, labelled,
+    maintenance, maintenance_blocking, maintenance_progress, native_failures, page_server_reads, page_waits,
+    performance_counters, query_runtime_fragments, query_wait_fragments, replication, request_memory,
+    runtime_distributions, session_census, source_overhead, statement_grants, statement_work, storage, table_catalog,
+    wait_counters,
 };
 
 use std::sync::Arc;
@@ -133,8 +133,6 @@ fn test_access(id: &culprit_model::EngineId) -> culprit_model::engine_access::En
 pub use views::group_replication;
 
 pub use views::galera;
-
-pub use views::pool_settings;
 
 pub use views::index_configuration;
 

@@ -1,29 +1,58 @@
 //! The sections that are only labels and values. One row of this table says all there is to say about one of them, so
 //! that Core, the archive and the front doors never have to name it.
 
-use culprit_check_kit::sections::GenericDecl;
-use culprit_model::{GenericSection, Result, StateSourceCoverage, native_counters::NativeCounterSet};
+use culprit_check_kit::{preparation::PreparationSlot, sections::GenericDecl};
+use culprit_model::{
+    GenericSection, Result, SectionProvenance, SourceOutcome, StateSourceCoverage, native_counters::NativeCounterSet,
+    time::Comparison,
+};
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
-use culprit_protocol::{CollectionStop, DatasetFields, NativeReadContext, settings::SettingObservation};
+use culprit_protocol::{
+    CollectionStop, DatasetFields, NativeReadContext, capture_history::RecordedRead,
+    captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
+};
 use std::sync::LazyLock;
 
 use crate::{
     facts::MssqlFact,
+    operational_sections as slot,
     resources::{
         hyperscale_log_components::HyperscaleLogComponent,
-        log_rates::ConfiguredLogRateLimits,
+        log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead},
         pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership},
     },
+    suspect_pages::SuspectPagesRead,
 };
 
 pub struct Labelled {
     /// Its title, its source and the keys that its values may have.
     pub decl: &'static GenericDecl,
+    /// Its place among the other sections of a report.
+    pub slot: PreparationSlot,
     /// The saved capture that holds its rows.
     pub dataset: DatasetFields<MssqlDataset>,
     pub agent: AgentView,
     pub archive: Archive,
+    pub attach: Attach,
     pub explain: Explain,
+    pub in_scan: InScan,
+}
+
+/// Whether a scan can carry a saved read of the section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attach {
+    Refused,
+    /// `same_database` is for numbers that belong to one database. A server's or a pool's may join any of its scans.
+    Allowed {
+        same_database: bool,
+    },
+}
+
+/// What a scan reads for the section itself, beside a saved read that was attached to it.
+#[derive(Clone, Copy)]
+pub enum InScan {
+    Nothing,
+    Rows(fn(&ScannedRows<'_>) -> Result<Option<GenericSection>>),
 }
 
 /// What a reader without the grant for query text gets from a saved capture. Whoever gets it sees it masked.
@@ -65,45 +94,63 @@ pub const fn labelled(section: LabelledSection) -> &'static Labelled {
     match section {
         LabelledSection::SuspectPages => &Labelled {
             decl: &crate::suspect_pages::SECTION,
+            slot: slot::SUSPECT_PAGES,
             dataset: DatasetFields::Native(MssqlDataset::SuspectPages),
             agent: AgentView::Masked,
             archive: Archive::NoRoute,
+            attach: Attach::Refused,
             explain: Explain::Declared,
+            in_scan: InScan::Rows(crate::suspect_pages::explain_scanned),
         },
         LabelledSection::ConfiguredLogRates => &Labelled {
             decl: &crate::configured_log_rates::SECTION,
+            slot: slot::CONFIGURED_LOG_RATES,
             dataset: DatasetFields::Operational,
             agent: AgentView::Masked,
             archive: Archive::Original("configured-log-rates"),
+            attach: Attach::Refused,
             explain: Explain::Rows(crate::configured_log_rates::explain_saved),
+            in_scan: InScan::Rows(crate::configured_log_rates::explain_scanned),
         },
         LabelledSection::HyperscaleLogComponents => &Labelled {
             decl: &crate::resources::hyperscale_log_components::SECTION,
+            slot: slot::HYPERSCALE_LOG_COMPONENTS,
             dataset: DatasetFields::Native(MssqlDataset::HyperscaleLogComponents),
             agent: AgentView::Masked,
             archive: Archive::Original("hyperscale-log-components"),
+            attach: Attach::Allowed { same_database: true },
             explain: Explain::Rows(crate::resources::hyperscale_log_components::explain_saved),
+            in_scan: InScan::Nothing,
         },
         LabelledSection::MemoryClerks => &Labelled {
             decl: &crate::resources::memory_clerks::report::SECTION,
+            slot: slot::MEMORY_CLERKS,
             dataset: DatasetFields::Operational,
             agent: AgentView::Masked,
             archive: Archive::Original("memory-clerks"),
+            attach: Attach::Allowed { same_database: false },
             explain: Explain::Rows(crate::resources::memory_clerks::report::explain_saved),
+            in_scan: InScan::Rows(crate::resources::memory_clerks::report::explain_scanned),
         },
         LabelledSection::TempdbMetadataMemory => &Labelled {
             decl: &crate::resources::tempdb_metadata_memory::report::SECTION,
+            slot: slot::TEMPDB_METADATA_MEMORY,
             dataset: DatasetFields::Operational,
             agent: AgentView::Masked,
             archive: Archive::Original("tempdb-metadata-memory"),
+            attach: Attach::Allowed { same_database: false },
             explain: Explain::Rows(crate::resources::tempdb_metadata_memory::report::explain_saved),
+            in_scan: InScan::Nothing,
         },
         LabelledSection::PoolSettings => &Labelled {
             decl: &crate::resources::pool::settings::report::SECTION,
+            slot: slot::POOL_SETTINGS,
             dataset: DatasetFields::Settings,
             agent: AgentView::Masked,
             archive: Archive::Masked("pool-settings"),
+            attach: Attach::Allowed { same_database: false },
             explain: Explain::Rows(crate::resources::pool::settings::report::explain_saved),
+            in_scan: InScan::Nothing,
         },
     }
 }
@@ -125,6 +172,27 @@ pub struct LabelledRead<'a> {
     /// The rows of the section's own source, each with its key.
     pub rows: Vec<(&'a str, LabelledRow<'a>)>,
     pub read_complete: bool,
+}
+
+/// What a scan read itself. Each section picks its own part.
+pub struct ScannedRows<'a> {
+    pub scan: SectionProvenance,
+    /// The database the scan connected to, known even where its full identity isn't.
+    pub database: &'a str,
+    /// What the scan recorded about the section's source.
+    pub outcome: Option<&'a SourceOutcome>,
+    /// A saved read is attached too. Rows beside it would be counted twice.
+    pub attached: bool,
+    pub counters: &'a [NativeCounterSet],
+    /// The limits, and whether they were read from the scan's own database.
+    pub log_rates: Option<(&'a ConfiguredLogRateRead, Comparison)>,
+    pub suspect_pages: Option<&'a SuspectPagesRead>,
+}
+
+/// A saved read that a scan carries.
+pub enum AttachedRead<'a, Source, Row> {
+    Samples(&'a CapturedSnapshotRead<Source, Row>),
+    Settings(&'a RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>),
 }
 
 /// What proves whom the rows of a shared read belong to.
@@ -163,6 +231,21 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         match self {
             Self::HyperscaleLogComponent(point) => Some(LabelledRow::LogComponent(point)),
             Self::ConfiguredLogRateLimits(point) => Some(LabelledRow::LogRate(point)),
+            _ => None,
+        }
+    }
+
+    /// The section that a saved read belongs to, if the fact is one.
+    pub fn attached_section(&self) -> Option<(LabelledSection, AttachedRead<'_, Source, Row>)> {
+        match self {
+            Self::HyperscaleLogComponents(read) => {
+                Some((LabelledSection::HyperscaleLogComponents, AttachedRead::Samples(read)))
+            }
+            Self::MemoryClerks(read) => Some((LabelledSection::MemoryClerks, AttachedRead::Samples(read))),
+            Self::TempdbMetadataMemory(read) => {
+                Some((LabelledSection::TempdbMetadataMemory, AttachedRead::Samples(read)))
+            }
+            Self::PoolSettings(read) => Some((LabelledSection::PoolSettings, AttachedRead::Settings(read))),
             _ => None,
         }
     }
