@@ -293,7 +293,8 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.scope_activity_focus(),
             Self::Mysql(fact) => fact.scope_activity_focus(),
-            Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+            // Its scopes aren't about one request.
+            _ => None,
         }
     }
 
@@ -321,7 +322,8 @@ impl EngineFact {
                 .selection_recipe_kind(dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?)
                 .map(crate::telemetry::FocusedRecipeKind::Mssql),
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
-            Self::Postgres(_) | Self::Mysql(_) | Self::Yugabyte(_) | Self::Sqlite(_) => None,
+            // A refusal: without a recipe the request isn't read.
+            _ => None,
         }
     }
 
@@ -335,8 +337,8 @@ impl EngineFact {
             Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, row).map(Some),
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
-            // The rule for rows without a scope decides instead.
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => Ok(None),
+            // The rule for rows without a scope decides instead, and it refuses a source that it doesn't know.
+            _ => Ok(None),
         }
     }
 
