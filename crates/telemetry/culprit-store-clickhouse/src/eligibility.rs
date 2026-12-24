@@ -39,14 +39,22 @@ fn publications(catalog: &SchemaCatalog, selection: EligibilityScope, view: &str
         .replace("$SCHEMA", catalog.digest())
 }
 pub(crate) fn eligible(schema: &Schema, selection: EligibilityScope) -> String {
-    membership(schema, selection, "$TABLE$SCOPEEligible", "CulpritPublished$SCOPEV1($ARGS)")
+    let template = include_str!("sql/eligible.sql").replace("$VIEW", "$TABLE$SCOPEEligible");
+    membership(&template, schema, selection, "CulpritPublished$SCOPEV1($ARGS)")
 }
-/// The rows of only the published ranges that a query names.
-pub(crate) fn eligible_among(schema: &Schema, view: &str, published: &str) -> String {
-    membership(schema, EligibilityScope::Namespace, view, published)
+/// How many rows each complete batch has, among the published ranges that a query names.
+pub(crate) fn complete_batches(schema: &Schema, view: &str, published: &str) -> String {
+    let template = format!(
+        "CREATE VIEW IF NOT EXISTS {view} AS\nWITH $COMPLETE_BATCHES\nSELECT RangeId,BatchId,FoundRows FROM Complete"
+    );
+    membership(&template, schema, EligibilityScope::Namespace, published)
 }
-fn membership(schema: &Schema, selection: EligibilityScope, view: &str, published: &str) -> String {
-    let template = include_str!("sql/eligible.sql").replace("$VIEW", view).replace("$PUBLISHED", published);
+/// ClickHouse plans a named subquery again wherever it is used, and that costs more than reading the rows. So each step
+/// of this template is used once, and the published ranges twice.
+fn membership(template: &str, schema: &Schema, selection: EligibilityScope, published: &str) -> String {
+    let template = template
+        .replace("$COMPLETE_BATCHES", include_str!("sql/complete_batches.sql").trim_end())
+        .replace("$PUBLISHED", published);
     scope(&template, selection)
         .replace("$TABLE", schema.table())
         .replace("$COLUMNS", &schema.column_names())

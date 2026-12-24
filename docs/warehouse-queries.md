@@ -117,9 +117,9 @@ time after its interval. To try the ADX functions before you install anything, r
 `query-store-interval-standalone`, `query-store-runtime-standalone` and `query-store-wait-standalone` entries of the
 JSON output. Each is one read-only query that needs only the tables.
 
-On ClickHouse, ask for at most seven days at a time and allow the query 60 seconds. One day takes about 20 seconds,
-seven days about 30 and 14 days between 30 and 45, measured on 2026-12-23 on a server with two cores and the counters
-of five databases. For a longer period, add up windows next to each other; they never share an interval.
+On ClickHouse, ask for at most 14 days at a time. One day takes about two seconds and 14 days about six, measured on
+2026-12-24 in a container with two cores and the counters of five databases. Allow the query 30 seconds and 256 MiB of
+memory. For a longer period, add up windows next to each other; they never share an interval.
 
 The JSON asset output includes the closed `incident-window`, `finding-window`, `change-window`,
 `recorded-incident-alert-window`, `query-store-interval-window`, `query-store-runtime-window`,

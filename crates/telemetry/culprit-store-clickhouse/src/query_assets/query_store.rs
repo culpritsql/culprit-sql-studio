@@ -22,9 +22,9 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding, hi
     let reads = format!(
         "ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource} AND {bounds} AND RangeKind='native-interval' AND JSONExtractString(SourceDescription,'observation','kind')='query-history'"
     );
-    let rows = |stream, view: &str| -> Result<String> {
-        let published = format!("{n}QueryStoreReads({args})");
-        Ok(eligibility::eligible_among(catalog.get(stream)?, &format!("{n}{view}"), &published))
+    let (runtime, waits) = (catalog.get(TelemetryStream::QueryRuntime)?, catalog.get(TelemetryStream::QueryWaits)?);
+    let batches = |schema, view: &str| {
+        eligibility::complete_batches(schema, &format!("{n}{view}"), &format!("{n}QueryStoreReads({args})"))
     };
     let text = render_friendly_query(
         include_str!("../sql/query_store.sql"),
@@ -33,8 +33,10 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding, hi
                 "$PUBLISHED_READS",
                 eligibility::published_where(catalog, &format!("{n}QueryStorePublished"), &reads, WINDOW_FROM),
             ),
-            ("$RUNTIME_ROWS", rows(TelemetryStream::QueryRuntime, "QueryStoreRuntimeRows")?),
-            ("$WAIT_ROWS", rows(TelemetryStream::QueryWaits, "QueryStoreWaitRows")?),
+            ("$RUNTIME_BATCHES", batches(runtime, "QueryStoreRuntimeBatches")),
+            ("$WAIT_BATCHES", batches(waits, "QueryStoreWaitBatches")),
+            ("$RUNTIME_COLUMNS", runtime.column_names()),
+            ("$WAIT_COLUMNS", waits.column_names()),
             ("$N", n.clone()),
             ("$CONTRACT", contract),
             ("$RESOURCE", resource),

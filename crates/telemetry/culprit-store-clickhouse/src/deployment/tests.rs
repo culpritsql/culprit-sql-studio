@@ -29,7 +29,8 @@ fn physical_storage_and_canonical_views_share_one_complete_contract() {
     }
     assert!(script.contains(&assets.schema_digest));
     assert!(script.contains("R.ManifestSha256!=M.PublishedManifest"));
-    assert!(script.contains("HAVING count()!=1"));
+    assert!(script.contains("FoundRows-uniqExact(R.RowOrdinal) AS ConflictingRows"));
+    assert!(script.contains("WHERE WrongRowsInRange=0 AND FoundRows=ExpectedRows"));
     assert!(script.contains("JSONExtractBool(Coverage,'complete_scope')"));
     assert!(script.contains("JSONExtractBool(SourceDescription,'observation','data','coverage','complete_scope')"));
     assert!(script.contains(

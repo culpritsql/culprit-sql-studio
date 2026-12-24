@@ -12,6 +12,7 @@ Each release's notes are its section below: the release workflow publishes them 
 - **Large catalogs.** Tables and indexes arrive in parts of up to 10,000 rows instead of running into a time limit.
 - **Incidents.** A follow-up starts while the wait is still there, and also for a session without a running statement. A result names the exact evidence that is missing.
 - **Readiness.** `/ready` gives a reason for each problem, such as `every-read-failing`, `warehouse-sign-in`, `columns-missing` or `delivery-behind`. Nothing is sent before the warehouse has confirmed its columns. It answers 503 only when the collector needs help.
+- **ClickHouse as a warehouse.** The views for status and incidents start about 2.5 times faster.
 - **New commands.** `collect admission accept-database` accepts a database that was replaced or restored. `collect service send-again` sends captures again that delivery had set aside.
 
 ### Changed

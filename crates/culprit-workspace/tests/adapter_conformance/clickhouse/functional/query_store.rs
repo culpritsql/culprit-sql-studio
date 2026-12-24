@@ -117,8 +117,22 @@ async fn the_guides_example_prints_the_total_with_what_it_leaves_out() {
     let columns = columns.collect::<Vec<_>>();
     let answer = server.values(query.clone(), parameters(LABEL, &requested()), &columns).await;
     assert_eq!(answer, [[json!("800"), json!(5), json!(1), json!(3), json!(1), json!(0)]]);
-    let answer = server.values(query, parameters(UNIDENTIFIED_LABEL, &requested()), &columns).await;
+    let answer = server.values(query.clone(), parameters(UNIDENTIFIED_LABEL, &requested()), &columns).await;
     assert_eq!(answer, [[Value::Null, json!(0), json!(0), json!(0), json!(0), json!(1)]], "no total isn't zero");
+
+    let listed = example(&assets, "query-store-interval-window");
+    let read = format!("SELECT assumeNotNull(min(RangeId)) AS Read FROM ({listed}) WHERE RuntimeIncluded");
+    let read = server.values(read, parameters(LABEL, &requested()), &[("Read", "String")]).await;
+    let row =
+        format!("FROM CulpritQueryRuntimeV1 WHERE RangeId='{}' AND RowOrdinal=1 LIMIT 1", read[0][0].as_str().unwrap());
+    for (written, counted, missing, why) in [
+        ("*", 5, 1, "the same row twice is one row"),
+        ("* REPLACE('another' AS NativeRowId)", 4, 2, "nobody knows which of two rows with one number is right"),
+    ] {
+        server.execute(&format!("INSERT INTO CulpritQueryRuntimeV1 SELECT {written} {row}"));
+        let answer = server.values(query.clone(), parameters(LABEL, &requested()), &columns).await;
+        assert_eq!(answer[0][1..3], [json!(counted), json!(missing)], "{why}");
+    }
 }
 
 /// The answers of an archive window say how much collected history they lack.
@@ -251,7 +265,7 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
         let answer = server.send(&format!("{} FORMAT TSV", example(&assets, "query-store-executions")), &settings, 300);
         assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
         let logged = format!(
-            "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
+            "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
         );
         // The server answers first and writes its log afterwards.
         let mut cost = String::new();
@@ -264,7 +278,16 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         let cost = cost.trim().split('\t').collect::<Vec<_>>();
-        let [duration, rows, bytes, memory] = cost.as_slice() else { panic!("the query log lacks {query_id}") };
+        let [duration, rows, bytes, memory, subqueries] = cost.as_slice() else {
+            panic!("the query log lacks {query_id}")
+        };
         println!("Query Store executions of {name}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory");
+        // Every use of a view or a named subquery is planned again. With 17,000 of them, planning alone took 30 seconds
+        // on a small server. The number is the same on any machine.
+        let subqueries = subqueries.parse::<u64>().unwrap();
+        assert!(
+            (1..=1_500).contains(&subqueries),
+            "{name}: {subqueries} subqueries, so a view asks for another too often"
+        );
     }
 }
