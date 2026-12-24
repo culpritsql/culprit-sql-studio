@@ -1194,7 +1194,7 @@ fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
     let remote = RevisionAuthority::Recovery { store_id: "a".repeat(64) };
     let mut state = StoreLifecycle::initial();
     assert!(!state.is_recovered());
-    assert!(!state.has_epoch());
+    assert_eq!(state.epoch(), None);
     assert!(!state.native_epoch_enabled());
     assert!(!state.native_reservation_started());
     assert!(!state.allows_reservation(&remote, true));

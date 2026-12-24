@@ -190,18 +190,18 @@ pub struct RestoredBody<'a> {
     pub evidence_only: bool,
 }
 
-/// Verify existing ownership, recover a body and re-admit pending work under one write transaction.
-/// The native adapter verifies the typed receipt and source. Host owns the row, version and byte charge.
+/// Verify existing ownership, recover a body and re-admit pending work under one write transaction. Returns the bytes
+/// that it charged. The native adapter verifies the typed receipt and source. Host owns the row, version and byte charge.
 pub fn restore_input(
     tx: &CaptureTx<'_>,
     lifecycle: crate::outbox::StoreLifecycle,
     body: RestoredBody<'_>,
     verify_native: impl FnOnce(&str, &str) -> Result<()>,
-) -> Result<()> {
+) -> Result<u64> {
     let RestoredBody { metadata, encoded, checksum, evidence_only } = body;
     let id = metadata.observation_id;
     let Some(stored) = retained_input(tx, id)? else {
-        if lifecycle.has_epoch() && !evidence_only {
+        if !lifecycle.allows_restoration() && !evidence_only {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         return insert_restored(tx, metadata, encoded, checksum, evidence_only);
@@ -211,12 +211,14 @@ pub fn restore_input(
     }
     verify_native(&stored.parent, &stored.source)?;
     let previous = stored.verified_charge()?;
+    let mut added = 0;
     if let Some(rows) = &stored.restored {
         if rows != encoded || stored.checksum.as_deref() != Some(checksum) {
             return Err(locate_error!(integrity()));
         }
     } else {
-        let charge = previous.checked_add(encoded.len() as u64).ok_or_else(|| locate_error!(capacity()))?;
+        added = encoded.len() as u64;
+        let charge = previous.checked_add(added).ok_or_else(|| locate_error!(capacity()))?;
         let updated = tx
             .db()
             .execute(
@@ -242,7 +244,7 @@ pub fn restore_input(
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
     }
-    Ok(())
+    Ok(added)
 }
 
 fn insert_restored(
@@ -251,7 +253,7 @@ fn insert_restored(
     encoded: &str,
     checksum: &str,
     evidence_only: bool,
-) -> Result<()> {
+) -> Result<u64> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = metadata;
     let charge = input_metadata_charge(parent_json, source_json, connection, investigation, 0)?
         .checked_add(encoded.len() as u64)
@@ -275,5 +277,5 @@ fn insert_restored(
             ],
         )
         .map_err(failed_here!())?;
-    Ok(())
+    Ok(charge)
 }

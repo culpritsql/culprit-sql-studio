@@ -657,7 +657,7 @@ impl CaptureStore {
         &mut self,
         recovered: crate::collector::delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
-        if self.lifecycle.has_epoch() {
+        if !self.lifecycle.allows_restoration() {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let (range, checkpoint) = recovered.into_parts();

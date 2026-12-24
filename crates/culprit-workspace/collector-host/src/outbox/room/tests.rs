@@ -124,3 +124,25 @@ fn the_room_a_read_leaves_is_enough_for_the_diagnoses_of_all_databases() {
         queue.undiagnosed -= 1;
     }
 }
+
+/// Nothing but its own diagnosis lets it leave again. A read outside the schedule may owe none.
+#[test]
+fn a_restored_sample_leaves_the_room_of_a_diagnosis_even_if_no_other_waits() {
+    let mut queue = queue(Space { captures: u32::MAX, bytes: u64::MAX });
+    for undiagnosed in [0, 3] {
+        queue.undiagnosed = undiagnosed;
+        let work = queue.used.and(READ).and_each(2, RECORD).and(ANALYSIS).and(DIAGNOSIS);
+        let exact = work.and_each(undiagnosed, CHECKPOINT);
+        queue.limits = OutboxLimits { max_captures: exact.captures, max_bytes: exact.bytes };
+        assert_eq!(refusal(&queue, Entrant::Restored), None);
+        queue.limits.max_bytes -= 1;
+        assert_eq!(refusal(&queue, Entrant::Restored), Some(OutboxProblem::BytesFull));
+        assert_eq!(refusal(&queue, Entrant::Manual).is_none(), undiagnosed == 0);
+        queue.limits = OutboxLimits { max_captures: exact.captures - 1, max_bytes: exact.bytes };
+        assert_eq!(refusal(&queue, Entrant::Restored), Some(OutboxProblem::CapturesFull));
+    }
+    queue.limits = OutboxLimits { max_captures: 10, max_bytes: READ.and(DIAGNOSIS).and(ANALYSIS).bytes };
+    assert!(queue.could_admit(Entrant::Restored, READ), "it waits for this queue to empty");
+    queue.limits.max_bytes -= 1;
+    assert!(!queue.could_admit(Entrant::Restored, READ), "it would wait for ever");
+}

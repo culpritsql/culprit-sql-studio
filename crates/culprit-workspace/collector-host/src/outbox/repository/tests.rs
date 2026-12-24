@@ -1,5 +1,6 @@
+use super::super::StoreLifecycle;
 use super::super::fixture::{FixtureCaptures, REQUEST, journal, reserve};
-use super::super::records::{connection_control, file_feeds};
+use super::super::records::{connection_control, diagnostics, file_feeds};
 use super::*;
 use culprit_model::ErrorDetail;
 use culprit_protocol::{FileFeedPosition, FileFeedRange, TelemetryRange};
@@ -101,6 +102,47 @@ fn an_archived_position_restores_an_empty_feed_and_never_moves_a_local_one_back(
     let ahead = read_to(12, None).end;
     let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead, 1 << 30)).unwrap_err();
     assert_eq!(diverged.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+}
+
+/// The body of a sample that came back from the archive counts once, and a sample of the new run is never taken for one.
+#[test]
+fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() {
+    const ROWS: &str = r#"[[1,"row"]]"#;
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let input = |id: &'static str| diagnostics::NewInput {
+        observation_id: id,
+        version: 1,
+        parent_json: "parent",
+        source_json: "source",
+        connection: "fixture",
+        investigation: None,
+    };
+    let mut lifecycle = StoreLifecycle::initial();
+    let mut restore = |lifecycle: StoreLifecycle, id, evidence_only| {
+        journal.with_tx(|tx| {
+            if id == "local" && diagnostics::acknowledgement(tx, id)?.is_none() {
+                diagnostics::enroll_input(tx, input(id), None)?;
+            }
+            let before = used_bytes(tx)?;
+            let body = diagnostics::RestoredBody { metadata: input(id), encoded: ROWS, checksum: "sum", evidence_only };
+            let added = diagnostics::restore_input(tx, lifecycle, body, |_, _| Ok(()))?;
+            assert_eq!(used_bytes(tx)?, before + added);
+            Ok(added)
+        })
+    };
+    let whole = restore(lifecycle, "lost", false).unwrap();
+    assert!(whole > ROWS.len() as u64, "it brings its description as well");
+    assert_eq!(restore(lifecycle, "local", false).unwrap(), ROWS.len() as u64);
+    assert_eq!(restore(lifecycle, "local", false).unwrap(), 0);
+
+    lifecycle.enter_diagnostic_epoch(7);
+    assert_eq!(restore(lifecycle, "later", false).unwrap(), whole);
+    lifecycle.enter_remote_epoch(7);
+    lifecycle.record_reservation(7, false);
+    let refused = restore(lifecycle, "too late", false).unwrap_err();
+    assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(restore(lifecycle, "evidence", true).unwrap(), whole);
 }
 
 #[test]

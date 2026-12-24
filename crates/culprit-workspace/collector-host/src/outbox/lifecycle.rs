@@ -9,7 +9,7 @@ pub enum RevisionAuthority {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EpochPhase {
-    /// No revision epoch opened yet; recovery restoration is still permitted.
+    /// No revision epoch opened yet.
     Unopened,
     /// Revision epoch open for local outputs only (remote diagnostic epoch, or local before any native capture).
     LocalOutputsOnly { epoch: i64 },
@@ -43,8 +43,10 @@ impl StoreLifecycle {
         }
     }
 
-    pub const fn has_epoch(self) -> bool {
-        self.epoch().is_some()
+    /// Until the first read, nothing here can be newer than what the archive still gives back. Delivery already runs by
+    /// then, because it may have to make the room.
+    pub const fn allows_restoration(self) -> bool {
+        !self.native_reservation_started()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -122,5 +124,23 @@ impl StoreLifecycle {
         if matches!(self.phase, EpochPhase::Unopened) {
             self.phase = EpochPhase::LocalOutputsOnly { epoch };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_read_ends_restoration_and_nothing_before_it_does() {
+        let mut state = StoreLifecycle::initial();
+        assert!(state.allows_restoration());
+        state.enter_diagnostic_epoch(7);
+        assert!(state.allows_restoration(), "delivery has to run before a full queue can take everything back");
+        state.enter_remote_epoch(7);
+        state.record_reservation(7, true);
+        assert!(state.allows_restoration());
+        state.record_reservation(7, false);
+        assert!(!state.allows_restoration(), "a new sample may already have its diagnosis");
     }
 }

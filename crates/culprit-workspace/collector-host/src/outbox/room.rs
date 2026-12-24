@@ -69,6 +69,8 @@ pub enum Entrant {
     /// It leaves as soon as the archive has it. A diagnosis stays until its own analysis is written, so that comes first.
     Analysis,
     Diagnosis,
+    /// A sample that comes back from the archive. It stays until its diagnosis is archived, so it leaves room for that.
+    Restored,
     /// A read outside the collector's schedule. It owes no record.
     Manual,
     /// A scheduled poll that finds incidents.
@@ -174,7 +176,8 @@ impl QueueRoom {
             total = total.and(ANALYSIS);
         }
         let collected = entrant >= Entrant::Poll;
-        if entrant > Entrant::Diagnosis && (collected || self.undiagnosed > 0) {
+        // Every other one leaves a sample that a diagnosis has to follow.
+        if entrant > Entrant::Diagnosis && (entrant != Entrant::Manual || self.undiagnosed > 0) {
             total = total.and(DIAGNOSIS).and_each(self.undiagnosed, CHECKPOINT);
         }
         if collected {
