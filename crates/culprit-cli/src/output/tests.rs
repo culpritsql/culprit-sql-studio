@@ -2000,7 +2000,7 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 }
 
 #[test]
-fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() {
+fn a_shared_drift_names_its_databases_and_versions_and_hides_a_sentence_without_a_recipe() {
     use culprit_model::Environment;
     use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
@@ -2012,6 +2012,7 @@ fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() 
         version: version.into(),
         database: db.into(),
         taken_at: "2026-10-11T12:00:00Z".into(),
+        unread: Vec::new(),
     };
     let drift = Drift {
         a: side("primary", "canary_secret_db_a", "SQL Server 2022", "16.0.4295.3 (CANARY_BANNER_HOST_A)"),
@@ -2070,19 +2071,12 @@ fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() 
     }
 
     assert_eq!(projected.items[0].subject, "canary_secret_db_a.shop.orders.ix_orders_cust");
-    assert_ne!(
-        projected.items[0].title, projected.items[0].subject,
-        "title must be product message, not subject clone"
-    );
-    assert!(projected.items[0].title.contains("shop.orders.ix_orders_cust"), "{}", projected.items[0].title);
+    assert_eq!(projected.items[0].a.as_deref(), Some("ix_orders_cust (customer_id)"));
     assert_eq!(projected.items[1].subject, "canary_secret_db_b.shop.orders");
-    assert_ne!(projected.items[1].title, projected.items[1].subject);
-    assert_eq!(projected.items[2].subject, culprit_model::REDACTED_PLACEHOLDER);
-    assert_eq!(projected.items[3].a.as_deref(), Some("16.0.4295.3 (CANARY_BANNER_HOST_A)"));
-    assert_eq!(projected.items[3].b.as_deref(), Some("16.0.4175.1"));
-    assert!(projected.items[3].title.contains("16.0.4295.3") && projected.items[3].title.contains("16.0.4175.1"));
-    // Summary is rebuilt from typed counts.
-    assert!(projected.summary.contains("4 differences"), "{}", projected.summary);
+    assert_eq!(projected.items[3].a.as_deref(), Some("SQL Server 2022 16.0.4295.3 (CANARY_BANNER_HOST_A)"));
+    assert_eq!(projected.items[3].b.as_deref(), Some("SQL Server 2022 16.0.4175.1"));
+    assert!(projected.items.iter().all(|item| item.title.as_str() == "…"));
+    assert_eq!(projected.summary.as_str(), "…");
 }
 
 #[test]
@@ -2098,6 +2092,7 @@ fn a_shared_drift_shows_what_each_side_has() {
         version: "16.0.4295.3".into(),
         database: db.into(),
         taken_at: "2026-10-11T12:00:00Z".into(),
+        unread: Vec::new(),
     };
     let drift = Drift {
         a: side("primary", "canary_col_db_a"),
@@ -2152,7 +2147,6 @@ fn a_shared_drift_shows_what_each_side_has() {
     assert_eq!(shown(1), ("work_mem", "4MB", "64MB"));
     let key = "(customer_id) -> shop.customers(id) ON DELETE CASCADE";
     assert_eq!(shown(2), ("shop.orders.fk_customer", key, "disabled, 3 indexes and 1,200 rows"));
-    assert!(projected.summary.contains("3 differences"), "{}", projected.summary);
 }
 
 #[test]

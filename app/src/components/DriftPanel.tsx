@@ -120,14 +120,15 @@ function SideCard({ side, letter }: { side: DriftSide; letter: string }) {
 }
 
 function DriftReport({ drift, active }: { drift: Drift; active: string }) {
+  const same = drift.items.length === 0 && !drift.a.unread?.length && !drift.b.unread?.length;
   return (
     <div className="drift-report">
       <div className="drift-sides">
         <SideCard side={drift.a} letter="A" />
         <SideCard side={drift.b} letter="B" />
       </div>
-      <p className={`drift-summary ${drift.items.length === 0 ? "same" : ""}`}>
-        {drift.items.length === 0 && <Check size={14} />} {drift.summary}
+      <p className={`drift-summary ${same ? "same" : ""}`}>
+        {same && <Check size={14} />} {drift.summary}
       </p>
       {groups().map(({ kind, label }) => {
         const items = drift.items.filter((i) => i.kind === kind);

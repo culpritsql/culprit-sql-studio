@@ -57,8 +57,9 @@ impl MessageKeyword {
     }
 }
 
-/// A word that can't quote a value from a query: a fixed one, one from a closed list, or what a setting is set to. Only
-/// [`MessageValue::word`], [`MessageValue::one_of`] and a setting's own value make one.
+/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a setting is set to or what
+/// something is called. Only [`MessageValue::word`], [`MessageValue::one_of`], [`MessageValue::name`] and a setting's own
+/// value make one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(transparent)]
 #[derive(crate::EngineOwners)]
@@ -66,6 +67,7 @@ impl MessageKeyword {
 pub struct MessageWord(String);
 
 impl MessageWord {
+    /// What a setting is set to, or the name of something.
     pub(crate) fn setting(value: &str) -> Self {
         Self(value.to_owned())
     }
@@ -394,6 +396,12 @@ impl MessageValue {
     /// A fixed word, such as the name of a state.
     pub fn word(word: &'static str) -> Self {
         Self::Word(MessageWord(word.to_owned()))
+    }
+
+    /// What something is called, or the type of a column, for a sentence whose argument doesn't say so by its own name.
+    /// Never a text from a table or a statement.
+    pub fn name(text: &str) -> Self {
+        Self::Word(MessageWord::setting(text))
     }
 
     /// What the engine calls something, when it's one of the `known` words. Any other text can quote a value, so sharing

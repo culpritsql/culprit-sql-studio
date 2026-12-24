@@ -4,18 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use super::comparison::{
-    Catalog, Compared, ForeignKeyDefinition, Gaps, Side, Table, Trigger, changed_settings, keyed, trigger_event_label,
-    trigger_events_changed,
+    Catalog, Compared, ForeignKeyDefinition, Gaps, List, Side, Table, Trigger, changed_settings, keyed,
+    trigger_event_label, trigger_events_changed,
 };
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    EngineId, Environment, Profile,
+    EngineId, Environment, Profile, SourceId,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
     format,
-    i18n::{self, Arg},
-    key,
+    i18n::{self, Arg, MessageValue, ReportText},
+    key, message,
     reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label},
     t,
 };
@@ -39,7 +39,7 @@ pub struct DriftSnapshot<'a> {
 }
 
 impl DriftSnapshot<'_> {
-    fn side(&self) -> DriftSide {
+    fn side(&self, unread: impl IntoIterator<Item = List>) -> DriftSide {
         DriftSide {
             connection: self.connection.to_string(),
             environment: self.environment,
@@ -48,6 +48,7 @@ impl DriftSnapshot<'_> {
             version: self.version.to_string(),
             database: self.database.to_string(),
             taken_at: self.taken_at.to_string(),
+            unread: unread.into_iter().map(|list| SourceId::from_static(list.id())).collect(),
         }
     }
 }
@@ -66,16 +67,17 @@ pub fn drift(input: DriftInput<'_>) -> Drift {
     let (sa, sb) = (input.a, input.b);
     let names = Names { a: sa.connection, b: sb.connection };
     if sa.engine != sb.engine {
-        let title = t!(
+        let title: ReportText = message!(
             "view.drift.engines_differ",
-            a = names.a,
-            engine_a = input.profiles.0.label(),
-            b = names.b,
-            engine_b = input.profiles.1.label()
-        );
+            a = shown(names.a),
+            engine_a = shown(input.profiles.0.label()),
+            b = shown(names.b),
+            engine_b = shown(input.profiles.1.label())
+        )
+        .into();
         return Drift {
-            a: sa.side(),
-            b: sb.side(),
+            a: sa.side([]),
+            b: sb.side([]),
             summary: title.clone(),
             items: vec![DriftItem {
                 kind: DriftKind::Version,
@@ -130,7 +132,14 @@ pub fn drift(input: DriftInput<'_>) -> Drift {
             kind: DriftKind::Version,
             presence: DriftPresence::Different,
             subject: "version".into(),
-            title: t!("view.drift.version", a = names.a, version_a = &va, b = names.b, version_b = &vb),
+            title: message!(
+                "view.drift.version",
+                a = shown(names.a),
+                version_a = shown(&va),
+                b = shown(names.b),
+                version_b = shown(&vb)
+            )
+            .into(),
             a: Some(va),
             b: Some(vb),
             sql: None,
@@ -143,19 +152,18 @@ pub fn drift(input: DriftInput<'_>) -> Drift {
             .then((x.presence == DriftPresence::Renamed).cmp(&(y.presence == DriftPresence::Renamed)))
             .then(x.subject.to_ascii_lowercase().cmp(&y.subject.to_ascii_lowercase()))
     });
-    let mut summary = vec![summarize(&items)];
-    for (side, connection) in [(Side::Before, names.a), (Side::After, names.b)] {
-        let lists: Vec<String> = gaps.on(side).map(|list| list.name().render()).collect();
-        if !lists.is_empty() {
-            summary.push(t!("view.drift.not_compared", connection = connection, lists = format::list(&lists)));
-        }
-    }
-    Drift { a: sa.side(), b: sb.side(), summary: summary.join(" "), items }
+    let summary = ReportText::worded(|| summarize(&items, &gaps, &names));
+    Drift { a: sa.side(gaps.on(Side::Before)), b: sb.side(gaps.on(Side::After)), summary, items }
 }
 
 struct Names<'a> {
     a: &'a str,
     b: &'a str,
+}
+
+/// A name, a type or a setting's value, which every copy of the comparison shows.
+fn shown(text: impl AsRef<str>) -> MessageValue {
+    MessageValue::name(text.as_ref())
 }
 
 fn tables(
@@ -189,7 +197,7 @@ fn tables(
             kind: DriftKind::Table,
             presence: DriftPresence::OnlyA,
             subject: name.clone(),
-            title: t!("view.drift.only_in", subject = name, has = n.a, lacks = n.b),
+            title: message!("view.drift.only_in", subject = name, has = shown(n.a), lacks = shown(n.b)).into(),
             a: describe(a, k),
             b: None,
             sql: None,
@@ -201,7 +209,7 @@ fn tables(
             kind: DriftKind::Table,
             presence: DriftPresence::OnlyB,
             subject: name.clone(),
-            title: t!("view.drift.only_in", subject = name, has = n.b, lacks = n.a),
+            title: message!("view.drift.only_in", subject = name, has = shown(n.b), lacks = shown(n.a)).into(),
             a: None,
             b: describe(b, k),
             sql: None,
@@ -228,7 +236,8 @@ fn columns(
                 None => items.push(DriftItem {
                     kind: DriftKind::Column,
                     presence: DriftPresence::OnlyA,
-                    title: t!("view.drift.only_in", subject = &subject, has = n.a, lacks = n.b),
+                    title: message!("view.drift.only_in", subject = &subject, has = shown(n.a), lacks = shown(n.b))
+                        .into(),
                     subject,
                     a: Some(shape(col)),
                     b: None,
@@ -238,14 +247,15 @@ fn columns(
                 Some(other) if !same_type(&col.data_type, &other.data_type) => items.push(DriftItem {
                     kind: DriftKind::Column,
                     presence: DriftPresence::Different,
-                    title: t!(
+                    title: message!(
                         "view.drift.column_type",
                         column = &subject,
-                        type_a = &col.data_type,
-                        a = n.a,
-                        type_b = &other.data_type,
-                        b = n.b
-                    ),
+                        type_a = shown(&col.data_type),
+                        a = shown(n.a),
+                        type_b = shown(&other.data_type),
+                        b = shown(n.b)
+                    )
+                    .into(),
                     subject,
                     a: Some(shape(col)),
                     b: Some(shape(other)),
@@ -255,12 +265,13 @@ fn columns(
                 Some(other) if col.nullable != other.nullable => items.push(DriftItem {
                     kind: DriftKind::Column,
                     presence: DriftPresence::Different,
-                    title: t!(
+                    title: message!(
                         "view.drift.column_nullable",
                         column = &subject,
-                        has = if col.nullable { n.a } else { n.b },
-                        lacks = if col.nullable { n.b } else { n.a }
-                    ),
+                        has = shown(if col.nullable { n.a } else { n.b }),
+                        lacks = shown(if col.nullable { n.b } else { n.a })
+                    )
+                    .into(),
                     subject,
                     a: Some(shape(col)),
                     b: Some(shape(other)),
@@ -275,7 +286,7 @@ fn columns(
             items.push(DriftItem {
                 kind: DriftKind::Column,
                 presence: DriftPresence::OnlyB,
-                title: t!("view.drift.only_in", subject = &subject, has = n.b, lacks = n.a),
+                title: message!("view.drift.only_in", subject = &subject, has = shown(n.b), lacks = shown(n.a)).into(),
                 subject,
                 a: None,
                 b: Some(shape(col)),
@@ -387,14 +398,15 @@ fn compare_table_indexes(
                     kind: DriftKind::Index,
                     presence: DriftPresence::Renamed,
                     subject: format!("{}.{}", i.index.qualified_table(), i.index.name),
-                    title: t!(
+                    title: message!(
                         "view.drift.index_renamed",
                         table = i.index.qualified_table(),
-                        index_a = &i.index.name,
-                        a = n.a,
-                        index_b = &j.index.name,
-                        b = n.b
-                    ),
+                        index_a = shown(&i.index.name),
+                        a = shown(n.a),
+                        index_b = shown(&j.index.name),
+                        b = shown(n.b)
+                    )
+                    .into(),
                     a: Some(format!("{} {}", i.index.name, definition(i))),
                     b: Some(format!("{} {}", j.index.name, definition(j))),
                     sql: None,
@@ -422,15 +434,16 @@ fn compare_table_indexes(
                 kind: DriftKind::Index,
                 presence: DriftPresence::Different,
                 subject: format!("{}.{}", i.index.qualified_table(), i.index.name),
-                title: t!(
+                title: message!(
                     "view.drift.index_different",
                     index = &i.index.name,
                     table = i.index.qualified_table(),
                     definition_a = definition(i),
-                    a = n.a,
+                    a = shown(n.a),
                     definition_b = definition(j),
-                    b = n.b
-                ),
+                    b = shown(n.b)
+                )
+                .into(),
                 a: Some(definition(i)),
                 b: Some(definition(j)),
                 sql: None,
@@ -457,11 +470,11 @@ fn missing_index(
     let index = row.index;
     let (table, keys) = (index.qualified_table(), index.key_names().join(", "));
     let title = if index.is_primary_key {
-        t!("view.drift.missing_primary_key", table = table, keys = keys, has = has, lacks = lacks)
+        message!("view.drift.missing_primary_key", table = table, keys = keys, has = shown(has), lacks = shown(lacks))
     } else if index.is_unique {
-        t!("view.drift.missing_unique_index", table = table, keys = keys, has = has, lacks = lacks)
+        message!("view.drift.missing_unique_index", table = table, keys = keys, has = shown(has), lacks = shown(lacks))
     } else {
-        t!("view.drift.missing_index", table = table, keys = keys, has = has, lacks = lacks)
+        message!("view.drift.missing_index", table = table, keys = keys, has = shown(has), lacks = shown(lacks))
     };
     let definition = format!("{} {}", index.name, definition(row));
     let (a, b) = if presence == DriftPresence::OnlyA { (Some(definition), None) } else { (None, Some(definition)) };
@@ -469,7 +482,7 @@ fn missing_index(
         kind: DriftKind::Index,
         presence,
         subject: format!("{}.{}", index.qualified_table(), index.name),
-        title,
+        title: title.into(),
         a,
         b,
         sql_for: sql.as_ref().map(|_| lacks.to_string()),
@@ -502,14 +515,15 @@ fn settings(n: &Names<'_>, lists: &Compared<'_, Setting>, non_config_settings: &
             kind: DriftKind::Setting,
             presence: DriftPresence::Different,
             subject: s.name.clone(),
-            title: t!(
+            title: message!(
                 "view.drift.setting",
                 setting = &s.name,
-                value_a = &s.value,
-                a = n.a,
-                value_b = &other.value,
-                b = n.b
-            ),
+                value_a = shown(&s.value),
+                a = shown(n.a),
+                value_b = shown(&other.value),
+                b = shown(n.b)
+            )
+            .into(),
             a: Some(s.value.clone()),
             b: Some(other.value.clone()),
             sql: None,
@@ -552,15 +566,16 @@ fn foreign_keys(
                         kind: DriftKind::Table,
                         presence: DriftPresence::Different,
                         subject: format!("{table_display}.{}", fk_a.name),
-                        title: t!(
+                        title: message!(
                             "view.drift.foreign_key_delete_rule",
                             key = &fk_a.name,
                             table = &table_display,
-                            rule_a = ra,
-                            a = n.a,
-                            rule_b = rb,
-                            b = n.b
-                        ),
+                            rule_a = shown(ra),
+                            a = shown(n.a),
+                            rule_b = shown(rb),
+                            b = shown(n.b)
+                        )
+                        .into(),
                         a: Some(fk_desc(fk_a)),
                         b: Some(fk_desc(fk_b)),
                         sql: None,
@@ -573,14 +588,15 @@ fn foreign_keys(
                 kind: DriftKind::Table,
                 presence: DriftPresence::OnlyA,
                 subject: format!("{table_display}.{}", fk_a.name),
-                title: t!(
+                title: message!(
                     "view.drift.foreign_key_only_in",
                     table = &table_display,
                     key = &fk_a.name,
-                    definition = fk_desc(fk_a),
-                    has = n.a,
-                    lacks = n.b
-                ),
+                    definition = shown(fk_desc(fk_a)),
+                    has = shown(n.a),
+                    lacks = shown(n.b)
+                )
+                .into(),
                 a: Some(fk_desc(fk_a)),
                 b: None,
                 sql: None,
@@ -597,14 +613,15 @@ fn foreign_keys(
             kind: DriftKind::Table,
             presence: DriftPresence::OnlyB,
             subject: format!("{table_display}.{}", fk_b.name),
-            title: t!(
+            title: message!(
                 "view.drift.foreign_key_only_in",
                 table = &table_display,
                 key = &fk_b.name,
-                definition = fk_desc(fk_b),
-                has = n.b,
-                lacks = n.a
-            ),
+                definition = shown(fk_desc(fk_b)),
+                has = shown(n.b),
+                lacks = shown(n.a)
+            )
+            .into(),
             a: None,
             b: Some(fk_desc(fk_b)),
             sql: None,
@@ -641,9 +658,23 @@ fn constraints(
                 kind: DriftKind::Table,
                 presence: DriftPresence::Different,
                 title: if c.disabled {
-                    t!("view.drift.constraint_disabled_in_a", constraint = &c.name, table = table, a = n.a, b = n.b)
+                    message!(
+                        "view.drift.constraint_disabled_in_a",
+                        constraint = shown(&c.name),
+                        table = table,
+                        a = shown(n.a),
+                        b = shown(n.b)
+                    )
+                    .into()
                 } else {
-                    t!("view.drift.constraint_untrusted_in_a", constraint = &c.name, table = table, a = n.a, b = n.b)
+                    message!(
+                        "view.drift.constraint_untrusted_in_a",
+                        constraint = shown(&c.name),
+                        table = table,
+                        a = shown(n.a),
+                        b = shown(n.b)
+                    )
+                    .into()
                 },
                 subject,
                 a: Some(state_label(c)),
@@ -661,9 +692,23 @@ fn constraints(
                 kind: DriftKind::Table,
                 presence: DriftPresence::Different,
                 title: if c.disabled {
-                    t!("view.drift.constraint_disabled_in_b", constraint = &c.name, table = table, a = n.a, b = n.b)
+                    message!(
+                        "view.drift.constraint_disabled_in_b",
+                        constraint = shown(&c.name),
+                        table = table,
+                        a = shown(n.a),
+                        b = shown(n.b)
+                    )
+                    .into()
                 } else {
-                    t!("view.drift.constraint_untrusted_in_b", constraint = &c.name, table = table, a = n.a, b = n.b)
+                    message!(
+                        "view.drift.constraint_untrusted_in_b",
+                        constraint = shown(&c.name),
+                        table = table,
+                        a = shown(n.a),
+                        b = shown(n.b)
+                    )
+                    .into()
                 },
                 subject,
                 a: Some(t!("view.drift.constraint_state.validated")),
@@ -700,7 +745,14 @@ fn triggers(
                     kind: DriftKind::Table,
                     presence: DriftPresence::OnlyA,
                     subject: subject.clone(),
-                    title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_a, has = n.a, lacks = n.b),
+                    title: message!(
+                        "view.drift.trigger_only_in",
+                        trigger = shown(subject),
+                        events = shown(ev_a),
+                        has = shown(n.a),
+                        lacks = shown(n.b)
+                    )
+                    .into(),
                     a: Some(t!("view.drift.trigger_value", events = ev_a)),
                     b: None,
                     sql: None,
@@ -711,14 +763,15 @@ fn triggers(
                 kind: DriftKind::Table,
                 presence: DriftPresence::Different,
                 subject: subject.clone(),
-                title: t!(
+                title: message!(
                     "view.drift.trigger_events",
-                    trigger = subject,
-                    events_a = ev_a,
-                    a = n.a,
-                    events_b = ev_b,
-                    b = n.b
-                ),
+                    trigger = shown(subject),
+                    events_a = shown(ev_a),
+                    a = shown(n.a),
+                    events_b = shown(ev_b),
+                    b = shown(n.b)
+                )
+                .into(),
                 a: Some(t!("view.drift.trigger_value", events = ev_a)),
                 b: Some(t!("view.drift.trigger_value", events = ev_b)),
                 sql: None,
@@ -734,7 +787,14 @@ fn triggers(
                 kind: DriftKind::Table,
                 presence: DriftPresence::OnlyB,
                 subject: subject.clone(),
-                title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_b, has = n.b, lacks = n.a),
+                title: message!(
+                    "view.drift.trigger_only_in",
+                    trigger = shown(subject),
+                    events = shown(ev_b),
+                    has = shown(n.b),
+                    lacks = shown(n.a)
+                )
+                .into(),
                 a: None,
                 b: Some(t!("view.drift.trigger_value", events = ev_b)),
                 sql: None,
@@ -744,11 +804,13 @@ fn triggers(
     }
 }
 
-fn summarize(items: &[DriftItem]) -> String {
+/// What differs, and which lists a difference could be missing from.
+fn summarize(items: &[DriftItem], gaps: &Gaps, names: &Names<'_>) -> String {
     let real: Vec<&DriftItem> = items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
     let renamed = items.len() - real.len();
-    let counted =
-        |noun: &str, n: usize| i18n::t(noun, &[("n", Arg::Number(n as f64)), ("count", Arg::Text(n.to_string()))]);
+    let counted = |noun: &str, n: usize| {
+        i18n::t(noun, &[("n", Arg::Number(n as f64)), ("count", Arg::Text(format::digits(n.to_string())))])
+    };
     let mut parts = Vec::new();
     for (kind, noun) in [
         (DriftKind::Index, key!("view.drift.count.index")),
@@ -774,6 +836,12 @@ fn summarize(items: &[DriftItem]) -> String {
     }];
     if renamed > 0 {
         summary.push(t!("view.drift.renamed", n = renamed, count = format::digits(renamed.to_string())));
+    }
+    for (side, connection) in [(Side::Before, names.a), (Side::After, names.b)] {
+        let lists: Vec<String> = gaps.on(side).map(|list| list.name().render()).collect();
+        if !lists.is_empty() {
+            summary.push(t!("view.drift.not_compared", connection = connection, lists = format::list(&lists)));
+        }
     }
     summary.join(" ")
 }

@@ -123,7 +123,7 @@ const CONTROL: &[&str] =
 const STATEMENTS: &[&str] = &["definition", "definitions", "sample", "sql", "statement"];
 
 /// Arguments that hold a part of a statement, such as a condition.
-const FRAGMENTS: &[&str] = &["expression", "filter", "hint", "predicate"];
+const FRAGMENTS: &[&str] = &["definition_a", "definition_b", "expression", "filter", "hint", "predicate"];
 
 /// The parameters that a statement declares. They're shown whole when they are nothing but names and types.
 const PARAMETERS: &[&str] = &["declaration", "declarations", "parameters"];

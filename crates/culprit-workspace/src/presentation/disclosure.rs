@@ -4,7 +4,7 @@
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
-use culprit_model::reports::drift::{Drift, DriftItem};
+use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftSide};
 use culprit_model::{hide_secrets, without_secrets};
 
 use crate::reports::mssql::QueryStoreStatementExplanation;
@@ -222,178 +222,35 @@ pub fn sanitize_relation_identifier(
         .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
 }
 
-fn drift_summary_from_items(drift: &Drift, engine_a: culprit_model::Engine, engine_b: culprit_model::Engine) -> String {
-    use culprit_model::reports::drift::{DriftKind, DriftPresence};
-    use culprit_model::{format, i18n, key, t};
-    if drift.a.engine != drift.b.engine {
-        return t!(
-            "view.drift.engines_differ",
-            a = &drift.a.connection,
-            engine_a = engine_a.spec().label(),
-            b = &drift.b.connection,
-            engine_b = engine_b.spec().label()
-        );
-    }
-    let real: Vec<&DriftItem> = drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
-    let renamed = drift.items.len() - real.len();
-    let counted = |noun: &str, n: usize| {
-        i18n::t(noun, &[("n", i18n::Arg::Number(n as f64)), ("count", i18n::Arg::Text(n.to_string()))])
-    };
-    let mut parts = Vec::new();
-    for (kind, noun) in [
-        (DriftKind::Index, key!("view.drift.count.index")),
-        (DriftKind::Table, key!("view.drift.count.table")),
-        (DriftKind::Column, key!("view.drift.count.column")),
-        (DriftKind::Setting, key!("view.drift.count.setting")),
-        (DriftKind::Version, key!("view.drift.count.version")),
-    ] {
-        let count = real.iter().filter(|i| i.kind == kind).count();
-        if count > 0 {
-            parts.push(counted(noun, count));
-        }
-    }
-    let mut summary = vec![if real.is_empty() {
-        t!("view.drift.none")
-    } else {
-        t!("view.drift.differences", n = real.len(), count = real.len().to_string(), parts = format::list(&parts))
-    }];
-    if renamed > 0 {
-        summary.push(t!("view.drift.renamed", n = renamed, count = renamed.to_string()));
-    }
-    summary.join(" ")
-}
-
 /// CLI and MCP publish [`Drift`] through this shared disclosure projection.
 pub fn drift(drift: &mut Drift, a: SqlDisclosure, b: SqlDisclosure, roster: &culprit_model::Roster) -> Result<()> {
-    use culprit_model::REDACTED_PLACEHOLDER;
-    use culprit_model::reports::drift::{DriftKind, DriftPresence};
-    use culprit_model::t;
-
     if a.allows_original() && b.allows_original() {
         return Ok(());
     }
-    let engine_a = roster.require(&drift.a.engine)?;
-    let engine_b = roster.require(&drift.b.engine)?;
-    let grammar_a = engine_a.grammar();
-
-    hide_secrets([&mut drift.a.database]);
-    hide_secrets([&mut drift.b.database]);
-    for side in [&mut drift.a, &mut drift.b] {
-        side.product = culprit_model::without_secrets(&side.product).into_owned();
-        side.version = culprit_model::without_secrets(&side.version).into_owned();
+    let Drift { a: side_a, b: side_b, summary, items } = drift;
+    for side in [side_a, side_b] {
+        let DriftSide { connection, environment, engine, product, version, database, taken_at, unread } = side;
+        roster.require(engine)?;
+        public((connection, environment, taken_at, unread));
+        hide_secrets([product, version, database]);
     }
-
-    let conn_a = drift.a.connection.clone();
-    let conn_b = drift.b.connection.clone();
-    let ver_a = drift.a.version.clone();
-    let ver_b = drift.b.version.clone();
-
-    for item in &mut drift.items {
-        item.subject = match item.kind {
-            DriftKind::Table => sanitize_relation_identifier(&item.subject, grammar_a, 4),
-            DriftKind::Index | DriftKind::Column => sanitize_relation_identifier(&item.subject, grammar_a, 4),
-            DriftKind::Setting => sanitize_relation_identifier(&item.subject, grammar_a, 2),
-            DriftKind::Version => {
-                if matches!(item.subject.as_str(), "version" | "engine") {
-                    item.subject.clone()
-                } else {
-                    REDACTED_PLACEHOLDER.to_owned()
-                }
-            }
-        };
-
-        let side_val = |text: &str, policy: SqlDisclosure, side_ver: &str, side_label: &str| match item.kind {
+    // A sentence can quote both sides.
+    let both = if a.allows_original() { b } else { a };
+    *summary = both.report_text(summary);
+    for DriftItem { kind, presence, subject, title, a: has_a, b: has_b, sql, sql_for } in items {
+        public(presence);
+        *subject = culprit_model::redact::shown_name(subject, both.grammar());
+        *title = both.report_text(title);
+        for (text, policy) in [(has_a, a), (has_b, b)] {
+            hide_secrets(text.as_mut());
             // An index can have a filter, and a filter holds values.
-            DriftKind::Index => policy.sql(text).into_owned(),
-            DriftKind::Column => text.to_owned(),
-            DriftKind::Setting | DriftKind::Table => culprit_model::without_secrets(text).into_owned(),
-            DriftKind::Version => {
-                if item.subject == "engine" {
-                    side_label.to_owned()
-                } else if policy.allows_original() {
-                    text.to_owned()
-                } else {
-                    side_ver.to_owned()
-                }
+            if let (DriftKind::Index, Some(text)) = (&*kind, text) {
+                *text = policy.expression(text).into_owned();
             }
-        };
-        item.a = item.a.as_deref().map(|text| side_val(text, a, &ver_a, engine_a.spec().label()));
-        item.b = item.b.as_deref().map(|text| side_val(text, b, &ver_b, engine_b.spec().label()));
-
-        item.title = match (item.kind, item.presence) {
-            (_, DriftPresence::OnlyA) => {
-                t!("view.drift.only_in", subject = &item.subject, has = &conn_a, lacks = &conn_b)
-            }
-            (_, DriftPresence::OnlyB) => {
-                t!("view.drift.only_in", subject = &item.subject, has = &conn_b, lacks = &conn_a)
-            }
-            (DriftKind::Version, _) if item.subject == "engine" => t!(
-                "view.drift.engines_differ",
-                a = &conn_a,
-                engine_a = engine_a.spec().label(),
-                b = &conn_b,
-                engine_b = engine_b.spec().label()
-            ),
-            (DriftKind::Version, _) => t!(
-                "view.drift.version",
-                a = &conn_a,
-                version_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                b = &conn_b,
-                version_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER)
-            ),
-            (DriftKind::Setting, _) | (DriftKind::Table, _) => t!(
-                "view.drift.setting",
-                setting = &item.subject,
-                value_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                a = &conn_a,
-                value_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                b = &conn_b
-            ),
-            (DriftKind::Column, _) => t!(
-                "view.drift.column_type",
-                column = &item.subject,
-                type_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                a = &conn_a,
-                type_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                b = &conn_b
-            ),
-            (DriftKind::Index, DriftPresence::Renamed) => {
-                let (table, idx_a) = item.subject.rsplit_once('.').unwrap_or((REDACTED_PLACEHOLDER, &item.subject));
-                let idx_b = item
-                    .b
-                    .as_deref()
-                    .and_then(|def| def.split_whitespace().next())
-                    .map(|tok| sanitize_relation_identifier(tok, engine_b.grammar(), 1))
-                    .unwrap_or_else(|| REDACTED_PLACEHOLDER.to_owned());
-                t!(
-                    "view.drift.index_renamed",
-                    table = table,
-                    index_a = idx_a,
-                    a = &conn_a,
-                    index_b = idx_b,
-                    b = &conn_b
-                )
-            }
-            (DriftKind::Index, DriftPresence::Different) => {
-                let (table, idx) = item.subject.rsplit_once('.').unwrap_or((REDACTED_PLACEHOLDER, &item.subject));
-                t!(
-                    "view.drift.index_different",
-                    index = idx,
-                    table = table,
-                    definition_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                    a = &conn_a,
-                    definition_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
-                    b = &conn_b
-                )
-            }
-        };
-
+        }
         // A proposed statement can copy a definition from the opposite side.
-        item.sql = None;
-        item.sql_for = None;
+        (*sql, *sql_for) = (None, None);
     }
-
-    drift.summary = drift_summary_from_items(drift, engine_a, engine_b);
     Ok(())
 }
 
@@ -424,8 +281,8 @@ pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, p
 }
 
 mod advisor;
-pub use advisor::index_advice;
 pub(crate) use advisor::digest_advice;
+pub use advisor::index_advice;
 
 mod verification;
 pub use verification::{VerificationIdentities, redact_verification, verification};
@@ -1399,8 +1256,32 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_drift_shows_a_definition_and_hides_its_filters_value() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let whole: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut filtered = whole.clone();
+        filtered.snapshot.connection = "staging".into();
+        let index = filtered.snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
+        index.filter = Some("([channel]='literal-873156')".into());
+        let owner = roster.require(&whole.snapshot.server.engine).unwrap();
+        let access = culprit_model::EngineAccess::admitted(owner);
+        let original = culprit_core::analysis::drift_in(&whole, &filtered, access, access);
+        assert!(original.items[0].title.contains("literal-873156"), "{:?}", original.items);
+        let mut shared = original.clone();
+        let policy = SqlDisclosure::redacted(owner);
+        super::drift(&mut shared, policy, policy, &roster).unwrap();
+        let without_value = |text: &str| text.replace("literal-873156", "?");
+        for (shared, original) in shared.items.iter().zip(&original.items) {
+            assert_eq!(shared.title.as_str(), without_value(&original.title));
+            for (shared, original) in [(&shared.a, &original.a), (&shared.b, &original.b)] {
+                assert_eq!(*shared, original.as_deref().map(without_value));
+            }
+        }
+        assert_eq!(shared.items.len(), original.items.len());
+    }
+
+    #[test]
     fn a_shared_drift_keeps_the_banners_and_drops_a_password() {
-        use culprit_model::reports::drift::DriftSide;
         let roster = culprit_portable_roster::builtin_roster();
         let engine = culprit_portable_roster::engine_ids::MYSQL;
         let side = |product: &str, version: &str| DriftSide {
@@ -1411,11 +1292,12 @@ mod tests {
             version: version.into(),
             database: "billing".into(),
             taken_at: "2026-10-11T12:00:00Z".into(),
+            unread: Vec::new(),
         };
         let mut drift = Drift {
             a: side("MySQL on db-01.example.test", "8.0.36-log"),
             b: side("MariaDB 11.4 password=hunter2", "11.4.2-MariaDB-ubu2404"),
-            summary: String::new(),
+            summary: Default::default(),
             items: vec![],
         };
         let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());

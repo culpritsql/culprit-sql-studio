@@ -1518,6 +1518,58 @@ mod leak {
         assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
     }
 
+    /// Without the sentence that says what is missing, a shared record reads as if all were well.
+    #[test]
+    fn a_shared_record_says_what_the_scan_could_not_read() {
+        use culprit_core::analysis::{DigestView, digest_in, drift_in, index_advice_in};
+        fn json(record: &impl serde::Serialize) -> serde_json::Value {
+            serde_json::to_value(record).unwrap()
+        }
+        let roster = crate::fixture_admission::fixture_roster();
+        let mut found = Vec::new();
+        for file in DEMOS {
+            let seen = demo_scan(file);
+            let mut blind = seen.clone();
+            (blind.workload, blind.deadlocks) = (None, None);
+            blind.indexes.clear();
+            blind.columns.clear();
+            blind.foreign_keys.clear();
+            blind.constraints.clear();
+            blind.settings.clear();
+            for source in &mut blind.sources {
+                source.state = SourceState::Unavailable;
+            }
+            let owner = roster.require(&seen.server.engine).unwrap();
+            let [seen, blind] =
+                [seen, blind].map(|scan| culprit_core::analysis::analyze_admitted(scan, &[], roster, owner).unwrap());
+            let admitted = culprit_core::ResolvedReport::resolve(&blind, roster).unwrap();
+            let policy = SqlDisclosure::redacted(owner);
+            let advice = index_advice_in(&admitted);
+            let mut shared_advice = advice.clone();
+            index_advice(&mut shared_advice, policy, roster).unwrap();
+            let access = culprit_model::EngineAccess::admitted(owner);
+            let drift = drift_in(&seen, &blind, access, access);
+            let mut shared_drift = drift.clone();
+            disclosure::drift(&mut shared_drift, policy, policy, roster).unwrap();
+            assert!(advice.incomplete, "{file}: the index advice has to miss something");
+            assert!(!drift.b.unread.is_empty(), "{file}: the comparison has to miss something");
+            let digest = digest_in(&admitted, None, 5, 5).unwrap();
+            let shared_digest = DigestView::for_publication(&admitted).unwrap().digest(None, 5, 5).unwrap();
+            let [board, shared_board] = dashboards(&admitted);
+            for (record, whole, shared) in [
+                ("report", json(&blind), json(&disclosure::report(&admitted).unwrap())),
+                ("index advice", json(&advice), json(&shared_advice)),
+                ("drift", json(&drift), json(&shared_drift)),
+                ("digest", json(&digest), json(&shared_digest)),
+                ("dashboard", board, shared_board),
+            ] {
+                let lost = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
+                found.extend(lost.into_iter().map(|line| format!("{file}, {record}: {line}")));
+            }
+        }
+        assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
+    }
+
     #[test]
     fn refusing_a_mismatched_engine_carries_no_private_input() {
         let mut mismatched = marked_snapshot(&engine_ids::POSTGRES);

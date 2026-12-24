@@ -308,6 +308,8 @@ fn a_list_that_one_side_did_not_read_is_named_instead_of_compared() {
             assert_eq!(told(&d), [], "{name}");
             let named = format!("Not fully compared: {words}. The scan of {connection} didn't see all of them");
             assert!(d.summary.contains(&named), "{}", d.summary);
+            let [reads_less, other] = if connection == "prod" { [&d.b, &d.a] } else { [&d.a, &d.b] };
+            assert!(reads_less.unread.iter().any(|list| *list == name) && other.unread.is_empty(), "{:?}", d);
         }
     }
     let without_indexes = |connection| {
