@@ -984,7 +984,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let admitted = discovery_admission(&workspace, "pilot");
     let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
-    assert_eq!(failure.source_work, None);
+    assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
     assert!(tokio::time::Instant::now() >= admitted.window.start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -2823,7 +2823,7 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     let admission = |name| discovery_admission(&ws, name);
     let blocked = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission("pilot")).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&blocked.error), CollectionStop::SourceUnavailable);
-    assert_eq!(blocked.source_work, None);
+    assert_eq!(blocked.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let other = ws.discover_intervals_admitted("other", &discovery_request(), &admission("other")).await.unwrap();
     assert_eq!(other.intervals.len(), 1);
