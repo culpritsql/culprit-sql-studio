@@ -136,6 +136,11 @@ impl QueueRoom {
         Self { used: Space::default(), records: 0, undiagnosed: 0, ..self.clone() }.fits(entrant, need).is_ok()
     }
 
+    /// Whether as much again would still fit. Only then the queue keeps more than its unfinished work needs.
+    pub fn is_ample(&self) -> bool {
+        self.fits(Entrant::Background, self.used).is_ok()
+    }
+
     /// Whether these limits still let the queue finish what it holds. Everything else leaves as soon as the archive has
     /// it, but a sample stays until its diagnosis is written. Without room for that, nothing would ever leave.
     pub fn require_finishable(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32) -> Result<()> {

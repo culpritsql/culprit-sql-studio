@@ -935,6 +935,12 @@ pub(crate) fn unsettled_capture_ids(conn: &JournalRead<'_>) -> Result<Vec<String
         .map_err(failed_here!())
 }
 
+/// Whether only this outbox has the capture.
+pub(crate) fn awaits_archive(conn: &JournalRead<'_>, observation_id: &str) -> Result<bool> {
+    let waits = "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND archive_range IS NULL)";
+    conn.db().query_row(waits, [observation_id], |row| row.get(0)).map_err(failed_here!())
+}
+
 fn capture_bytes(conn: &Connection) -> Result<u64> {
     let bytes = conn
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM captures", [], |row| row.get(0))

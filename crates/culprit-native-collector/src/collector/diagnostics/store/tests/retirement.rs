@@ -2,18 +2,22 @@ use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-use crate::collector::outbox::Outbox;
+use crate::collector::outbox::{
+    Outbox,
+    records::{queue, registration::SynthesisRegistration},
+};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
-    CaptureIdentity,
+    CaptureIdentity, ComponentVersion,
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, DiagnosticRecoveryProof, OutboxLimits,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 struct Fixture {
@@ -109,6 +113,76 @@ impl Fixture {
         self.files.cache_diagnostic_evidence(recovered).unwrap();
         self.files.release_evidence().unwrap();
     }
+    /// From now on every capture waits for its analysis.
+    fn expect_analysis(&mut self) {
+        let analyzer = ComponentVersion { component: "checks".into(), version: Some("1".into()), revision: None };
+        let registration = SynthesisRegistration::new(analyzer, "rules", None).unwrap();
+        self.files.register_synthesis(&registration).unwrap();
+    }
+    fn analysis_ended(&mut self, committed: &CommittedRange) {
+        let id = committed.manifest().capture.observation_id.clone();
+        self.files
+            .journal
+            .with_accounted_tx(|tx| {
+                let expected = queue::registration(tx)?.unwrap();
+                let job = queue::next::<()>(tx, &expected, |_| Ok(()))?.unwrap();
+                assert_eq!(job.primary.capture.observation_id, id, "the oldest analysis runs first");
+                queue::failed(tx, &job, culprit_model::ErrorCode::Internal)
+            })
+            .unwrap();
+    }
+    /// The original, as much again, and what a diagnosis and a connection record may add don't fit.
+    fn needs_room(&mut self) {
+        self.files.journal.set_limits(&OutboxLimits { max_captures: 3, ..OutboxLimits::default() }).unwrap();
+        self.files.next_eviction(1).unwrap();
+        self.files.journal.set_limits(&OutboxLimits::default()).unwrap();
+    }
+    fn may_leave(&mut self, committed: &CommittedRange) -> bool {
+        let id = &committed.manifest().capture.observation_id;
+        self.files.next_eviction(100).unwrap().iter().any(|capture| capture.observation_id == *id)
+    }
+}
+
+/// The archive is often faster than the analysis, and an incident can stay open for many samples.
+#[tokio::test]
+async fn the_original_of_an_incident_stays_until_its_last_revision_is_analyzed() {
+    let mut fixture = Fixture::new().await;
+    fixture.expect_analysis();
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    let mut episode = opening.checkpoint.episodes[0].clone();
+    let opened = fixture.derive(input, opening, true).await;
+    fixture.analysis_ended(&original);
+    assert!(!fixture.may_leave(&original), "the first revision is not analyzed yet");
+    fixture.analysis_ended(&opened);
+    assert!(!fixture.may_leave(&original), "the incident is still open");
+
+    let mut fixture = fixture.restarted().await;
+    fixture.expect_analysis();
+    let (input, cleared) = fixture.native(vec![], 1).await;
+    episode.revision = episode.revision.checked_next().unwrap();
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
+    episode.analysis = DiagnosticAnalysisStatus::Unresolved;
+    episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
+    let ending = update(&input, vec![episode], "ended");
+    assert!(ending.checkpoint.episodes.is_empty());
+    let ended = fixture.derive(input, ending, true).await;
+    fixture.analysis_ended(&cleared);
+    assert!(!fixture.may_leave(&original), "the last revision is not analyzed yet");
+    fixture.analysis_ended(&ended);
+    assert!(fixture.may_leave(&original));
+}
+
+#[tokio::test]
+async fn the_original_of_an_open_incident_leaves_when_the_queue_needs_its_room() {
+    let mut fixture = Fixture::new().await;
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    fixture.derive(input, opening, true).await;
+    assert!(!fixture.may_leave(&original));
+    fixture.needs_room();
+    assert!(fixture.may_leave(&original));
 }
 
 #[tokio::test]
@@ -403,12 +477,15 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     episode.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
     initial = update(&input, vec![episode.clone()], "deferred");
     fixture.derive(input.clone(), initial.clone(), true).await;
+    assert!(!fixture.files.evict(&native).unwrap());
+    fixture.needs_room();
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
     fixture.derive(empty.clone(), update(&empty, vec![episode.clone()], "recovered-deferred"), true).await;
+    fixture.needs_room();
     assert!(fixture.files.evict(&empty_native).unwrap());
     assert_eq!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0].episodes,

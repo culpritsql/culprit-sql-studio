@@ -310,6 +310,8 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     let delivery = outbox.delivery();
     delivery.mark_archived(&original).await.unwrap();
     delivery.mark_archived(&checkpoint).await.unwrap();
+    assert!(!delivery.evict(&original).await.unwrap(), "the incident is still open");
+    outbox.needs_room().await;
     assert!(delivery.evict(&original).await.unwrap());
     assert_eq!(delivery.eviction_candidate(&native.capture.observation_id).await.unwrap(), None);
     drop(delivery);

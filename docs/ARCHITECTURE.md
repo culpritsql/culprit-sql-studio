@@ -896,7 +896,9 @@ downloads. Effective Azure RBAC, networking, storage guarantees and managed inge
 interface. `DeliveryWorker` advances bounded pages independently of source work. Recovery commit precedes analytical
 destination validation, so an analytical outage can accumulate remotely while collection continues. Exact committed
 capabilities authorize local eviction; a durable deletion intent survives an interruption. Original inputs still owed
-diagnostic analysis and the current working-set state have independent recovery obligations. Completed delivery
+diagnostic analysis and the current working-set state have independent recovery obligations. An incident's originals
+stay in the outbox until the analysis of its last revision has read them, also when the archive has them already. If
+the queue needs their room, the originals of open incidents leave earlier. Completed delivery
 metadata is compacted only after publication and local eviction. Failed, incomplete and quarantined captures retain their local quota and cannot be deleted by
 this path. Exact remote native-range receipts prevent eviction from causing historical SQL recollection.
 

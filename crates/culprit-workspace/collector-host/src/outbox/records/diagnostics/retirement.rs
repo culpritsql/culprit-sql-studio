@@ -9,9 +9,18 @@ pub fn head_owner(scope: &str) -> String {
     format!("head:{scope}")
 }
 
-pub fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
+/// The archive has this diagnosis. The originals of its open incidents stay for the analysis of their last revision.
+pub fn release_archived_head(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     checkpoint::visit_heads(tx, "WHERE observation_id=?1", [id], |head| {
-        capture_journal::unpin_owner(tx, &head_owner(head.scope))
+        capture_journal::pins::unpin_pair(tx, &head_owner(head.scope), id)
+    })
+}
+
+/// The originals of open incidents go as well, if the archive has the last diagnosis.
+pub fn release_open_incidents(tx: &CaptureTx<'_>) -> Result<()> {
+    checkpoint::visit_heads(tx, "", [], |head| {
+        let archived = !crate::outbox::repository::awaits_archive(tx, &head.receipt.capture.observation_id)?;
+        if archived { capture_journal::unpin_owner(tx, &head_owner(head.scope)) } else { Ok(()) }
     })
 }
 

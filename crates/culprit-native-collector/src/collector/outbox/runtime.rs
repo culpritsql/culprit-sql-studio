@@ -266,6 +266,13 @@ impl Outbox {
             .await
     }
 
+    /// As if the queue had no room to spare.
+    #[cfg(test)]
+    pub(crate) async fn needs_room(&self) {
+        let release = super::records::diagnostics::release_open_incidents;
+        self.files.run(|| move |files| files.journal.with_tx(release)).await.unwrap();
+    }
+
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {
         self.files.run(|| |files| files.recover()).await
     }
@@ -337,14 +344,7 @@ impl Outbox {
             .await
     }
     pub(crate) async fn queue_room(&self) -> Result<QueueRoom> {
-        self.files
-            .run(|| {
-                |files| {
-                    let limits = files.journal.limits();
-                    files.journal.with_conn(|conn| super::queue_room(conn, limits, files.store.poll))
-                }
-            })
-            .await
+        self.files.run(|| |files| files.room()).await
     }
     /// The investigation has written down what became of this capture, so a failed one may leave with its record.
     pub(crate) async fn release_attempt(&self, capture: &CaptureIdentity) -> Result<()> {
@@ -601,7 +601,7 @@ impl
     }
 
     async fn next_eviction(&self, limit: u32) -> Result<Vec<ArchivedCapture>> {
-        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.journal.next_eviction(limit)?));
+        let work = move |files: &mut Files| Ok((files.retire_attempts()?, files.next_eviction(limit)?));
         let (retired, next) = self.files.run(|| work).await?;
         if retired {
             self.room.free();

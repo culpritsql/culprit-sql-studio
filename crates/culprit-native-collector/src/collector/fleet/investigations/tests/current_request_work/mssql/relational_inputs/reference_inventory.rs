@@ -64,8 +64,7 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
         continued.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)),
         Some(&stage)
     );
-    // Inspect only this verified nonce-owned local journal. Exact remote acknowledgement deliberately
-    // releases head pins, so head protection must be asserted before archiving that current head.
+    // Inspect only this verified nonce-owned local journal.
     let pins = rusqlite::Connection::open_with_flags(
         runtime.fixture._directory.path().join("outbox/journal.sqlite3"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -84,6 +83,9 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
     }
     drop(pins);
     let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
+    let original = &archived[&before.first.capture.observation_id];
+    assert!(!runtime.fixture.outbox.delivery().evict(original).await.unwrap(), "the incident is still open");
+    runtime.fixture.outbox.needs_room().await;
     let mut evicted = std::collections::BTreeSet::new();
     for reference in &all {
         if evicted.insert(reference.capture.observation_id.clone()) {
