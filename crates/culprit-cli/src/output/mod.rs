@@ -9,8 +9,10 @@ mod section_tests;
 mod tests;
 mod views;
 
+use std::hash::{BuildHasher, RandomState};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use clap::ValueEnum;
 use culprit_core::{Finding, Report};
@@ -175,12 +177,39 @@ pub struct Out {
 
 pub(super) struct Style(&'static str);
 
+/// Starts a mark. Unicode reserves this character for use inside a program, but a database name can still contain it.
+const MARK_START: char = '\u{fdef}';
+
+/// Marks a colour that [`Out::paint`] chose. Only [`screen`] turns it into an escape sequence. Its number is new in each
+/// process, so no name in a database can forge a mark.
+static COLOR_MARK: LazyLock<String> = LazyLock::new(|| {
+    let number = RandomState::new().hash_one(MARK_START);
+    format!("{MARK_START}{number:016x}")
+});
+
+/// Text as a terminal may get it. A control character that came with a name or a statement is written out, so only
+/// [`Out::paint`] can colour a line or move the cursor.
+pub(crate) fn screen(text: &str) -> String {
+    let mut shown = format::terminal_text(text).into_owned();
+    for style in [RESET, BOLD, DIM, RED, YELLOW, BLUE, GREEN, CYAN] {
+        shown = shown.replace(&painted(&COLOR_MARK, &style), &painted("\x1b", &style));
+    }
+    // What is left came with the text.
+    shown.replace(MARK_START, &MARK_START.escape_unicode().to_string())
+}
+
+fn painted(mark: &str, style: &Style) -> String {
+    format!("{mark}[{}m", style.0)
+}
+
+const RESET: Style = Style("0");
 pub(super) const BOLD: Style = Style("1");
 pub(super) const DIM: Style = Style("2");
 pub(super) const RED: Style = Style("31");
 pub(super) const YELLOW: Style = Style("33");
 pub(super) const BLUE: Style = Style("34");
 pub(super) const GREEN: Style = Style("32");
+pub(super) const CYAN: Style = Style("36");
 
 impl Out {
     pub fn new(format: Format) -> Out {
@@ -197,26 +226,38 @@ impl Out {
 
     pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) {
         // Non-streaming commands report the first failed document at their common flush.
-        let _ = self.delivery.write(render);
+        let _ = self.write(render);
+    }
+
+    fn write(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) -> culprit_model::Result<()> {
+        self.deliver(|writer| render(writer).map_err(|_| delivery::output_failed()))
     }
 
     pub(super) fn bytes(&self, bytes: &[u8]) -> culprit_model::Result<()> {
-        self.delivery.write(|writer| writer.write_all(bytes))
+        self.write(|writer| writer.write_all(bytes))
     }
 
     /// A long-running collector must observe a failed consumer before it starts more work.
     pub(super) fn event(&self, line: impl std::fmt::Display) -> culprit_model::Result<()> {
-        self.delivery.write(|writer| {
-            writeln!(writer, "{line}")?;
-            writer.flush()
-        })
+        self.write(|writer| writeln!(writer, "{line}"))?;
+        self.flush()
     }
 
+    /// Everything a command prints as text goes through here on its way to the terminal.
     pub(super) fn deliver<T>(
         &self,
         render: impl FnOnce(&mut dyn Write) -> culprit_model::Result<T>,
     ) -> culprit_model::Result<T> {
-        self.delivery.deliver(render)
+        self.delivery.deliver(|writer| match self.format {
+            Format::Json | Format::Sarif => render(writer),
+            Format::Text | Format::Md => {
+                let mut text = Vec::new();
+                let result = render(&mut text)?;
+                let text = screen(&String::from_utf8_lossy(&text));
+                writer.write_all(text.as_bytes()).map_err(|_| delivery::output_failed())?;
+                Ok(result)
+            }
+        })
     }
 
     pub(super) fn line(&self, text: impl std::fmt::Display) {
@@ -235,7 +276,7 @@ impl Out {
         if !self.color {
             return text.to_string();
         }
-        format!("\x1b[{}m{text}\x1b[0m", style.0)
+        format!("{}{text}{}", painted(&COLOR_MARK, &style), painted(&COLOR_MARK, &RESET))
     }
 
     pub fn format(&self) -> Format {
@@ -281,8 +322,12 @@ impl Out {
         self.paint(BLUE, text)
     }
 
+    pub fn cyan(&self, text: &str) -> String {
+        self.paint(CYAN, text)
+    }
+
     pub(super) fn json(&self, value: &impl serde::Serialize) {
-        self.document(|writer| {
+        let _ = self.delivery.write(|writer| {
             serde_json::to_writer_pretty(&mut *writer, value)?;
             writeln!(writer)
         });
@@ -290,7 +335,7 @@ impl Out {
 
     pub fn progress(&self, message: &str) {
         if self.format == Format::Text && std::io::stderr().is_terminal() {
-            eprintln!("{}", self.paint(DIM, message));
+            self.note(&self.paint(DIM, message));
         }
     }
 
@@ -300,8 +345,13 @@ impl Out {
 
     pub fn warning(&self, message: &str) {
         if matches!(self.format, Format::Text | Format::Md) {
-            let _ = writeln!(std::io::stderr(), "{message}");
+            self.note(message);
         }
+    }
+
+    /// A line beside the answer, on standard error.
+    pub fn note(&self, message: &str) {
+        let _ = writeln!(std::io::stderr(), "{}", screen(message));
     }
 
     pub fn done_with_warnings(&self, message: &str, warnings: &[String]) {
@@ -334,17 +384,13 @@ impl Out {
             }
             return;
         }
-        let _ = writeln!(stderr, "{} {}", self.paint(RED, &t!("cli.error")), error.message);
-        if let Some(hint) = &error.hint {
-            let _ = writeln!(stderr, "{} {hint}", self.paint(DIM, &t!("cli.hint")));
+        let mut lines = vec![format!("{} {}", self.paint(RED, &t!("cli.error")), error.message)];
+        lines.extend(error.hint.as_ref().map(|hint| format!("{} {hint}", self.paint(DIM, &t!("cli.hint")))));
+        lines.extend(diagnostic_lines(error.diagnostic()));
+        if immediate_operation {
+            lines.extend(culprit_model::error::local_operation_error_detail(error));
         }
-        for line in diagnostic_lines(error.diagnostic()) {
-            let _ = writeln!(stderr, "{line}");
-        }
-        if immediate_operation && let Some(detail) = culprit_model::error::local_operation_error_detail(error) {
-            let detail: String = detail.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).collect();
-            let _ = writeln!(stderr, "{detail}");
-        }
+        let _ = writeln!(stderr, "{}", screen(&lines.join("\n")));
     }
 
     pub(super) fn severity_mark(&self, s: Severity) -> String {

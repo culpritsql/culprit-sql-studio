@@ -1,6 +1,5 @@
 //! `culprit verify` (did the fix work?) and `culprit export` (share a finding or a whole scan as Markdown or HTML).
 
-use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -93,7 +92,7 @@ pub(crate) async fn verification_for_output(ws: &Workspace, args: &VerifyArgs, f
 /// Return the findings exit code if a finding you asked about is still present.
 pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Text {
-        eprintln!("{}", t!("cli.verify.rescanning", connection = &args.connection));
+        out.note(&t!("cli.verify.rescanning", connection = &args.connection));
     }
     let v = verification_for_output(ws, &args, out.format()).await?;
     match out.format() {
@@ -106,16 +105,13 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
             out.text(format_args!("{rendered}"));
         }
         Format::Text => {
-            let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-            let paint =
-                |code: &str, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
-            out.line(format_args!("{}", paint("1", &v.summary)));
+            out.line(out.bold(&v.summary));
             for f in v.findings.iter().chain(v.new_findings.iter()) {
-                let (mark, code) = match f.status {
-                    VerifyStatus::Fixed => (format!("✓ {:<7}", t!("cli.verify.fixed")), "32"),
-                    VerifyStatus::StillPresent => (format!("• {:<7}", t!("cli.verify.still")), "33"),
-                    VerifyStatus::Unknown => (format!("? {:<7}", t!("cli.verify.unknown")), "2"),
-                    VerifyStatus::New => (format!("+ {:<7}", t!("cli.verify.new")), "36"),
+                let mark = match f.status {
+                    VerifyStatus::Fixed => out.green(&format!("✓ {:<7}", t!("cli.verify.fixed"))),
+                    VerifyStatus::StillPresent => out.yellow(&format!("• {:<7}", t!("cli.verify.still"))),
+                    VerifyStatus::Unknown => out.dim(&format!("? {:<7}", t!("cli.verify.unknown"))),
+                    VerifyStatus::New => out.cyan(&format!("+ {:<7}", t!("cli.verify.new"))),
                 };
                 let impact = match (&f.before, &f.after) {
                     (Some(b), Some(a)) if b != a => format!("  {b} → {a}"),
@@ -123,13 +119,13 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
                     (_, Some(a)) => format!("  {a}"),
                     _ => String::new(),
                 };
-                out.line(format_args!("  {} {}{}", paint(code, &mark), f.title, paint("2", &impact)));
+                out.line(format_args!("  {} {}{}", mark, f.title, out.dim(&impact)));
                 if let Some(note) = &f.note {
-                    out.line(format_args!("              {}", paint("2", note)));
+                    out.line(format_args!("              {}", out.dim(note)));
                 }
             }
             let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
-            out.line(format_args!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after))));
+            out.line(out.dim(&t!("cli.verify.scans", before = before, after = after)));
         }
     }
     Ok(verification_exit(&v, &args.ids))

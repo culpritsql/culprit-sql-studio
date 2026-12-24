@@ -51,7 +51,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let connection = args.connection.ok_or_else(|| Error::invalid(t!("cli.waits.name_one")))?;
     let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds)?.seconds();
     if out.format() == Format::Text {
-        eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
+        out.note(&t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }
     let sample = ws.execution().wait_sample(&ws.connections().select(&connection)?, seconds).await?;
     let engine = ws.roster().require(&sample.engine)?;

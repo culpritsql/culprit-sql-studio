@@ -1,6 +1,6 @@
 //! Pluggable warehouse alert evaluation and outbound delivery (`culprit collect notify`).
 
-use crate::output::{Format, Out};
+use crate::output::{Format, Out, screen};
 use clap::Subcommand;
 use culprit_model::{
     error::{Error, Result},
@@ -54,7 +54,7 @@ pub(crate) async fn run(
                 if out.format() == Format::Json {
                     return Ok(true);
                 }
-                writeln!(std::io::stderr().lock(), "{}", out.yellow(notice))?;
+                writeln!(std::io::stderr().lock(), "{}", screen(&out.yellow(notice)))?;
                 Ok(false)
             };
             let options = NotifyRunOptions { dry_run, roster, announce_discard: &announce_discard };
@@ -69,7 +69,7 @@ pub(crate) async fn run(
                 );
             } else {
                 if let Some(warning) = &report.warning {
-                    eprintln!("{}", out.yellow(warning));
+                    out.note(&out.yellow(warning));
                 }
                 out.done(&t!(
                     "notify.cli.evaluated",

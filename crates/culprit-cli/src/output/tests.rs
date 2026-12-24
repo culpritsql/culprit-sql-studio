@@ -530,6 +530,33 @@ fn service_text_and_json_show_the_storage_code_without_private_detail() {
 }
 
 #[test]
+fn only_our_own_colors_reach_the_terminal() {
+    use std::io::{Read, Seek};
+    let shown = |format, name: &str| {
+        let mut file = tempfile::tempfile().unwrap();
+        let mut out = Out::plain(format, Some(file.try_clone().unwrap()));
+        out.color = format == Format::Text;
+        out.line(format_args!("{} {name}", out.red("blocked by")));
+        out.text(name);
+        out.event(name).unwrap();
+        out.bytes(name.as_bytes()).unwrap();
+        out.deliver(|writer| Ok(write!(writer, "{name}").unwrap())).unwrap();
+        out.flush().unwrap();
+        file.rewind().unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        text
+    };
+    // The last part is a forged mark: its first character without the number of this process.
+    let hostile = "it's \"app\"\u{1b}[31m\r\u{9b}2J\u{fdef}[31mshop";
+    let clean = "it's \"app\"\\u{1b}[31m\\r\\u{9b}2J\\u{fdef}[31mshop";
+    let rest = format!("{clean}{clean}\n{clean}{clean}");
+    assert_eq!(shown(Format::Text, hostile), format!("\u{1b}[31mblocked by\u{1b}[0m {clean}\n{rest}"));
+    assert_eq!(shown(Format::Md, hostile), format!("blocked by {clean}\n{rest}"));
+    assert_eq!(shown(Format::Text, "SELECT 1\r\n\tFROM t").matches("SELECT 1\n\tFROM t").count(), 5);
+}
+
+#[test]
 fn native_detail_is_only_in_immediate_text_error_output() {
     use culprit_model::error::{DatabaseCode, DatabaseFailure};
     let error = Error::database(
