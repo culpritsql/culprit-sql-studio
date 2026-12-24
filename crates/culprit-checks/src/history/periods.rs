@@ -194,7 +194,9 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     // What the scans say about a later or earlier stretch says nothing about the one that was asked for.
     let observed = points[end].0.min(r1) - points[mid].0.max(r0);
     data.recent_coverage = Some((observed / (r1 - r0).max(1.0)).clamp(0.0, 1.0));
-    data.recorded_until = (points[end].0 < r1).then(|| iso(points[end].0));
+    // A later scan holds what ran after this one, even when the period ends nearer to this one.
+    let last = end + 1 == points.len();
+    data.recorded_until = (last && points[end].0 < r1).then(|| iso(points[end].0));
     let scans = end - start + 1;
     data.periods_from_scans = Some(ReportText::worded(|| {
         t!(

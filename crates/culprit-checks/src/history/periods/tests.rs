@@ -161,6 +161,24 @@ fn scans_say_how_much_of_the_recent_period_they_saw() {
     assert_eq!(seen("2026-10-11T13:00:00Z", "2026-10-11T14:00:00Z"), (Some(0.0), Some(SCANS[2].into())));
 }
 
+/// A period can end between two scans. Then the later one holds the rest, so nothing is missing.
+#[test]
+fn a_period_that_ends_before_a_later_scan_is_recorded_to_its_end() {
+    let hours = [10, 11, 12, 13].map(|hour| {
+        let runs = f64::from(hour);
+        counters(&format!("2026-10-11T{hour}:00:00Z"), [runs * 100.0, runs], &[("a", runs * 100.0, runs, None)])
+    });
+    let recorded_until = |scans: &[Counters]| {
+        let period = |start: &str, end: &str| Period { start: start.into(), end: end.into() };
+        let recent = period("2026-10-11T11:00:00Z", "2026-10-11T12:20:00Z");
+        let data = from_scans(scans, &period("2026-10-11T10:00:00Z", &recent.start), &recent);
+        assert_eq!((data.recent.end.as_str(), data.recent_coverage), ("2026-10-11T12:00:00Z", Some(0.75)));
+        data.recorded_until
+    };
+    assert_eq!(recorded_until(&hours), None);
+    assert_eq!(recorded_until(&hours[..3]).as_deref(), Some("2026-10-11T12:00:00Z"));
+}
+
 /// A statement that left the list stopped only if its last run came before the recent period.
 #[test]
 fn a_statement_that_left_the_list_stopped_when_its_source_says_so() {
