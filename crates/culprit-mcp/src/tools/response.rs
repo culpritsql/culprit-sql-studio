@@ -125,6 +125,16 @@ mod tests {
     }
 
     #[test]
+    fn a_result_that_loses_rows_says_that_it_is_truncated() {
+        let rows: Vec<_> = (0..300).map(|n| json!([format!("{n}.{}", "long".repeat(100))])).collect();
+        let answer = sent(json!({"columns": ["note"], "rows": rows, "truncated": false}));
+        assert!(answer["rows"].as_array().unwrap().len() < 300);
+        assert_eq!((&answer["rows_total"], &answer["truncated"]), (&json!(300), &json!(true)));
+        let whole = json!({"columns": ["note"], "rows": [["a"], ["b"]], "truncated": false});
+        assert_eq!(sent(whole.clone()), whole);
+    }
+
+    #[test]
     fn a_list_inside_a_row_is_shortened_and_the_other_rows_stay() {
         let entries = vec![json!("entry".repeat(50)); 400];
         let answer = sent(json!({"sections": [{"title": "a", "entries": entries}, {"title": "b", "entries": [1]}]}));

@@ -181,7 +181,8 @@ fn keep_in_rows(record: &mut Value, list: &str, fields: &[&str]) {
 }
 
 /// Keeps the first `limit` rows of a list. If that leaves rows out, `<list>_total` beside the list says how many there
-/// were, so that nobody takes a short list for the whole one.
+/// were, so that nobody takes a short list for the whole one. A result whose `truncated` says whether it has all its rows
+/// then says that it hasn't.
 pub fn cut(record: &mut Value, list: &str, limit: usize) {
     let Some((holder, name)) = list.rsplit_once('/') else { return };
     let Some(Value::Object(holder)) = record.pointer_mut(holder) else { return };
@@ -191,6 +192,9 @@ pub fn cut(record: &mut Value, list: &str, limit: usize) {
     if total > limit {
         // A list that was already cut keeps the number of rows it had at first.
         holder.entry(format!("{name}_total")).or_insert_with(|| json!(total));
+        if let Some(truncated) = holder.get_mut("truncated").filter(|_| name == "rows") {
+            *truncated = json!(true);
+        }
     }
 }
 

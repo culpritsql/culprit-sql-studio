@@ -38,7 +38,12 @@ pub fn deadlocks(report: &DeadlockReport, policy: SqlDisclosure) -> culprit_mode
     listed.deadlocks.truncate(LISTED);
     let record = records::deadlocks(&listed, policy)?;
     let clip = |sql: &Value| sql.as_str().map(|sql| clip(sql, policy));
-    Ok(deadlocks_listed(&record, report, clip))
+    let mut answer = deadlocks_listed(&record, report, clip);
+    if report.deadlocks.len() > LISTED {
+        // Set before the answer is made to fit, which would count the rows that are left here.
+        answer["deadlocks_total"] = json!(report.deadlocks.len());
+    }
+    Ok(answer)
 }
 
 /// The fields of `record`, which its reader may see, that an agent needs. `report` only says how many there are.
@@ -196,6 +201,22 @@ mod tests {
         let record = culprit_model::present_json_value(&report, policy.advice_presentation()).unwrap();
         let own = ["count", "history", "graph_count", "database_scope_note"];
         crate::record_names::assert_from_record(&answer, &record, &own);
+    }
+
+    #[test]
+    fn a_list_of_twenty_deadlocks_says_how_many_there_were() {
+        let engine = test_engine();
+        let graph = |n: usize| {
+            let mut graph = culprit_model::deadlock::Deadlock::new(&format!("deadlock {n}"), None, vec![], vec![]);
+            culprit_model::deadlock::classify_in(engine.spec(), &mut graph);
+            graph
+        };
+        for (seen, total) in [(LISTED, Value::Null), (LISTED + 5, json!(LISTED + 5))] {
+            let report = DeadlockReport { deadlocks: (0..seen).map(graph).collect(), ..Default::default() };
+            let answer = deadlocks(&report, test_policy()).unwrap();
+            assert_eq!(answer["deadlocks"].as_array().unwrap().len(), LISTED);
+            assert_eq!(answer["deadlocks_total"], total);
+        }
     }
 
     #[test]

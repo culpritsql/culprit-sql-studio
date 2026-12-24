@@ -46,8 +46,9 @@ pub fn findings(
     policy: SqlDisclosure,
 ) -> Result<Value> {
     let published = records::published(report, policy)?;
-    let matching: Vec<&Finding> = findings::select(&published, category, min).collect();
-    let shown = matching.iter().take(limit).map(|finding| records::finding(&published, finding, FindingDetail::Listed));
+    let matching = findings::select(&published, category, min);
+    let matching = matching.map(|finding| records::finding(&published, finding, FindingDetail::Listed));
+    let matching = matching.collect::<Result<Vec<_>>>()?;
     let engine = report.snapshot().engine();
     let locked = published.locked.iter().map(|locked| {
         json!({
@@ -56,14 +57,16 @@ pub fn findings(
             "needs": locked.missing.iter().map(|missing| missing.label_for_in(engine)).collect::<Vec<_>>(),
         })
     });
-    Ok(json!({
+    let mut answer = json!({
         "scan": records::scan(&published)?,
         "workload": records::workload(&published),
         "total": matching.len(),
         "unlisted": unlisted_findings(&published.assessments),
-        "findings": shown.collect::<Result<Vec<_>>>()?,
+        "findings": matching,
         "locked": locked.collect::<Vec<_>>(),
-    }))
+    });
+    records::cut(&mut answer, "/findings", limit);
+    Ok(answer)
 }
 
 pub fn lint_sql(admitted: &ResolvedReport<'_>, findings: &[Finding], policy: SqlDisclosure) -> Result<Value> {
@@ -615,6 +618,20 @@ mod tests {
             }
         }
         assert!(warned > 0 && found > 0);
+    }
+
+    #[test]
+    fn a_short_list_of_findings_says_how_many_there_are() {
+        let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = culprit_workspace::resolve_report(&report, &roster).unwrap();
+        let policy = SqlDisclosure::redacted(source.snapshot().engine());
+        let answer = findings(&source, None, Severity::Low, 2, policy).unwrap();
+        assert_eq!(answer["findings"].as_array().unwrap().len(), 2);
+        assert_eq!(answer["findings_total"], report.findings.len());
+        let whole = findings(&source, None, Severity::Low, report.findings.len(), policy).unwrap();
+        assert_eq!(whole["findings"].as_array().unwrap().len(), report.findings.len());
+        assert!(whole.get("findings_total").is_none());
     }
 
     #[test]
