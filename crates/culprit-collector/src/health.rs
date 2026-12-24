@@ -488,7 +488,7 @@ impl CollectorHealth {
         if let Some(synthesis) = &state.synthesis {
             synthesis.write_metrics(&mut body)?;
         }
-        for schedule in state.schedules.values() {
+        for ((target, _), schedule) in &state.schedules {
             let overdue = state.source_enabled && schedule.overdue(now, state.started);
             let failed = state.source_enabled && schedule.last_failed;
             for (name, count) in [
@@ -529,8 +529,8 @@ impl CollectorHealth {
                 writeln!(body, "culprit_collector_schedule_native_coverage{{{},state=\"{state}\"}} 1", schedule.labels)
                     .map_err(|_| locate_error!(metric_error()))?;
             }
-            // A read that waits for its busy group has not been missed.
-            let waits = state.busy.get(&schedule.group).copied();
+            // A read that is held back has not been missed.
+            let waits = state.held_back(target, &schedule.group);
             for stopped in schedule.stopped.into_iter().chain(waits.filter(|_| schedule.stopped != waits)) {
                 let reason = word(stopped)?;
                 writeln!(body, "culprit_collector_schedule_stopped{{{},reason=\"{reason}\"}} 1", schedule.labels)

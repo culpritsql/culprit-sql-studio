@@ -2725,10 +2725,16 @@ available deadlock reads have no coverage line. A complete read of a source that
 `state="unavailable"`. That is no observation, and neither is a failed read. The event of a failed read in the log has
 its cause and, for a busy server, the measured value and its limit.
 
-A busy pool rests as a whole. Until one of its reads is complete again, every schedule in its admission group has the
-reason `pressure`, also one that hasn't had its turn. So `culprit_collector_schedule_overdue` without any reason means
-that a read was missed: nothing tried it, and nothing held it back on purpose. After a restart during such a rest the
-reason is back with the next attempt.
+A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
+
+- `pressure`: its pool was busy, and rests as a whole until one of its reads is complete again. After a restart during
+  such a rest the reason is back with the next attempt.
+- `cancellation-unconfirmed`: an earlier read of its admission group may still run, so the whole group is held.
+- `source-changed`: its connection leads to another database than before, so this database is held.
+
+Only a full outbox gives a schedule no reason, because every read waits for room then.
+`culprit_collector_readiness_reason{reason="outbox-full"}` shows it. Otherwise `culprit_collector_schedule_overdue`
+without any reason means that a read was missed: nothing tried it, and nothing held it back on purpose.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:

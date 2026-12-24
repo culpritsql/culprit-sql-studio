@@ -283,7 +283,7 @@ fn a_held_group_and_a_diagnosis_that_goes_stale_are_both_named_and_only_the_othe
     is(&health, true, &["diagnosis-stale"], "the poll gets its usual time after the hold");
 }
 
-fn changed(connection: &str) -> DatabaseChange {
+pub(in crate::health) fn changed(connection: &str) -> DatabaseChange {
     let engine = culprit_model::EngineId::from_static("mssql");
     let database = culprit_model::DatabaseIdentity::server(engine, "shop", "db.invalid", 1433, None);
     let found = culprit_model::DatabaseIdentity { incarnation: Some("new".into()), ..database.clone() };

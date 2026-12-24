@@ -288,7 +288,7 @@ async fn a_schedule_shows_whether_it_never_observed_found_nothing_saw_a_part_fai
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_missed_poll_a_source_that_refuses_and_a_busy_pool_look_different() {
+async fn a_missed_poll_a_source_that_refuses_a_busy_pool_and_a_hold_look_different() {
     const FOUR: Inventory =
         Inventory(&[("missed", "north"), ("refused", "north"), ("busy", "west"), ("waits", "west")]);
     let health = CollectorHealth::new(&FOUR, "alpha").unwrap();
@@ -327,6 +327,24 @@ async fn a_missed_poll_a_source_that_refuses_and_a_busy_pool_look_different() {
     report("busy", CollectionStatus::Complete);
     let [.., busy, waits] = shown();
     assert_eq!((busy, waits), (is(false, ""), is(true, "invalid-page")));
+
+    // A read of this pool may still run, so none of its databases is read.
+    let held = wait("west", 1, None);
+    health.group_wait(&held).unwrap();
+    tokio::time::advance(Duration::from_secs(600)).await;
+    let unconfirmed = "cancellation-unconfirmed";
+    let [missed, _, busy, waits] = shown();
+    assert_eq!(
+        [missed, busy, waits],
+        [is(true, ""), is(true, unconfirmed), is(true, &format!("invalid-page {unconfirmed}"))]
+    );
+    health.group_wait(&GroupWait { next: None, ..held }).unwrap();
+    assert_eq!(shown()[2], is(true, ""));
+
+    // One connection leads to another database than before. Its neighbour goes on.
+    health.source_notice(&SourceNotice::Changed(super::readiness::tests::changed("busy"))).unwrap();
+    let [.., busy, waits] = shown();
+    assert_eq!((busy, waits), (is(true, "source-changed"), is(true, "invalid-page")));
 }
 
 #[test]
