@@ -64,6 +64,7 @@ struct State {
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
     missing_columns: Option<String>,
+    unverified_columns: Option<String>,
     warehouse_sign_in: Option<String>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
@@ -257,6 +258,7 @@ impl CollectorHealth {
                 refused_diagnoses: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
+                unverified_columns: None,
                 warehouse_sign_in: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
@@ -433,6 +435,9 @@ impl CollectorHealth {
     }
     pub fn missing_columns(&self, text: Option<String>) -> Result<()> {
         self.with(|state| state.missing_columns = text)
+    }
+    pub fn unverified_columns(&self, text: Option<String>) -> Result<()> {
+        self.with(|state| state.unverified_columns = text)
     }
     pub fn warehouse_sign_in(&self, store: &str, reason: Option<String>) -> Result<()> {
         let text =

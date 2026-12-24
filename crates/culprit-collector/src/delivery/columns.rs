@@ -1,5 +1,6 @@
-//! Nothing is sent to a warehouse that lacks a table or a column, or that answers with other columns. It would take the
-//! rows without them, and rows that can't be read back as they were written are given up for good.
+//! Nothing is sent to a warehouse until it has shown every table and column, and nothing any more once it lacks one or
+//! answers with other columns. It would take the rows without them, and rows that can't be read back as they were written
+//! are given up for good.
 use super::driver::DeliveryPolicy;
 use super::operation::retry_delay_ms;
 use super::sink::TelemetrySink;
@@ -20,6 +21,7 @@ pub struct Obstacles(Arc<Mutex<Known>>);
 #[derive(Default)]
 struct Known {
     columns: Option<String>,
+    unverified: Option<String>,
     sign_in: Option<String>,
 }
 impl Obstacles {
@@ -27,13 +29,21 @@ impl Obstacles {
     pub fn columns(&self) -> Option<String> {
         self.known().columns.clone()
     }
+    /// Why the warehouse hasn't said yet which columns it has.
+    pub fn unverified_columns(&self) -> Option<String> {
+        self.known().unverified.clone()
+    }
     /// Why the last sign-in to the warehouse failed, until the warehouse answers.
     pub fn sign_in(&self) -> Option<String> {
         self.known().sign_in.clone()
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn missing(columns: &str) -> Self {
-        Self(Arc::new(Mutex::new(Known { columns: Some(columns.into()), sign_in: None })))
+        Self(Arc::new(Mutex::new(Known { columns: Some(columns.into()), ..Default::default() })))
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unanswered(reason: &str) -> Self {
+        Self(Arc::new(Mutex::new(Known { unverified: Some(reason.into()), ..Default::default() })))
     }
     fn known(&self) -> MutexGuard<'_, Known> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -42,6 +52,14 @@ impl Obstacles {
         if SignIn::of(error) == Some(SignIn::Warehouse) {
             self.known().sign_in = Some(error.message.clone());
         }
+    }
+    /// The question about the columns got no answer. What was missing before still is, and a failed sign-in says it all.
+    fn unanswered_because(&self, error: &Error) {
+        self.failed(error);
+        let mut known = self.known();
+        let is_explained = known.columns.is_some() || SignIn::of(error) == Some(SignIn::Warehouse);
+        known.unverified =
+            (!is_explained).then(|| t!("collector.ready.columns_unverified", reason = error.message.as_str()));
     }
 }
 
@@ -54,9 +72,8 @@ pub(super) struct ColumnCheck {
 }
 #[derive(Default)]
 struct Asking {
+    /// Nothing is sent before. The question is about every table, so only its answer sets this.
     complete: bool,
-    /// Nothing is sent meanwhile. The question is about every table, so only its answer ends that.
-    lacking: bool,
     failures: u32,
     not_before: Option<Instant>,
 }
@@ -65,7 +82,7 @@ impl ColumnCheck {
         &self.obstacles
     }
 
-    /// A question without an answer says nothing about the columns, so it changes nothing.
+    /// A question without an answer says nothing about the columns, so sending doesn't start.
     pub async fn allows_sending<D: RangeDomain>(
         &self,
         sink: &dyn TelemetrySink<D>,
@@ -81,9 +98,8 @@ impl ColumnCheck {
             let error = match tokio::time::timeout(limit, sink.missing_columns()).await {
                 Ok(Ok(missing)) => {
                     let error = (!missing.is_empty()).then(|| columns_missing(&missing));
-                    asking.lacking = error.is_some();
                     let columns = error.as_ref().map(|error| error.message.clone());
-                    *self.obstacles.known() = Known { columns, sign_in: None };
+                    *self.obstacles.known() = Known { columns, ..Default::default() };
                     let Some(error) = error else {
                         asking.complete = true;
                         return Ok(true);
@@ -91,17 +107,22 @@ impl ColumnCheck {
                     error
                 }
                 Ok(Err(error)) => {
-                    self.obstacles.failed(&error);
+                    self.obstacles.unanswered_because(&error);
                     error
                 }
-                Err(_) => locate_error!(DeliveryProblem::Transport.error(), "delivery.warehouse.columns_deadline"),
+                Err(_) => {
+                    let error =
+                        locate_error!(DeliveryProblem::Transport.error(), "delivery.warehouse.columns_deadline");
+                    self.obstacles.unanswered_because(&error);
+                    error
+                }
             };
             asking.failures = asking.failures.saturating_add(1);
             let delay = retry_delay_ms("columns", asking.failures, policy.retry_delay_ms, &error);
             asking.not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
             report.emit(None, Err(error))?;
         }
-        Ok(!asking.lacking)
+        Ok(false)
     }
 
     /// What the step of a range has shown about the warehouse.
@@ -113,11 +134,11 @@ impl ColumnCheck {
             Err(error) if has_other_columns(error) => {
                 let mut asking = self.asking.lock().await;
                 // The steps that were open at the same time say the same.
-                if !asking.lacking {
+                if asking.complete {
                     let failures = asking.failures.saturating_add(1);
                     let delay = retry_delay_ms("columns", failures, policy.retry_delay_ms, error);
                     let not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
-                    *asking = Asking { complete: false, lacking: true, failures, not_before };
+                    *asking = Asking { complete: false, failures, not_before };
                     let text = t!("collector.ready.columns_differ", reason = error.message.as_str());
                     self.obstacles.known().columns = Some(text);
                 }

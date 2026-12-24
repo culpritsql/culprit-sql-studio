@@ -326,6 +326,8 @@ pub struct ScriptedWarehouse {
     pub refusals: AtomicUsize,
     /// Nobody can sign in to it, so it isn't asked anything.
     pub signed_out: AtomicBool,
+    /// The question about its columns stays open until its time limit.
+    pub silent: AtomicBool,
     /// Ranges with rows in a table where somebody changed the type of a column.
     pub changed: Mutex<BTreeSet<String>>,
     /// What its tables lack. None means that it doesn't answer the question.
@@ -351,6 +353,7 @@ impl ScriptedWarehouse {
             busy: None,
             refusals: AtomicUsize::new(0),
             signed_out: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
             changed: Mutex::default(),
             missing: Mutex::new(Some(vec![])),
             started: Instant::now(),
@@ -413,6 +416,9 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     }
     async fn missing_columns(&self) -> Result<Vec<String>> {
         self.sign_in()?;
+        if self.silent.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if !self.changed.lock().unwrap().is_empty() {
             return Ok(vec!["Findings.Count (long)".into()]);
         }

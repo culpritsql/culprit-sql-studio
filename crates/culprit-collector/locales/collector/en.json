@@ -38,6 +38,7 @@
   "collector.ready.archive_silent": "The archive hasn't answered for {waited}. Reads go on while the outbox has room.",
   "collector.ready.columns_differ": "{reason} Nothing is sent until the tables have the columns that `culprit collect schema` prints. Delivery goes on by itself then.",
   "collector.ready.columns_missing": "The warehouse lacks what delivery writes, so nothing is sent. Missing: {missing}. `culprit collect schema` prints every table with its columns. Delivery goes on by itself once they are there.",
+  "collector.ready.columns_unverified": "Nothing is sent yet, because the warehouse hasn't said which tables and columns it has. {reason} Delivery asks again after at most five minutes and goes on by itself.",
   "collector.ready.delivery_behind": "{count} archived captures aren't in {store} yet, so check {store}. The archive keeps them and takes new ones.",
   "collector.ready.delivery_oldest": "The oldest has waited {waited}.",
   "collector.ready.delivery_set_aside": "Archived captures that delivery to {store} has set aside: {count}. It doesn't come back to them by itself. The log names the rule for each. Remove the cause, stop the collector and run `culprit collect service send-again`. The next start sends them again.",

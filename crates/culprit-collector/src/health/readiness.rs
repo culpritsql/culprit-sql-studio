@@ -55,6 +55,7 @@ reason_codes! {
     ArchiveSilent, "archive-silent", false;
     WarehouseSignIn, "warehouse-sign-in", false;
     ColumnsMissing, "columns-missing", false;
+    ColumnsUnverified, "columns-unverified", false;
     DeliveryBehind, "delivery-behind", false;
     DeliverySetAside, "delivery-set-aside", false;
     ArchiveBehind, "archive-behind", false;
@@ -125,6 +126,7 @@ impl State {
         reasons.extend(self.outbox_reasons(now));
         reasons.extend(self.warehouse_sign_in.clone().map(|text| Reason::new(ReasonCode::WarehouseSignIn, text)));
         reasons.extend(self.missing_columns.clone().map(|text| Reason::new(ReasonCode::ColumnsMissing, text)));
+        reasons.extend(self.unverified_columns.clone().map(|text| Reason::new(ReasonCode::ColumnsUnverified, text)));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));
         reasons.extend(self.held_groups(now));

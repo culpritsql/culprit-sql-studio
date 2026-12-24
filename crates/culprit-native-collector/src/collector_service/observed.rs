@@ -153,6 +153,7 @@ impl HealthSources {
             }
             health.archive_backlog(self.backlogs.archive.backlog().await?)?;
             health.missing_columns(self.obstacles.columns())?;
+            health.unverified_columns(self.obstacles.unverified_columns())?;
             health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
             health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())?;
             tokio::select! {

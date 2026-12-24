@@ -236,20 +236,45 @@ async fn nothing_is_sent_until_the_warehouse_has_every_column_and_no_restart_is_
     assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
 }
 
+/// No answer may hide a missing column, so it doesn't start anything. Each range is sent once when the answer is complete.
 #[tokio::test(start_paused = true)]
-async fn a_warehouse_that_does_not_say_which_columns_it_has_gets_its_ranges() {
+async fn nothing_is_sent_before_the_warehouse_has_answered_once_that_it_has_every_column() {
     let root = tempfile::tempdir().unwrap();
     let store = ScriptedStore::new();
     let outbox = ScriptedOutbox::new(&store);
     let ranges = captures(1..=3);
     let warehouse = ScriptedWarehouse::arriving_after(0);
-    *warehouse.missing.lock().unwrap() = None;
+    let answers = |missing: Option<&[&str]>| {
+        *warehouse.missing.lock().unwrap() = missing.map(|names| names.iter().map(|name| (*name).into()).collect());
+    };
+    answers(None);
     let mut machine = Machine::new(root.path());
     let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
     outbox.finish(ranges.clone());
-    run(&mut worker, sleep(secs(200))).await.0.unwrap();
-    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
-    assert_eq!(worker.obstacles().columns(), None);
+    let sent = || ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
+    let script = async {
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.columns()), (vec![0, 0, 0], None));
+        assert!(outbox.is_empty(), "the archive goes on");
+        let text = obstacles.unverified_columns().expect("the reason");
+        assert!(text.contains(&DeliveryProblem::Transport.error().message), "{text}");
+        warehouse.silent.store(true, Ordering::SeqCst);
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.unverified_columns()), (vec![0, 0, 0], Some(text)), "it doesn't even refuse");
+        warehouse.silent.store(false, Ordering::SeqCst);
+        answers(Some(&["Findings"]));
+        sleep(secs(600)).await;
+        assert_eq!((sent(), obstacles.unverified_columns()), (vec![0, 0, 0], None));
+        assert!(obstacles.columns().is_some());
+        answers(Some(&[]));
+        sleep(secs(600)).await;
+    };
+    run(&mut worker, script).await.0.unwrap();
+    assert_eq!((sent(), obstacles.columns(), obstacles.unverified_columns()), (vec![1, 1, 1], None, None));
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
 }
 
 /// Every range would be given up in turn, or the process would end, although one table explains all of them. What still
@@ -320,6 +345,7 @@ async fn a_failed_sign_in_to_the_warehouse_ends_nothing_and_is_named_until_it_an
             outbox.finish(ranges.to_vec());
             sleep(secs(600)).await;
             assert_eq!(obstacles.sign_in().as_deref(), Some("no token"), "step {step}");
+            assert_eq!(obstacles.unverified_columns(), None, "one reason is enough");
             assert!(outbox.is_empty(), "the archive goes on");
             warehouse.signed_out.store(false, Ordering::SeqCst);
             sleep(secs(600)).await;
