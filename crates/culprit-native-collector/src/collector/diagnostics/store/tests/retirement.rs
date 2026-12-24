@@ -7,7 +7,11 @@ use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
 use culprit_evidence::delivery::mutations::Fence;
-use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
 };
@@ -241,6 +245,23 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
         )
         .unwrap();
     assert!(json.is_none());
+}
+
+/// The start goes on without such a sample. For evidence of an earlier incident it is the journal's own limit.
+#[tokio::test]
+async fn a_sample_with_more_rows_than_the_journal_keeps_is_an_object_that_is_too_large() {
+    let mut fixture = Fixture::new().await;
+    let (_, native) = fixture.native(vec![activity("42")], 0).await;
+    let mut large = fixture.recovered(&native).await;
+    let (_, row) = large.rows.remove(0);
+    let copies = u32::try_from(MAX_RESTORED_INPUT_BYTES / serde_json::to_vec(&row).unwrap().len() + 1).unwrap();
+    large.rows = (0..copies).map(|ordinal| (ordinal, row.clone())).collect();
+    let SourceObservation::Activity { snapshot, .. } = &mut large.source.observation else { panic!("no activity") };
+    (snapshot.native_rows, snapshot.observations) = (copies, copies);
+    let pending = fixture.files.restore_diagnostic_input(large.clone()).unwrap_err();
+    assert_eq!(pending.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    let evidence = fixture.files.cache_diagnostic_evidence(large).unwrap_err();
+    assert_eq!(evidence.detail, Some(ErrorDetail::Outbox(OutboxProblem::Capacity)));
 }
 
 #[tokio::test]

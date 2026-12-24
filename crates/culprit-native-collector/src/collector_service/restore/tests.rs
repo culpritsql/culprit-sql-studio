@@ -9,17 +9,21 @@ use crate::collector::{
     },
     outbox::{DiagnosticInputState, OutboxDelivery},
 };
+use culprit_collector_host::outbox::{records::diagnostics::MAX_CHECKPOINT_BYTES, room::DIAGNOSIS};
 use culprit_core::{evidence::CommittedRange, telemetry::*};
 use culprit_evidence::delivery::heads::capture_reference;
 use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
-use culprit_model::{CaptureIdentity, Error, ErrorDetail, coverage::StateSourceCoverage, plan::digest};
-use culprit_protocol::OutboxLimits;
+use culprit_model::{
+    CaptureIdentity, Error, ErrorDetail, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
+};
+use culprit_protocol::{DiagnosisRefusal, OutboxLimits};
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use tokio::time::{Instant, timeout};
 
 /// Every read goes through it, so a test decides what else happens at that moment.
 #[derive(Clone, Default)]
@@ -105,6 +109,16 @@ impl Before {
     async fn archive(&self, capture: &CaptureIdentity) -> CommittedRange {
         archive(&self.store, &self.owner, &self.outbox, capture, &self.contract).await
     }
+    async fn diagnose(&mut self) {
+        drain_pending(&mut self.outbox, &policies(), &CancellationToken::new(), Some(&self.store)).await.unwrap();
+        self.deliver(&self.outbox.delivery()).await;
+    }
+    /// The archive gets everything that is ready.
+    async fn deliver(&self, queue: &OutboxDelivery) {
+        for waiting in queue.next_archive(100).await.unwrap() {
+            queue.mark_archived(&self.commit(queue, &waiting).await).await.unwrap();
+        }
+    }
     async fn commit(&self, queue: &OutboxDelivery, capture: &str) -> CommittedRange {
         let prepared = queue.prepare(capture, self.contract.clone(), vec![]).await.unwrap();
         let head = self.store.checkpoint_head().await.unwrap();
@@ -127,6 +141,9 @@ async fn queue(root: &Path, name: &str, limits: OutboxLimits, store: &ObjectReco
 fn policies() -> DiagnosticPolicies {
     DiagnosticPolicies::from_inventory(&inventory(), "alpha").unwrap()
 }
+fn up_to(max_bytes: u64) -> OutboxLimits {
+    OutboxLimits { max_bytes, ..OutboxLimits::default() }
+}
 async fn used(outbox: &Outbox) -> u64 {
     outbox.status(1, None).await.unwrap().charged_bytes
 }
@@ -146,6 +163,62 @@ async fn states(outbox: &Outbox, samples: &[&CommittedRange]) -> Vec<DiagnosticI
 }
 fn problem(error: Error) -> Option<ErrorDetail> {
     error.detail
+}
+
+/// For everything that the archive gives back, and one diagnosis.
+async fn needed(before: &Before) -> u64 {
+    let mut roomy = before.replacement("roomy", OutboxLimits::default()).await;
+    let mut restoration = plan(&roomy, &before.store).await;
+    advance(&mut restoration, &mut roomy, &before.store).await.unwrap();
+    assert!(restoration.is_finished());
+    DIAGNOSIS.bytes + used(&roomy).await
+}
+/// The second sample would leave the first no room for the checkpoint that its diagnosis writes.
+async fn too_small_for_the_second(before: &Before) -> OutboxLimits {
+    up_to(needed(before).await + MAX_CHECKPOINT_BYTES as u64 - 1)
+}
+
+#[tokio::test]
+async fn a_full_queue_goes_on_with_the_sample_that_it_had_no_room_for() {
+    use DiagnosticInputState::{Missing, Pending};
+    let mut before = Before::new().await;
+    before.sample(0).await;
+    before.diagnose().await;
+    let (first, second) = (before.sample(1).await, before.sample(2).await);
+    let tight = too_small_for_the_second(&before).await;
+    let mut outbox = before.replacement("tight", tight).await;
+    let mut restoration = plan(&outbox, &before.store).await;
+    for _ in 0..2 {
+        let refused = advance(&mut restoration, &mut outbox, &before.store).await.unwrap_err();
+        assert_eq!(problem(refused), Some(ErrorDetail::Outbox(OutboxProblem::BytesFull)));
+        assert_eq!(states(&outbox, &[&first, &second]).await, [Pending, Missing]);
+        assert!(!restoration.is_finished());
+        let heads = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
+        assert_eq!(heads.checkpoints.len(), 1, "the last diagnosis comes before every sample");
+    }
+    outbox.set_limits(&OutboxLimits::default()).await.unwrap();
+    advance(&mut restoration, &mut outbox, &before.store).await.unwrap();
+    assert_eq!(states(&outbox, &[&first, &second]).await, [Pending, Pending]);
+    assert!(restoration.is_finished());
+}
+
+/// It stays in the archive for a queue with higher limits.
+#[tokio::test]
+async fn a_sample_that_no_empty_queue_has_room_for_is_named_once_and_stops_no_other() {
+    use DiagnosticInputState::{Missing, Pending};
+    let mut before = Before::new().await;
+    let large = before.sample(0).await;
+    let needed = needed(&before).await;
+    let small = before.empty_sample(1).await;
+    let mut outbox = before.replacement("tight", up_to(needed - 1)).await;
+    let mut restoration = plan(&outbox, &before.store).await;
+    advance(&mut restoration, &mut outbox, &before.store).await.unwrap();
+    assert!(restoration.is_finished());
+    assert_eq!(states(&outbox, &[&large, &small]).await, [Missing, Pending]);
+    let name = large.manifest().source.target.name().to_owned();
+    let expected = [((name, DiagnosisRefusal::HistoryMissing), 1)].into();
+    assert_eq!(outbox.delivery().refused_diagnoses(), expected);
+    assert_eq!(before.undiagnosed().await, 2);
 }
 
 #[tokio::test]
@@ -231,6 +304,46 @@ async fn finish(
     cancellation: &CancellationToken,
 ) -> Result<()> {
     finish_pending(outbox, restoration, &policies(), &before.store, has_fleet, max_work, cancellation).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn delivery_makes_the_room_for_the_rest_and_a_fleet_takes_over_from_there() {
+    for has_fleet in [true, false] {
+        let mut before = Before::new().await;
+        before.sample(0).await;
+        before.sample(1).await;
+        let tight = too_small_for_the_second(&before).await;
+        let mut outbox = before.replacement("tight", tight).await;
+        let mut restoration = plan(&outbox, &before.store).await;
+        outbox.begin_diagnostic_epoch(&before.owner, restoration.high_sequence).await.unwrap();
+        let (delivery, ended, start) = (outbox.delivery(), CancellationToken::new(), Instant::now());
+        let deliver = async {
+            while !delivery.next_archive(1).await.unwrap().is_empty() || before.undiagnosed().await > 0 {
+                before.deliver(&delivery).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            std::future::pending::<()>().await
+        };
+        let work = finish(&before, &mut outbox, &mut restoration, (has_fleet, None), &ended);
+        let result = tokio::select! {
+            result = timeout(ANALYZE_AGAIN_AFTER * 3, work) => result,
+            () = deliver => unreachable!(),
+        };
+        match result {
+            Ok(result) => {
+                assert!(has_fleet, "nothing else would return to a diagnosis");
+                result.unwrap();
+                assert!(start.elapsed() < ANALYZE_AGAIN_AFTER, "it hears about the room");
+            }
+            Err(_) => assert!(!has_fleet),
+        }
+        assert!(restoration.is_finished());
+        before.deliver(&delivery).await;
+        assert_eq!(before.undiagnosed().await, 0);
+        ended.cancel();
+        let stopped = finish(&before, &mut outbox, &mut restoration, (false, None), &ended);
+        timeout(Duration::from_secs(1), stopped).await.expect("it stops with the service").unwrap();
+    }
 }
 
 #[tokio::test(start_paused = true)]

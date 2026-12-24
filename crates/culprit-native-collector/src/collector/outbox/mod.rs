@@ -129,7 +129,11 @@ struct ReservationLinks<'a> {
     binding: Option<&'a completed_capture::CaptureBinding>,
 }
 
-fn queue_room(conn: &repository::JournalRead<'_>, limits: &OutboxLimits, poll: Option<Space>) -> Result<QueueRoom> {
+pub(crate) fn queue_room(
+    conn: &repository::JournalRead<'_>,
+    limits: &OutboxLimits,
+    poll: Option<Space>,
+) -> Result<QueueRoom> {
     QueueRoom::read(conn, limits, DIAGNOSTIC_CONTROLLER_VERSION, poll)
 }
 

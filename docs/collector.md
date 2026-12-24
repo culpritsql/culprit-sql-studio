@@ -2615,7 +2615,8 @@ reports the event `outbox-full` with the limit that ran out: `captures-full` or 
 Whatever the outbox keeps about its captures counts towards its bytes.
 At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
 collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases
-again.
+again. A sample that is too large even for an empty outbox stays in the archive, and the service reports the event
+`diagnosis-refused`.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
@@ -2645,10 +2646,10 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows
   them. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
   isn't recorded; if a later sample still shows it, it starts there.
-- `history-missing`: the archive answers, but an object that the diagnosis needs is gone or doesn't match its digest.
-  Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question about
-  it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost object
-  before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
+- `history-missing`: the archive answers, but an object that the diagnosis needs is gone, too large or doesn't match its
+  digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
+  about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
+  object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - Any other reason is the rule that the sample broke.
 
 The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it

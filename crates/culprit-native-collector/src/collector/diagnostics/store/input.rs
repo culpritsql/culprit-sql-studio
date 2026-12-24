@@ -1,4 +1,6 @@
 use super::*;
+use crate::collector::outbox::queue_room;
+use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -590,19 +592,22 @@ impl CaptureStore {
         }
         let encoded = encode(&input.rows)?;
         let checksum = restored_checksum(&input.parent, &input.source, input.investigation.as_ref(), &encoded)?;
+        let pending = installation != InputInstallation::EvidenceOnly;
         if encoded.len() > MAX_RESTORED_INPUT_BYTES {
-            return Err(locate_error!(problem(OutboxProblem::Capacity)));
+            return Err(if pending { too_large() } else { locate_error!(problem(OutboxProblem::Capacity)) });
         }
         let parent_json = encode(&input.parent)?;
         let source_json = encode(&input.source)?;
         let lifecycle = self.lifecycle;
+        let limits = self.journal.limits().clone();
         self.journal.with_accounted_tx(|tx| {
             if let InputInstallation::Pending { generation } = installation
                 && super::retirement::generation(tx)? != generation
             {
                 return Ok(HistoryStep::Stale(locate_error!(DeliveryProblem::Conflict.error())));
             }
-            stored::restore_input(
+            let room = queue_room(tx, &limits, None)?;
+            let added = stored::restore_input(
                 tx,
                 lifecycle,
                 stored::RestoredBody {
@@ -616,7 +621,7 @@ impl CaptureStore {
                     },
                     encoded: &encoded,
                     checksum: &checksum,
-                    evidence_only: installation == InputInstallation::EvidenceOnly,
+                    evidence_only: !pending,
                 },
                 |parent, source| {
                     if decode::<DiagnosticCaptureRef>(parent)? != input.parent
@@ -627,6 +632,9 @@ impl CaptureStore {
                     Ok(())
                 },
             )?;
+            if pending {
+                admit_restored(&room, Space { captures: 0, bytes: added })?;
+            }
             if let Some(holder) = holder {
                 super::original_history::hold(tx, holder, &input.parent.capture.observation_id)?;
             }
@@ -634,6 +642,19 @@ impl CaptureStore {
             Ok(HistoryStep::Saved(()))
         })
     }
+}
+
+/// Whoever waits for room has to get it at some time.
+fn admit_restored(room: &QueueRoom, body: Space) -> Result<()> {
+    if !room.could_admit(Entrant::Restored, body) {
+        return Err(too_large());
+    }
+    room.admit(Entrant::Restored, body)
+}
+
+/// The same error as for an object of the archive that is more than its reader may take at once.
+fn too_large() -> Error {
+    locate_error!(DeliveryProblem::Capacity.error())
 }
 
 fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: InputInstallation) -> Result<()> {
