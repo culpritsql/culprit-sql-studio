@@ -1125,6 +1125,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
             ("kind".into(), "btree".into()),
             ("indisunique".into(), "false".into()),
             ("indisprimary".into(), "false".into()),
+            ("indisexclusion".into(), "false".into()),
             ("indisready".into(), "true".into()),
             ("native_valid".into(), "true".into()),
             ("native_live".into(), "true".into()),

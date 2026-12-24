@@ -195,6 +195,10 @@ pub struct IndexStat {
     pub filter: Option<String>,
     pub is_unique: bool,
     pub is_primary_key: bool,
+    /// Whether it enforces an exclusion constraint (PostgreSQL), which needs it whether or not anything reads it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_exclusion: bool,
     pub is_clustered: bool,
     /// The provider observed that the optimizer cannot use this index.
     pub is_disabled: bool,
@@ -214,7 +218,7 @@ pub struct IndexStat {
     pub definition: Option<String>,
     /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
     /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
-    /// see, or its usage counters started over (`counters_since`), or the scans since then couldn't list the indexes.
+    /// see, or its usage counters started since (`counters_since`), or the scans since then couldn't list the indexes.
     /// Its usage counters cover the time since at least.
     /// `None`: as old as the counters, as far as anyone knows.
     pub created_at_latest: Option<String>,
@@ -226,11 +230,12 @@ pub struct IndexStat {
     /// defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
     /// the other. `None` when every key uses the defaults, or the engine has no such thing.
     pub opclasses: Option<Vec<String>>,
-    /// The latest its usage counters may have started over (UTC), when a scan saw them shrink or vanish since the scan
-    /// before without the server restarting: a database taken offline, restored or failed over (SQL Server keeps index
-    /// usage per database), an ALTER or OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about
-    /// the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
-    /// counters as well. `None`: as old as the server's counters, as far as anyone knows.
+    /// The latest its usage counters may have started (UTC): what the read of the counters proves (PostgreSQL, SQL
+    /// Server), or when a scan saw them shrink or vanish since the scan before without the server restarting: a
+    /// database taken offline, restored or failed over (SQL Server keeps index usage per database), an ALTER or
+    /// OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about the time before it;
+    /// `created_at_latest` moves to it too, so a check that waits for a young index waits for these counters as well.
+    /// `None`: as old as the server's counters, as far as anyone knows.
     pub counters_since: Option<String>,
     // Predicate relationships retained before shared-copy literal redaction; absent on ordinary collected indexes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

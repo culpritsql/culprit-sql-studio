@@ -2357,6 +2357,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         filter: None,
                         is_unique: false,
                         is_primary_key: false,
+                        is_exclusion: false,
                         is_clustered: false,
                         is_disabled: false,
                         state: None,

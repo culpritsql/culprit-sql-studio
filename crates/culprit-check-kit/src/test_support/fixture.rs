@@ -457,6 +457,7 @@ fn index(table: &str, name: &str, columns: &[&str]) -> IndexStat {
         filter: None,
         is_unique: false,
         is_primary_key: false,
+        is_exclusion: false,
         is_clustered: false,
         is_disabled: false,
         state: None,

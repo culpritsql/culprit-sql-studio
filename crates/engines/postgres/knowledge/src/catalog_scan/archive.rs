@@ -121,6 +121,7 @@ mod tests {
                     ("native_valid".into(), "t".into()),
                     ("indisready".into(), "t".into()),
                     ("indisprimary".into(), "f".into()),
+                    ("indisexclusion".into(), "f".into()),
                     ("indisunique".into(), "f".into()),
                     ("expressions_md5".into(), "recorded".into()),
                 ]
@@ -135,8 +136,15 @@ mod tests {
     #[test]
     fn archived_indexes_require_their_recorded_key_shape_and_flags() {
         let archive = Archive::default();
-        for field in ["native_options", "native_key_count", "indisprimary", "indisunique", "indisready", "native_valid"]
-        {
+        for field in [
+            "native_options",
+            "native_key_count",
+            "indisprimary",
+            "indisexclusion",
+            "indisunique",
+            "indisready",
+            "native_valid",
+        ] {
             let mut row = recorded_index();
             let projected = archive.indexes([Some(&row)]);
             let [(_, Row::Index(index))] = &projected.rows[..] else { panic!("complete index") };

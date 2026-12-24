@@ -1170,6 +1170,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         filter: None,
         is_unique: false,
         is_primary_key: false,
+        is_exclusion: false,
         is_clustered: false,
         is_disabled: false,
         state: None,

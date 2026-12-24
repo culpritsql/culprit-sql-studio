@@ -171,6 +171,7 @@ impl MssqlIndexSnapshot {
                 filter: presentation.filter,
                 is_unique: index.unique,
                 is_primary_key: index.primary_key,
+                is_exclusion: false,
                 is_clustered: matches!(index.type_code, 1 | 5),
                 is_disabled: index.disabled,
                 state: None,

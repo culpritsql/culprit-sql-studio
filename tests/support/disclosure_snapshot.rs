@@ -122,6 +122,7 @@ fn plant_catalog(snapshot: &mut SnapshotDraft) {
         filter: Some(format!("({condition})")),
         is_unique: false,
         is_primary_key: false,
+        is_exclusion: false,
         is_clustered: false,
         is_disabled: false,
         state: None,

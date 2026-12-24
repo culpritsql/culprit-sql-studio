@@ -257,3 +257,35 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
     );
     assert_eq!(next.queries(), 0);
 }
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_index_counters_are_dated_by_their_last_reset() {
+    use culprit_postgres_knowledge::{probe, reads::catalog};
+    let admin = connector().connect_unconfigured().await.unwrap().into_fixture_client();
+    let setup = "CREATE TABLE public.counted_indexes (id int PRIMARY KEY, room int, note text,
+                     CONSTRAINT counted_room EXCLUDE USING btree (room WITH =));
+                 CREATE INDEX counted_note ON public.counted_indexes (note)";
+    admin.batch_execute(&crate::rows::tagged(setup)).await.unwrap();
+    let owner = crate::DRIVER.roster().require(&culprit_postgres_portable::ID).unwrap();
+    let mut dates = Vec::new();
+    for reset in [None, Some("pg_stat_reset()"), Some("pg_stat_reset_single_table_counters('counted_note'::regclass)")]
+    {
+        if let Some(reset) = reset {
+            admin.simple_query(&crate::rows::tagged(&format!("SELECT {reset}"))).await.unwrap();
+        }
+        let mut reader = session(CollectionBudget::default());
+        let row = reader.query(&probe::probe_sql(), 1).await.unwrap().remove(0);
+        let probe = probe::decode_probe(&row, "127.0.0.1", owner).probe;
+        let indexes = catalog::indexes(&mut reader, &probe).await.unwrap();
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        let index = |name: &str| indexes.iter().find(|index| index.name == name).unwrap();
+        assert!(index("counted_room").is_exclusion);
+        assert!(!index("counted_note").is_exclusion && !index("counted_indexes_pkey").is_exclusion);
+        let since = index("counted_note").counters_since.clone().expect("a start for every counted index");
+        assert!(indexes.iter().all(|index| index.reads.is_none() || index.counters_since.as_ref() == Some(&since)));
+        dates.push(since);
+    }
+    // A reset of one index moves the start of all of them, never back.
+    assert!(dates[0] < dates[1] && dates[1] < dates[2], "{dates:?}");
+    admin.batch_execute(&crate::rows::tagged("DROP TABLE public.counted_indexes")).await.unwrap();
+}

@@ -499,6 +499,7 @@ pub(crate) fn project_index(
         filter,
         is_unique: row.unique,
         is_primary_key: primary,
+        is_exclusion: false,
         // A WITHOUT ROWID table is stored in its primary key's b-tree.
         is_clustered: primary && without_rowid,
         is_disabled: false,

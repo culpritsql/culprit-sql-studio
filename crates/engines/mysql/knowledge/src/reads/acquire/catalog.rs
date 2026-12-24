@@ -219,6 +219,7 @@ pub async fn indexes(
             filter: None,
             is_unique: unique,
             is_primary_key: primary,
+            is_exclusion: false,
             is_clustered: clustered,
             is_disabled: first.text("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
             state: None,

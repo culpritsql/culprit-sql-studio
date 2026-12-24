@@ -122,6 +122,20 @@ pub fn partition_parent(alias: &str) -> String {
     )
 }
 
+/// Since when this server's counters of the connected database have counted at least. `stats_reset` moves with every
+/// reset, also of a single index. From PostgreSQL 15 it is NULL until the first one, and again after a crash has
+/// discarded the statistics. The oldest time in them was then recorded since. A shared catalog keeps its own.
+fn counted_since(version_num: u32) -> String {
+    let scanned = if version_num >= 160_000 { ", pg_stat_get_lastscan(r.oid)" } else { "" };
+    iso_micros(&format!(
+        "coalesce((SELECT d.stats_reset FROM pg_stat_database d WHERE d.datname = current_database()),
+                  (SELECT min(least(pg_stat_get_last_vacuum_time(r.oid), pg_stat_get_last_autovacuum_time(r.oid),
+                                    pg_stat_get_last_analyze_time(r.oid), pg_stat_get_last_autoanalyze_time(r.oid){scanned}))
+                   FROM pg_class r WHERE r.relkind IN ('r', 't', 'm', 'i') AND NOT r.relisshared),
+                  now())"
+    ))
+}
+
 pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Option<usize>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
     // An index being built or rebuilt by CREATE/REINDEX CONCURRENTLY has indisvalid = false until the build finishes;
@@ -146,7 +160,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
     let sql = format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
-                x.indisunique, x.indisprimary, x.indisready, {usable} AS usable,
+                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {usable} AS usable,
                 (SELECT string_agg(
                     CASE WHEN x.indkey[k - 1] <> 0
                          THEN (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1])
@@ -173,7 +187,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                 {partition_of} AS partition_of,
                 {filter} AS filter,
                 i.relpages::bigint * current_setting('block_size')::bigint AS estimated_bytes,
-                s.idx_scan, {last_read} AS last_read,
+                s.idx_scan, {last_read} AS last_read, {counted_since} AS counted_since,
                 {definition} AS definition,
                 x.indexrelid::text AS index_oid, x.indrelid::text AS table_oid,
                 x.indkey::text AS native_keys, x.indnkeyatts::text AS native_key_count,
@@ -191,6 +205,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
            AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
            AND t.relkind IN ('r', 'm', 'p')",
         partition_of = partition_parent("i"),
+        counted_since = counted_since(version_num),
     );
     match limit {
         Some(limit) => format!("{sql} LIMIT {limit}"),
@@ -350,6 +365,7 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         "kind",
         "indisunique",
         "indisprimary",
+        "indisexclusion",
         "indisready",
         "native_valid",
         "native_live",
@@ -409,6 +425,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         filter: optional("filter"),
         is_unique: flag("indisunique"),
         is_primary_key: flag("indisprimary"),
+        is_exclusion: flag("indisexclusion"),
         is_clustered: false,
         is_disabled: !flag("usable"),
         state: None,
@@ -425,7 +442,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         created_at_latest: None,
         partition_of: optional("partition_of"),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
-        counters_since: None,
+        counters_since: number("idx_scan").and(optional("counted_since")),
     }
 }
 
@@ -515,6 +532,7 @@ pub fn project_archived_index(
         filter,
         is_unique: recorded_flag(properties, "indisunique")?,
         is_primary_key: recorded_flag(properties, "indisprimary")?,
+        is_exclusion: recorded_flag(properties, "indisexclusion")?,
         is_clustered: false,
         is_disabled: !(valid && ready),
         state: None,

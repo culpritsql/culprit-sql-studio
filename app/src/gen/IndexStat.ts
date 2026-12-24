@@ -7,7 +7,11 @@ export type IndexStat = {
 /**
  * What only this index's own engine knows about it.
  */
-native?: NativeIndexFacts, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, is_clustered: boolean, 
+native?: NativeIndexFacts, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, 
+/**
+ * Whether it enforces an exclusion constraint (PostgreSQL), which needs it whether or not anything reads it.
+ */
+is_exclusion?: boolean, is_clustered: boolean, 
 /**
  * The provider observed that the optimizer cannot use this index.
  */
@@ -27,7 +31,7 @@ has_statistics: boolean | null, size_bytes: number | null, reads: number | null,
 /**
  * The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
  * scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
- * see, or its usage counters started over (`counters_since`), or the scans since then couldn't list the indexes.
+ * see, or its usage counters started since (`counters_since`), or the scans since then couldn't list the indexes.
  * Its usage counters cover the time since at least.
  * `None`: as old as the counters, as far as anyone knows.
  */
@@ -45,10 +49,11 @@ partition_of: string | null,
  */
 opclasses: Array<string> | null, 
 /**
- * The latest its usage counters may have started over (UTC), when a scan saw them shrink or vanish since the scan
- * before without the server restarting: a database taken offline, restored or failed over (SQL Server keeps index
- * usage per database), an ALTER or OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about
- * the time before it; `created_at_latest` moves to it too, so a check that waits for a young index waits for these
- * counters as well. `None`: as old as the server's counters, as far as anyone knows.
+ * The latest its usage counters may have started (UTC): what the read of the counters proves (PostgreSQL, SQL
+ * Server), or when a scan saw them shrink or vanish since the scan before without the server restarting: a
+ * database taken offline, restored or failed over (SQL Server keeps index usage per database), an ALTER or
+ * OPTIMIZE of its table (MySQL), a statistics reset. No reads says nothing about the time before it;
+ * `created_at_latest` moves to it too, so a check that waits for a young index waits for these counters as well.
+ * `None`: as old as the server's counters, as far as anyone knows.
  */
 counters_since: string | null, filter_facts?: IndexFilterFacts, };

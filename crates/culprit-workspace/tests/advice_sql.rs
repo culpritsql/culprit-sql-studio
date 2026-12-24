@@ -55,6 +55,7 @@ fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_cor
             include: vec![],
             filter: None,
             is_primary_key: false,
+            is_exclusion: false,
             is_unique: false,
             is_clustered: false,
             is_disabled: false,

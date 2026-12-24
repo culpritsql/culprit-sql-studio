@@ -236,6 +236,7 @@ pub fn redact_index_stat<'a>(
         filter,
         is_unique,
         is_primary_key,
+        is_exclusion,
         is_clustered,
         is_disabled,
         state,
@@ -260,7 +261,7 @@ pub fn redact_index_stat<'a>(
         *key = redact_key_for_grammar(key, grammar);
     }
     public((state, maintained, has_statistics, size_bytes, reads, writes, seeks, scans, lookups, last_read));
-    public((created_at_latest, opclasses, counters_since));
+    public((is_exclusion, created_at_latest, opclasses, counters_since));
     redact_partition_parent(partition_of, grammar);
     let redact_expr = |text: &str| culprit_model::sql::redact_expression_for_grammar(text, grammar);
     let redact_stmt = |text: &str| culprit_model::sql::redact_sql_for_grammar(text, grammar);

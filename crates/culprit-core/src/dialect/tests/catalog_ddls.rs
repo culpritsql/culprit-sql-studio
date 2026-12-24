@@ -197,6 +197,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             filter: None,
             is_unique: true,
             is_primary_key: true,
+            is_exclusion: false,
             is_clustered: false,
             is_disabled: false,
             state: None,
