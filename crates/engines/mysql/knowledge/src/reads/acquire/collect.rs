@@ -91,7 +91,7 @@ async fn acquire_with_event_validation(
         });
     }
     let waits_result = crate::reads::acquire::pressure::waits(&mut reader).await;
-    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader).await;
+    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader, &probe.user).await;
 
     let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).

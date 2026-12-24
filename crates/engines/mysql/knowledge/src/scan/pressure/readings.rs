@@ -13,7 +13,7 @@ const MIN_HOURS_FOR_LOCK_RATE: f64 = 1.0;
 pub(crate) struct PressureReadings {
     /// SHOW GLOBAL STATUS, when it could be read.
     pub status: Option<HashMap<String, f64>>,
-    /// The process list excludes Culprit sessions independently of global status.
+    /// From the process list, without Culprit's own sessions. `None` for a login that sees only its own there.
     pub running_statements: Option<f64>,
     pub connections: Option<ConnectionLimit>,
     /// Server-wide undo logs awaiting purge, independent of the oldest open transaction.

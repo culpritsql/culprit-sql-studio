@@ -4,7 +4,7 @@ pub(crate) mod readings;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{activity::wait_category, reads::ScanRow};
+use crate::{activity::wait_category, instance::PROCESS_WIDE, reads::ScanRow};
 use culprit_model::{
     ClientName, SignalScope,
     i18n::{MessageValue, ReportText},
@@ -46,9 +46,14 @@ pub const OWN_SESSIONS_NAMED_SQL: &str =
 pub const OWN_SESSIONS_TAGGED_SQL: &str =
     "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";
 
-pub const RUNNING_STATEMENTS_SQL: &str = "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
+/// Bind `(grantee, own_statements)`.
+pub fn running_statements_sql() -> String {
+    format!(
+        "SELECT {PROCESS_WIDE}, (SELECT COUNT(*) FROM information_schema.PROCESSLIST
                 WHERE ID <> CONNECTION_ID() AND COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
-                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)";
+                  AND USER <> 'system user' AND (INFO IS NULL OR INFO NOT LIKE ?)) AS n"
+    )
+}
 
 pub const MAX_CONNECTIONS_SQL: &str = "SELECT @@max_connections AS max";
 

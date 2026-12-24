@@ -10,15 +10,16 @@ use culprit_model::{
     waits::WaitSample,
 };
 
+use crate::instance::grantee;
 use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
-    PERFORMANCE_SCHEMA_SQL, RUNNING_STATEMENTS_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL,
-    TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold,
-    observation, oldest_sql,
+    PERFORMANCE_SCHEMA_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL, TRX_HISTORY_LEN_SQL,
+    WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql,
+    running_statements_sql,
 };
 
 async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
@@ -57,10 +58,12 @@ async fn own_sessions(conn: &mut impl QueryRead) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own.
-async fn running_statements(conn: &mut impl QueryRead) -> Result<Option<f64>> {
-    let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await?;
-    Ok(rows.first().and_then(|r| r.number("n")))
+/// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own. The
+/// process list shows a login without PROCESS only its own sessions, so that count says nothing about the server.
+async fn running_statements(conn: &mut impl QueryRead, login: &str) -> Result<Option<f64>> {
+    let parameters = vec![Value::from(grantee(login)?), Value::from(format!("%{TAG}%"))];
+    let rows = query_with(conn, &running_statements_sql(), parameters).await?;
+    Ok(rows.first().filter(|row| row.flag("process_wide")).and_then(|row| row.number("n")))
 }
 
 /// Needs PROCESS, which many logins don't have.
@@ -69,9 +72,9 @@ async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
-pub async fn collect(conn: &mut impl QueryRead) -> (Pressure, Coverage) {
+pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
-    let running_statements = running_statements(conn).await;
+    let running_statements = running_statements(conn, login).await;
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
     let running_statements = coverage
         .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.running_statements"), running_statements)
@@ -171,16 +174,40 @@ mod tests {
         resources::signal_id,
     };
 
+    const LOGIN: &str = "observer@%";
+
+    fn process_list(process_wide: bool, running: u64) -> Rec {
+        Rec::from_values(vec![("process_wide", Value::UInt(process_wide.into())), ("n", Value::UInt(running))])
+    }
+
+    #[test]
+    fn a_login_without_process_takes_the_running_statements_from_the_server() {
+        for (process_wide, expected) in [(true, 0.0), (false, 7.0)] {
+            let threads = Rec::from_values(vec![("Variable_name", "Threads_running".into()), ("Value", "8".into())]);
+            let mut reader = Read::with(vec![
+                Ok(vec![process_list(process_wide, 0)]),
+                Ok(vec![threads]),
+                Ok(vec![]),
+                Ok(vec![]),
+                Ok(vec![]),
+            ]);
+            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            assert!(reader.replies.is_empty());
+            assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
+            let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
+            assert_eq!((signal.key.as_str(), signal.value), (signal_id::THREADS_RUNNING, expected));
+        }
+    }
+
     #[test]
     fn a_failed_status_read_keeps_the_process_list_and_its_own_coverage_gap() {
-        let process_list = Rec::from_values(vec![("n", Value::UInt(0))]);
         let mut reader = Read::with(vec![
-            Ok(vec![process_list]),
+            Ok(vec![process_list(true, 0)]),
             Err(Error::invalid("global status unavailable")),
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader));
+        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -197,7 +224,7 @@ mod tests {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
-        let (pressure, coverage) = complete(collect(&mut reader));
+        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();
