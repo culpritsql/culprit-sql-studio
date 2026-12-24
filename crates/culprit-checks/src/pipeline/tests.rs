@@ -246,8 +246,12 @@ fn a_locked_check_says_what_is_missing() {
         detection.locked.iter().map(|locked| (locked.check.id.as_str(), &locked.missing[..])).collect();
     assert_eq!(locked, [("sessions", &[Capability::Sessions][..]), ("history", &[Capability::PlanCache])]);
 
+    // The report lists the first check's finding, and had no room for the second one's.
+    assessments.iter_mut().find(|assessment| assessment.check.as_str() == "thin").unwrap().unlisted =
+        vec![finding("thin", "orders").id];
     finalize_check_assessments(&mut assessments, &detection.findings[..1], |finding| finding);
     assert_eq!(of(&assessments, "partly").0, CheckStatus::Findings);
+    assert_eq!(of(&assessments, "thin").0, CheckStatus::Findings);
     assert_eq!(of(&assessments, "fully").0, CheckStatus::Assessed);
 }
 

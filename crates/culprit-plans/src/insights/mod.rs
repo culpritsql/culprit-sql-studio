@@ -946,20 +946,59 @@ mod tests {
     }
 
     #[test]
-    fn a_nested_loop_is_blamed_only_on_an_estimate_that_the_plan_states() {
-        let blamed = |estimate| {
-            let ran = |id, kind, estimate, runs| {
-                let mut side = step(id, "Table access", kind, estimate, Vec::new());
-                (side.act_rows, side.act_executions) = (Some(20_000.0), Some(runs));
-                side
-            };
-            let mut inner = ran(3, NodeKind::Seek, Some(1.0), 20_000.0);
-            inner.seek_predicate = Some("a = b".into());
-            let sides = vec![ran(2, NodeKind::Scan, estimate, 1.0), inner];
-            let join = step(1, "Nested Loop", NodeKind::Join, Some(20_000.0), sides);
-            with_input(join, |plan| query::nested_loops(&Cx::from_input(plan)).len())
+    fn runs_do_more_than_planned_from_ten_times_the_rows_and_a_hundred_of_them() {
+        let judge = |runs: Option<&PlanRunContext>, expected| {
+            with_input(step(1, "Index Scan", NodeKind::Seek, Some(expected), Vec::new()), |plan| {
+                cheap_plan_runs_with_context(plan, runs)
+            })
         };
+        for (expected, rows, more) in
+            [(1.0, 99.0, false), (1.0, 100.0, true), (10.0, 100.0, true), (20.0, 199.0, false), (20.0, 200.0, true)]
+        {
+            let judged = judge(Some(&runs(Some(rows), 1.0)), expected);
+            let wanted = if more { CheapPlanRuns::MoreRows { expected, rows } } else { CheapPlanRuns::Cheap };
+            assert_eq!(judged, wanted, "{rows} rows instead of {expected}");
+        }
+        // Thirty-two pages for each row it handles.
+        assert_eq!(judge(Some(&runs(Some(2.0), 64.0)), 2.0), CheapPlanRuns::Cheap);
+        assert_eq!(judge(Some(&runs(Some(2.0), 65.0)), 2.0), CheapPlanRuns::MoreReads { reads: 65.0 });
+        // Nobody measured its reads. Without any runs, the plan is all there is to judge.
+        let unread = PlanRunContext { reads_per_execution: None, ..runs(Some(1.0), 0.0) };
+        assert_eq!(judge(Some(&unread), 1.0), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(None, 1.0), CheapPlanRuns::Cheap);
+    }
+
+    /// What a loop is advised to change that asked `inner` for rows 20,000 times, `each` of them a time. The plan
+    /// expected `estimate` rows on the outer side.
+    fn looped(runs: f64, estimate: Option<f64>, kind: NodeKind, each: f64) -> Vec<Message> {
+        let ran = |id, kind, estimate, rows, runs| {
+            let mut side = step(id, "Table access", kind, estimate, Vec::new());
+            (side.act_rows, side.act_executions) = (Some(rows), Some(runs));
+            side
+        };
+        let mut inner = ran(3, kind, Some(1.0), runs * each, runs);
+        (inner.object, inner.seek_predicate) = (Some("items".into()), Some("a = b".into()));
+        let sides = vec![ran(2, NodeKind::Scan, estimate, runs, 1.0), inner];
+        let join = step(1, "Nested Loop", NodeKind::Join, Some(runs), sides);
+        with_input(join, |plan| query::nested_loops(&Cx::from_input(plan)).into_iter().map(|draft| draft.fix).collect())
+    }
+
+    #[test]
+    fn a_nested_loop_is_blamed_only_on_an_estimate_that_the_plan_states() {
+        let blamed = |estimate| looped(20_000.0, estimate, NodeKind::Seek, 1.0).len();
         assert_eq!([Some(20_000.0), Some(2_001.0), Some(2_000.0), None].map(blamed), [0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_loop_from_ten_thousand_runs_is_fixed_where_the_plan_went_wrong() {
+        let (outer, inner) = ("Table access", "items");
+        let estimate = [message!("insight.nested_loops.fix.estimate", outer = outer)];
+        let index = [message!("insight.nested_loops.fix.index", inner = inner, outer = outer)];
+        assert_eq!(looped(10_000.0, Some(1.0), NodeKind::Seek, 1.0), estimate);
+        assert_eq!(looped(9_999.0, Some(1.0), NodeKind::Seek, 1.0), []);
+        assert_eq!(looped(10_000.0, Some(1.0), NodeKind::Scan, 100.0), estimate, "the estimate comes first");
+        assert_eq!(looped(10_000.0, Some(10_000.0), NodeKind::Scan, 100.0), index);
+        assert_eq!(looped(10_000.0, Some(10_000.0), NodeKind::Scan, 99.0), []);
     }
 
     #[test]
