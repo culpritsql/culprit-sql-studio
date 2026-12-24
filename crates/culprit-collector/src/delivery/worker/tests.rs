@@ -400,7 +400,8 @@ async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved
         Ok(())
     };
     let mut worker = machine.worker(&outbox, &store, &warehouse);
-    run_reporting(&mut worker, &report, sleep(secs(200))).await.0.unwrap();
+    // The end falls between two steps, so that it isn't chance whether the last one still counts.
+    run_reporting(&mut worker, &report, sleep(secs(198))).await.0.unwrap();
     drop(worker);
     let failures = failures.into_inner().unwrap();
     let steps = |range: &crate::delivery::scripted::Manifest| failures.get(&range.range_id).copied().unwrap_or(0);
