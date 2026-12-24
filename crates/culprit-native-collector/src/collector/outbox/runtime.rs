@@ -42,6 +42,8 @@ pub struct Outbox {
     pub(crate) set_aside: Vec<(SelectedInput, Error)>,
     /// Evidence is held for the current step. A new process may find some of the last one.
     pub(crate) holds_evidence: bool,
+    pub(super) unusable: super::unusable::Remembered,
+    pub(super) untold: super::unusable::Untold,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -54,6 +56,7 @@ pub struct OutboxDelivery {
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
+    pub(super) untold: super::unusable::Untold,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -139,6 +142,8 @@ impl Outbox {
             quarantined: Default::default(),
             set_aside: vec![],
             holds_evidence: true,
+            unusable: Default::default(),
+            untold: Default::default(),
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
@@ -191,6 +196,7 @@ impl Outbox {
             stale_input: self.stale_input.clone(),
             refused_diagnoses: self.refused_diagnoses.clone(),
             quarantined: self.quarantined.clone(),
+            untold: self.untold.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {

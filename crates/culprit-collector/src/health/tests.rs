@@ -105,6 +105,24 @@ fn a_refused_diagnosis_names_its_database_and_the_reason() {
 }
 
 #[test]
+fn unusable_evidence_is_counted_by_database_and_reason_and_no_label_names_the_sample() {
+    use crate::delivery::recovery::EvidenceProblem::{MissingCapture, OversizedItem};
+    let health = health();
+    for problem in [OversizedItem, MissingCapture, OversizedItem] {
+        health.unusable_evidence("orders", problem).unwrap();
+    }
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let lines = metrics.lines().filter(|line| line.contains("evidence_unusable")).collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            r#"culprit_collector_evidence_unusable_total{connection="orders",reason="missing-capture"} 1"#,
+            r#"culprit_collector_evidence_unusable_total{connection="orders",reason="oversized-item"} 2"#,
+        ]
+    );
+}
+
+#[test]
 fn an_empty_queue_and_a_queue_that_could_not_be_read_look_different() {
     let health = health();
     let waiting = || {

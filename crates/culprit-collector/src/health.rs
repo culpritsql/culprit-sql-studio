@@ -6,6 +6,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 mod undelivered;
+use crate::delivery::recovery::EvidenceProblem;
 use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
@@ -61,6 +62,7 @@ struct State {
     archive_sign_in: Option<String>,
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
+    unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
     missing_columns: Option<String>,
@@ -264,6 +266,7 @@ impl CollectorHealth {
                 archive_sign_in: None,
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
+                unusable_evidence: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
                 unverified_columns: None,
@@ -450,6 +453,10 @@ impl CollectorHealth {
             state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
         })
     }
+    /// One more sample of this connection can't be used, and why.
+    pub fn unusable_evidence(&self, connection: &str, problem: EvidenceProblem) -> Result<()> {
+        self.with(|state| *state.unusable_evidence.entry((connection.to_owned(), problem)).or_default() += 1)
+    }
     /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
     pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
         self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
@@ -610,6 +617,15 @@ impl CollectorHealth {
                 body,
                 "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
                 refusal.reason()
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
+        }
+        for ((connection, problem), samples) in &state.unusable_evidence {
+            let connection = label(connection);
+            writeln!(
+                body,
+                "culprit_collector_evidence_unusable_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
+                problem.reason()
             )
             .map_err(|_| locate_error!(metric_error()))?;
         }

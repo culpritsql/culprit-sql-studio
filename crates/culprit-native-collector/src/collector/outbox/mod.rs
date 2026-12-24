@@ -60,6 +60,8 @@ mod room;
 mod runtime;
 pub(crate) use runtime::RefusedDiagnoses;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
+mod unusable;
+pub(crate) use unusable::EvidenceRead;
 pub(crate) mod saved_binding;
 pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 

@@ -56,9 +56,19 @@ async fn reconcile_originals(
             reconciled.remove(group);
         }
         for pointers in lookup.captures()? {
-            let held = match Box::pin(authenticate_original_capture(store, &pointers)).await {
-                Ok(evidence) => outbox.hold_original_history(input, *evidence).await,
-                Err(error) => Err(error),
+            let read = pointers.first().map(|pointer| EvidenceRead {
+                operation: "read-earlier-incident",
+                connection: &input.connection,
+                capture: &pointer.reference.capture,
+                row: None,
+            });
+            let read = read.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+            let held = match outbox.known_unusable(read) {
+                Ok(()) => match Box::pin(authenticate_original_capture(store, &pointers)).await {
+                    Ok(evidence) => outbox.hold_original_history(input, *evidence).await,
+                    Err(error) => Err(error),
+                },
+                known => known,
             };
             match held {
                 // Every pointer in this capture was checked against the same complete immutable body. Its original is
@@ -67,6 +77,7 @@ async fn reconcile_originals(
                     pointers.iter().map(|pointer| (pointer.group_key.clone(), Some(pointer.reference.clone()))),
                 ),
                 Err(error) if is_unusable(&error) => {
+                    outbox.unusable(read, &error);
                     for pointer in &pointers {
                         reconciled.remove(&pointer.group_key);
                     }

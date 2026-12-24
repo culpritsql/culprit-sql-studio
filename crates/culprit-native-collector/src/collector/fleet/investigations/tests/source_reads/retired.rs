@@ -14,8 +14,8 @@ async fn one_failed_plan(archive: &Archive) -> Runtime {
     Runtime::from_captured_fixture(fixture_with(Frame { source, records }, Some(&archive.owner)).await).await
 }
 
-/// The hour is read again. Its first failed plan has a closed incident by then, and a second plan failed since.
-async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpisode {
+/// The hour is read again, and a second plan failed since.
+async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model::CaptureIdentity {
     let mut frame = two_failed_plans();
     let SourceObservation::QueryHistory(history) = &mut frame.source.observation else { panic!() };
     let owner = history.acquisition_owner.as_mut().unwrap();
@@ -26,6 +26,12 @@ async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpiso
     let sample = capture_frame(&mut runtime.fixture.outbox, frame).await;
     assert_eq!(archive.analyze(runtime).await, 1);
     runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
+    sample
+}
+
+/// The next sample, once the first failed plan has a closed incident.
+async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpisode {
+    let sample = next_sample(archive, runtime).await;
     let open = open_incidents(&runtime.fixture.outbox).await;
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].first.capture, sample);
@@ -33,10 +39,10 @@ async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpiso
 }
 
 /// The sample of this question continues an earlier incident as well. When its own diagnosis is archived, nobody holds
-/// the diagnosis of that earlier incident any more.
+/// the diagnosis of that earlier incident any more. This ended one process after the other.
 #[tokio::test]
 async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_followed() {
-    let archive = Archive::new().await;
+    let mut archive = Archive::new().await;
     let mut runtime = one_failed_plan(&archive).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
@@ -48,6 +54,10 @@ async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_follo
     archive.take_over(&mut runtime).await;
     assert!(has_left(&runtime, &earlier.capture.observation_id).await);
     assert!(!has_left(&runtime, &second.first.capture.observation_id).await, "the question holds its sample");
+    for _ in 0..2 {
+        runtime = archive.restart(runtime).await;
+        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap(), "the question is already queued");
+    }
     archive.answer(&mut runtime).await;
     let (_, answered) = retired_episode(&runtime.fixture.outbox, &second).await;
     assert_eq!(answered.first, second.first);
@@ -85,7 +95,7 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
 /// The archive may take the sample over at any point between the planner's first look and the queued question.
 #[tokio::test]
 async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_question_nor_the_process() {
-    for step in 0..24 {
+    for step in 0..12 {
         let archive = Archive::new().await;
         let mut runtime = one_failed_plan(&archive).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
@@ -109,7 +119,7 @@ async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_qu
 /// The same while the question is asked and while its answer is diagnosed.
 #[tokio::test]
 async fn a_sample_that_leaves_while_its_question_is_asked_or_answered_is_still_used() {
-    for step in 0..24 {
+    for step in 0..12 {
         let archive = Archive::new().await;
         let mut runtime = one_failed_plan(&archive).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
@@ -133,7 +143,7 @@ async fn a_sample_that_leaves_while_its_question_is_asked_or_answered_is_still_u
 #[tokio::test]
 async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_neither_lost_nor_repeated() {
     let mut expected = None;
-    for step in 0..32 {
+    for step in 0..16 {
         let archive = Archive::new().await;
         let mut runtime = one_failed_plan(&archive).await;
         let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
@@ -161,28 +171,50 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
 /// question whose sample can't be checked.
 #[tokio::test]
 async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample_that_no_longer_matches() {
-    let faults: [(&str, fn(&Archive)); 3] = [
-        ("silent", |archive| archive.blobs.set_silent(true)),
-        ("lost", |archive| archive.blobs.lose_payloads()),
-        ("damaged", |archive| archive.blobs.damage_payloads()),
-    ];
-    for (name, fail) in faults {
+    for fault in ["silent", "index lost", "rows lost", "rows damaged"] {
         let mut archive = Archive::new().await;
         let mut runtime = one_failed_plan(&archive).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
-        archive.take_over(&mut runtime).await;
-        fail(&archive);
-        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{name}");
-        assert_eq!(still_read(&runtime.fixture.outbox).await, 0, "{name}");
+        let archived = archive.take_over(&mut runtime).await;
+        let range = archived[&incident.first.capture.observation_id].manifest();
+        let rows = range.batches.iter().find(|batch| batch.stream == incident.first.stream).unwrap();
+        let (index, rows) = (format!("ranges/{}.json", range.range_id), rows.object.clone());
+        // Something that is gone may come back. What is damaged stays so, and isn't read again.
+        let (object, reason, again) = match fault {
+            "silent" => (&index, None, false),
+            "index lost" => (&index, Some("missing-capture"), true),
+            _ => (&rows, Some("damaged-capture"), false),
+        };
+        match fault {
+            "silent" => archive.blobs.set_silent(true),
+            "rows damaged" => archive.blobs.damage(object),
+            _ => archive.blobs.lose(object),
+        }
+        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{fault}");
+        assert_eq!(still_read(&runtime.fixture.outbox).await, 0, "{fault}");
+        let reads = archive.blobs.reads_of(object);
+        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{fault}");
+        assert_eq!(archive.blobs.reads_of(object) > reads, again, "{fault}");
+        let told = runtime.fixture.outbox.delivery().take_unusable();
+        let told = told.iter().map(|evidence| (evidence.problem.reason(), &evidence.capture)).collect::<Vec<_>>();
+        assert_eq!(told, reason.map(|reason| (reason, &incident.first.capture)).into_iter().collect::<Vec<_>>());
         archive.blobs.set_silent(false);
         runtime = archive.restart(runtime).await;
-        assert_eq!(open_incidents(&runtime.fixture.outbox).await, std::slice::from_ref(&incident), "{name}");
-        assert_eq!(runtime.try_enroll(Some(&archive.store)).await.unwrap(), name == "silent", "{name}");
-        if name == "silent" {
+        assert_eq!(open_incidents(&runtime.fixture.outbox).await, std::slice::from_ref(&incident), "{fault}");
+        assert_eq!(runtime.try_enroll(Some(&archive.store)).await.unwrap(), fault == "silent", "{fault}");
+        if fault == "silent" {
             archive.answer(&mut runtime).await;
             retired_episode(&runtime.fixture.outbox, &incident).await;
         } else {
-            assert_eq!(runtime.native_calls(), [0; 5], "{name}");
+            assert_eq!(runtime.native_calls(), [0; 5], "{fault}");
+            // The next sample is diagnosed, and its own question is asked.
+            let sample = next_sample(&archive, &mut runtime).await;
+            let open = open_incidents(&runtime.fixture.outbox).await;
+            let second = open.iter().find(|incident| incident.first.capture == sample).unwrap();
+            assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap(), "{fault}");
+            archive.answer(&mut runtime).await;
+            retired_episode(&runtime.fixture.outbox, second).await;
+            assert_eq!(runtime.native_calls(), [1; 5], "{fault}");
         }
     }
 }

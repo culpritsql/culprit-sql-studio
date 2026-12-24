@@ -18,6 +18,7 @@ use crate::collector::delivery::diagnostic_recovery;
 use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachable};
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
+use crate::collector::outbox::EvidenceRead;
 use crate::collector::outbox::Outbox;
 use crate::collector::outbox::SelectedInput;
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
@@ -430,45 +431,53 @@ pub(crate) async fn resolve_evidence(
     if cancellation.is_cancelled() {
         return Ok(None);
     }
-    let evidence = match outbox.hold_evidence(reference).await {
-        Ok(evidence) => evidence,
+    match outbox.hold_evidence(reference).await {
         Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-            let Some(recovery) = recovery else {
-                return Err(error);
+            let read = EvidenceRead {
+                operation: "read-evidence",
+                connection,
+                capture: &reference.capture,
+                row: Some(reference),
             };
-            if outbox.recovery_store_id() != Some(recovery.id()) {
-                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-            }
-            check_archive_answers(recovery)?;
-            if reference.stream == TelemetryStream::ActivityObservations {
-                let Some(recovered) =
-                    read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
-                else {
-                    return Ok(None);
-                };
-                // Cache mutation owns its transaction even if cancellation arrives after the read has settled.
-                outbox.cache_diagnostic_evidence(connection, recovered).await?;
-                outbox.diagnostic_evidence(reference).await?
-            } else {
-                let Some(recovered) =
-                    read_recovery(diagnostic_recovery::load_diagnostic_evidence(recovery, reference), cancellation)
-                        .await?
-                else {
-                    return Ok(None);
-                };
-                if recovered.can_cache() {
-                    // Shared owner evidence uses the same bounded cache and pin inventory as original activity.
-                    // It remains acknowledged evidence only, never a native input or an admission authority.
-                    outbox.cache_diagnostic_evidence(connection, recovered.into_cached_input()?).await?;
-                    outbox.diagnostic_evidence(reference).await?
-                } else {
-                    recovered.into_parts()
-                }
-            }
+            let recovered = match recovery {
+                Some(recovery) => archived_evidence(outbox, read, reference, recovery, cancellation).await,
+                None => Err(error),
+            };
+            recovered.inspect_err(|error| outbox.unusable(read, error))
         }
-        Err(error) => return Err(error),
+        evidence => evidence.map(Some),
+    }
+}
+
+/// What it gets from the archive is held like evidence that was here already.
+async fn archived_evidence(
+    outbox: &mut Outbox,
+    read: EvidenceRead<'_>,
+    reference: &DiagnosticEvidenceRef,
+    recovery: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
+    cancellation: &CancellationToken,
+) -> Result<Option<(CollectionDescription, ExportedRecord)>> {
+    if outbox.recovery_store_id() != Some(recovery.id()) {
+        return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+    }
+    outbox.known_unusable(read)?;
+    check_archive_answers(recovery)?;
+    let cached = if reference.stream == TelemetryStream::ActivityObservations {
+        read_recovery(recover_activity_evidence(recovery, reference), cancellation).await?
+    } else {
+        let archived = diagnostic_recovery::load_diagnostic_evidence(recovery, reference);
+        let Some(recovered) = read_recovery(archived, cancellation).await? else { return Ok(None) };
+        if !recovered.can_cache() {
+            return Ok(Some(recovered.into_parts()));
+        }
+        // Shared owner evidence uses the same bounded cache and pin inventory as original activity.
+        // It remains acknowledged evidence only, never a native input or an admission authority.
+        Some(recovered.into_cached_input()?)
     };
-    Ok(Some(evidence))
+    let Some(cached) = cached else { return Ok(None) };
+    // Cache mutation owns its transaction even if cancellation arrives after the read has settled.
+    outbox.cache_diagnostic_evidence(read.connection, cached).await?;
+    outbox.hold_evidence(reference).await.map(Some)
 }
 
 async fn recover_activity_evidence(

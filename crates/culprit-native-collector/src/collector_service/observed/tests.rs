@@ -1,15 +1,20 @@
 use super::*;
 use crate::collector::{
     delivery::{journal::DeliveryJournal, object_store::files::FileObjects},
-    outbox::Outbox,
+    outbox::{EvidenceRead, Outbox},
 };
+use culprit_collector::{delivery::recovery::too_large, service::UnusableEvidence};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::error_detail::OutboxProblem;
 use std::sync::Mutex;
 
 #[derive(Default)]
-struct Told(Mutex<Vec<(String, u64)>>);
+struct Told(Mutex<Vec<(String, u64)>>, Mutex<Vec<&'static str>>);
 impl ServiceReporter for Told {
+    fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
+        self.1.lock().unwrap().push(evidence.problem.reason());
+        Ok(())
+    }
     fn diagnosis_refused(&self, connection: &str, _: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.0.lock().unwrap().push((connection.into(), samples));
         Ok(())
@@ -59,17 +64,25 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
-    let observed = ObservedReporter { health: &health, delegate: &Told::default() };
+    let told = Told::default();
+    let observed = ObservedReporter { health: &health, delegate: &told };
     let names_it = || health.readiness().unwrap().1.iter().any(|reason| reason.starts_with("outbox-full: "));
     let stop = CancellationToken::new();
     let watch = async {
         tokio::time::sleep(HEALTH_REFRESH_INTERVAL / 2).await;
         assert!(!names_it());
         assert!(outbox.refused_for_room(&OutboxProblem::CapturesFull.error()));
+        let capture = culprit_model::CaptureIdentity { observation_id: "sample".into(), revision: None };
+        let read = EvidenceRead { operation: "restore", connection: "orders", capture: &capture, row: None };
+        outbox.unusable(read, &too_large(5, 4));
         tokio::time::sleep(HEALTH_REFRESH_INTERVAL).await;
         assert!(names_it());
         assert!(health.readiness().unwrap().1.contains(&"columns-missing: Published.Purpose\n".to_owned()));
         stop.cancel();
     };
     tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();
+    assert_eq!(*told.1.lock().unwrap(), ["oversized-item"]);
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let counted = "culprit_collector_evidence_unusable_total{connection=\"orders\",reason=\"oversized-item\"} 1";
+    assert!(metrics.lines().any(|line| line == counted));
 }

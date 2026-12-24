@@ -151,6 +151,10 @@ impl HealthSources {
             for (observation, rule) in self.outbox.take_quarantined() {
                 observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
             }
+            for evidence in self.outbox.take_unusable() {
+                health.unusable_evidence(&evidence.connection, evidence.problem)?;
+                observed.delegate.evidence_unusable(&evidence)?;
+            }
             health.archive_backlog(self.backlogs.archive.backlog().await?)?;
             health.missing_columns(self.obstacles.columns())?;
             health.unverified_columns(self.obstacles.unverified_columns())?;

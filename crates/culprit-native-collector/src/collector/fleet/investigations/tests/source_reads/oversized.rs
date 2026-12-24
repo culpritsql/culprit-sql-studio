@@ -70,3 +70,33 @@ async fn a_busy_hour_that_only_the_archive_still_has_gets_the_same_diagnosis() {
     let after = open_incidents(&cold).await.pop().unwrap();
     assert_eq!((&after.id, &after.signal, &after.first), (&before.id, &before.signal, &before.first));
 }
+
+/// Reading it again at every poll would cost megabytes each time, for the same answer.
+#[tokio::test]
+async fn a_sample_that_never_fits_is_told_once_and_not_read_again_by_this_process() {
+    use crate::collector::delivery::recovery::{EvidenceProblem, too_large};
+    use crate::collector::outbox::EvidenceRead;
+    let mut archive = Archive::new().await;
+    let mut runtime = busy_hour(&archive).await;
+    let archived = archive.take_over(&mut runtime).await;
+    let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    let range = archived[&incident.first.capture.observation_id].manifest();
+    let index = format!("ranges/{}.json", range.range_id);
+    let read = EvidenceRead {
+        operation: "read-evidence",
+        connection: "saved-source",
+        capture: &incident.first.capture,
+        row: Some(&incident.first),
+    };
+    runtime.fixture.outbox.unusable(read, &too_large(10_200_000, 4_194_304));
+    let reads = archive.blobs.reads_of(&index);
+    for _ in 0..2 {
+        assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
+    }
+    assert_eq!(archive.blobs.reads_of(&index), reads);
+    let told = runtime.fixture.outbox.delivery().take_unusable();
+    assert_eq!(told.iter().map(|evidence| evidence.problem).collect::<Vec<_>>(), [EvidenceProblem::OversizedItem]);
+    // This one does fit, and a new process looks for itself.
+    runtime = archive.restart(runtime).await;
+    assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
+}

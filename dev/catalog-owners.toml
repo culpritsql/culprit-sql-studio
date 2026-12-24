@@ -1817,6 +1817,7 @@ keys = [
   "outbox.diagnosis_refused_clock",
   "outbox.diagnosis_refused_content",
   "outbox.diagnosis_refused_history",
+  "outbox.evidence_unusable",
   "outbox.unconfirmed",
   "outbox.integrity",
   "outbox.invalid_limits",

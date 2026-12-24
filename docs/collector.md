@@ -2656,6 +2656,18 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - Any other reason is the rule that the sample broke.
 
+A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
+Query Store hour it takes back only the rows that can start an incident, so the size of the hour doesn't matter. If the
+sample can't be used, the question isn't asked, the diagnosis is made without it, and everything else goes on. The
+service reports the event `evidence-unusable` once for each sample, with the connection, the operation, the capture with
+its owner epoch and sequence, and the reason. `culprit_collector_evidence_unusable_total{connection,reason}` counts these
+samples since the start.
+
+- `missing-capture`: neither the outbox nor the archive has the sample. The collector looks for it again later.
+- `oversized-item`: the sample takes more than the 4 MiB that the outbox takes back at once. The message has its size and
+  the limit. The collector doesn't read it again before the next start.
+- `damaged-capture`: the archive has something else than the collector wrote. This one isn't read again either.
+
 The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
 could leave, or has another range in its place, the outbox has the only copy. It stays there as a quarantined capture with the rule
 `delivery.archive.only_copy`. The event `capture-quarantined` names it, as it does for a capture that the archive

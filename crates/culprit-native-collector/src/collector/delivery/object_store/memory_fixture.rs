@@ -60,25 +60,15 @@ impl MemoryBlobs {
     pub fn set_silent(&self, silent: bool) {
         self.0.lock().unwrap().silent = silent;
     }
-    pub fn lose_payloads(&self) {
-        self.0.lock().unwrap().objects.retain(|key, _| !key.starts_with("payloads/"));
+    pub fn lose(&self, key: &str) {
+        self.0.lock().unwrap().objects.remove(key).unwrap();
     }
     /// The size stays, so only the digest tells.
-    pub fn damage_payloads(&self) {
-        let mut state = self.0.lock().unwrap();
-        for (_, object) in state.objects.iter_mut().filter(|(key, _)| key.starts_with("payloads/")) {
-            object.bytes.reverse();
-        }
+    pub fn damage(&self, key: &str) {
+        self.0.lock().unwrap().objects.get_mut(key).unwrap().bytes.reverse();
     }
-    pub fn payload_reads(&self) -> usize {
-        self.0
-            .lock()
-            .unwrap()
-            .reads
-            .iter()
-            .filter(|(key, _)| key.starts_with("payloads/"))
-            .map(|(_, count)| count)
-            .sum()
+    pub fn reads_of(&self, key: &str) -> usize {
+        self.0.lock().unwrap().reads.get(key).copied().unwrap_or(0)
     }
     pub fn repeat_write(&self, key: &str) {
         self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind: FaultKind::Repeated });

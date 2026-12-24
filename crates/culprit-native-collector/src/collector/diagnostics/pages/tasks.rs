@@ -28,6 +28,8 @@ pub(crate) async fn resolve_original_activity(
         if outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
+        let whole = EvidenceRead { operation: "read-activity", connection, capture: &reference.capture, row: None };
+        outbox.known_unusable(whole)?;
         check_archive_answers(recovery)?;
         let read = async {
             let advertised = recovery.capture_manifest(&reference.capture).await?;
@@ -42,8 +44,10 @@ pub(crate) async fn resolve_original_activity(
             }
             Ok(recovered)
         };
-        let Some(recovered) = read_recovery(read, cancellation).await? else { return Ok(None) };
-        outbox.cache_diagnostic_evidence(connection, recovered).await?;
+        let recovered = read_recovery(read, cancellation).await.inspect_err(|error| outbox.unusable(whole, error))?;
+        let Some(recovered) = recovered else { return Ok(None) };
+        let cached = outbox.cache_diagnostic_evidence(connection, recovered).await;
+        cached.inspect_err(|error| outbox.unusable(whole, error))?;
         held = outbox.hold_diagnostic_input(reference, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     }
     let original = held.ok_or_else(|| locate_error!(OutboxProblem::MissingCapture.error()))?;
