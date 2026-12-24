@@ -43,7 +43,8 @@ pub struct PlanFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub execution_protection: Option<ExecutionProtection>,
-    // The source removed constants from the stored plan; selectivity cannot be justified by those hidden values.
+    // The values are hidden, by the source that kept the plan or before somebody else got it. They can't justify how
+    // selective a filter is.
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub constants_redacted: bool,

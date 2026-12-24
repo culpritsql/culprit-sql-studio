@@ -1109,6 +1109,7 @@ snapshot.workload.queries[].plan.facts.compile_cpu_ms = 37.0  (first of 13, #4e6
 snapshot.workload.queries[].plan.facts.compile_memory_kb = 264.0  (first of 13, #ae1335d0)
 snapshot.workload.queries[].plan.facts.compile_ms = 80.0  (first of 13, #680b10e9)
 snapshot.workload.queries[].plan.facts.compiled_parameters = "@P1 = '?'"  (first of 9, #748843b5)
+snapshot.workload.queries[].plan.facts.constants_redacted = true  (all 13)
 snapshot.workload.queries[].plan.facts.conversions = []  (all 12)
 snapshot.workload.queries[].plan.facts.conversions[].expression = "CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],?)=[@P1]"
 snapshot.workload.queries[].plan.facts.conversions[].issue.kind = "seek-plan"
