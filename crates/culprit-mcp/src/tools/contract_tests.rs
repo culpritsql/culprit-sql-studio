@@ -258,7 +258,11 @@ fn each_finding_selector_has_one_published_spelling() {
         ("export_finding", "finding_id", "id", true),
         ("verify", "finding_ids", "ids", false),
     ] {
-        let schema = native_definitions().into_iter().find(|t| t.name == name).unwrap().input_schema;
+        let schema = native_definitions(&culprit_portable_roster::builtin_roster())
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .input_schema;
         let properties = &schema["properties"];
         assert!(properties[field].is_object());
         assert!(properties.get(alternate).is_none());
@@ -1614,7 +1618,7 @@ async fn audit_io_failure_preserves_the_tool_response() {
 async fn non_null_selectors_and_windows_match_the_advertised_alternatives() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
-    for tool in native_definitions() {
+    for tool in native_definitions(&culprit_portable_roster::builtin_roster()) {
         let Some(properties) = tool.input_schema.get("properties") else { continue };
         if properties.get("window_days").is_some() {
             assert_eq!(
@@ -2192,6 +2196,9 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
     let mut args = valid_arguments(tool, host);
     if args.contains_key(key) {
         return args;
+    }
+    if tool.name == "waits" && key == "seconds" {
+        args.insert("now".into(), json!(true));
     }
     let time = "2020-01-02T00:00:00Z";
     let digest = "a".repeat(64);

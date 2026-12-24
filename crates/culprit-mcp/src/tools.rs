@@ -452,7 +452,7 @@ pub fn definitions(
     warehouse: bool,
     roster: &culprit_model::Roster,
 ) -> Vec<Tool> {
-    let mut tools = if mode == crate::ToolMode::Standard { native_definitions() } else { vec![] };
+    let mut tools = if mode == crate::ToolMode::Standard { native_definitions(roster) } else { vec![] };
     tools.push(native_events::definition());
     tools.push(native_events::xel_definition());
     if local_captures {
@@ -471,7 +471,8 @@ pub fn definitions(
     }
     tools
 }
-fn native_definitions() -> Vec<Tool> {
+fn native_definitions(roster: &culprit_model::Roster) -> Vec<Tool> {
+    let sections = culprit_workspace::presentation::sections::declared_titles(roster).join(", ");
     vec![
         Tool::new(
             ToolId::ListConnections.name(),
@@ -643,11 +644,12 @@ fn native_definitions() -> Vec<Tool> {
                 "Where database time goes: wait categories (CPU, disk reads, locks, sending results, memory…) each \
                  explained in plain words with the queries behind it, plus pressure signals (compiles, memory grants, \
                  cache hits, connections opened per second, the oldest open transaction), storage latency per file and \
-                 replica lag. Native activity history keeps weighted task observations and its own dates; these \
-                 are not elapsed query time or CPU utilization. Native termination records retain their own dates, \
-                 node and login visibility; they are not a general error log or a failure rate. Shared node CPU/memory \
-                 observations cover hosts/processes, not the selected database's pressure. With `now`, samples the server for a few \
-                 seconds instead. Reads statistics views only.{DATA_NOTE}"
+                 replica lag. When the engine records them, also: {sections}. Native activity history keeps weighted \
+                 task observations and its own dates; these are not elapsed query time or CPU utilization. Native \
+                 termination records retain their own dates, node and login visibility; they are not a general error \
+                 log or a failure rate. Shared node CPU/memory observations cover hosts/processes, not the selected \
+                 database's pressure. With `now`, samples the server for `seconds` instead of reading a saved scan, \
+                 so it takes no window or report. Reads statistics views only.{DATA_NOTE}"
             ),
         ),
         tool(
@@ -1409,11 +1411,29 @@ mod tests {
             waits(json!({"connection":"shop", "window":"2h", "report_id":"scan"})),
             Ok((_, WaitSelection::Saved { window:Some(120), report_id:Some(id) })) if id == "scan"
         ));
-        for input in
-            [json!({"connection":"shop", "seconds":0}), json!({"connection":"shop", "now":true, "window":"invalid"})]
-        {
-            assert!(matches!(waits(input), Err(ToolFailure::InvalidArguments(_))));
+        for (mut input, field) in [
+            (json!({"now":true, "seconds":0}), "seconds"),
+            (json!({"now":true, "window":"invalid"}), "window"),
+            (json!({"now":true, "window":"2h"}), "now"),
+            (json!({"now":true, "window_days":2}), "now"),
+            (json!({"now":true, "report_id":"scan"}), "now"),
+            (json!({"seconds":5}), "seconds"),
+            (json!({"now":false, "seconds":5}), "seconds"),
+        ] {
+            input["connection"] = json!("shop");
+            let Err(ToolFailure::InvalidArguments(error)) = waits(input.clone()) else { panic!("{input}") };
+            assert!(error.message.starts_with(&format!("The argument `{field}` can't be used. ")), "{error}");
         }
+    }
+
+    #[test]
+    fn the_waits_tool_names_every_declared_section() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let tools = definitions(crate::ToolMode::Standard, false, false, &roster);
+        let waits = tools.iter().find(|tool| tool.name == "waits").unwrap().description.as_deref().unwrap();
+        let titles = culprit_workspace::presentation::sections::declared_titles(&roster);
+        assert!(titles.len() > 5 && titles.iter().any(|title| title == "Retained page-error history"), "{titles:?}");
+        assert!(titles.iter().all(|title| waits.contains(title)), "{waits}");
     }
 
     #[test]

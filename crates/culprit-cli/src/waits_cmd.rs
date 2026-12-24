@@ -27,11 +27,11 @@ pub struct WaitsArgs {
     /// A saved connection name.
     pub connection: Option<String>,
     /// Sample what the server waits on right now instead of reading the latest scan.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["window", "window_days"])]
     pub now: bool,
-    /// Length of the --now sample in seconds (1 to 60).
-    #[arg(long, default_value_t = 30)]
-    pub seconds: u32,
+    /// Length of the --now sample in seconds (1 to 60, 30 without it).
+    #[arg(long, requires = "now")]
+    pub seconds: Option<u32>,
     /// Read the latest scan with this window (SQL Server Query Store days).
     #[arg(long, value_parser = crate::parse_window_days_arg)]
     pub window_days: Option<u32>,
@@ -49,7 +49,7 @@ pub fn run<'a>(ws: &'a Workspace, args: WaitsArgs, out: &'a Out) -> crate::Comma
 
 async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let connection = args.connection.ok_or_else(|| Error::invalid(t!("cli.waits.name_one")))?;
-    let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds)?.seconds();
+    let seconds = culprit_workspace::window::WaitSampleDuration::local(args.seconds.unwrap_or(30))?.seconds();
     if out.format() == Format::Text {
         out.note(&t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }

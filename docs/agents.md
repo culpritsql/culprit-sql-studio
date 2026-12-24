@@ -41,7 +41,7 @@ Culprit's CLI is designed to be driven by agents: JSON output, stable ids, no pr
 | `deadlocks` | Recent deadlocks explained, with the pattern and fix |
 | `analyze_event_xml` | Explain supplied SQL Server Extended Events XML, including attention, errors and deadlocks |
 | `analyze_event_xel` | Explain an Extended Events file supplied as Base64 in `xel_base64` |
-| `waits` | Wait categories with the queries behind each, or a live sample (`now: true`) |
+| `waits` | Wait categories with the queries behind each and the sections that the engine records, or a live sample (`now: true`, which takes no window or report) |
 | `analyze_capture` | When explicitly enabled: explain bounded native facts from one verified local capture using the shared report |
 | `schema` | The 300 largest tables, with `tables_total` when there are more; or one table's columns, indexes and which captured plans use each index |
 | `drift` | Schema, index, setting and version differences between two connections |

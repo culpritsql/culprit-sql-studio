@@ -36,6 +36,8 @@
   "mcp.error.argument.least": "It has to be at least {least}.",
   "mcp.error.argument.missing": "The argument `{field}` is missing.",
   "mcp.error.argument.most": "It can be {most} at most.",
+  "mcp.error.argument.now": "It samples the server at this moment, so it takes no `window`, `window_days` or `report_id`.",
+  "mcp.error.argument.seconds": "It is the length of a sample, so it needs `now`.",
   "mcp.error.argument.session": "It isn't a session id of this engine. Copy one from `live`.",
   "mcp.error.argument.sql": "All SQL of one call can have {bytes} and {statements} statements at most.",
   "mcp.error.argument.time": "Write a time with its time zone, such as 2026-10-11T14:05:00Z.",

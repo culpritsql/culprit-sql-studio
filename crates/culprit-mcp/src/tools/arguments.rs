@@ -448,7 +448,14 @@ impl WaitsArgs {
                     .map(|duration| duration.seconds())
             })
             .transpose()?;
-        let selection = if self.now.unwrap_or(false) {
+        let now = self.now.unwrap_or(false);
+        if now && (window.is_some() || self.report_id.is_some()) {
+            return Err(wrong("now", culprit_model::t!("mcp.error.argument.now")));
+        }
+        if !now && seconds.is_some() {
+            return Err(wrong("seconds", culprit_model::t!("mcp.error.argument.seconds")));
+        }
+        let selection = if now {
             WaitSelection::Live { seconds: seconds.unwrap_or(DEFAULT_SAMPLE_SECONDS) }
         } else {
             WaitSelection::Saved { window, report_id: self.report_id }

@@ -1,6 +1,7 @@
 //! Section selection for front doors after report admission.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use culprit_core::{ResolvedReport, SectionSet};
 use culprit_model::error::Result;
@@ -21,6 +22,18 @@ pub(crate) const BRIEF_ENTRY_LIMIT: usize = 5;
 pub struct ReportSections<'a> {
     generic: Vec<Cow<'a, GenericSection>>,
     jobs: Option<Cow<'a, JobsSection<JobEntryRow>>>,
+}
+
+/// The titles of all sections that the engines of this roster declare, each once.
+pub fn declared_titles(roster: &culprit_model::Roster) -> Vec<String> {
+    let mut titles = BTreeSet::new();
+    for engine in roster.engines() {
+        let sections = culprit_core::native_spec(engine).sections();
+        let generic = sections.generic_sections().iter().map(|section| section.title);
+        let jobs = sections.jobs_declaration().map(|jobs| jobs.title());
+        titles.extend(generic.chain(jobs).map(|title| title.localized().text().to_owned()));
+    }
+    titles.into_iter().collect()
 }
 
 /// A labelled section with only its first entries, and how many it has. The original stays in the saved evidence.
