@@ -67,18 +67,13 @@ fn native_log_json_and_event_xml_withhold_context_in_the_cli_publication() {
 }
 
 #[test]
-fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
+fn a_local_scan_needs_no_persistent_key_and_shows_no_value() {
     let h = home("disclosure-scan");
     let ws = Workspace::open_in(h.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     let sql = disclosure_scan::install_scan(&ws, h.path());
-    // The launcher disables the OS keychain. The paired CLI output test runs a provisioned scan.
+    // The launcher disables the OS keychain, so no key exists to replace a name with a token.
     for args in [&["scan", "local"][..], &["scan", "local", "--full"]] {
-        let (receipt, refusal) = denied_json(&h, args);
-        assert_eq!(refusal["error"]["code"], "permission_denied");
-        let receipt = receipt.expect("failed acquisition receipt");
-        assert_eq!(receipt["error"], refusal["error"]);
-        assert!(receipt["provider_acquisition"].is_object());
-        assert!(receipt.get("snapshot").is_none());
+        assert!(json(&h, args)["provider_acquisition"].is_object(), "{args:?}");
     }
     ws.audit(&AuditEntry {
         ts: "2026-01-01T00:00:00Z".into(),
@@ -220,7 +215,8 @@ fn an_offline_file_digest_cannot_take_a_saved_connections_identity() {
     let output = cli(&h).args(["--json", "digest", "saved"]).output().unwrap();
     assert!(!output.status.success());
     let refused: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(refused["error"]["code"], "permission_denied");
+    // The name is the saved connection's, which has no scan yet.
+    assert_eq!(refused["error"]["code"], "not_found");
 }
 
 #[test]

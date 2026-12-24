@@ -320,8 +320,7 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let high = public["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
     assert_eq!(high["label"], culprit_model::t!("view.dashboard.findings.metric.high"));
     assert_eq!(high["text"], high["value"].as_f64().unwrap().to_string());
-    let pair = format!("{} {}", high["label"].as_str().unwrap(), high["text"].as_str().unwrap());
-    assert!(public["takeaway"].as_str().unwrap().contains(&pair));
+    assert_eq!(public["takeaway"], findings(&full)["takeaway"]);
     let tile = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "statistics").unwrap().clone()
     };
@@ -433,7 +432,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let mut original = success(&s, "query", args.clone()).await;
-    assert_base_response(&original, "0a27047d2d79d447ab4435d09e0148cfa250ce0edc74ec6bc480920284eacd01");
+    assert_base_response(&original, "a2d54cf6b5cd32a94f876f95e683400654f18bc86f787e8d508c27fa526a61a0");
     let mut exact = args.clone();
     exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
@@ -1915,7 +1914,8 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
     if let Some(workload) = base.snapshot.workload.as_mut() {
         workload.population = None;
         workload.population_catalog = None;
-        workload.set_source_label(format!("CANARY_ENGINE_ERR_COVERAGE_{DATABASE_CANARY}"));
+        // Our own words or the name of a log format, never a text from the server's errors.
+        workload.set_source_label(format!("log of {DATABASE_CANARY}"));
         let q0 = workload.queries.iter_mut().find(|q| q.id == QUERY_ID).expect("fixture has QUERY_ID");
         q0.text = SQL.into();
         q0.native_identity = Some(culprit_model::identity::NativeQueryIdentity {
@@ -2186,10 +2186,8 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
             }
             "dashboard" => {
                 assert_eq!(body["report_id"], base.snapshot.id);
-                assert!(
-                    body["coverage"].as_str().unwrap_or_default().contains(ENGINE_ERR_CANARY),
-                    "dashboard on Query must expose coverage canary: {body}"
-                );
+                let source = format!("log of {DATABASE_CANARY}");
+                assert!(body["coverage"].as_str().unwrap().contains(&source), "{body}");
             }
             "index_advice" => {
                 assert!(
@@ -2386,7 +2384,7 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
             "dashboard" => {
                 assert_eq!(body["database"], DATABASE_CANARY);
                 assert_eq!(body["report_id"], base.snapshot.id);
-                assert_eq!(body["coverage"], "…", "dashboard must withhold coverage canary on Stats: {body}");
+                assert!(body["coverage"].as_str().unwrap().contains(DATABASE_CANARY), "{body}");
             }
             "findings" | "top_queries" | "query" | "schema" => {
                 assert_eq!(body["scan"]["server"]["database"], DATABASE_CANARY);

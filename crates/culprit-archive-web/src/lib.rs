@@ -932,7 +932,7 @@ mod tests {
         let comparison = |format| {
             json!({
                 "a":tampered,"b":parsed,"nameA":"before","nameB":"after","format":format,
-                "options":{"redact":false,"notes":[{"title":"<script>archive_private_value</script>"}]}
+                "options":{"redact":false,"notes":[{"title":"<script>slower</script> where status = 'archive_private_value'"}]}
             })
         };
         let compared = post_plan(&app, "export-diff", comparison("html")).await;
@@ -940,12 +940,12 @@ mod tests {
         assert_eq!(compared["format"], "html");
         let html = compared["contents"].as_str().unwrap();
         assert!(html.contains("<html") && html.contains("<h1>") && html.contains("<footer>"));
-        assert!(html.contains("<li>…</li>") && !html.contains("<script>"));
+        assert!(html.contains("<li>&lt;script&gt;slower&lt;/script&gt; where status = ") && !html.contains("<script>"));
         let markdown = post_plan(&app, "export-diff", comparison("markdown")).await;
         assert_eq!(markdown["name"], "plan-comparison.md");
         assert_eq!(markdown["format"], "markdown");
         let document = markdown["contents"].as_str().unwrap();
-        assert!(document.starts_with("## ") && document.contains("- …") && !document.contains("<script>"));
+        assert!(document.starts_with("## ") && document.contains("slower") && !document.contains("<script>"));
     }
 
     #[test]
