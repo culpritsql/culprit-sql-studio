@@ -152,6 +152,7 @@
   "evidence.cli.page_holders.task": "Native task address {address}; session ID {session}; request ID {request}; execution context ID {ecid}.",
   "evidence.cli.page_holders.task_unavailable": "No native task identity was retained at this point.",
   "evidence.cli.page_rows": "Maximum native rows per warehouse response page.",
+  "evidence.cli.page_server_reads.collected_reference": "Historical identifiers — query: {query}; plan: {plan}.",
   "evidence.cli.page_server_reads.counts": "Retained rows: {observed}; selected rows: {selected}; displayed entries: {printed}.",
   "evidence.cli.page_server_reads.definition_bounds": "Definition capture client bounds: {from} — {until}.",
   "evidence.cli.page_server_reads.definition_counts": "Retained definition rows: {observed}; selected definition rows: {selected}.",

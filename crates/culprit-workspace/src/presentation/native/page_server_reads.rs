@@ -94,11 +94,15 @@ pub fn collected_page_server_reads(
 fn historical_reference(identity: &PageServerReadEntryIdentity) -> String {
     let unknown = t!("view.page_server_reads.unknown");
     let (query, plan, row) = match identity {
-        PageServerReadEntryIdentity::RuntimeFragment { native, .. } => (
-            native.references.query.as_ref().map(|query| query.native.id.as_str()),
-            native.references.plan.as_ref().map(|plan| plan.native.id.as_str()),
-            Some(native.native.id.as_str()),
-        ),
+        // The collector adds up the rows of a plan, so none of them has a number of its own.
+        PageServerReadEntryIdentity::RuntimeFragment { native, .. } => {
+            let (query, plan) = (&native.references.query, &native.references.plan);
+            return t!(
+                "evidence.cli.page_server_reads.collected_reference",
+                query = query.as_ref().map_or(unknown.as_str(), |query| query.native.id.as_str()),
+                plan = plan.as_ref().map_or(unknown.as_str(), |plan| plan.native.id.as_str())
+            );
+        }
         PageServerReadEntryIdentity::RecordedPlan { native_plan, native_fragment, .. } => (
             native_plan.as_ref().map(|plan| plan.query.query_id.as_str()),
             native_plan.as_ref().map(|plan| plan.plan_id.as_str()),

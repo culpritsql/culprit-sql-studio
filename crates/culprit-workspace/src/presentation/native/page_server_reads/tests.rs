@@ -184,7 +184,9 @@ fn original_archive_fragment_renders_its_native_ids_without_definition_or_sql_lo
     .unwrap();
     let text = page_server_reads(&report);
     assert!(matches!(report.entries[0].identity, PageServerReadEntryIdentity::RuntimeFragment { .. }));
-    assert!(text.contains(&t!("evidence.cli.page_server_reads.reference", query = "42", plan = "4", row = "17")));
+    // The runtime row is known by its plan here, so its key is no row of Query Store.
+    assert!(text.contains(&t!("evidence.cli.page_server_reads.collected_reference", query = "42", plan = "4")));
+    assert!(!text.contains("runtime statistics row"));
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.page_server_reads.limit.definition_link")));
     assert!(!text.contains("SELECT"));
