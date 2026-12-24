@@ -6,6 +6,8 @@
 #   [loosened]
 #   guard-lines = { to = 9600, reason = "Why the count has to grow" }
 #   clock-files = { reason = "Why it is no longer counted" }
+#
+# From `to` on, the limit only goes down again.
 
 [limits]
 # Production Rust files that read a clock or a date themselves: with a format string, from its numbers, or with a

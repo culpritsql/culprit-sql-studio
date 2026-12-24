@@ -2,7 +2,8 @@
 """Counts that may only fall, kept in dev/budgets.toml.
 
 Fails when a count is over its limit, when the limit has room left (so an improvement is kept), and when a limit is
-higher than the lowest one ever committed or is gone. The last two need the full Git history.
+gone or higher than the lowest one ever committed. A limit loosened to a number starts again from that number. The last
+two need the full Git history.
 
     python3 -B dev/budgets.py
 """
@@ -205,25 +206,27 @@ COUNTS = {"clock-files": clock_files, "cut-lists": cut_lists, "guard-lines": gua
           "swallowed-reads": swallowed_reads}
 
 
-def tightest(root):
-    """The lowest limit ever committed for each count."""
+def tightest(root, loosened):
+    """The lowest limit committed for each count, or for a loosened one the lowest since it may go up to that number."""
     if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
         sys.exit("The budget check needs the full history: fetch with `git fetch --unshallow`.")
     lowest = {}
     # --full-history keeps versions that a merge dropped.
     for commit in git(root, "log", "--full-history", "--diff-filter=AM", "--format=%H", "--", BUDGET).split():
         try:
-            limits = tomllib.loads(git(root, "show", f"{commit}:{BUDGET}")).get("limits", {})
+            budget = tomllib.loads(git(root, "show", f"{commit}:{BUDGET}"))
         except tomllib.TOMLDecodeError:
             continue  # That commit failed its own check, and no later one can repair it.
-        for name, limit in limits.items():
-            lowest[name] = min(limit, lowest.get(name, limit))
+        for name, limit in budget.get("limits", {}).items():
+            to = loosened.get(name, {}).get("to")
+            if to is None or budget.get("loosened", {}).get(name, {}).get("to") == to:
+                lowest[name] = min(limit, lowest.get(name, limit))
     return lowest
 
 
 def problems(budget, counts, lowest):
     limits, loosened = budget["limits"], budget.get("loosened", {})
-    for name in sorted(limits.keys() | counts.keys() | lowest.keys()):
+    for name in sorted(limits.keys() | counts.keys() | lowest.keys() | loosened.keys()):
         allowed = loosened.get(name, {})
         if allowed and not allowed.get("reason", "").strip():
             yield f"{name}: [loosened] needs a reason."
@@ -237,7 +240,7 @@ def problems(budget, counts, lowest):
         if name not in counts:
             yield f"{name}: nothing in dev/budgets.py measures this limit."
             continue
-        ceiling = max(lowest.get(name, limit), allowed.get("to", 0))
+        ceiling = min(lowest.get(name, limit), allowed.get("to", limit))
         if limit > ceiling:
             yield f"{name}: the limit is {limit}, but it was {ceiling} before. Limits only go down."
         elif counts[name] > limit:
@@ -251,7 +254,7 @@ def main(root=ROOT):
     counts = {name: count(root) for name, count in COUNTS.items()}
     for name, allowed in budget.get("loosened", {}).items():
         print(f"LOOSENED {name}: {allowed.get('reason', 'no reason given')}")
-    found = list(problems(budget, counts, tightest(root)))
+    found = list(problems(budget, counts, tightest(root, budget.get("loosened", {}))))
     print("\n".join(found) if found else ", ".join(f"{name} {count}" for name, count in counts.items()))
     return bool(found)
 

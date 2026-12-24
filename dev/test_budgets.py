@@ -176,6 +176,30 @@ class BudgetHistory(unittest.TestCase):
         self.budget(guard=13, clocks=2, loosened='guard-lines = { to = 12, reason = "New rule" }\n')
         self.assertRefused("the limit is 13, but it was 12 before")
 
+    def test_a_loosened_limit_tightens_again(self):
+        def loosened(to, why="New rule"):
+            return f'guard-lines = {{ to = {to}, reason = "{why}" }}\n'
+
+        for lines in (12, 11):
+            self.guard(lines)
+            self.commit(guard=lines, clocks=2, loosened=loosened(12))
+            self.assertFalse(self.check()[0])
+        self.guard(12)
+        for reason in ("New rule", "The same rule in other words"):
+            self.budget(guard=12, clocks=2, loosened=loosened(12, reason))
+            self.assertRefused("the limit is 12, but it was 11 before")
+        self.commit(guard=12, clocks=2, loosened=loosened(12))
+        self.assertRefused("the limit is 12, but it was 11 before")
+        self.guard(13)
+        self.budget(guard=13, clocks=2, loosened=loosened(13, "Another rule"))
+        self.assertFalse(self.check()[0])
+
+    def test_a_limit_that_was_loosened_cannot_disappear(self):
+        self.budget(guard=None, clocks=2, loosened='guard-lines = { to = 12, reason = "New rule" }\n')
+        with patch.dict(budgets.COUNTS):
+            del budgets.COUNTS["guard-lines"]
+            self.assertRefused("guard-lines: this limit was removed")
+
     def test_an_unreadable_old_version_does_not_break_the_check_for_good(self):
         (self.root / budgets.BUDGET).write_text("[limits\n")
         self.git("add", "-A")
