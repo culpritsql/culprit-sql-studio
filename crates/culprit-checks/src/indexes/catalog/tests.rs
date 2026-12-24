@@ -127,10 +127,8 @@ fn only_an_index_that_does_the_same_work_can_replace_another() {
             "{difference}"
         );
     }
-    let case = with("a", &["customer_id", "day"], |keeper| {
-        (keeper.schema, keeper.table) = ("APP".into(), "Orders".into());
-    });
-    assert_eq!(covered(&[index("b", &["customer_id"]), case]), drops("b", "a"));
+    let another_table = with("a", &["customer_id", "day"], |keeper| keeper.table = "Orders".into());
+    assert_eq!(covered(&[index("b", &["customer_id"]), another_table]), [], "PostgreSQL can have orders and Orders");
     assert_eq!(
         covered(&[index("same", &["customer_id"]), index("same", &["customer_id"])]),
         [],
@@ -150,6 +148,7 @@ fn an_index_with_another_comparison_rule_is_another_index() {
     assert_eq!(classes(&["text_ops", ""], &["TEXT_OPS "]), drops("b", "a"));
     assert_eq!(classes(&["text_ops", "date_ops"], &["text_ops"]), drops("b", "a"), "only the shared keys count");
     assert_eq!(classes(&["text_pattern_ops", ""], &["text_ops"]), []);
+    assert_eq!(classes(&["NULLS LAST", ""], &[""]), [], "it serves another ORDER BY");
 
     let rows = [index("a", &["name"]), index("b", &["name"])];
     let sharded = ["region".to_owned()];

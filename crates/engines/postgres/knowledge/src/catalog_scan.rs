@@ -186,7 +186,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
                           AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
                               (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
                               100)
-                         THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
+                         THEN 'COLLATE ' || quote_ident(coll.collname) END, {null_place}), chr(31) ORDER BY k)
                  FROM generate_series(1, x.indnkeyatts) AS k
                  JOIN pg_opclass opc ON opc.oid = x.indclass[k - 1]
                  LEFT JOIN pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
@@ -212,6 +212,7 @@ pub fn index_query(version_num: u32, timescale: bool, deparse: bool, limit: Opti
            AND t.relkind IN ('r', 'm', 'p')",
         partition_of = partition_parent("i"),
         counted_since = counted_since(version_num),
+        null_place = crate::family::catalog::NULL_PLACE,
     );
     match limit {
         Some(limit) => format!("{sql} LIMIT {limit}"),

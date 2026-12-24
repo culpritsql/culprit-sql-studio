@@ -264,7 +264,9 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
     let admin = connector().connect_unconfigured().await.unwrap().into_fixture_client();
     let setup = "CREATE TABLE public.counted_indexes (id int PRIMARY KEY, room int, note text,
                      CONSTRAINT counted_room EXCLUDE USING btree (room WITH =));
-                 CREATE INDEX counted_note ON public.counted_indexes (note)";
+                 CREATE INDEX counted_note ON public.counted_indexes (note);
+                 CREATE INDEX counted_first ON public.counted_indexes (room DESC, note NULLS FIRST);
+                 CREATE INDEX counted_last ON public.counted_indexes (room DESC NULLS LAST, note ASC NULLS LAST)";
     admin.batch_execute(&crate::rows::tagged(setup)).await.unwrap();
     let owner = crate::DRIVER.roster().require(&culprit_postgres_portable::ID).unwrap();
     let mut dates = Vec::new();
@@ -279,6 +281,9 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
         let indexes = catalog::indexes(&mut reader, &probe).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let index = |name: &str| indexes.iter().find(|index| index.name == name).unwrap();
+        assert_eq!(index("counted_note").opclasses, None);
+        assert_eq!(index("counted_first").opclasses.as_deref().unwrap(), ["", "NULLS FIRST"]);
+        assert_eq!(index("counted_last").opclasses.as_deref().unwrap(), ["NULLS LAST", ""]);
         assert!(index("counted_room").is_exclusion);
         assert!(!index("counted_note").is_exclusion && !index("counted_indexes_pkey").is_exclusion);
         let since = index("counted_note").counters_since.clone().expect("a start for every counted index");

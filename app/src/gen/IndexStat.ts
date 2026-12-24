@@ -42,10 +42,10 @@ created_at_latest: string | null,
  */
 partition_of: string | null, 
 /**
- * Per key column, what the index compares it by when that isn't the column type's default: an operator class
- * (`text_pattern_ops`, `jsonb_path_ops`) and/or a collation (`COLLATE "C"`), empty for a key that uses the
- * defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
- * the other. `None` when every key uses the defaults, or the engine has no such thing.
+ * Per key column, what the index compares and orders it by when that isn't the default: an operator class
+ * (`text_pattern_ops`, `jsonb_path_ops`), a collation (`COLLATE "C"`) and the place of NULLs (`NULLS LAST`), empty
+ * for a key that uses the defaults. Two indexes on the same columns with different ones serve different queries,
+ * so neither duplicates the other. `None` when every key uses the defaults, or the engine has no such thing.
  */
 opclasses: Array<string> | null, 
 /**

@@ -87,8 +87,9 @@ impl<'a> SearchIndex<'a> {
     }
 
     fn comparable(&self, keeper: &Self) -> bool {
-        keeper.index.schema.eq_ignore_ascii_case(self.index.schema.as_str())
-            && keeper.index.table.eq_ignore_ascii_case(self.index.table.as_str())
+        // One catalog spells a table one way, and two tables can differ in case only.
+        keeper.index.schema == self.index.schema
+            && keeper.index.table == self.index.table
             && keeper.index.name != self.index.name
             && !keeper.index.is_disabled
             && !keeper.index.is_clustered

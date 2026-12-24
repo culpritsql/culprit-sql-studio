@@ -71,7 +71,7 @@ pub fn indexes_sql() -> String {
           CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
           CASE WHEN x.indcollation[k-1] <> 0 AND x.indcollation[k-1] IS DISTINCT FROM COALESCE(
             (SELECT a.attcollation FROM pg_attribute a WHERE a.attrelid=x.indrelid AND a.attnum=x.indkey[k-1]),100)
-            THEN 'COLLATE ' || quote_ident(coll.collname) END)
+            THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE})
           FROM generate_series(1,x.indnkeyatts) k JOIN pg_opclass opc ON opc.oid=x.indclass[k-1]
           LEFT JOIN pg_collation coll ON coll.oid=x.indcollation[k-1] ORDER BY k))::text AS opclasses,
         array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
@@ -354,7 +354,7 @@ impl OriginalRelation {
                               AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
                                   (SELECT a.attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
                                   100)
-                             THEN 'COLLATE ' || quote_ident(coll.collname) END), chr(31) ORDER BY k)
+                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k)
                      FROM generate_series(1, x.indnkeyatts) AS k
                      JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
                      LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
@@ -381,7 +381,7 @@ impl OriginalRelation {
     }
 }
 
-use crate::family::catalog::USER_SCHEMA;
+use crate::family::catalog::{NULL_PLACE, USER_SCHEMA};
 
 fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
     let c = Columns(row);

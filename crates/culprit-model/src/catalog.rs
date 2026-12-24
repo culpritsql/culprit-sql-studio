@@ -225,10 +225,10 @@ pub struct IndexStat {
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,
-    /// Per key column, what the index compares it by when that isn't the column type's default: an operator class
-    /// (`text_pattern_ops`, `jsonb_path_ops`) and/or a collation (`COLLATE "C"`), empty for a key that uses the
-    /// defaults. Two indexes on the same columns with different ones serve different queries, so neither duplicates
-    /// the other. `None` when every key uses the defaults, or the engine has no such thing.
+    /// Per key column, what the index compares and orders it by when that isn't the default: an operator class
+    /// (`text_pattern_ops`, `jsonb_path_ops`), a collation (`COLLATE "C"`) and the place of NULLs (`NULLS LAST`), empty
+    /// for a key that uses the defaults. Two indexes on the same columns with different ones serve different queries,
+    /// so neither duplicates the other. `None` when every key uses the defaults, or the engine has no such thing.
     pub opclasses: Option<Vec<String>>,
     /// The latest its usage counters may have started (UTC): what the read of the counters proves (PostgreSQL, SQL
     /// Server), or when a scan saw them shrink or vanish since the scan before without the server restarting: a

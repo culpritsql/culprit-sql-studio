@@ -615,6 +615,10 @@ mod tests {
     }
 }
 
+/// Where key `k` puts its NULLs, unless that is the default of its direction: last for ASC, first for DESC. An index
+/// with another place for them serves another ORDER BY. YugabyteDB marks a hash key with a further bit.
+pub const NULL_PLACE: &str = "CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END";
+
 /// Parses a `chr(31)`-separated PostgreSQL/YSQL `key_opclasses` string, returning `None` when every key uses defaults.
 pub fn index_opclasses(list: Option<&str>) -> Option<Vec<String>> {
     let keys: Vec<String> = list?.split('\u{1f}').map(|k| k.trim().to_string()).collect();

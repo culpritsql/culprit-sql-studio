@@ -76,7 +76,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
         .batch_execute(&tagged(&format!(
             "CREATE SCHEMA {schema}; CREATE TABLE {schema}.events (id int, at int) PARTITION BY RANGE (at);
          CREATE TABLE {schema}.events_one PARTITION OF {schema}.events FOR VALUES FROM (0) TO (100);
-         CREATE INDEX events_id ON {schema}.events (id ASC)"
+         CREATE INDEX events_id ON {schema}.events (id ASC, at DESC NULLS LAST)"
         )))
         .await
         .unwrap();
@@ -108,6 +108,8 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     let indexes: Vec<_> = snapshot.indexes.iter().filter(|i| i.schema == schema).collect();
     assert_eq!(indexes.len(), 1);
     assert_eq!(indexes[0].table, "events_one");
+    assert_eq!(indexes[0].columns, ["id", "at DESC"]);
+    assert_eq!(indexes[0].opclasses.as_deref().unwrap(), ["", "NULLS LAST"]);
     assert_eq!(indexes[0].partition_of.as_deref(), Some(format!("{schema}.events_id").as_str()));
     assert!(snapshot.indexes.iter().all(|i| i.docdb().is_some()));
     assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
