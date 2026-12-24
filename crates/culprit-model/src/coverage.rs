@@ -376,6 +376,23 @@ impl Coverage {
         }
     }
 
+    /// One value of `source` that has a read of its own: without it the source is partial, and the reason names the value.
+    pub fn read_value<T>(
+        &mut self,
+        source: &Source,
+        reads: crate::i18n::Message,
+        result: Result<T, Error>,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let error = error.message_source();
+                self.partial(source, crate::message!("model.source.reading_failed", reads = reads, error = error));
+                None
+            }
+        }
+    }
+
     /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
     pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
         match result {

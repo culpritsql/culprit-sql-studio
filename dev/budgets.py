@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
 GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
-# A read that failed, taken for one that found nothing.
-SWALLOWED_READ = re.compile(r"\.await\s*\.unwrap_or_default\(\)")
+# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for.
+SWALLOWED_READ = re.compile(r"\.await\s*\.(?:unwrap_or_default|ok)\(\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
 CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?097\b|\b719_?(?:468|162|163)\b")
 # The packages every engine shares, below Workspace. Storage packages are left out: they use SQLite and ClickHouse too.

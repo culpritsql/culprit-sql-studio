@@ -81,8 +81,13 @@ pub async fn collect(
     {
         base.pressure.get_or_insert_default().files = files;
     }
-    let unencrypted_sessions =
-        if probe.performance_schema { unencrypted_tcp_sessions(conn, &probe.database).await } else { None };
+    let unencrypted_sessions = if probe.performance_schema {
+        let sessions = unencrypted_tcp_sessions(conn, &probe.database).await;
+        let name = culprit_model::message!("provider.mysql.source.unencrypted_sessions");
+        coverage.read_value(&sources::SIGNALS, name, sessions).flatten()
+    } else {
+        None
+    };
     let connections = connection_outcomes::read(conn, target).await;
     // What replication and connection advice depend on: whether this server takes writes, and its thread cache.
     let variables =
@@ -150,9 +155,12 @@ async fn server_variables(
     Ok(crate::reads::variables::variables(conn, SERVER_VARIABLE_NAMES).await?.into_iter().collect())
 }
 
-async fn unencrypted_tcp_sessions(conn: &mut impl crate::reads::session::QueryRead, database: &str) -> Option<u64> {
-    let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await.ok()?;
-    rows.first()?.unsigned("unencrypted_sessions").ok().flatten()
+async fn unencrypted_tcp_sessions(
+    conn: &mut impl crate::reads::session::QueryRead,
+    database: &str,
+) -> culprit_model::Result<Option<u64>> {
+    let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await?;
+    rows.first().map_or(Ok(None), |row| row.unsigned("unencrypted_sessions"))
 }
 
 async fn histograms(

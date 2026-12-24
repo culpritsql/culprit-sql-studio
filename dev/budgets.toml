@@ -49,9 +49,10 @@ one-engine-questions = 70
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 one-engine-settings = 154
-# Reads in the engine packages whose failure looks like an empty answer. Record such a read with `Coverage::read_rows`,
-# so that the report says what is missing. In the ones left, each value the read would have given stays unknown.
-swallowed-reads = 7
+# Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
+# that the report says what is missing. In the ones left, each value the read would have given stays unknown.
+swallowed-reads = 26
 
 [loosened]
+swallowed-reads = { to = 26, reason = "It now counts `.await.ok()` too, which drops an error just as `.await.unwrap_or_default()` does." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

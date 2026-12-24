@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use culprit_model::{
-    Coverage, Result,
+    Coverage, Result, message,
     resources::{OpenTransaction, Pressure},
     waits::WaitSample,
 };
@@ -58,9 +58,14 @@ async fn own_sessions(conn: &mut impl QueryRead) -> f64 {
 }
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own.
-async fn running_statements(conn: &mut impl QueryRead) -> Option<f64> {
-    let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await.ok()?;
-    rows.first().and_then(|r| r.number("n"))
+async fn running_statements(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+    let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await?;
+    Ok(rows.first().and_then(|r| r.number("n")))
+}
+
+/// Needs PROCESS, which many logins don't have.
+async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+    Ok(query_one(conn, TRX_HISTORY_LEN_SQL).await?.and_then(|row| row.number("n")))
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
@@ -68,23 +73,37 @@ pub async fn collect(conn: &mut impl QueryRead) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let running_statements = running_statements(conn).await;
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
+    let running_statements = coverage
+        .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.running_statements"), running_statements)
+        .flatten();
     let connections = match &status {
-        Some(counters) => connection_limit(conn, counters).await,
+        Some(counters) => {
+            let limit = connection_limit(conn, counters).await;
+            coverage
+                .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.connection_limit"), limit)
+                .flatten()
+        }
         None => None,
     };
-    let history_length = query_one(conn, TRX_HISTORY_LEN_SQL).await.ok().flatten().and_then(|row| row.number("n"));
+    let history_length = history_length(conn).await;
+    let history_length = coverage
+        .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.undo_history"), history_length)
+        .flatten();
     let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
     let readings = PressureReadings { status, running_statements, connections, history_length, oldest_transaction };
     (readings.into_pressure(), coverage)
 }
 
-async fn connection_limit(conn: &mut impl QueryRead, counters: &HashMap<String, f64>) -> Option<ConnectionLimit> {
-    let row = query_one(conn, MAX_CONNECTIONS_SQL).await.ok()??;
-    let max = row.number("max").filter(|max| *max > 0.0)?;
+async fn connection_limit(
+    conn: &mut impl QueryRead,
+    counters: &HashMap<String, f64>,
+) -> Result<Option<ConnectionLimit>> {
+    let limit = query_one(conn, MAX_CONNECTIONS_SQL).await?;
+    let Some(max) = limit.and_then(|row| row.number("max")).filter(|max| *max > 0.0) else { return Ok(None) };
     let culprit_sessions = own_sessions(conn).await;
     let peak_age_seconds =
         if counters.contains_key("Max_used_connections") { peak_connections_ago(conn).await } else { None };
-    Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds })
+    Ok(Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds }))
 }
 
 async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTransaction>> {
@@ -171,5 +190,26 @@ mod tests {
         assert_eq!(status.state, SourceState::Unavailable);
         let oldest = source_outcome(&outcomes, sources::OPEN_TRANSACTIONS.name).unwrap();
         assert_eq!(oldest.state, SourceState::Collected);
+    }
+
+    #[test]
+    fn a_value_that_could_not_be_read_is_named_and_the_rest_is_kept() {
+        let refused = || Err(Error::invalid("PROCESS privilege needed"));
+        let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
+        let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
+        let (pressure, coverage) = complete(collect(&mut reader));
+        assert!(reader.replies.is_empty());
+        assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
+        let (_, _, _, outcomes) = coverage.into_parts();
+        let status = source_outcome(&outcomes, sources::GLOBAL_STATUS.name).unwrap();
+        assert_eq!(status.state, SourceState::Partial);
+        assert_eq!(
+            status.reason_text(),
+            Some(
+                "Reading the number of running statements failed: PROCESS privilege needed \
+                 Reading the connection limit failed: PROCESS privilege needed \
+                 Reading the length of the undo history failed: PROCESS privilege needed"
+            )
+        );
     }
 }

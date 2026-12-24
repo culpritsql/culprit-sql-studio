@@ -85,8 +85,9 @@ class BudgetHistory(unittest.TestCase):
         source.mkdir(parents=True)
         (source / "reads.rs").write_text(
             "fn reads() { query(conn, SQL).await.unwrap_or_default(); query(conn, SQL)\n    .await\n"
-            "    .unwrap_or_default(); coverage.read_rows(&TRIGGERS, query(conn, SQL).await).unwrap_or_default(); }\n")
-        self.assertRefused("swallowed-reads: 2 now, and the limit is 0.")
+            "    .unwrap_or_default(); coverage.read_rows(&TRIGGERS, query(conn, SQL).await).unwrap_or_default();\n"
+            "    query_one(conn, SQL).await.ok().flatten(); }\n")
+        self.assertRefused("swallowed-reads: 3 now, and the limit is 0.")
 
     def test_each_way_to_read_a_clock_counts(self):
         source = self.root / "crates/clock/src"
