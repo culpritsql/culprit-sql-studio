@@ -173,6 +173,25 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
     }
 }
 
+/// The queue wanted to let go of the sample, and found that the archive has lost it. It keeps the copy for an operator.
+#[tokio::test]
+async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_and_not_the_process() {
+    use culprit_collector::delivery::recovery::ONLY_COPY;
+    let archive = Archive::new().await;
+    let mut runtime = one_failed_plan(&archive).await;
+    let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    let archived = archive.acknowledge(&mut runtime).await;
+    let id = &incident.first.capture.observation_id;
+    archive.blobs.lose(&format!("ranges/{}.json", archived[id].manifest().range_id));
+    let rule: culprit_model::error::NamedRule = serde_json::from_value(ONLY_COPY.into()).unwrap();
+    runtime.fixture.outbox.delivery().quarantine_archive(id, Some(rule)).await.unwrap();
+    assert!(!runtime.try_enroll(Some(&archive.store)).await.unwrap());
+    assert!(!runtime.try_enroll(None).await.unwrap(), "nor without an archive");
+    let told = runtime.fixture.outbox.delivery().take_unusable();
+    assert_eq!(told.iter().map(|evidence| evidence.problem.reason()).collect::<Vec<_>>(), ["missing-capture"]);
+    assert_eq!(open_incidents(&runtime.fixture.outbox).await, [incident]);
+}
+
 /// Neither an archive that doesn't answer nor one that has lost or damaged the sample ends the process. Nobody asks a
 /// question whose sample can't be checked.
 #[tokio::test]
