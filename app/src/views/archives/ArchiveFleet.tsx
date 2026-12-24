@@ -5,7 +5,7 @@ import type { Environment } from "../../gen/Environment";
 import type { WarehouseFleetFreshness } from "../../gen/WarehouseFleetFreshness";
 import type { WarehouseFleetReport } from "../../gen/WarehouseFleetReport";
 import type { WarehouseFleetRow } from "../../gen/WarehouseFleetRow";
-import { type FleetChip, filterFleetRows, groupFleetRows } from "../../lib/archive-fleet";
+import { type FleetChip, filterFleetRows, groupFleetRows, hasOtherPages } from "../../lib/archive-fleet";
 import { ENVIRONMENT_ORDER } from "../../lib/environments";
 import { count } from "../../lib/format";
 import { useHotkeys } from "../../lib/hotkeys";
@@ -101,6 +101,7 @@ export function ArchiveFleet({
   });
 
   const s = report.summary;
+  const pageOnly = hasOtherPages(report);
 
   return (
     <section className="archive-fleet" aria-label={t("ui.archives.mode.fleet")}>
@@ -111,6 +112,11 @@ export function ArchiveFleet({
           regressions: s.regression_resources,
           stale: s.stale_or_partial_resources,
         })}
+        {pageOnly && (
+          <p className="muted">
+            {t("ui.archives.fleet.page_scope", { n: s.evaluated_resources, count: count(s.evaluated_resources) })}
+          </p>
+        )}
       </div>
 
       <div className="archive-fleet-toolbar">
@@ -161,7 +167,7 @@ export function ArchiveFleet({
       {report.gaps.length > 0 && <ArchiveGaps gaps={report.gaps} partial={null} />}
 
       {visible.length === 0 ? (
-        <p className="muted">{t("ui.archives.fleet.empty")}</p>
+        <p className="muted">{pageOnly ? t("ui.archives.fleet.empty_page") : t("ui.archives.fleet.empty")}</p>
       ) : (
         groups.map((group) => (
           <div key={group.key} className="archive-fleet-group">
