@@ -1144,7 +1144,7 @@
   "check.unused_index.caveat.definitions": "Definitions, to recreate if needed:\n{definitions}",
   "check.unused_index.caveat.foreign_keys": "{backers} also {n, plural, one {supports} other {support}} a foreign key: without it, deleting or updating parent rows scans this table.",
   "check.unused_index.caveat.replicas": "If you have replicas, check them too before you drop {n, plural, one {it} other {them}}.",
-  "check.unused_index.caveat.restarts": "Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.",
+  "check.unused_index.caveat.restarts": "An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.",
   "check.unused_index.counted_on": "{scope, select, nodes {on the cluster's current nodes} other {on this server}} {since}",
   "check.unused_index.fix.invalid": "Drop the failed index concurrently so writes to {table} stop maintaining it, or rebuild it with REINDEX INDEX CONCURRENTLY if queries still need it.",
   "check.unused_index.fix_cost": "Frees {size} and makes writes to {table} cheaper.",

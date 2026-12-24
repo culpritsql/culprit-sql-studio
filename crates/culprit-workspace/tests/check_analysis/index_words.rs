@@ -249,7 +249,7 @@ metric: Counting for: 10
 fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 26.4 MB and makes writes to shop.order_items cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: ix_order_items_product_id (foreign key fk_order_items_product) also supports a foreign key: without it, deleting or updating parent rows scans this table."#,
     );
     pin(
@@ -266,7 +266,7 @@ metric: Counting for: 10
 fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 4.3 MB and makes writes to shop.support_tickets cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: ix_support_tickets_customer_id (foreign key fk_support_tickets_customer) also supports a foreign key: without it, deleting or updating parent rows scans this table."#,
     );
     // Two on one table, neither written.
@@ -288,7 +288,7 @@ metric: Counting for: 10
 fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused."#,
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over."#,
     );
 }
 
@@ -322,7 +322,7 @@ metric: Counting for: 8
 fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: ix_orders_status_created (foreign key fk_orders_status) and ix_orders_channel (foreign key fk_orders_channel) also support a foreign key: without it, deleting or updating parent rows scans this table.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX [ix_orders_status_created] ON [shop].[orders] ([status], [created_at]);
@@ -351,7 +351,7 @@ metric: Counting for: 10
 fix: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
 cost: Frees 1.3 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -385,7 +385,7 @@ metric: Counting for: 8
 fix: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
 cost: Frees 1.3 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -434,7 +434,7 @@ metric: Counting for: 8
 fix: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
 cost: Frees 2.7 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -472,7 +472,7 @@ metric: Counting for: 10
 fix: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
 cost: Frees 1.3 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -495,7 +495,7 @@ metric: Counting for: 10
 fix: Make it invisible first: the optimizer stops using it but it stays maintained, and `ALTER INDEX … VISIBLE` brings it back instantly. Drop it after a full business cycle without complaints.
 cost: Frees 4.5 MB and makes writes to shop.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: An index that only a monthly job uses can look unused, and so can one that is newer than the counters. A restart or a failover can start them over.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"#,
     );
