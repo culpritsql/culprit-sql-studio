@@ -143,7 +143,7 @@ Needs a look: 22 opportunities; the top ones account for 3 min of database time 
 
 ○ Deadlocks         The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
 
-○ Indexes           3 new indexes would help queries that take 8% of database time; 2 indexes can go (27.1 MB).
+○ Indexes           3 new indexes would help queries that take 8% of database time; 2 indexes could go (27.1 MB).
                     · order_items (order_id)  id 9
                     · orders (shipped_at)  id 8
                     → culprit indexes fixtures/mssql-demo.report.json
@@ -346,7 +346,7 @@ Needs a look: 13 opportunities; the top ones account for 2 min of database time 
 
 ○ Deadlocks         PostgreSQL counted 1 deadlock in the 4 h 53 min since its statistics were reset; it keeps no details to explain them.
 
-● Indexes           3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).
+● Indexes           3 new indexes would help queries that take 28% of database time; 2 indexes could go (13.6 MB).
                     · orders (customer_id)  id 5308963031944094559
                     · order_items (product_id)  id -3722457391793582113
                     → culprit indexes fixtures/pg-demo.report.json
@@ -499,7 +499,7 @@ Needs a look: 13 opportunities; the top ones account for 4 min of database time 
 
 ○ Deadlocks         The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.
 
-○ Indexes           No new indexes needed; 2 existing indexes can go (10.9 MB).
+○ Indexes           No new indexes needed; 2 existing indexes could go (10.9 MB).
                     → culprit indexes fixtures/mysql-demo.report.json
 
 ○ Plans             1 plan has suggestions to review.
@@ -638,7 +638,7 @@ Needs a look: 5 opportunities; the top ones account for 43.9 s of database time 
 
 ○ Deadlocks         SQLite has no deadlocks to read.
 
-● Indexes           2 new indexes would help queries that take 99% of database time; 1 index can go (3.5 MB).
+● Indexes           2 new indexes would help queries that take 99% of database time; 1 index could go (3.5 MB).
                     · orders (customer_id)  id 500217f7b40055be
                     → culprit indexes fixtures/sqlite-demo.report.json
 
@@ -1003,7 +1003,7 @@ _5 hours; scanned Sun Oct 11 11:54 UTC_
 - **Right now** — Sessions weren't read for this dashboard.
 - **Health** (for context) — 9 measurements, none graded.
 - **Deadlocks** (for context) — PostgreSQL counted 1 deadlock in the 4 h 53 min since its statistics were reset; it keeps no details to explain them.
-- **Indexes** (worth a look) — 3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).
+- **Indexes** (worth a look) — 3 new indexes would help queries that take 28% of database time; 2 indexes could go (13.6 MB).
 - **Plans** (worth a look) — 2 of 8 current query plans have something to fix; a scan reading far more rows than it keeps shows up in 2 plans (28% of database time).
 - **Storage** (for context) — Reads average 3 µs.
 - **Connections** — 6.19% of allowed connections are in use.

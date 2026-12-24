@@ -12,6 +12,7 @@ pub use selection::{CatalogIndex, choose_fix, serving_index};
 pub trait IndexCatalog<'a>: Send + Sync {
     fn base(&self) -> &'a culprit_model::SnapshotBase;
     fn reading(&self) -> crate::counter_period::CounterWindow;
+    /// Whether the counted reads are those of every server that serves any.
     fn all_read_members(&self) -> bool;
     /// Absent when the position is foreign. Disuse and a proven covering index
     /// already have a portable diagnosis for the same catalog row.

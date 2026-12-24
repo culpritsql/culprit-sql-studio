@@ -200,11 +200,6 @@ fn is_unused(snapshot: &Snapshot, index: &IndexStat) -> bool {
     diagnosis::usage(snapshot, owner.spec()).proves_unused(&index.base, &snapshot.taken_at)
 }
 
-/// Local zero or low counts cannot establish that other read-serving members do not use an index.
-pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
-    snapshot.index_usage_scope() == Some(culprit_model::catalog::IndexUsageScope::AllReadMembers)
-}
-
 /// The week must come from the counter source when it can reset independently of server uptime.
 #[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {

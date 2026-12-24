@@ -15,7 +15,7 @@ pub(crate) fn search_index<'a>(index: &'a IndexStat, engine: &culprit_model::Eng
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
     Usage {
-        all_read_members: super::index_usage_covers_all_read_members(snapshot),
+        scope: snapshot.index_usage_scope(),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
     }
 }

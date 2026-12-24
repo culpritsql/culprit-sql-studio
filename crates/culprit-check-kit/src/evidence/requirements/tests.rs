@@ -1,4 +1,6 @@
-use culprit_model::catalog::{ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, TableStorage};
+use culprit_model::catalog::{
+    ForeignKey, IndexStat, IndexUsageScope, Setting, StatisticsInfo, TableStat, TableStorage,
+};
 use culprit_model::check_evidence::CheckEvidence;
 use culprit_model::coverage::sources;
 use culprit_model::engine_access::EngineAccess;
@@ -26,7 +28,7 @@ use super::{
     index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
     variance_is_measured,
 };
-use crate::test_support::profile;
+use crate::test_support::{ScanFixture, profile};
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {
@@ -997,8 +999,8 @@ impl ScanEvidenceSource for ScopedSource {
     fn has_waits(&self) -> bool {
         self.0.has_waits()
     }
-    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-        self.0.index_read_counters_since()
+    fn counted_indexes(&self) -> Vec<&IndexStat> {
+        self.0.counted_indexes()
     }
     fn tables_empty(&self) -> bool {
         self.0.tables_empty()
@@ -1006,12 +1008,44 @@ impl ScanEvidenceSource for ScopedSource {
     fn all_tables_measured(&self, m: TableMeasure) -> bool {
         self.0.all_tables_measured(m)
     }
-    fn index_usage_covers_all_read_members(&self) -> bool {
-        true
+    fn index_usage_scope(&self) -> Option<IndexUsageScope> {
+        Some(IndexUsageScope::ConnectedMember)
     }
     fn posture(&self) -> Option<&PostureSnapshot> {
         self.1.as_ref()
     }
+}
+
+/// A failed read of the earlier scans makes every index look new. What was reported before isn't gone then.
+#[test]
+fn indexes_that_may_all_be_new_leave_no_history_to_judge() {
+    let judged = |indexes: &[(Option<f64>, Option<&str>)]| {
+        let scan = indexes.iter().fold(ScanFixture::healthy(), |scan, &(reads, created)| {
+            scan.index("orders", "ix_day", &["day"], |index| {
+                (index.reads, index.created_at_latest) = (reads, created.map(str::to_owned));
+            })
+        });
+        let scan = scan.admit();
+        let assessed = assess_in(
+            &[Requirement::IndexHistory],
+            &ScopedSource(scan.base().clone(), None),
+            EngineAccess::admitted(scan.engine()),
+        );
+        match assessed {
+            CheckEvidence::Available => true,
+            CheckEvidence::Insufficient(reason) => {
+                assert_eq!(reason.text(), t!("evidence.index_usage_new"));
+                false
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (new, old) = (Some(ScanFixture::TAKEN_AT), Some("2026-10-04T12:00:00Z"));
+    assert!(!judged(&[(Some(0.0), new), (Some(5.0), new)]));
+    assert!(judged(&[(Some(0.0), new), (Some(5.0), old)]), "a week old");
+    assert!(judged(&[(Some(0.0), new), (Some(5.0), None)]), "nothing says that it is new");
+    assert!(!judged(&[(Some(0.0), new), (None, old)]), "its reads weren't counted");
+    assert!(judged(&[]), "there is nothing to judge");
 }
 
 fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
@@ -1116,7 +1150,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Insufficient(reason) if reason.text() == "role qualification missing"
     ));
 
-    // IndexHistory fails closed on plain SnapshotBase (no all-read-members proof) and respects per-node reset source.
+    // IndexHistory fails closed on plain SnapshotBase (nobody says whose reads were counted) and respects per-node reset source.
     assert!(matches!(
         assess_in(&[Requirement::IndexHistory], &base, access),
         CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_scope")

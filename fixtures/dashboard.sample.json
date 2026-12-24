@@ -449,7 +449,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "No new indexes needed; 2 existing indexes can go (9.9 MB).",
+        "takeaway": "No new indexes needed; 2 existing indexes could go (9.9 MB).",
         "title": "Indexes"
       },
       {
@@ -1104,7 +1104,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "3 new indexes would help queries that take 8% of database time; 2 indexes can go (27.1 MB).",
+        "takeaway": "3 new indexes would help queries that take 8% of database time; 2 indexes could go (27.1 MB).",
         "title": "Indexes"
       },
       {
@@ -1715,7 +1715,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "One new index is worth a look; 2 indexes can go (27.1 MB).",
+        "takeaway": "One new index is worth a look; 2 indexes could go (27.1 MB).",
         "title": "Indexes"
       },
       {
@@ -2268,7 +2268,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "No new indexes needed; 2 existing indexes can go (10.9 MB).",
+        "takeaway": "No new indexes needed; 2 existing indexes could go (10.9 MB).",
         "title": "Indexes"
       },
       {
@@ -2948,7 +2948,7 @@
         ],
         "next": null,
         "status": "watch",
-        "takeaway": "3 new indexes would help queries that take 28% of database time; 2 indexes can go (13.6 MB).",
+        "takeaway": "3 new indexes would help queries that take 28% of database time; 2 indexes could go (13.6 MB).",
         "title": "Indexes"
       },
       {
@@ -3406,7 +3406,7 @@
         ],
         "next": null,
         "status": "watch",
-        "takeaway": "2 new indexes would help queries that take 99% of database time; 1 index can go (3.5 MB).",
+        "takeaway": "2 new indexes would help queries that take 99% of database time; 1 index could go (3.5 MB).",
         "title": "Indexes"
       },
       {

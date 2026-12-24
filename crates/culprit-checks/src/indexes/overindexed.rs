@@ -54,6 +54,8 @@ pub struct OverIndexed<'s> {
     upkeep: IndexWriteAccounting,
     /// Those nothing reads, a wider one covers, or that are hidden or invalid and still maintained: where to start.
     idle: Vec<&'s IndexStat>,
+    /// Whether each of them was seen being read. An index that isn't idle may still have no counted reads.
+    all_read: bool,
     severity: Severity,
     score: f64,
     confidence: Confidence,
@@ -125,15 +127,15 @@ pub(super) fn word_over_indexed(o: &OverIndexed<'_>, profile: &culprit_model::Pr
         ),
     };
     let start = match o.idle.as_slice() {
-        [] => t!("check.over_indexed.summary.all_read"),
-        [one] => t!("check.over_indexed.summary.one_idle", index = &one.name),
-        many => t!(
+        [] => o.all_read.then(|| t!("check.over_indexed.summary.all_read")),
+        [one] => Some(t!("check.over_indexed.summary.one_idle", index = &one.name)),
+        many => Some(t!(
             "check.over_indexed.summary.idle",
             count = format::digits(many.len().to_string()),
             indexes = format::list(&many.iter().map(|i| i.name.clone()).collect::<Vec<_>>())
-        ),
+        )),
     };
-    words.summary = [upkeep, start].join(" ");
+    words.summary = std::iter::once(upkeep).chain(start).collect::<Vec<_>>().join(" ");
     set_label(
         &mut words,
         match (w.statements, o.measured) {
@@ -271,6 +273,7 @@ pub(super) fn cases<'a>(
             cleanup: idle.iter().copied().map(&cleanup).collect(),
             table,
             secondary: indexes.secondary.len(),
+            all_read: indexes.secondary.iter().all(|pos| rows[*pos].index.reads.is_some_and(|reads| reads > 0.0)),
             writes,
             measured,
             upkeep: accounting,

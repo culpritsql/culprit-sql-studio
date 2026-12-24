@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 pub struct UnreadIndexes<'s> {
+    usage: Usage,
     period: CounterPeriod,
     taken_at: &'s str,
     cleanup: Vec<IndexCleanup>,
@@ -94,7 +95,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     let table_name = format!("{schema}.{table}");
     let mut words = Words::default();
     let n = u.indexes.len();
-    let since = match u.youngest {
+    let since = u.usage.say(&match u.youngest {
         Some((age, created)) => t!(
             "check.unused_index.since_created",
             days = culprit_model::format::digits(age.round().to_string()),
@@ -102,9 +103,19 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
             n = n
         ),
         None => u.period.say(),
-    };
+    });
+    let everywhere = u.usage.counts_every_reader();
     words.title = match u.indexes.as_slice() {
-        [one] => t!("check.unused_index.title.one", index = &one.name, table = table),
+        [one] if everywhere => t!("check.unused_index.title.one", index = &one.name, table = table),
+        [one] => {
+            t!("check.unused_index.title.one_counted", index = &one.name, table = table, scope = u.usage.place())
+        }
+        many if !everywhere => t!(
+            "check.unused_index.title.many_counted",
+            count = culprit_model::format::digits(many.len().to_string()),
+            table = table,
+            scope = u.usage.place()
+        ),
         many => t!(
             "check.unused_index.title.many",
             count = culprit_model::format::digits(many.len().to_string()),
@@ -149,6 +160,9 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
             t!("check.unused_index.summary.upkeep", size = &size, n = n),
         ],
     }
+    .into_iter()
+    .chain(u.usage.elsewhere(n))
+    .collect::<Vec<_>>()
     .join(" ");
     set_label(&mut words, t!("check.unused_index.impact", size = &size));
     words.fix = Some(Fix {
@@ -158,7 +172,6 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     });
     words.verify = vec![t!("check.unused_index.verify.unread")];
     words.caveats.push(t!("check.unused_index.caveat.restarts"));
-    words.caveats.push(t!("check.unused_index.caveat.replicas"));
     if !u.foreign_keys.is_empty() {
         let backers: Vec<String> = u
             .foreign_keys
@@ -201,7 +214,8 @@ pub(super) fn cases<'a>(
             None => groups.push((&row.schema, &row.table, vec![i])),
         }
     }
-    groups
+    let sized = |(_, _, group): &(&str, &str, Vec<usize>)| group.iter().map(|&i| fields.indexes[i].size_bytes).sum();
+    largest_first(groups, sized)
         .into_iter()
         .map(|(schema, table, group)| {
             let row = base.table(schema, table);
@@ -225,15 +239,14 @@ pub(super) fn cases<'a>(
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = youngest.map(|(age, _)| age).or(catalog.usage.watched_days);
             let writes_a_day = writes.zip(reading.days).map(|(count, rate_days)| count / rate_days);
-            let severity =
-                if size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY) {
-                    Severity::Medium
-                } else {
-                    Severity::Low
-                };
+            let everywhere = catalog.usage.counts_every_reader();
+            let costly = size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY);
+            // Another server may need them, whatever they cost.
+            let severity = if everywhere && costly { Severity::Medium } else { Severity::Low };
             let foreign_keys =
                 group.iter().filter_map(|i| Some((&fields.indexes[*i], catalog.backing_foreign_key(*i)?))).collect();
             let value = UnreadIndexes {
+                usage: catalog.usage,
                 period: reading.period,
                 taken_at: since,
                 cleanup: group.iter().copied().map(&cleanup).collect(),
@@ -252,7 +265,11 @@ pub(super) fn cases<'a>(
                 severity,
                 score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 // A week of counting is what makes them unread; a month also covers a monthly job.
-                confidence: if days.is_some_and(|days| days >= 30.0) { Confidence::High } else { Confidence::Medium },
+                confidence: match days {
+                    _ if !everywhere => Confidence::Low,
+                    Some(days) if days >= 30.0 => Confidence::High,
+                    _ => Confidence::Medium,
+                },
             };
             unread_decision(&value).finish(value)
         })

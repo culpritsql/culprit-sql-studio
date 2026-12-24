@@ -723,7 +723,7 @@ fn indexes_and_plans_say_what_they_said() {
     same(&out.join("\n"), INDEXES_PLANS);
 }
 
-const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a look; 2 indexes can go (27.1 MB).
+const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a look; 2 indexes could go (27.1 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
@@ -732,7 +732,7 @@ const INDEXES_PLANS: &str = r#"Indexes Info Indexes: One new index is worth a lo
   item ticket_events (ticket_id): -
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
-Indexes Info Indexes: One new index would help queries that take 6% of database time; 2 indexes can go (27.1 MB).
+Indexes Info Indexes: One new index would help queries that take 6% of database time; 2 indexes could go (27.1 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 2
@@ -741,7 +741,7 @@ Indexes Info Indexes: One new index would help queries that take 6% of database 
   item order_items (order_id): 6%
   item ix_orders_status on orders: 26.5 MB
   item ix_products_sku on products: 648 KB
-Indexes Info Indexes: One new index is worth a look; 1 index can go (26.5 MB).
+Indexes Info Indexes: One new index is worth a look; 1 index could go (26.5 MB).
   detail: Index usage counters have counted for an unknown time; an index has to go unread for a week before it's listed to clean up.
   metric To add: 1
   metric To clean up: 1
@@ -749,7 +749,7 @@ Indexes Info Indexes: One new index is worth a look; 1 index can go (26.5 MB).
   metric Tables to look at: 0
   item ticket_events (ticket_id): -
   item ix_orders_status on orders: 26.5 MB
-Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes can go (13.6 MB).
+Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes could go (13.6 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 3
   metric To clean up: 2
@@ -760,7 +760,7 @@ Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes can go (13.6 MB)
   item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
   item products_sku_idx on products: 328 KB
-Indexes Watch Indexes: One new index would help queries that take 23% of database time; 2 indexes can go (13.6 MB).
+Indexes Watch Indexes: One new index would help queries that take 23% of database time; 2 indexes could go (13.6 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 1
   metric To clean up: 2
@@ -769,7 +769,7 @@ Indexes Watch Indexes: One new index would help queries that take 23% of databas
   item orders (customer_id): 23%
   item orders_status_idx on orders: 13.3 MB
   item products_sku_idx on products: 328 KB
-Indexes Info Indexes: 3 new indexes are worth a look; 1 index can go (13.3 MB).
+Indexes Info Indexes: 3 new indexes are worth a look; 1 index could go (13.3 MB).
   detail: PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.
   metric To add: 3
   metric To clean up: 1
@@ -779,7 +779,7 @@ Indexes Info Indexes: 3 new indexes are worth a look; 1 index can go (13.3 MB).
   item order_items (order_id): -
   item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
-Indexes Info Indexes: No query history to suggest new indexes from; 2 existing indexes can go (10.9 MB).
+Indexes Info Indexes: No query history to suggest new indexes from; 2 existing indexes could go (10.9 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 2
@@ -787,7 +787,7 @@ Indexes Info Indexes: No query history to suggest new indexes from; 2 existing i
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
   item ix_products_sku on products: 432 KB
-Indexes Info Indexes: No new indexes needed; 2 existing indexes can go (10.9 MB).
+Indexes Info Indexes: No new indexes needed; 2 existing indexes could go (10.9 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 2
@@ -795,14 +795,14 @@ Indexes Info Indexes: No new indexes needed; 2 existing indexes can go (10.9 MB)
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
   item ix_products_sku on products: 432 KB
-Indexes Info Indexes: No query history to suggest new indexes from; 1 existing index can go (10.5 MB).
+Indexes Info Indexes: No query history to suggest new indexes from; 1 existing index could go (10.5 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
   metric To add: 0
   metric To clean up: 1
   metric Space back: 10.5 MB
   metric Tables to look at: 1
   item ix_orders_status on orders: 10.5 MB
-Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
+Indexes Info Indexes: 2 new indexes are worth a look; 1 index could go (3.5 MB).
   detail: SQLite keeps no history of the statements it ran, so candidates come from foreign keys only. With the application's query log on the connection, the indexes SQLite builds for itself on every run join them.
   metric To add: 2
   metric To clean up: 1
@@ -811,7 +811,7 @@ Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
   item order_items (product_id): -
   item orders (customer_id): -
   item ix_orders_status_again on orders: 3.5 MB
-Indexes Watch Indexes: One new index would help queries that take 99% of database time; 1 index can go (3.5 MB).
+Indexes Watch Indexes: One new index would help queries that take 99% of database time; 1 index could go (3.5 MB).
   detail: SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.
   metric To add: 1
   metric To clean up: 1
@@ -819,7 +819,7 @@ Indexes Watch Indexes: One new index would help queries that take 99% of databas
   metric Tables to look at: 0
   item orders (customer_id): 99%
   item ix_orders_status_again on orders: 3.5 MB
-Indexes Info Indexes: 2 new indexes are worth a look; 1 index can go (3.5 MB).
+Indexes Info Indexes: 2 new indexes are worth a look; 1 index could go (3.5 MB).
   detail: SQLite keeps no history of the statements it ran, so candidates come from foreign keys only. With the application's query log on the connection, the indexes SQLite builds for itself on every run join them.
   metric To add: 2
   metric To clean up: 1

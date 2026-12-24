@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use culprit_model::catalog::TableStat;
+use culprit_model::catalog::{IndexStat, IndexUsageScope, TableStat};
 use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
 use culprit_model::coverage::{source_gap, source_outcome, sources};
 use culprit_model::engine_access::EngineAccess;
@@ -279,14 +279,14 @@ pub trait ScanEvidenceSource {
     fn has_histograms(&self) -> bool;
     /// Whether the database's waits were read, each with its time.
     fn has_waits(&self) -> bool;
-    fn index_read_counters_since(&self) -> Vec<Option<&str>>;
+    /// The indexes whose reads were counted.
+    fn counted_indexes(&self) -> Vec<&IndexStat>;
     fn tables_empty(&self) -> bool;
     fn all_tables_measured(&self, measure: TableMeasure) -> bool;
 
-    /// Whether index-usage counters explicitly cover every read-serving member.
-    /// Plain `SnapshotBase` carries no member-scope proof and therefore fails closed (`false`).
-    fn index_usage_covers_all_read_members(&self) -> bool {
-        false
+    /// Whose reads the index-usage counters hold. Plain `SnapshotBase` doesn't record it and therefore fails closed.
+    fn index_usage_scope(&self) -> Option<IndexUsageScope> {
+        None
     }
 
     /// Whether the captured plan of the statement at `position` measures every filter it runs without an index.
@@ -546,7 +546,7 @@ fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
     profile: &Profile,
     contribution: &dyn EvidenceContribution<S>,
 ) -> bool {
-    let counters = s.index_read_counters_since();
+    let counted = s.counted_indexes();
     crate::settings::watched_long_enough(
         s.server(),
         s.workload(),
@@ -554,9 +554,19 @@ fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
         s.taken_at(),
         s.sources(),
         contribution.policy().per_node_index_usage_source,
-        counters.into_iter(),
+        counted.into_iter().map(|index| index.counters_since.as_deref()),
         profile,
     )
+}
+
+/// Without earlier scans to look at, or after some that couldn't list the indexes, every index may have come since. A
+/// check that waits for them to be a week old then has nothing to judge, and what it reported before isn't gone.
+fn index_ages<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
+    let counted = s.counted_indexes();
+    if !counted.is_empty() && counted.iter().all(|index| crate::index_findings::too_new(index, s.taken_at())) {
+        return CheckEvidence::Insufficient(message!("evidence.index_usage_new").into());
+    }
+    CheckEvidence::Available
 }
 
 fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> LocalizedText {
@@ -670,13 +680,13 @@ impl Requirement<'_> {
                 insufficient(message!("evidence.tables_unmeasured"))
             }
             Self::ForeignKeys => Available,
-            Self::IndexHistory if !s.index_usage_covers_all_read_members() => {
+            Self::IndexHistory if s.index_usage_scope().is_none() => {
                 insufficient(message!("evidence.index_usage_scope"))
             }
             Self::IndexHistory if !watched_long_enough(s, engine.profile(), contribution) => {
                 insufficient(message!("evidence.index_usage_week"))
             }
-            Self::IndexHistory => Available,
+            Self::IndexHistory => index_ages(s),
             Self::Query(measure) => query(*measure, s, engine, contribution),
             Self::Tables(measure) => tables(*measure, s),
             Self::Posture(measure) => posture_evidence(*measure, s),
@@ -991,8 +1001,8 @@ impl ScanEvidenceSource for SnapshotBase {
         !waits.is_empty() && waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
-    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-        self.fields().indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()).collect()
+    fn counted_indexes(&self) -> Vec<&IndexStat> {
+        self.fields().indexes.iter().filter(|index| index.reads.is_some()).collect()
     }
 
     fn tables_empty(&self) -> bool {

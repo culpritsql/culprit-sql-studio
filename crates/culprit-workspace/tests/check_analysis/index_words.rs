@@ -250,7 +250,6 @@ fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX …
 cost: Frees 26.4 MB and makes writes to shop.order_items cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: ix_order_items_product_id (foreign key fk_order_items_product) also supports a foreign key: without it, deleting or updating parent rows scans this table."#,
     );
     pin(
@@ -268,7 +267,6 @@ fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX …
 cost: Frees 4.3 MB and makes writes to shop.support_tickets cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: ix_support_tickets_customer_id (foreign key fk_support_tickets_customer) also supports a foreign key: without it, deleting or updating parent rows scans this table."#,
     );
     // Two on one table, neither written.
@@ -290,8 +288,7 @@ metric: Counting for: 10
 fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
-caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping."#,
+caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused."#,
     );
 }
 
@@ -326,12 +323,40 @@ fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX …
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: ix_orders_status_created (foreign key fk_orders_status) and ix_orders_channel (foreign key fk_orders_channel) also support a foreign key: without it, deleting or updating parent rows scans this table.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX [ix_orders_status_created] ON [shop].[orders] ([status], [created_at]);
 CREATE INDEX [ix_orders_channel] ON [shop].[orders] ([channel]);"#,
     );
+}
+
+// Every real scan counts the reads of the server it is connected to. Another one may read the index.
+#[test]
+fn an_index_that_one_server_never_read() {
+    let mut s = ten_days(snapshot("postgres-demo.json"));
+    s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ConnectedMember));
+    let customers = table(&mut s, "customers");
+    (customers.inserts, customers.updates, customers.deletes) = (Some(5_000.0), Some(100.0), Some(0.0));
+    pin(
+        "unused-index",
+        &s,
+        "unused-index:public.customers",
+        r#"unused-index:public.customers · Low · Low · OptionalImprovement
+title: customers_region_idx on customers had no reads on this server
+summary: No query has read customers_region_idx on this server in the 10 days since the server last restarted, while public.customers was written 5.1K times. It still has to be updated on every insert, and on updates that touch its columns, and it takes 1.3 MB of storage and buffer memory. If you have replicas, check them too before you drop it.
+impact: 1.3 MB unused
+metric: Size: 1400832
+metric: Writes to the table: 5100
+metric: Counting for: 10
+fix: Drop it concurrently so writes aren't blocked. Save the definition first so you can recreate it.
+cost: Frees 1.3 MB and makes writes to public.customers cheaper.
+verify: Watch the queries on this table for a week after disabling; none should get slower.
+caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
+caveat: Definitions, to recreate if needed:
+CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
+    );
+    let found = run("unused-index", &s);
+    assert!(found.iter().all(|finding| finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
 }
 
 // PostgreSQL keeps only the table's writes; one index may be younger than the counters.
@@ -361,7 +386,6 @@ fix: Drop it concurrently so writes aren't blocked. Save the definition first so
 cost: Frees 1.3 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -411,7 +435,6 @@ fix: Drop it concurrently so writes aren't blocked. Save the definition first so
 cost: Frees 2.7 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -450,7 +473,6 @@ fix: Drop it concurrently so writes aren't blocked. Save the definition first so
 cost: Frees 1.3 MB and makes writes to public.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX customers_region_idx ON public.customers USING btree (region);"#,
     );
@@ -474,7 +496,6 @@ fix: Make it invisible first: the optimizer stops using it but it stays maintain
 cost: Frees 4.5 MB and makes writes to shop.customers cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
-caveat: Reads on read replicas or secondaries are not counted here. Check them before dropping.
 caveat: Definitions, to recreate if needed:
 CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region);"#,
     );

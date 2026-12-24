@@ -79,7 +79,7 @@ Catalog inspection covers tables, logical row estimates, columns, defaults, fore
 
 - **DocDB-aware index advice & `lint-sql`**: Distinguishes `HASH` sharding columns from ordered `ASC` / `DESC` range prefixes when detecting redundant indexes, covering lookups and schema drift. Repair scripts wait for active index backfills before touching invalid indexes, and `culprit lint-sql` validates YSQL migrations offline.
 - **Unvalidated constraints**: Flags `NOT VALID` `CHECK` and foreign-key constraints on existing data with version-appropriate validation guidance.
-- **Cluster-safe unused-index rules**: Culprit never calls an index unused from a single node's zero counter or a `NULL` global reset date—every contributing node in the cluster must prove at least 7 days of continuous counter history.
+- **Cluster-safe unused-index rules**: Culprit never judges an index from a `NULL` global reset date: every contributing node must prove at least 7 days of continuous counter history. A finding says which nodes it is about and offers no statement, because a node that left the cluster took its counts with it.
 
 ## Limits and evidence
 

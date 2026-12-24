@@ -2,10 +2,13 @@
 use super::*;
 use crate::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
-use culprit_model::{catalog::IndexStat, finding::Finding};
+use culprit_model::{
+    catalog::{IndexStat, IndexUsageScope},
+    finding::Finding,
+};
 
 const SINCE: &str = "since 1 October";
-const MONTH: Usage = Usage { all_read_members: true, watched_days: Some(30.0) };
+const MONTH: Usage = Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0) };
 
 /// An index of 1 MB that nobody read.
 fn unread(name: &str, columns: &[&str]) -> IndexStat {
@@ -62,7 +65,23 @@ fn no_reads_say_little_until_every_reader_was_counted_for_a_week() {
     let watched = |usage| notes(&rows, &[], usage).pop();
     says(watched(Usage { watched_days: Some(6.9), ..MONTH }), "a week of counting is needed");
     says(watched(Usage { watched_days: None, ..MONTH }), "a period the counters don't establish");
-    says(watched(Usage { all_read_members: false, ..MONTH }), "usage coverage of every member");
+    says(watched(Usage { scope: None, ..MONTH }), "usage coverage of every member");
+}
+
+/// Another server may read the index, so the note says where nobody did.
+#[test]
+fn reads_counted_on_some_servers_are_said_to_be_those() {
+    let counted = |scope, rows: &[IndexStat]| notes(rows, &[], Usage { scope: Some(scope), ..MONTH });
+    let row = unread("ix_customer", &["customer_id"]);
+    let here = counted(IndexUsageScope::ConnectedMember, std::slice::from_ref(&row));
+    assert_eq!(here, ["Never read on this server since 1 October, yet every write to orders maintains it"]);
+    let there = counted(IndexUsageScope::ObservedMembers, std::slice::from_ref(&row));
+    says(there.into_iter().next(), "Never read on the cluster's current nodes since 1 October");
+
+    let mut narrow = row;
+    narrow.reads = Some(1.0);
+    let replaced = counted(IndexUsageScope::ConnectedMember, &[narrow, unread("wide", &["customer_id", "day"])]);
+    assert_eq!(replaced, ["Covered by wide: it leads with the same keys"], "nothing says that wide may go as well");
 }
 
 #[test]

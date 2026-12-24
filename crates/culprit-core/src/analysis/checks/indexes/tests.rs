@@ -282,7 +282,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     );
 }
 #[test]
-fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
+fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let index = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
     s.indexes = vec![index];
@@ -296,9 +296,9 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
     s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ObservedMembers));
     assert!(unused_index(&s).is_empty(), "complete totals with unknown reset dates cannot establish a week");
     s.indexes[0].counters_since = Some("2026-10-15T00:00:00Z".into());
-    assert!(unused_index(&s).is_empty(), "old counters on current members cannot exclude reads on a departed member");
-    s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
-    assert_eq!(unused_index(&s).len(), 1, "every node has now watched at least a week");
+    let found = unused_index(&s);
+    assert_eq!(found.len(), 1, "every node has now watched at least a week");
+    assert!(found[0].fix.as_ref().is_some_and(|fix| fix.sql.is_none()), "a departed node may have read it");
     assert_eq!(
         crate::analysis::support::counter_days(&s),
         None,

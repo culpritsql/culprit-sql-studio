@@ -90,8 +90,8 @@ impl ScanEvidenceSource for Snapshot {
         !self.waits.is_empty() && self.waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
-    fn index_read_counters_since(&self) -> Vec<Option<&str>> {
-        self.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()).collect()
+    fn counted_indexes(&self) -> Vec<&culprit_model::catalog::IndexStat> {
+        self.indexes.iter().map(|index| &index.base).filter(|index| index.reads.is_some()).collect()
     }
 
     fn tables_empty(&self) -> bool {
@@ -121,8 +121,8 @@ impl ScanEvidenceSource for Snapshot {
         })
     }
 
-    fn index_usage_covers_all_read_members(&self) -> bool {
-        crate::analysis::indexes::index_usage_covers_all_read_members(self)
+    fn index_usage_scope(&self) -> Option<culprit_model::catalog::IndexUsageScope> {
+        self.index_usage_scope()
     }
 
     fn has_native_observation(&self, observation: Observation) -> bool {

@@ -94,7 +94,7 @@ When a stopped MySQL receiver using GTID auto-positioning reports that its sourc
 
 `information_schema`, `performance_schema.table_io_waits_summary_by_index_usage` and `sys` supply tables, columns, foreign keys, auto-increment utilization, column histograms and index usage counters.
 
-- **Reversible `INVISIBLE` index workflow**: On MySQL 8.0+, cleanup advice for eligible unused indexes (after `>= 7` days of continuous counters, never touching primary, unique or foreign-key-backing indexes) recommends `ALTER TABLE ... ALTER INDEX ... INVISIBLE` first so optimizer impact can be verified with instant rollback before dropping. On MySQL 5.7, Culprit preserves the full `CREATE INDEX` definition first.
+- **Reversible `INVISIBLE` index workflow**: On MySQL 8.0+, cleanup advice for eligible unused indexes (after `>= 7` days of continuous counters, never touching primary, unique or foreign-key-backing indexes) recommends making the index `INVISIBLE` first so optimizer impact can be verified with instant rollback before dropping. The `ALTER TABLE ... ALTER INDEX ... INVISIBLE` statement comes with it only when the reads of every server were counted. On MySQL 5.7, Culprit preserves the full `CREATE INDEX` definition first.
 - **Online DDL & `lint-sql`**: Both the schema advisor and `culprit lint-sql migrations/ --format sarif` emit `ALGORITHM=INPLACE, LOCK=NONE` where supported and flag table-rebuilding column alterations, missing foreign-key indexes and auto-increment exhaustion risks in CI and VS Code.
 
 ## Limits and evidence

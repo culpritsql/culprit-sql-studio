@@ -1,4 +1,5 @@
 use culprit_check_kit::{
+    Check,
     settings::parse_epoch_seconds,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, findings_prepared, plan_of, profile, run, severity, step,
@@ -6,12 +7,13 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Severity,
+    catalog::IndexUsageScope,
     finding::{Confidence, Finding},
     format::iso_from_epoch,
     plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
 };
 
-use super::{admitted_catalog, prepared_scans};
+use super::{admitted_catalog, catalog_counted_on, prepared_scans, writing::WRITES_INDEXES};
 use crate::indexes::{
     CatalogCheck, CatalogRule, catalog::CatalogReview, foreign_keys::ForeignKeyCheck, notes::index_notes,
     scan_heavy::ScanHeavyCheck,
@@ -110,6 +112,60 @@ fn index_checks_report() {
     assert_reports("scan-heavy:app.events", Severity::Low, full_scans(20_000.0, 1e9));
     assert_reports("unindexed-fk:app.orders(customer_id)", Severity::Medium, foreign_key(1_000_000.0, 100.0, None));
     assert_reports("unused-index:app.invoices", Severity::Low, catalog(unread(100.0 * MB), CatalogRule::Unused, 10.0));
+}
+
+/// Another server may read the index that is barely read here.
+#[test]
+fn an_overlap_counted_on_one_server_has_nothing_to_run() {
+    let on = |scope| {
+        let fixture = ScanFixture::of(&WRITES_INDEXES)
+            .table("invoices", |_| {})
+            .index("invoices", "ix_customer_note", &["customer_id", "note"], |index| index.reads = Some(10.0))
+            .index("invoices", "ix_customer_day_note", &["customer_id", "day", "note"], |_| {});
+        findings_prepared(&fixture.admit(), |fixture| {
+            run(fixture, &CatalogCheck::bind(catalog_counted_on(fixture, scope, 10.0), CatalogRule::Overlapping))
+        })
+        .remove(0)
+    };
+    let caveat = " If you have replicas, check them too before you drop it.";
+    let here = on(IndexUsageScope::ConnectedMember);
+    assert!(here.fix.as_ref().is_some_and(|fix| fix.sql.is_none()) && here.facts.fix_kind.is_none());
+    assert!(here.summary.ends_with(caveat) && here.summary.contains(" times on this server "), "{}", here.summary);
+    let everywhere = on(IndexUsageScope::AllReadMembers);
+    assert!(everywhere.fix.as_ref().is_some_and(|fix| fix.sql.is_some()) && everywhere.facts.fix_kind.is_some());
+    assert!(!everywhere.summary.contains(caveat) && !everywhere.summary.contains("this server"));
+}
+
+/// The largest are listed. The others keep their IDs, so nobody takes them for fixed.
+#[test]
+fn a_server_that_reads_little_lists_its_twenty_largest_unread_indexes() {
+    let tables = (0..22).fold(ScanFixture::healthy(), |scan, at| {
+        let (table, note, day) = (format!("t{at:02}"), format!("ix_note_{at:02}"), format!("ix_day_{at:02}"));
+        let scan = scan.table(&table, |_| {}).index(&table, &note, &["note"], |index| {
+            (index.reads, index.size_bytes) = (Some(0.0), Some(f64::from(at + 1) * MB));
+        });
+        let barely = scan.index(&table, &day, &["day", "state"], |index| {
+            (index.reads, index.size_bytes) = (Some(10.0), Some(f64::from(at + 1) * MB));
+        });
+        barely.index(&table, &format!("ix_wide_{at:02}"), &["day", "note", "state"], |_| {})
+    });
+    let fixture = tables.admit();
+    let listed = |scope, rule| {
+        let found = CatalogCheck::bind(catalog_counted_on(&fixture, scope, 10.0), rule).run(&fixture.scan()).unwrap();
+        let mut left: Vec<_> = found.unlisted.into_iter().map(culprit_model::FindingId::into_string).collect();
+        left.sort();
+        (found.listed.len(), left)
+    };
+    let (here, everywhere) = (IndexUsageScope::ConnectedMember, IndexUsageScope::AllReadMembers);
+    assert_eq!(
+        listed(here, CatalogRule::Unused),
+        (20, vec!["unused-index:app.t00".into(), "unused-index:app.t01".into()])
+    );
+    let barely = vec!["overlapping-index:app.t00.ix_day_00".into(), "overlapping-index:app.t01.ix_day_01".into()];
+    assert_eq!(listed(here, CatalogRule::Overlapping), (20, barely));
+    for rule in [CatalogRule::Unused, CatalogRule::Overlapping] {
+        assert_eq!(listed(everywhere, rule), (22, Vec::new()), "each of them can go");
+    }
 }
 
 #[test]

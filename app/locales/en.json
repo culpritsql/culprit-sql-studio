@@ -1367,7 +1367,7 @@
   "ui.index_advisor.keys.table": "table",
   "ui.index_advisor.lookups": "{n, plural, one {{count} lookup} other {{count} lookups}}",
   "ui.index_advisor.merges": "Merges {n, plural, one {# optimizer request} other {# optimizer requests}}",
-  "ui.index_advisor.never_read": "never read",
+  "ui.index_advisor.never_read": "no reads counted",
   "ui.index_advisor.no_queries": "no captured queries",
   "ui.index_advisor.no_usage_counters": "Index usage counters unavailable",
   "ui.index_advisor.of_db_time": "of database time",

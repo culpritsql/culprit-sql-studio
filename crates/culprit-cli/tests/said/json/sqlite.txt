@@ -881,7 +881,7 @@ tiles[].metrics[].text = "44.4 s"  (first of 19, #ba5d9de0)
 tiles[].metrics[].value = 44400.9  (first of 19, #f68bf47b)
 tiles[].next = "culprit findings fixtures/sqlite-demo.report.json"  (first of 14, 10 null, #be2bf17c)
 tiles[].status = "info"  (first of 14, #1617a823)
-tiles[].takeaway = "44.4 s of database time over the 90 minutes the Rails log covers."  (first of 14, #f4585096)
+tiles[].takeaway = "44.4 s of database time over the 90 minutes the Rails log covers."  (first of 14, #891c634b)
 tiles[].title = "Database time"  (first of 14, #86bb6306)
 
 $ culprit --format json waits --file fixtures/sqlite-demo.report.json

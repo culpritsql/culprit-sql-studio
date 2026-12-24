@@ -49,7 +49,7 @@ impl<'a> IndexCatalog<'a> for AdmittedCatalog<'a> {
     }
 
     fn all_read_members(&self) -> bool {
-        self.usage().all_read_members
+        self.usage().counts_every_reader()
     }
 
     fn covered_drop(&self, position: usize) -> Option<bool> {

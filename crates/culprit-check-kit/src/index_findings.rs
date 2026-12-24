@@ -12,7 +12,9 @@ use crate::{
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexStat, TableStat};
 use culprit_model::dialect::{NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
-use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
+use culprit_model::{
+    FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, format::epoch_seconds, i18n::Message,
+};
 use culprit_model::{
     reports::advice::AdviceQuery,
     workload::{QueryStat, Workload},
@@ -136,6 +138,17 @@ impl IndexMetric {
     pub fn unkeyed(label: Message, value: f64, unit: Unit) -> Self {
         Self { evidence: MetricEvidence { key: None, value: MetricValue::Number { value, unit } }, label }
     }
+}
+
+/// The most days the index can have been there, as far as the scans can tell.
+pub fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
+    let created = epoch_seconds(index.created_at_latest.as_deref()?)?;
+    Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
+}
+
+/// Nothing counted an index's reads before it existed.
+pub fn too_new(index: &IndexStat, taken_at: &str) -> bool {
+    age_days(index, taken_at).is_some_and(|age| !crate::evidence::absence_is_supported(Some(age)))
 }
 
 pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {

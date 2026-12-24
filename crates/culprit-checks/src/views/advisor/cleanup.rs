@@ -17,9 +17,10 @@ pub fn index_cleanups<'a>(
 ) -> Vec<IndexCleanup> {
     let profile = catalog.profile;
     let Ok(server) = profile.server_policy(server) else { return Vec::new() };
-    let reversible = |row: &SearchIndex<'_>| {
-        row.reversible_cleanup(profile, server, table_kind(row.index.schema.as_str(), row.index.table.as_str())).sql
+    let hide = |row: &SearchIndex<'_>| {
+        row.reversible_cleanup(profile, server, table_kind(row.index.schema.as_str(), row.index.table.as_str()))
     };
+    let unread_since = catalog.usage.say(since);
     let drop_sql =
         |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.index.schema.as_str(), row.index.table.as_str()));
     let mut cleanups = Vec::new();
@@ -43,7 +44,7 @@ pub fn index_cleanups<'a>(
             kind,
             Some(other),
             reason,
-            if keeper_unused { reversible(row) } else { drop_sql(row) },
+            if keeper_unused { hide(row).sql } else { drop_sql(row) },
             caveats,
             IndexFinding::Duplicate.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
@@ -64,8 +65,13 @@ pub fn index_cleanups<'a>(
             CleanupKind::Overlap,
             Some(other),
             reason,
-            reversible(row),
-            vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
+            catalog.usage.allow(hide(row)).sql,
+            catalog
+                .usage
+                .elsewhere(1)
+                .into_iter()
+                .chain([t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())])
+                .collect(),
             IndexFinding::Overlapping.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
         listed.insert(row.identity());
@@ -79,22 +85,22 @@ pub fn index_cleanups<'a>(
         let reason = match row.index.writes.filter(|writes| *writes > 0.0) {
             Some(writes) => t!(
                 "view.advisor.cleanup.unused_maintained",
-                since = since,
+                since = &unread_since,
                 writes = format::count(writes),
                 table = &table_name
             ),
-            None => t!("view.advisor.cleanup.unused", since = since, table = &table_name),
+            None => t!("view.advisor.cleanup.unused", since = &unread_since, table = &table_name),
         };
-        let caveats = catalog
+        let backs = catalog
             .backing_foreign_key(position)
-            .map(|fk| vec![t!("view.advisor.cleanup.foreign_key_caveat", key = &fk.name)])
-            .unwrap_or_default();
+            .map(|fk| t!("view.advisor.cleanup.foreign_key_caveat", key = &fk.name));
+        let caveats = catalog.usage.elsewhere(1).into_iter().chain(backs).collect();
         cleanups.push(cleanup(
             row,
             CleanupKind::Unused,
             None,
             reason,
-            reversible(row),
+            catalog.usage.allow(hide(row)).sql,
             caveats,
             IndexFinding::Unused.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));

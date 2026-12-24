@@ -3,9 +3,10 @@ use culprit_check_kit::evidence::absence_is_supported;
 pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
+pub(super) use culprit_check_kit::index_findings::{age_days, too_new};
 use culprit_model::FindingId;
-use culprit_model::catalog::{ForeignKey, IndexStat};
-use culprit_model::{EngineOwners, Profile, format::epoch_seconds};
+use culprit_model::catalog::{ForeignKey, IndexStat, IndexUsageScope};
+use culprit_model::{EngineOwners, Profile, t};
 use std::sync::OnceLock;
 
 /// A borrowed catalog row and its independently admitted layout. The row owns
@@ -124,37 +125,51 @@ impl<'a> SearchIndex<'a> {
     }
 }
 
-pub(super) fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
-    let created = epoch_seconds(index.created_at_latest.as_deref()?)?;
-    Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
-}
-
-/// Nothing counted an index's reads before it existed.
-pub(super) fn too_new(index: &IndexStat, taken_at: &str) -> bool {
-    age_days(index, taken_at).is_some_and(|age| !absence_is_supported(Some(age)))
-}
-
 /// Scope and age of the index counters, supplied by the admitted owner.
 #[derive(Clone, Copy, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct Usage {
-    pub all_read_members: bool,
+    /// Whose reads the counters hold. Nothing can be said about reads while that is unknown.
+    pub scope: Option<IndexUsageScope>,
     pub watched_days: Option<f64>,
 }
 impl Usage {
+    /// Whether no server can have read an index without these counters showing it.
+    pub fn counts_every_reader(self) -> bool {
+        self.scope == Some(IndexUsageScope::AllReadMembers)
+    }
+
+    /// The counting period, with where it was counted when that wasn't everywhere.
+    pub(crate) fn say(self, since: &str) -> String {
+        if self.counts_every_reader() {
+            return since.to_owned();
+        }
+        t!("check.unused_index.counted_on", scope = self.place(), since = since)
+    }
+
+    /// The keyword the texts choose the place by.
+    pub(crate) fn place(self) -> &'static str {
+        if self.scope == Some(IndexUsageScope::ObservedMembers) { "nodes" } else { "server" }
+    }
+
     pub fn covers_week(self) -> bool {
         absence_is_supported(self.watched_days)
     }
 
-    /// One week of complete observations and an old enough index are required for
-    /// absence. A key, constraint or storage index remains necessary even with no reads.
+    /// Nothing can have read it: every server that serves reads was counted, and none did.
     pub fn proves_unused(self, index: &IndexStat, taken_at: &str) -> bool {
+        self.counts_every_reader() && self.unread(index, taken_at)
+    }
+
+    /// Nobody read it where the reads were counted. One week of observations and an old enough index are required
+    /// for absence. A key, constraint or storage index remains necessary even with no reads.
+    pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
         !index.is_primary_key
             && !index.is_unique
             && !index.is_clustered
             && !index.is_disabled
             && index.partition_of.is_none()
-            && self.all_read_members
+            && self.scope.is_some()
             && self.covers_week()
             && index.reads == Some(0.0)
             && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
@@ -257,10 +272,7 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
             .find(|(_, other)| {
                 row.redundant_to(other) && (row.index.is_disabled || !row.same_keys(other) || row.preferred_drop(other))
             })
-            .filter(|(_, other)| {
-                row.index.is_disabled
-                    || !(usage.proves_unused(other.index, taken_at) && row.index.reads.is_some_and(|r| r > 0.0))
-            });
+            .filter(|(_, other)| !(usage.proves_unused(other.index, taken_at) && takes_over_reads(row)));
         if let Some((b, _)) = keeper {
             pairs.push((a, b));
         }
@@ -274,7 +286,7 @@ fn overlapping(
     taken_at: &str,
     redundant: &[(usize, usize)],
 ) -> Vec<(usize, usize)> {
-    if !usage.all_read_members || !usage.covers_week() {
+    if usage.scope.is_none() || !usage.covers_week() {
         return Vec::new();
     }
     let mut pairs = Vec::new();
@@ -288,7 +300,7 @@ fn overlapping(
             || row.index.filter.is_some()
             || row.index.partition_of.is_some()
             || redundant
-            || usage.proves_unused(row.index, taken_at)
+            || usage.unread(row.index, taken_at)
             || too_new(row.index, taken_at)
         {
             continue;
@@ -311,6 +323,11 @@ fn overlapping(
     pairs
 }
 
+/// Whether the index that replaces this one gets its reads.
+fn takes_over_reads(replaced: &SearchIndex<'_>) -> bool {
+    !replaced.index.is_disabled && replaced.index.reads.is_some_and(|reads| reads > 0.0)
+}
+
 fn unused(
     rows: &[SearchIndex<'_>],
     usage: Usage,
@@ -321,10 +338,11 @@ fn unused(
     rows.iter()
         .enumerate()
         .filter(|(i, row)| {
-            usage.proves_unused(row.index, taken_at)
-                && !redundant.iter().any(|(position, _)| {
+            usage.unread(row.index, taken_at)
+                && !redundant.iter().any(|(position, keeper)| {
                     let other = &rows[*position];
                     row.identity() == other.identity()
+                        || (row.identity() == rows[*keeper].identity() && takes_over_reads(other))
                 })
                 && !required_by_constraint(*i)
         })

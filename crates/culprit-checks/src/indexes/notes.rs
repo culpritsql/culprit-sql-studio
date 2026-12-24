@@ -87,7 +87,7 @@ fn disabled(state: Option<IndexState>, maintained: Option<bool>) -> String {
 /// What no reads says about an index: unused exactly where the unused-index check says so (with the foreign key it
 /// also backs, as that finding's caveat does); otherwise why not: it serves a foreign key or uniqueness, it may be new,
 /// the counters haven't run a week, it holds the rows, it costs too little or its size is unknown. Nothing when a
-/// wider index covers it: that note says what to do.
+/// wider index covers it, or when it replaces another: the note at the one to drop says what to do.
 fn unread(
     catalog: &CatalogReview<'_>,
     position: usize,
@@ -96,9 +96,10 @@ fn unread(
     unused: bool,
     covered: bool,
 ) -> Option<String> {
-    if !catalog.usage.all_read_members {
+    if catalog.usage.scope.is_none() {
         return Some(t!("view.index_notes.incomplete_read_members"));
     }
+    let since = catalog.usage.say(since);
     let row = &catalog.rows[position];
     let backing = catalog.backing_foreign_key(position);
     if unused {
@@ -130,7 +131,7 @@ fn unread(
     if row.index.is_unique {
         return Some(t!("view.index_notes.unique", since = since));
     }
-    if covered {
+    if covered || catalog.usage.unread(row.index, catalog.taken_at) {
         return None;
     }
     Some(if super::catalog::too_new(row.index, catalog.taken_at) {

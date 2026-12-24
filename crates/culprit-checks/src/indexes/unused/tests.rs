@@ -2,14 +2,14 @@
 use super::*;
 use crate::{
     indexes::{CatalogCheck, CatalogRule},
-    tests::admitted_catalog,
+    tests::{admitted_catalog, catalog_counted_on, writing::WRITES_INDEXES},
 };
 use culprit_check_kit::test_support::{
     ScanFixture, findings_prepared,
     profile::{PROFILE, capabilities},
     run,
 };
-use culprit_model::{Profile, finding::Finding, profile::CapabilityProfile};
+use culprit_model::{Profile, catalog::IndexUsageScope, finding::Finding, profile::CapabilityProfile};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -58,6 +58,41 @@ fn an_unread_index_is_worse_when_it_is_large_or_often_written() {
     };
     assert_eq!(table_counted(999_999.0), Severity::Low);
     assert_eq!(table_counted(1_000_000.0), Severity::Medium);
+}
+
+/// Another server may read it, so the finding stays small, names where nobody did and has nothing to run.
+#[test]
+fn an_index_unread_on_some_servers_is_one_to_look_into() {
+    let on = |scope, second: bool| {
+        let huge = |index: &mut IndexStat| (index.size_bytes, index.writes) = (Some(10.0 * GB), Some(1.0e9));
+        let scan = one(&WRITES_INDEXES, huge);
+        let scan = if second { unread(scan, "ix_b", |_| {}) } else { scan }.admit();
+        let mut found = findings_prepared(&scan, |fixture| {
+            run(fixture, &CatalogCheck::bind(catalog_counted_on(fixture, scope, 40.0), CatalogRule::Unused))
+        });
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    };
+    let here = on(IndexUsageScope::ConnectedMember, false);
+    assert_eq!((here.severity, here.confidence), (Severity::Low, Confidence::Low));
+    assert_eq!(here.title, "ix_a on orders had no reads on this server");
+    assert!(here.summary.starts_with("No query has read ix_a on this server "), "{}", here.summary);
+    assert!(here.summary.ends_with(" If you have replicas, check them too before you drop it."), "{}", here.summary);
+    assert!(here.fix.as_ref().is_some_and(|fix| fix.sql.is_none()) && here.facts.fix_kind.is_none());
+
+    let nodes = on(IndexUsageScope::ObservedMembers, true);
+    assert_eq!(nodes.title, "2 indexes on orders had no reads on the cluster's current nodes");
+    assert!(
+        nodes.summary.ends_with(" If you have replicas, check them too before you drop them."),
+        "{}",
+        nodes.summary
+    );
+
+    let everywhere = on(IndexUsageScope::AllReadMembers, false);
+    assert_eq!((everywhere.severity, everywhere.confidence), (Severity::Medium, Confidence::High));
+    assert_eq!(everywhere.title, "ix_a on orders is never read");
+    assert!(everywhere.fix.as_ref().is_some_and(|fix| fix.sql.is_some()) && everywhere.facts.fix_kind.is_some());
+    assert!(!everywhere.summary.contains("replicas"), "{}", everywhere.summary);
 }
 
 #[test]

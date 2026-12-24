@@ -336,7 +336,7 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = dashboard_in(&source);
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "c2ff1655efb9f8348393e7bd265352bb873b7a7338e466b6adf6c23e7d87b09a"
+        "46698bdbf0b69e4f162d3aee4eec021b1115948ff3ee92aa862c31e834884a71"
     );
     let admitted = crate::analysis::digest_in(&source, None, 5, 5).unwrap();
     assert_eq!(

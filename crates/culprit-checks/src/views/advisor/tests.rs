@@ -17,7 +17,7 @@ use culprit_check_kit::test_support::{
 };
 use culprit_model::{
     IndexState, MissingCapability, Profile, ResolvedServer,
-    catalog::TableStat,
+    catalog::{IndexUsageScope, TableStat},
     finding::{Actionability, CatalogObjectRef, Category, Finding, FindingCause, QueryRef},
     plan::{NodeKind, PlanAutomaticIndex, PlanNode},
     profile::CatalogProfile,
@@ -82,7 +82,7 @@ struct Case<'a> {
     optimizer: Vec<IndexCandidate>,
     scans: Vec<ScanGroup<'a>>,
     days: f64,
-    all_read_members: bool,
+    scope: Option<IndexUsageScope>,
 }
 
 impl<'a> Case<'a> {
@@ -93,7 +93,7 @@ impl<'a> Case<'a> {
             optimizer: Vec::new(),
             scans: Vec::new(),
             days: 10.0,
-            all_read_members: true,
+            scope: Some(IndexUsageScope::AllReadMembers),
         }
     }
 
@@ -101,7 +101,7 @@ impl<'a> Case<'a> {
         let fields = self.fixture.base().fields();
         let engine = self.fixture.engine();
         let rows = fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)).collect();
-        let usage = Usage { all_read_members: self.all_read_members, watched_days: Some(self.days) };
+        let usage = Usage { scope: self.scope, watched_days: Some(self.days) };
         let taken_at = fields.taken_at.as_str();
         let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
         let sources = CandidateSources {
@@ -205,8 +205,8 @@ fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
         assert_eq!(judged, [(Cleanups, NoUsageCounters)], "either counter tells of the table");
     }
     assert_eq!(gaps(read(), 2.0), [(Cleanups, YoungUsageCounters)]);
-    let one_server = read().admit();
-    let unjudged = Case { all_read_members: false, ..Case::of(&one_server) }.advice().unjudged;
+    let nobody_knows = read().admit();
+    let unjudged = Case { scope: None, ..Case::of(&nobody_knows) }.advice().unjudged;
     assert_eq!(unjudged.iter().map(|it| (it.list, it.gap)).collect::<Vec<_>>(), [(Cleanups, AdviceGap::OtherServers)]);
     let started = read().with(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(0.5));
     let half_an_hour = [(Cleanups, YoungUsageCounters), (Tables, YoungUsageCounters)];
@@ -216,6 +216,32 @@ fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
     assert_eq!(gaps(without(no_plan(), Capability::MissingIndexes), 10.0), [(Candidates, NoPlans)]);
     let without_history = orders().with(|fields| fields.workload = None);
     assert_eq!(gaps(without_history, 10.0), [(Candidates, NoQueryHistory)]);
+}
+
+/// The list names what one server never read, with what to check and nothing to run.
+#[test]
+fn an_index_unread_on_one_server_is_listed_without_a_statement() {
+    let scan = ScanFixture::of(&crate::tests::writing::WRITES_INDEXES)
+        .table("orders", |_| {})
+        .index("orders", "ix_state", &["state"], |index| (index.reads, index.size_bytes) = (Some(0.0), Some(1.0e6)))
+        .index("orders", "ix_day_note", &["day", "note"], |index| index.reads = Some(10.0))
+        .index("orders", "ix_day_state_note", &["day", "state", "note"], |_| {})
+        .admit();
+    let listed = |scope| {
+        let advice = Case { scope: Some(scope), ..Case::of(&scan) }.advice();
+        assert_eq!(advice.unjudged.iter().filter(|gap| gap.list == AdviceList::Cleanups).count(), 0);
+        let mut cleanups = advice.cleanups;
+        cleanups.sort_by(|a, b| a.index.cmp(&b.index));
+        assert_eq!(cleanups.iter().map(|it| it.kind).collect::<Vec<_>>(), [CleanupKind::Overlap, CleanupKind::Unused]);
+        cleanups
+    };
+    let caveat = "If you have replicas, check them too before you drop it.";
+    let here = listed(IndexUsageScope::ConnectedMember);
+    assert!(here.iter().all(|it| it.sql.is_none() && it.caveats.iter().any(|said| *said == caveat)));
+    assert!(here[1].reason.starts_with("Not read once on this server "), "{}", here[1].reason);
+    let everywhere = listed(IndexUsageScope::AllReadMembers);
+    assert!(everywhere.iter().all(|it| it.sql.is_some() && it.caveats.iter().all(|said| *said != caveat)));
+    assert!(!everywhere[1].reason.contains("this server"), "{}", everywhere[1].reason);
 }
 
 /// Only the finding about an index the engine builds is linked to that proposal.

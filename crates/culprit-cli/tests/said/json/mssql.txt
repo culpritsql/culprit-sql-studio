@@ -1813,7 +1813,7 @@ tiles[].metrics[].text = "6 min"  (first of 27, #0c9c6ada)
 tiles[].metrics[].value = 336961.25  (first of 27, #570c60dd)
 tiles[].next = "culprit findings fixtures/mssql-demo.report.json"  (first of 14, 5 null, #be4b1c37)
 tiles[].status = "good"  (first of 14, #7db558a3)
-tiles[].takeaway = "Database time is steady: 6 min over the last 5 hours."  (first of 14, #36f2870c)
+tiles[].takeaway = "Database time is steady: 6 min over the last 5 hours."  (first of 14, #404b8c00)
 tiles[].title = "Database time"  (first of 14, #86bb6306)
 
 $ culprit --format json waits --file fixtures/mssql-demo.report.json

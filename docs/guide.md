@@ -34,7 +34,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `unstable-query` | The same statement has widely varying durations; source evidence guides the possible causes |
 | `temp-spill` | Sorts and hashes exceeding `work_mem` |
 | `unindexed-fk` | Foreign keys with no index on the referencing columns |
-| `unused-index` | Indexes maintained on every write but never read |
+| `unused-index` | Indexes maintained on every write but never read, or never read on the server that was scanned |
 | `duplicate-index` | Identical or left-prefix-redundant indexes |
 | `stale-stats` | Optimizer statistics far behind the data |
 | `heap-table` | Large tables without a clustered index |

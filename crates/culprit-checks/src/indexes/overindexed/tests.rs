@@ -161,6 +161,17 @@ fn a_disabled_index_that_writes_maintain_is_one_to_drop() {
     assert_eq!(start(&KEEPS_INVALID, |index| index.maintained = Some(true)), ALL_READ, "it isn't disabled");
 }
 
+/// An index too small to drop, or read on another server only, was still not seen being read.
+#[test]
+fn all_of_them_are_read_only_when_each_one_was() {
+    let said = |reads: Option<f64>| {
+        let finding = found(busy(&PROFILE).with(|fields| fields.indexes[0].reads = reads)).remove(0);
+        assert_eq!(metric(&finding, "idle"), Some(0.0));
+        finding.summary.contains(&t!("check.over_indexed.summary.all_read"))
+    };
+    assert_eq!([Some(1.0), Some(0.0), None].map(said), [true, false, false]);
+}
+
 #[test]
 fn the_fix_says_what_to_do_with_the_indexes_it_names() {
     let fix = |change: fn(&mut culprit_model::catalog::IndexStat),

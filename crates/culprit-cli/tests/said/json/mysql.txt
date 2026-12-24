@@ -1471,7 +1471,7 @@ tiles[].metrics[].value = 287599.7007  (first of 27, #92b8f5c4)
 tiles[].next = "culprit findings fixtures/mysql-demo.report.json"  (first of 14, 5 null, #953e438a)
 tiles[].scope = "server"
 tiles[].status = "info"  (first of 14, #9ed2c11d)
-tiles[].takeaway = "5 min of database time over the 2 minutes since statistics were reset."  (first of 14, #9ea20cd8)
+tiles[].takeaway = "5 min of database time over the 2 minutes since statistics were reset."  (first of 14, #5a1bcf87)
 tiles[].title = "Database time"  (first of 14, #86bb6306)
 
 $ culprit --format json waits --file fixtures/mysql-demo.report.json

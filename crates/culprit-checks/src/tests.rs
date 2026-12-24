@@ -7,6 +7,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Engine, EngineId, PlanPolicy, Profile, ReadUnit, Severity,
+    catalog::IndexUsageScope,
     finding::Actionability,
     plan::{NoNativePlanFacts, PlanContributions, PlanRegistration},
     profile::{ReportingProfile, StatementMetricValues},
@@ -41,10 +42,19 @@ pub(crate) static COUNTS_ROWS_EXAMINED: Profile = Profile {
 
 /// The fixture's catalog, read in full, with ordered indexes whose reads were counted for `watched_days`.
 pub(crate) fn admitted_catalog(fixture: &FixtureScan, watched_days: f64) -> AdmittedCatalog<'_> {
+    catalog_counted_on(fixture, IndexUsageScope::AllReadMembers, watched_days)
+}
+
+/// The same catalog, with the reads counted on these servers only.
+pub(crate) fn catalog_counted_on(
+    fixture: &FixtureScan,
+    scope: IndexUsageScope,
+    watched_days: f64,
+) -> AdmittedCatalog<'_> {
     let facts = CatalogFacts {
         catalog_available: true,
         layouts: vec![KeyLayout::Ordered; fixture.base().fields().indexes.len()],
-        usage: Usage { all_read_members: true, watched_days: Some(watched_days) },
+        usage: Usage { scope: Some(scope), watched_days: Some(watched_days) },
     };
     AdmittedCatalog::admit(&fixture.scan(), &fixture.contributed(facts)).unwrap()
 }

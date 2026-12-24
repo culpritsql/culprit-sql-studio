@@ -13,7 +13,9 @@ type Change = fn(&mut IndexStat);
 type ChangeWith<'a> = &'a dyn Fn(&mut IndexStat);
 
 const TAKEN_AT: &str = ScanFixture::TAKEN_AT;
-const MONTH: Usage = Usage { all_read_members: true, watched_days: Some(30.0) };
+const MONTH: Usage = Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0) };
+/// A month of counting on the server Culprit is connected to.
+const MONTH_HERE: Usage = Usage { scope: Some(IndexUsageScope::ConnectedMember), ..MONTH };
 
 /// An engine that keeps indexes it couldn't finish building.
 static KEEPS_INVALID: Profile = Profile {
@@ -223,12 +225,46 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     }
     assert!(!MONTH.proves_unused(&unread(&|index| index.size_bytes = None), TAKEN_AT));
     for usage in [
-        Usage { all_read_members: false, ..MONTH },
+        Usage { scope: None, ..MONTH },
+        MONTH_HERE,
+        Usage { scope: Some(IndexUsageScope::ObservedMembers), ..MONTH },
         Usage { watched_days: Some(6.9), ..MONTH },
         Usage { watched_days: None, ..MONTH },
     ] {
         assert!(!usage.proves_unused(&unread(&|_| {}), TAKEN_AT));
     }
+}
+
+/// Another server may read it, so it is unread and not proven unused.
+#[test]
+fn one_servers_counts_say_only_that_nobody_read_an_index_there() {
+    let index = with("a", &["note"], |index| (index.reads, index.size_bytes) = (Some(0.0), Some(1.0e6)));
+    let new = with("a", &["note"], |new| {
+        (new.reads, new.size_bytes, new.created_at_latest) = (Some(0.0), Some(1.0e6), Some(TAKEN_AT.into()));
+    });
+    for scope in [IndexUsageScope::ConnectedMember, IndexUsageScope::ObservedMembers] {
+        let usage = Usage { scope: Some(scope), ..MONTH };
+        assert!(usage.unread(&index, TAKEN_AT) && !usage.proves_unused(&index, TAKEN_AT));
+        assert!(!Usage { watched_days: Some(6.9), ..usage }.unread(&index, TAKEN_AT));
+        assert!(!usage.unread(&new, TAKEN_AT));
+    }
+    assert!(!Usage { scope: None, ..MONTH }.unread(&index, TAKEN_AT), "nobody knows whose reads were counted");
+}
+
+/// Dropping both would leave the reads of the first without an index.
+#[test]
+fn an_unread_index_that_takes_over_anothers_reads_isnt_called_unused() {
+    let unused = |narrow: &dyn Fn(&mut IndexStat), usage| {
+        let narrow = with("narrow", &["customer_id"], narrow);
+        let wide = with("wide", &["customer_id", "day"], |index| {
+            (index.reads, index.size_bytes) = (Some(0.0), Some(1.0e6));
+        });
+        reviewed(&KEEPS_INVALID, &[narrow, wide], usage, |review| (review.covered().len(), review.unused().len()))
+    };
+    assert_eq!(unused(&|index| index.reads = Some(1.0), MONTH_HERE), (1, 0));
+    assert_eq!(unused(&|index| index.reads = Some(0.0), MONTH_HERE), (1, 1));
+    assert_eq!(unused(&|index| index.is_disabled = true, MONTH_HERE), (1, 1), "nothing reads a disabled one");
+    assert_eq!(unused(&|index| index.reads = Some(1.0), MONTH), (0, 1), "the wide one is surely the one to drop");
 }
 
 /// `barely` has the first key of `wide` and none that `wide` lacks.
@@ -262,7 +298,9 @@ fn an_index_read_a_hundredth_as_often_as_one_that_holds_its_keys_overlaps_it() {
     let pair = [barely(|_| {}), wide(|_| {})];
     assert!(!overlaps(&pair, Usage { watched_days: Some(7.0), ..MONTH }).is_empty());
     assert!(overlaps(&pair, Usage { watched_days: Some(6.9), ..MONTH }).is_empty());
-    assert!(overlaps(&pair, Usage { all_read_members: false, ..MONTH }).is_empty());
+    assert!(!overlaps(&pair, MONTH_HERE).is_empty());
+    assert!(overlaps(&pair, Usage { watched_days: Some(6.9), ..MONTH_HERE }).is_empty());
+    assert!(overlaps(&pair, Usage { scope: None, ..MONTH }).is_empty());
 }
 
 #[test]

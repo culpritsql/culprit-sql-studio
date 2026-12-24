@@ -415,10 +415,13 @@ by its label. Period comparisons retain their actual population, and finding/pla
 the exact saved report rather than a later cache entry.
 
 Snapshot index advice carries a separate `index_usage_scope` observation. `AllReadMembers` establishes the
-read-serving population throughout the counters' recorded period; `ConnectedMember` and `ObservedMembers` preserve
-local or current-inventory observations without authorizing historical absence. Unused-index, usage-based overlap,
-advisor cleanup and native drop-index remedies share that gate. Catalog-proven duplication remains independent.
-Current node inventory, old node epochs and a replica caveat cannot establish historical coverage.
+read-serving population throughout the counters' recorded period, so an index without reads is unused.
+`ConnectedMember` and `ObservedMembers` say only that nobody read it where the reads were counted. Unused-index and
+usage-based overlap then report it as Low, name the place, ask to check the replicas, and carry no statement; the
+advisor's cleanups do the same, and a native drop-index remedy has no statement either. `Usage` in
+`culprit-checks` owns that distinction. Without a recorded scope nothing is said about reads. Catalog-proven
+duplication remains independent. Every counted index may be new after a failed read of the earlier scans: the evidence
+is insufficient then, so a finding reported before doesn't count as fixed.
 
 Index contention and escalation comparisons retain the counter reader's native `source_owner` and known reset.
 Per-index membership, ownership, generation and nonshrinking counters must match before table deltas are summed.
