@@ -230,12 +230,13 @@ fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)
     if headers.contains_key("content-range") || headers.get("content-encoding").is_some_and(|v| v != "identity") {
         return Err(integrity());
     }
-    let etag = etag(headers).ok_or_else(integrity)?;
+    // Without them it isn't the archive's own answer, so it says nothing about the object.
+    let etag = etag(headers).ok_or_else(transport)?;
     let bytes = headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
-        .ok_or_else(integrity)?;
+        .ok_or_else(transport)?;
     if bytes > MAX_RANGE_BYTES {
         return Err(integrity());
     }

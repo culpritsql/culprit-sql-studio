@@ -221,6 +221,18 @@ async fn read_and_write_rejections_keep_http_class_without_response_data() {
     }
 }
 
+/// A proxy can answer 200 without the headers that every answer of the archive has. Nothing is known about the object then.
+#[tokio::test]
+async fn an_answer_without_an_etag_or_a_length_is_an_outage_and_says_nothing_about_the_object() {
+    for headers in ["Content-Length: 2", "ETag: \"one\""] {
+        let (port, task) =
+            server(format!("HTTP/1.1 200 OK\r\n{headers}\r\nConnection: close\r\n\r\n{{}}").into_bytes());
+        let error = fixture_transport(port, "/test").get("state.json").await.err().expect(headers);
+        assert_eq!(error.detail, DeliveryProblem::Transport.error().detail, "{headers}");
+        task.join().unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_missing_container_is_an_outage_and_says_nothing_about_the_object() {
     for (code, missing_object) in [("BlobNotFound", true), ("ContainerNotFound", false)] {
