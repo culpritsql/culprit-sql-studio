@@ -47,7 +47,7 @@ mod tests {
     #[test]
     fn other_columns_are_a_changed_table_and_too_many_rows_are_not() {
         let answer = |columns: &[(&'static str, &'static str)], rows| {
-            check_answer(EXPECTED.into_iter(), columns.to_vec().into_iter(), rows, 2)
+            check_answer(EXPECTED.into_iter(), columns.iter().copied(), rows, 2)
         };
         answer(&EXPECTED, 2).unwrap();
         let error = answer(&EXPECTED, 3).unwrap_err();

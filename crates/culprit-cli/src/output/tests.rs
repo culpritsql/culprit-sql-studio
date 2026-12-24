@@ -540,7 +540,11 @@ fn only_our_own_colors_reach_the_terminal() {
         out.text(name);
         out.event(name).unwrap();
         out.bytes(name.as_bytes()).unwrap();
-        out.deliver(|writer| Ok(write!(writer, "{name}").unwrap())).unwrap();
+        out.deliver(|writer| {
+            write!(writer, "{name}").unwrap();
+            Ok(())
+        })
+        .unwrap();
         out.flush().unwrap();
         file.rewind().unwrap();
         let mut text = String::new();
