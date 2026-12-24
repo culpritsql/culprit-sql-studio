@@ -404,7 +404,7 @@
 === mysql-demo.report.json failing-query:4515abd524a46f37
 {
   "confidence": "high",
-  "summary": "The associated statements used 12.0 s of database time over the 2 minutes since statistics were reset (4%). 12 of its 43 runs since its statistics began 2 minutes ago didn't finish. 12 ended in an error; the recent ones were [redacted]. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
+  "summary": "The associated statements used 12.0 s of database time over the 2 minutes since statistics were reset (4%). 12 of its 43 runs since its statistics began 2 minutes ago didn't finish. 12 ended in an error; the recent ones were 1205 lock wait timeout. A run that doesn't finish still costs the time it ran, and the application retries it or shows an error.",
   "metrics": [
     {
       "label": "Runs",
@@ -420,7 +420,7 @@
     },
     {
       "label": "Recent error",
-      "value": "[redacted]"
+      "value": "1205 lock wait timeout"
     }
   ],
   "queries": [

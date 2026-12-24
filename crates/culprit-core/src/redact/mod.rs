@@ -176,7 +176,15 @@ fn redact_finding_with_grammars(
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    culprit_checks::finding_names::redact_finding_fields(&mut f.base, |facts| &mut facts.base, grammars, profile)?;
+    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
+    let known_error = |error: &str| vocabulary.public_statement_error(profile, error);
+    culprit_checks::finding_names::redact_finding_fields(
+        &mut f.base,
+        |facts| &mut facts.base,
+        grammars,
+        profile,
+        &known_error,
+    )?;
     Ok(f)
 }
 

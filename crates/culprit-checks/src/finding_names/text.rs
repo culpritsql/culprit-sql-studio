@@ -7,7 +7,7 @@
 use culprit_model::Profile;
 use culprit_model::finding::{Finding, FindingMessages};
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_model::redact::{redact_recorded_value, redact_text_with, shown_argument, shown_name};
+use culprit_model::redact::{redact_engine_error, redact_recorded_value, redact_text_with, shown_argument, shown_name};
 
 use std::collections::BTreeMap;
 
@@ -18,10 +18,11 @@ pub(super) fn withhold_values<F>(
     finding: &mut Finding<F>,
     messages: FindingMessages,
     owner: &Profile,
+    known_error: &dyn Fn(&str) -> Option<String>,
 ) -> FindingMessages {
     let FindingMessages { title, summary, fix_summary, verify, mut metric_texts, other } = messages;
     let recipes = other.into_iter().map(|recipe| (recipe.render(), recipe)).collect();
-    let mut mask = TextMask { owner, recipes, kept: BTreeMap::new() };
+    let mut mask = TextMask { owner, known_error, recipes, kept: BTreeMap::new() };
     let mut shared = FindingMessages {
         title: mask.text(&mut finding.title, title),
         summary: mask.text(&mut finding.summary, summary),
@@ -54,6 +55,8 @@ pub(super) fn withhold_values<F>(
 
 struct TextMask<'a> {
     owner: &'a Profile,
+    /// The public label of an engine's error, by the rule that the scan's own error fields follow.
+    known_error: &'a dyn Fn(&str) -> Option<String>,
     /// Recipes without a field of their own, by what they say in the reader's language.
     recipes: Vec<(String, Message)>,
     /// What is left of each of them, by its place, so a shared copy lists them in the order of the original.
@@ -65,7 +68,7 @@ impl TextMask<'_> {
     fn text(&self, text: &mut String, recipe: Option<Message>) -> Option<Message> {
         let found = || self.find(text).map(|at| self.recipes[at].1.clone());
         let recipe = recipe.filter(|recipe| recipe.matches_rendering(text)).or_else(found);
-        redact_text_with(text, recipe, &mut |role, value| self.argument(role, value))
+        redact_text_with(text, recipe, &mut |role, value| self.argument(role, value), self.known_error)
     }
 
     /// As [`Self::text`], for the text of a metric, which can be one measurement, or one name when its check says so.
@@ -76,9 +79,12 @@ impl TextMask<'_> {
                 Some(MessageValue::Text(text.clone()))
             }
             Some(MessageValue::Message(recipe)) => self.text(text, Some(*recipe)).map(MessageValue::from),
-            Some(mut measured)
-                if matches!(measured, MessageValue::EngineError(_)) || measured.matches_rendering(text) =>
-            {
+            Some(MessageValue::EngineError(mut error)) => {
+                redact_engine_error(&mut error, self.known_error);
+                text.clone_from(&error);
+                Some(MessageValue::EngineError(error))
+            }
+            Some(mut measured) if measured.matches_rendering(text) => {
                 redact_recorded_value(&mut measured, &|_| WITHHELD.into());
                 *text = measured.render_text();
                 Some(measured)
@@ -117,7 +123,9 @@ mod tests {
 
     /// What a shared copy of this finding says, and the recipes it keeps.
     fn shared(finding: &mut Finding, recorded: FindingMessages) -> FindingMessages {
-        withhold_values(finding, recorded, engine().spec())
+        withhold_values(finding, recorded, engine().spec(), &|error| {
+            error.starts_with("1205 ").then(|| "1205 lock wait timeout".to_owned())
+        })
     }
 
     fn summary(message: Message) -> String {
@@ -142,6 +150,29 @@ mod tests {
         assert!(["nightly_job", "731204"].iter().all(|name| summary(held.clone()).contains(name)));
         let quoted = message!("check.query_family.caveat.sample", sample = "SELECT 'secret'");
         assert!(!summary(quoted).contains("secret"));
+    }
+
+    #[test]
+    fn a_documented_error_is_named_in_a_sentence_and_in_a_metric_and_any_other_is_hidden() {
+        for (error, shown) in [
+            ("1205 lock wait timeout", "1205 lock wait timeout"),
+            ("1205 while alice@example.com paid", "1205 lock wait timeout"),
+            ("Duplicate entry 'alice@example.com'", "[redacted]"),
+        ] {
+            let error = MessageValue::EngineError(error.into());
+            let fails = message!("check.failing_query.summary.errors_recent", failed = "3", error = error.clone());
+            let mut finding = unworded_finding();
+            finding.summary = fails.render();
+            finding.metrics = vec![Metric::text("", error.render_text())];
+            let metric_texts = [(0, error)].into();
+            let recorded = FindingMessages { summary: Some(fails), metric_texts, ..Default::default() };
+            let left = shared(&mut finding, recorded);
+            for _ in ["once", "twice"] {
+                assert!(finding.summary.contains(shown) && !finding.summary.contains("alice"), "{}", finding.summary);
+                assert_eq!(finding.metrics[0].text.as_deref(), Some(shown));
+                shared(&mut finding, left.clone());
+            }
+        }
     }
 
     #[test]

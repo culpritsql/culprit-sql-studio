@@ -41,7 +41,6 @@ const MASKED: &[(&str, &str)] = &[
     ("snapshot.workload.queries[].plan.statement", "SQL with literals"),
     ("snapshot.workload.queries[].plans[].compiled", "parameter values"),
     ("findings[].metrics[].text", "an engine's error, which can quote a value"),
-    ("findings[].facts.messages.metric_texts[].value", "an engine's error, which can quote a value"),
     ("snapshot.workload.queries[].plan.props.*", "expressions with literals"),
     ("snapshot.workload.queries[].plan.facts.compiled_parameters", "parameter values"),
     ("snapshot.workload.queries[].plan.facts.conversions[].expression", "an expression with literals"),
@@ -53,10 +52,7 @@ const MASKED: &[(&str, &str)] = &[
 ];
 
 /// Arguments of a finding's sentences that hold a private value.
-const PRIVATE_ARGUMENTS: &[(&str, &str)] = &[
-    ("expression", "a condition of the plan, which can hold a literal"),
-    ("error", "an engine's error, which can quote a value"),
-];
+const PRIVATE_ARGUMENTS: &[(&str, &str)] = &[("expression", "a condition of the plan, which can hold a literal")];
 
 /// Compares reports, and remembers which listed paths a difference needed.
 #[derive(Default)]

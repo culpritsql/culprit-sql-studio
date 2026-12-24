@@ -141,6 +141,16 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
 ///   [`REDACTED_PLACEHOLDER`] when invalid.
 /// - Non-empty `MessageValue::Text` arguments are masked through `mask_arg(arg_name, text)`.
 pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str, &str) -> String) {
+    redact_message_and_errors_with(message, mask_arg, &|_| None);
+}
+
+/// As [`redact_message_with`], for an engine whose documented errors have a public label: the label stands in place of
+/// the engine's text.
+fn redact_message_and_errors_with(
+    message: &mut Message,
+    mask_arg: &mut dyn FnMut(&str, &str) -> String,
+    known_error: &dyn Fn(&str) -> Option<String>,
+) {
     use crate::i18n::MessageLeafMut;
     message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
         MessageLeafMut::Text(text) => {
@@ -153,17 +163,24 @@ pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str,
                 *text = mask_arg(name, text);
             }
         }
+        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => redact_engine_error(text, known_error),
         MessageLeafMut::Argument(_, value) => redact_recorded_value(value, &|_| REDACTED_PLACEHOLDER.into()),
     });
 }
 
+/// Replace an engine's error by its public label. Without one the text can quote a value, so it's withheld.
+pub fn redact_engine_error(text: &mut String, known_error: &dyn Fn(&str) -> Option<String>) {
+    *text = known_error(text).unwrap_or_else(|| REDACTED_PLACEHOLDER.into());
+}
+
 /// Mask finished text by its recipe, and return the recipe of what is left. The fixed words and the measurements stay,
-/// and `mask_arg` decides about each text argument by its role. Text whose recipe is missing, or doesn't say exactly
-/// what the text says, is withheld whole.
+/// and `mask_arg` decides about each text argument by its role. `known_error` gives the public label of an engine's
+/// error. Text whose recipe is missing, or doesn't say exactly what the text says, is withheld whole.
 pub fn redact_text_with(
     text: &mut String,
     recipe: Option<Message>,
     mask_arg: &mut dyn FnMut(&str, &str) -> String,
+    known_error: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Message> {
     if text.is_empty() {
         return None;
@@ -172,7 +189,7 @@ pub fn redact_text_with(
         *text = "…".into();
         return None;
     };
-    redact_message_with(&mut recipe, mask_arg);
+    redact_message_and_errors_with(&mut recipe, mask_arg, known_error);
     *text = recipe.render();
     Some(recipe)
 }
@@ -247,10 +264,8 @@ mod tests {
 
     fn mask(text: &str, recipe: Option<Message>) -> (String, Option<Message>) {
         let mut text = text.to_owned();
-        let left = redact_text_with(&mut text, recipe, &mut |role, value| match role {
-            "first" => value.to_owned(),
-            _ => "…".into(),
-        });
+        let mut names = |role: &str, value: &str| if role == "first" { value.to_owned() } else { "…".into() };
+        let left = redact_text_with(&mut text, recipe, &mut names, &|_| None);
         (text, left)
     }
 

@@ -399,7 +399,7 @@ Replication
 $ culprit --format text findings x --report fixtures/mysql-demo.report.json
 13 opportunities. The top ones account for 4 min of database time over the 2 minutes since statistics were reset (84%).
 
-  1  ●  An update of orders fails 28% of the time ([redacted])  · 28% of runs fail
+  1  ●  An update of orders fails 28% of the time (1205 lock wait timeout)  · 28% of runs fail
        failing-query:4515abd524a46f37
   2  ●  A read from orders takes 2 min of database time over the 2 minutes since statistics were reset (40%), with at least 2 min of recorded waiting (Locks)  · 2 min of database time over the 2 minutes since statistics were reset (40%)
        heavy-query:4167fe7f2c20deb7

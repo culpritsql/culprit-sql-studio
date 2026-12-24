@@ -9,12 +9,14 @@ use culprit_model::{AdviceDisclosure, AdviceSql, Profile, SuggestedSql};
 
 mod text;
 
-/// Take the values out of a finding: out of its SQL, and out of each text by the roles of its arguments.
+/// Take the values out of a finding: out of its SQL, and out of each text by the roles of its arguments. `known_error`
+/// gives the public label of an error that the engine documents.
 pub fn redact_finding_fields<F>(
     finding: &mut Finding<F>,
     base_facts: impl Fn(&mut F) -> &mut FindingFacts,
     grammars: &[&GrammarProfile],
     owner: &Profile,
+    known_error: &dyn Fn(&str) -> Option<String>,
 ) -> culprit_model::Result<()> {
     // Refuse the entire projection before changing any public field if a typed step is invalid.
     if let Some(fix) = &mut finding.fix
@@ -22,7 +24,7 @@ pub fn redact_finding_fields<F>(
     {
         fix.sql = project_fix_sql(sql, owner, grammars)?;
     }
-    redact_finding_text(finding, base_facts, owner);
+    redact_finding_text(finding, base_facts, owner, known_error);
     Ok(())
 }
 
@@ -46,9 +48,14 @@ fn project_fix_sql(
     }
 }
 
-fn redact_finding_text<F>(finding: &mut Finding<F>, base_facts: impl Fn(&mut F) -> &mut FindingFacts, owner: &Profile) {
+fn redact_finding_text<F>(
+    finding: &mut Finding<F>,
+    base_facts: impl Fn(&mut F) -> &mut FindingFacts,
+    owner: &Profile,
+    known_error: &dyn Fn(&str) -> Option<String>,
+) {
     let recorded = std::mem::take(&mut base_facts(&mut finding.facts).messages);
-    let messages = text::withhold_values(finding, recorded, owner);
+    let messages = text::withhold_values(finding, recorded, owner, known_error);
     let facts = base_facts(&mut finding.facts);
     facts.messages = messages;
     // Original editor locations authorize edits only in the original private document.

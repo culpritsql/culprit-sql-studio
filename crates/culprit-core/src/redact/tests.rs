@@ -1991,8 +1991,8 @@ fn redacted_replica_lag_finding_keeps_last_error_sentence_and_withholds_error_te
     let redacted = redact_finding_in(finding, &admitted).unwrap();
     let redacted_wire = serde_json::to_string(&redacted).unwrap();
     assert!(
-        redacted.summary.contains("The last error was [redacted]."),
-        "redacted level must keep the last_error catalog sentence with withheld placeholder: {}",
+        redacted.summary.contains("The last error was 1062 duplicate key."),
+        "a documented code keeps the name from our own list: {}",
         redacted.summary
     );
     assert!(
@@ -2155,10 +2155,11 @@ fn redacted_failing_query_finding_withholds_raw_top_error_text() {
         "raw top_error text leaked into redacted failing-query finding: {redacted_wire}"
     );
     assert!(
-        redacted.summary.contains("the recent ones were [redacted]."),
-        "redacted failing-query summary must preserve catalog sentence: {}",
+        redacted.summary.contains("the recent ones were 1062 duplicate key."),
+        "a documented code keeps the name from our own list: {}",
         redacted.summary
     );
+    assert!(redacted.title.contains("(1062 duplicate key)"), "{}", redacted.title);
 
     let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(

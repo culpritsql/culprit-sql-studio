@@ -14,7 +14,7 @@ fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
     tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
     tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-    redact_finding_text(&mut tampered, |f| f, engine().spec());
+    redact_finding_text(&mut tampered, |f| f, engine().spec(), &|_| None);
     let debug = format!("{tampered:?}");
     assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
     assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
@@ -38,7 +38,7 @@ fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
     a2.facts.messages.fix_summary = Some(deadlock_fix);
     a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-    redact_finding_text(&mut a2, |f| f, engine().spec());
+    redact_finding_text(&mut a2, |f| f, engine().spec(), &|_| None);
     let debug_a2 = format!("{a2:?}");
     assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
     assert_eq!(a2.facts.messages.verify.len(), 2);
