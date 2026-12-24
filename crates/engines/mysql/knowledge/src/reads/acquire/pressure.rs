@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use culprit_model::{
-    Coverage, Result, message,
+    Coverage, Result,
     resources::{OpenTransaction, Pressure},
     waits::WaitSample,
 };
@@ -66,7 +66,6 @@ async fn running_statements(conn: &mut impl QueryRead, login: &str) -> Result<Op
     Ok(rows.first().filter(|row| row.flag("process_wide")).and_then(|row| row.number("n")))
 }
 
-/// Needs PROCESS, which many logins don't have.
 async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
     Ok(query_one(conn, TRX_HISTORY_LEN_SQL).await?.and_then(|row| row.number("n")))
 }
@@ -74,24 +73,14 @@ async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
 pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
-    let running_statements = running_statements(conn, login).await;
+    let running_statements =
+        coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
-    let running_statements = coverage
-        .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.running_statements"), running_statements)
-        .flatten();
     let connections = match &status {
-        Some(counters) => {
-            let limit = connection_limit(conn, counters).await;
-            coverage
-                .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.connection_limit"), limit)
-                .flatten()
-        }
+        Some(counters) => coverage.read(&sources::CONNECTION_LIMIT, connection_limit(conn, counters).await).flatten(),
         None => None,
     };
-    let history_length = history_length(conn).await;
-    let history_length = coverage
-        .read_value(&sources::GLOBAL_STATUS, message!("provider.mysql.source.undo_history"), history_length)
-        .flatten();
+    let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
     let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
     let readings = PressureReadings { status, running_statements, connections, history_length, oldest_transaction };
     (readings.into_pressure(), coverage)
@@ -219,8 +208,9 @@ mod tests {
         assert_eq!(oldest.state, SourceState::Collected);
     }
 
+    /// A login without PROCESS reads every setting, so what it can't read must not leave the settings checks unsure.
     #[test]
-    fn a_value_that_could_not_be_read_is_named_and_the_rest_is_kept() {
+    fn a_value_that_could_not_be_read_is_a_gap_of_its_own() {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
@@ -228,15 +218,15 @@ mod tests {
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();
-        let status = source_outcome(&outcomes, sources::GLOBAL_STATUS.name).unwrap();
-        assert_eq!(status.state, SourceState::Partial);
-        assert_eq!(
-            status.reason_text(),
-            Some(
-                "Reading the number of running statements failed: PROCESS privilege needed \
-                 Reading the connection limit failed: PROCESS privilege needed \
-                 Reading the length of the undo history failed: PROCESS privilege needed"
-            )
-        );
+        for source in [&sources::RUNNING_STATEMENTS, &sources::CONNECTION_LIMIT, &sources::UNDO_HISTORY] {
+            let unread = source_outcome(&outcomes, source.name).unwrap();
+            assert_eq!(unread.state, SourceState::Unavailable, "{}", source.name);
+            assert_eq!(unread.reason_text(), Some("PROCESS privilege needed"));
+        }
+        for needed in crate::analysis_policy::EVIDENCE_POLICY.settings_sources {
+            let read = source_outcome(&outcomes, needed);
+            assert!(read.is_none_or(|read| read.state == SourceState::Collected), "{needed}: {read:?}");
+        }
+        assert_eq!(source_outcome(&outcomes, sources::GLOBAL_STATUS.name).unwrap().state, SourceState::Collected);
     }
 }

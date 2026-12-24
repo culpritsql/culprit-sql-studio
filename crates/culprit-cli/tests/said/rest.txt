@@ -308,6 +308,9 @@ MySQL
   settings                  settings · adds detail
   waits                     wait totals · adds detail
   global status             global status · adds detail
+  running-statements        the number of running statements · adds detail
+  connection-limit          the connection limit · adds detail
+  undo-history              the length of the undo history · adds detail
   open transactions         open transactions · adds detail
   signals                   the signals' connection · adds detail
   query errors              statement errors · adds detail
