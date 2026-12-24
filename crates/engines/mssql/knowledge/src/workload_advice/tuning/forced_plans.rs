@@ -143,26 +143,22 @@ impl<'s> ForcedScan<'s> {
         scan: SeekableScan<'s>,
         impact: QueryImpact,
     ) -> ForcedScan<'s> {
-        // "Forced before the index existed" only where something dates the index as new (a scan saw it appear, or
-        // the database dated a change to its table), and not to before the forcing. SQL Server doesn't say which time
-        // zone the tuning view's times are in, so within the widest UTC offset (14 hours) of each other their order is
-        // unknown.
-        const ZONE_UNKNOWN_SECONDS: f64 = 14.0 * 3600.0;
-        let before_forcing = |at: &str| match (format::epoch_seconds(at), forced_at.and_then(format::epoch_seconds)) {
-            (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
-            _ => false,
-        };
-        ForcedScan {
-            plan,
-            query,
-            how,
-            // A restart of the usage counters moves the date too, and says nothing about when the index came.
-            newer: (scan.index.created_at_latest.as_deref())
-                .filter(|at| scan.index.counters_since.as_deref() != Some(at) && !before_forcing(at)),
-            scan,
-            impact,
-        }
+        ForcedScan { plan, query, how, newer: appeared_after(scan.index, forced_at), scan, impact }
     }
+}
+
+/// When something dates the index as new (a scan saw it appear, or the database dated a change to its table), and not
+/// to before the forcing.
+fn appeared_after<'s>(index: &'s IndexStat, forced_at: Option<&str>) -> Option<&'s str> {
+    // SQL Server doesn't say which time zone the tuning view's times are in, so within the widest UTC offset (14 hours)
+    // of each other their order is unknown.
+    const ZONE_UNKNOWN_SECONDS: f64 = 14.0 * 3600.0;
+    let before_forcing = |at: &str| match (format::epoch_seconds(at), forced_at.and_then(format::epoch_seconds)) {
+        (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
+        _ => false,
+    };
+    // A restart of the usage counters moves the date too, and says nothing about when the index came.
+    index.created_at_latest.as_deref().filter(|at| index.counters_since.as_deref() != Some(at) && !before_forcing(at))
 }
 
 pub(super) fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
@@ -418,14 +414,38 @@ impl FailureHint {
 mod tests {
     use super::*;
 
-    #[test]
-    fn captured_output_columns_keep_their_literal_names() {
-        let index: IndexStat = serde_json::from_value(serde_json::json!({
+    fn index() -> IndexStat {
+        serde_json::from_value(serde_json::json!({
             "schema": "dbo", "table": "orders", "name": "ix_orders", "kind": "nonclustered",
             "columns": ["id"], "include": ["odd.column", "a, b", "two words"], "filter": null,
             "is_unique": false, "is_primary_key": false, "is_clustered": false, "is_disabled": false
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn only_an_index_that_came_after_the_forcing_is_newer_than_it() {
+        const CAME: &str = "2026-10-11T12:00:00Z";
+        let newer = |counters_since: Option<&str>, forced_at: Option<&str>| {
+            let index = IndexStat {
+                created_at_latest: Some(CAME.into()),
+                counters_since: counters_since.map(Into::into),
+                ..index()
+            };
+            appeared_after(&index, forced_at).is_some()
+        };
+        for forced_at in [None, Some("2026-10-10T21:59:00Z")] {
+            assert!(newer(None, forced_at));
+            assert!(newer(Some("2026-10-01T00:00:00Z"), forced_at));
+            assert!(!newer(Some(CAME), forced_at), "only its counters started over then");
+        }
+        assert!(!newer(None, Some("2026-10-10T22:00:00Z")), "their time zones can differ by 14 hours");
+        assert!(!newer(None, Some("2026-10-12T00:00:00Z")));
+    }
+
+    #[test]
+    fn captured_output_columns_keep_their_literal_names() {
+        let index = index();
         assert!(
             uncovered(&[], &index, &["id".into(), "odd.column".into(), "a, b".into(), "two words".into()]).is_empty()
         );
