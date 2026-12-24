@@ -244,15 +244,20 @@ where
                 .check_record(source, &exported.record)
                 .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
             let record = &exported.record;
-            if record.stream() != stream
-                || !record.is_valid()
-                || !page_ids.insert(record.native_identity())
+            let invalid = CollectionStop::InvalidPage;
+            if record.stream() != stream {
+                let error = locate_error!(invalid.error(), "capture.encode.record_in_stream");
+                return Err(CaptureStop::from_error(error));
+            }
+            if !record.is_valid() {
+                let error = locate_error!(invalid.error(), "capture.encode.record_well_formed");
+                return Err(CaptureStop::from_error(error));
+            }
+            if !page_ids.insert(record.native_identity())
                 || self.outputs[index].seen_rows.contains(&record.native_identity())
             {
-                return Err(CaptureStop::from_error(locate_error!(
-                    CollectionStop::InvalidPage.error(),
-                    "capture.encode.record_valid_for_stream"
-                )));
+                let error = locate_error!(invalid.error(), "capture.encode.record_identity_unique");
+                return Err(CaptureStop::from_error(error));
             }
             if serde_json::to_writer(&mut buffer, &exported).is_err() || buffer.write_all(b"\n").is_err() {
                 let error = if buffer.exceeded() {
