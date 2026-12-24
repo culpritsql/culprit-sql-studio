@@ -870,3 +870,23 @@ fn an_archive_request_names_the_field_that_breaks_it() {
     let fleet = WarehouseFleetRequest { max_age_seconds: 0, ..Default::default() };
     assert_eq!(named(fleet.validate()), says("max_age_seconds"));
 }
+
+#[test]
+fn a_recovery_label_shows_names_and_hides_only_what_can_hold_a_password() {
+    let shown = |label: &str| matches!(RecoveryLabel::from_configured(label), Some(RecoveryLabel::Named { .. }));
+    for name in ["R&D", "Orders #2", "100% sales", "reader@jump.fixture.invalid", "C:/data/shop.db", "::1", "shop?"] {
+        assert!(shown(name), "{name}");
+    }
+    for hidden in [
+        "postgres://reader:fixture-secret@db.fixture.invalid",
+        "postgres://db.fixture.invalid",
+        "reader:fixture-secret@db.fixture.invalid",
+        "Server=db;Password=fixture-secret",
+        "sqlcmd --password fixture-secret",
+        "two\nlines",
+        " ",
+    ] {
+        assert!(!shown(hidden), "{hidden}");
+    }
+    assert_eq!(RecoveryLabel::from_configured(""), None);
+}

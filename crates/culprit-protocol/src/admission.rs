@@ -141,9 +141,11 @@ fn safe_label(label: &str) -> bool {
     !label.trim().is_empty()
         && label.len() <= MAX_TARGET_LABEL_BYTES
         && !label.chars().any(char::is_control)
+        // Any whole address or connection string stays out, and so does a name with a password in it.
         && !label.contains("://")
         && (!label.contains(':') || path_on_drive || label.parse::<std::net::Ipv6Addr>().is_ok())
-        && !label.contains(['@', ';', '=', '?', '#', '&', '%'])
+        && !label.contains([';', '='])
+        && matches!(culprit_model::without_secrets(label), std::borrow::Cow::Borrowed(_))
 }
 
 /// Selected route configuration. An SSH name may be an OpenSSH alias.
