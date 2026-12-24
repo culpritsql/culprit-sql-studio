@@ -112,9 +112,9 @@ jobs:
           toolchain: 1.100.1
       - run: python3 -B dev/new_engine_trial.py "$RUNNER_TEMP"
 
-  # A report for now: it says which changed rules no test of their owner noticed, and doesn't fail over them.
+  # What no test of a changed rule's own package notices needs a test, or a line in rule_mutation.toml with the reason.
   rules:
-    name: Changed rules (report)
+    name: Every changed rule has a test
     permissions:
       actions: read
       contents: read
@@ -128,26 +128,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           toolchain: 1.100.1
-      # Start from the last commit that got a complete run, so a failed one leaves no gap.
-      - name: Find where the last report ended
-        id: last
+      # A failed or cancelled run leaves its list too, so nothing that it didn't get to is forgotten.
+      - name: Take over what the last push left
+        if: ${{ github.event_name == 'push' }}
         env:
-          EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          since=$(git rev-parse HEAD^1)
-          if [ "$EVENT" = push ]; then
-            for commit in $(gh run list --workflow guards.yml --branch main --event push --status success --limit 100 \
-                --json headSha --jq '.[].headSha'); do
-              if [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$commit" HEAD; then
-                since=$commit
-                break
-              fi
-            done
-          fi
-          echo "since=$since" >> "$GITHUB_OUTPUT"
+          gh run list --workflow guards.yml --branch main --event push --status completed --limit 100 \
+              --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs"
+          while read -r run commit; do
+            if [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$commit" HEAD \
+                && gh run download "$run" --name changed-rules; then
+              break
+            fi
+          done < "$RUNNER_TEMP/runs"
       - name: Change each edited rule and run its owner's tests
+        timeout-minutes: 75
         env:
-          SINCE: ${{ steps.last.outputs.since }}
-        run: python3 -B dev/rule_mutation.py --since "$SINCE" --minutes 45
+          FROM: ${{ github.event_name == 'pull_request' && '--since=HEAD^1' || '--state=changed-rules.json' }}
+        run: python3 -B dev/rule_mutation.py "$FROM" --minutes 45
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        with:
+          name: changed-rules
+          path: changed-rules.json

@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Does the owner notice when one of its rules changes?
 
-Flips one comparison or constant at a time and runs only that package's own tests. A change that no test notices is
-printed. This is a report: it fails only when it can't measure. Your files are copied first and never edited.
+Flips one comparison or constant at a time and runs only that package's own tests. Your files are copied first and never
+edited.
 
     python3 -B dev/rule_mutation.py --since origin/main               # rules on lines changed since a commit
+    python3 -B dev/rule_mutation.py --state changed-rules.json        # the same, and it goes on where it stopped before
     python3 -B dev/rule_mutation.py --package culprit-checks          # a random sample of one package's rules
     python3 -B dev/rule_mutation.py --answers                         # every engine's answers in Core
+
+The first two fail when no test notices a change, unless `rule_mutation.toml` lists it with a reason. Rules that changed
+before that file was added aren't asked for. What there was no time for is named. `--state` keeps it in the file, so the
+next run tries it, and only a run that has nothing left moves the starting point. The random sample only reports.
 
 `--answers` fails when a test is missing. An engine that stops answering one of Core's questions looks the same as an
 engine that never could, so nothing breaks. This silences each answer in turn, and one of Core's tests has to notice.
 """
 import argparse
+from collections import Counter
+import hashlib
+import json
 import os
 import random
 import re
@@ -25,8 +33,30 @@ from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
-# The packages that decide rules. Everything else carries or shows them.
-OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge")
+SURVIVORS = "dev/rule_mutation.toml"
+# The packages that decide what Culprit says about a database, or what it hides.
+OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge",
+          "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
+          "crates/culprit-synthesis", "crates/culprit-core")
+# One change in Core takes about two minutes, because it joins every engine. So the check that fails only asks for this
+# many of its changed rules, always the same ones, and names the others. The weekly sample is picked from all of them.
+SAMPLED = {"culprit-core": 5}
+# Every other package, by the reason why its rules aren't tried. A new package has to be in one of the two lists.
+LEFT_OUT = {
+    "It is built on Core, so one change takes even longer there. Only its own tests cover what it hides.": (
+        "crates/culprit-workspace",),
+    "It describes or decodes data, and decides nothing about it.": (
+        "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive"),
+    "It decides how to talk to a server or a file, not what the answer means.": (
+        "crates/engines/*/provider", "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud",
+        "crates/culprit-driver-stream", "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-pgwire-host",
+        "crates/culprit-process", "crates/culprit-read", "crates/culprit-warehouse", "crates/notify/*",
+        "crates/recovery/*", "crates/telemetry/*"),
+    "It decides when to collect and what to run, not what a finding says.": (
+        "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
+    "It shows what the others decided.": (
+        "crates/culprit-archive-web", "crates/culprit-cli", "crates/culprit-mcp", "crates/culprit-wasm"),
+}
 FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" == ", " != "), (" != ", " == "),
          (" && ", " || "), (" || ", " && "), (".is_some()", ".is_none()"), (".is_none()", ".is_some()"))
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
@@ -74,7 +104,16 @@ class Change(NamedTuple):
     text: str
 
     def __str__(self):
-        return f"{self.path}:{self.line} `{self.old.strip()}` to `{self.new.strip()}` in `{self.text}`"
+        return f"{self.path}:{self.line} {self.flip}"
+
+    @property
+    def flip(self):
+        return f"`{self.old.strip()}` to `{self.new.strip()}` in `{self.text}`"
+
+    @property
+    def rule(self):
+        """Its name in the list of survivors. It has no line number, because lines move."""
+        return f"{self.path} {self.flip}"
 
 
 def changes(path, source, lines=None):
@@ -103,6 +142,20 @@ def changes(path, source, lines=None):
                 if before.count('"') % 2 == 0 and "//" not in before:
                     yield Change(path, number, start, old, new, text.strip())
                 start = text.find(old, start + 1)
+
+
+def name_once(rules):
+    """Each change's name in the state file. Changes that read the same have none, so they are tried again."""
+    names = [f"{change.rule} at {change.column}" for change in rules]
+    counts = Counter(names)
+    return {change: name for change, name in zip(rules, names) if counts[name] == 1}
+
+
+def fixed_sample(package, rules):
+    """The changed rules to ask for, and the others. A rule's place doesn't depend on what else changed."""
+    ranked = sorted(rules, key=lambda change: hashlib.sha256(change.rule.encode()).digest())
+    asked = set(ranked[:SAMPLED.get(package, len(rules))])
+    return [change for change in rules if change in asked], [change for change in rules if change not in asked]
 
 
 def is_test(path):
@@ -161,8 +214,9 @@ def run_tests(tree, package, seconds, only=(), variables=None):
     """What the owner's tests say: passed, noticed or didn't compile."""
     # A rule behind a feature that is off isn't compiled, so no test could notice it.
     command = ["cargo", "test", "--locked", "-p", package, "--lib", "--all-features", "--", *only]
+    # Two runs differ in one line, so most of the last build can be kept.
     environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.parent / "target"), "CARGO_TERM_COLOR": "never",
-                   **(variables or {})}
+                   "CARGO_INCREMENTAL": "1", "CARGO_PROFILE_DEV_DEBUG": "0", **(variables or {})}
     try:
         done = subprocess.run(command, cwd=tree, env=environment, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=seconds)
@@ -262,25 +316,133 @@ def silent_answers(tree):
     return missed, len(pairs)
 
 
-def report(package, tried, total):
+def measure(found, minutes, after_each=lambda *_: None):
+    """Try the changes until the time is up: each package with its (change, outcome) pairs and the changes left over."""
+    end = time.monotonic() + minutes * 60
+    with tempfile.TemporaryDirectory(prefix="culprit-rules-") as folder:
+        tree = Path(folder) / "tree"
+        copy_checkout(tree)
+        for position, (package, rules) in enumerate(found.items()):
+            tried = []
+            if not position or time.monotonic() < end:
+                outcome, output = run_tests(tree, package, None)
+                if outcome != "passed":
+                    sys.exit(f"{output[-4000:]}\n{package}: its own tests must pass before a rule can be changed.")
+                started = time.monotonic()
+                run_tests(tree, package, None)
+                seconds = max(120, 20 * (time.monotonic() - started))
+                for change in rules:
+                    if tried and time.monotonic() > end:
+                        break
+                    started = time.monotonic()
+                    outcome = try_change(tree, package, change, seconds)
+                    tried.append((change, outcome))
+                    after_each(change, outcome)
+                    print(f"{outcome:15} {time.monotonic() - started:4.0f} s  {change}", file=sys.stderr, flush=True)
+            yield package, tried, rules[len(tried):]
+
+
+def headline(package, tried):
     outcomes = [outcome for _, outcome in tried]
-    unnoticed = [change for change, outcome in tried if outcome == "passed"]
     counted = len(outcomes) - outcomes.count("didn't compile")
-    yield f"### {package}: its tests noticed {counted - len(unnoticed)} of {counted} rule changes"
-    if len(tried) < total:
-        yield f"\nTried {len(tried)} of {total}, picked at random."
-    if unnoticed:
-        yield "\nNo test noticed:\n"
-        yield from (f"- {change}" for change in unnoticed)
-    yield ""
+    return f"### {package}: its tests noticed {outcomes.count('noticed')} of {counted} rule changes"
+
+
+def bullets(title, changes):
+    return [f"\n{title}\n", *(f"- {change}" for change in changes)] if changes else []
+
+
+def publish(lines):
+    print("\n".join(lines))
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as file:
+            file.write("\n".join(lines) + "\n")
+
+
+def report_sample(package, most, seed, minutes):
+    """How many of one package's rules its tests hold in place, from a random sample."""
+    found = candidates(None, [package])
+    if not found:
+        sys.exit(f"{package}: no rules found. Check the package name.")
+    sample = {package: random.Random(seed).sample(found[package], min(most, len(found[package])))}
+    for _, tried, _ in measure(sample, minutes):
+        missed = sorted(change for change, outcome in tried if outcome == "passed")
+        publish([headline(package, tried), f"\nTried {len(tried)} of {len(found[package])}, picked at random.",
+                 *bullets("No test noticed:", missed), ""])
+
+
+def starting_point(since):
+    """The commit to compare with. Rules that changed before the list of survivors was added aren't asked for."""
+    added = git("log", "--diff-filter=A", "--format=%H", "--", SURVIVORS).split()
+    first = added[-1] if added else git("rev-parse", "HEAD").strip()
+    if since is None:
+        return first
+    before = subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", since, first], capture_output=True)
+    return first if before.returncode == 0 else git("rev-parse", "--verify", f"{since}^{{commit}}").strip()
+
+
+def check_changed(since, packages, state, minutes):
+    """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
+    earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
+    done = set(earlier.get("done", ()))
+    since = starting_point(since or earlier.get("since"))
+    listed = {entry["rule"]: entry["reason"]
+              for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
+    found, names = {}, {}
+    for package, changed in candidates(since, packages).items():
+        names |= name_once(changed)
+        rules, others = fixed_sample(package, changed)
+        if others:
+            publish(bullets(f"Not asked for, because a change in {package} takes so long:", others))
+        if left := [change for change in rules if names.get(change) not in done]:
+            found[package] = left
+
+    def keep(**now):
+        if state:
+            text = json.dumps({"since": since, "done": sorted(done)} | now, indent=1)
+            state.write_text(f"{text}\n", encoding="utf-8")
+
+    def after_each(change, outcome):
+        settled = outcome == "didn't compile" or (outcome == "passed") == (change.rule in listed)
+        if settled and change in names:
+            done.add(names[change])
+            keep()
+
+    keep()
+    missed, needless, waiting = [], [], 0
+    # The packages with the fewest changes come first and the slow ones last, so a run that is cut short has asked most.
+    fewest_first = dict(sorted(found.items(), key=lambda item: (item[0] in SAMPLED, len(item[1]))))
+    for package, tried, left in measure(fewest_first, minutes, after_each):
+        survived = [change for change, outcome in tried if outcome == "passed"]
+        unlisted = [change for change in survived if change.rule not in listed]
+        publish([headline(package, tried), *bullets("No test noticed:", unlisted),
+                 *bullets("No test noticed, and the list says why:",
+                          [f"{change}: {listed[change.rule]}" for change in survived if change.rule in listed]),
+                 *bullets("Not tried yet, the next run does it:", left), ""])
+        missed += unlisted
+        needless += [change for change, outcome in tried if outcome == "noticed" and change.rule in listed]
+        waiting += len(left)
+    if missed:
+        rules = dict.fromkeys(change.rule for change in missed)
+        publish(["Write a test in the rule's own package. If no test can notice the change, or none should, add it to "
+                 f"{SURVIVORS} with the reason:\n", "```toml",
+                 *(f"[[survivor]]\nrule = '''{rule}'''\nreason = \"\"" for rule in rules), "```"])
+    if needless:
+        publish(bullets(f"A test notices these now. Take them out of {SURVIVORS}:", needless))
+    if not missed and not needless and not waiting:
+        keep(since=git("rev-parse", "HEAD").strip(), done=[])
+        publish([f"Every rule that changed since {since[:10]} has a test that notices, or a reason."])
+    return bool(missed or needless)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--since", metavar="COMMIT", help="only rules on lines changed since this commit")
+    parser.add_argument("--since", metavar="COMMIT", help="check the rules on lines changed since this commit")
+    parser.add_argument("--state", type=Path, metavar="FILE", help="check what this file says is left, and update it")
     parser.add_argument("--package", action="append", help="only this package (repeatable)")
+    parser.add_argument("--packages", action="store_true", help="print the names of the packages with rules, as JSON")
     parser.add_argument("--answers", action="store_true", help="silence each engine's answers in Core, one at a time")
-    parser.add_argument("--most", type=int, default=40, help="changes to try in each package (default 40)")
+    parser.add_argument("--most", type=int, default=40, help="changes to try in a random sample (default 40)")
     parser.add_argument("--minutes", type=float, default=60, help="stop trying after this long (default 60)")
     parser.add_argument("--seed", default="culprit", help="picks the random sample")
     options = parser.parse_args()
@@ -292,39 +454,15 @@ def main():
         print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering." for answer in missed)
               or f"Core's tests notice when any of {total} engine answers goes silent.")
         return bool(missed)
-    if not options.since and not options.package:
-        parser.error("give --since, --package or --answers")
-    found = candidates(options.since, options.package)
-    if not found:
-        print("No rule changed." if options.since else "No rules found. Check the package name.")
-        return 0 if options.since else 1
-    written = []
-    end = time.monotonic() + options.minutes * 60
-    with tempfile.TemporaryDirectory(prefix="culprit-rules-") as folder:
-        tree = Path(folder) / "tree"
-        copy_checkout(tree)
-        for position, (package, rules) in enumerate(found.items()):
-            # Each package gets an even share of the time that is left.
-            stop = time.monotonic() + (end - time.monotonic()) / (len(found) - position)
-            outcome, output = run_tests(tree, package, None)
-            if outcome != "passed":
-                print(output[-4000:], file=sys.stderr)
-                print(f"{package}: its own tests must pass before a rule can be changed.", file=sys.stderr)
-                return 1
-            started = time.monotonic()
-            run_tests(tree, package, None)
-            seconds = max(120, 20 * (time.monotonic() - started))
-            tried = []
-            for change in random.Random(options.seed).sample(rules, min(options.most, len(rules))):
-                if tried and time.monotonic() > stop:
-                    break
-                tried.append((change, try_change(tree, package, change, seconds)))
-                print(f"{tried[-1][1]:15} {change}", file=sys.stderr, flush=True)
-            written += report(package, sorted(tried), len(rules))
-    print("\n".join(written))
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as file:
-            file.write("\n".join(written) + "\n")
+    if options.packages:
+        print(json.dumps(sorted(candidates(None, None))))
+    elif options.since or options.state:
+        return check_changed(options.since, options.package, options.state, options.minutes)
+    elif options.package:
+        for package in options.package:
+            report_sample(package, options.most, options.seed, options.minutes)
+    else:
+        parser.error("give --since, --state, --package, --packages or --answers")
     return 0
 
 

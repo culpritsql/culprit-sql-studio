@@ -73,3 +73,39 @@ jobs:
           toolchain: 1.100.1
       - name: Read, archive and deliver what five databases have due at the start
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored first_minutes::"
+
+  # A report: how many of each package's rules its own tests hold in place.
+  rule-packages:
+    name: Packages with rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          names=$(python3 -B dev/rule_mutation.py --packages)
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  rule-sample:
+    name: Random rules (${{ matrix.package }})
+    needs: rule-packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.rule-packages.outputs.names) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - run: python3 -B dev/rule_mutation.py --package "$PACKAGE" --seed "$GITHUB_RUN_ID" --minutes 180
+        env:
+          PACKAGE: ${{ matrix.package }}
