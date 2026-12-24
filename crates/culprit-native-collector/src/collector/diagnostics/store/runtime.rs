@@ -4,8 +4,8 @@ use super::{HistoryStep, RestoredInput, retirement};
 use crate::collector::{
     delivery,
     outbox::{
-        DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, OriginalHistoryWitness,
-        Outbox,
+        DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
+        OriginalHistoryWitness, Outbox,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
@@ -25,10 +25,6 @@ impl Outbox {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
-        let generation = self.files.run(|| |files| files.journal.with_conn(retirement::generation)).await?;
-        if !recovery.diagnostic_input_pending(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await? {
-            return Ok(());
-        }
         let input = RestoredInput {
             store_id: range.store_id().into(),
             parent,
@@ -37,7 +33,20 @@ impl Outbox {
             connection: connection.into(),
             rows,
         };
-        self.files.run(|| move |files| files.restore_diagnostic_input_at_generation(input, generation)).await
+        // Delivery may archive a diagnosis between the question and the answer. Then the archive is asked again.
+        loop {
+            let generation = self.files.run(|| |files| files.journal.with_conn(retirement::generation)).await?;
+            if !recovery.diagnostic_input_pending(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION).await? {
+                return Ok(());
+            }
+            let restore = || {
+                let input = input.clone();
+                move |files: &mut Files| files.restore_diagnostic_input_at_generation(input, generation)
+            };
+            if let HistoryStep::Saved(()) = self.files.run(restore).await? {
+                return Ok(());
+            }
+        }
     }
 
     /// Cache authenticated original evidence without adding or acknowledging diagnostic work.

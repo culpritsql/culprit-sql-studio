@@ -514,22 +514,24 @@ impl CaptureStore {
     #[cfg(test)]
     pub(crate) fn restore_diagnostic_input(&mut self, input: RestoredInput) -> Result<()> {
         let generation = self.journal.with_conn(super::retirement::generation)?;
-        self.restore_diagnostic_input_at_generation(input, generation)
+        self.restore_diagnostic_input_at_generation(input, generation)?.saved()
     }
+    /// The archive said that this input is pending when the queue had this generation. It is stale if the queue has
+    /// retired anything since then, because that may have been the diagnosis of this input.
     pub(crate) fn restore_diagnostic_input_at_generation(
         &mut self,
         input: RestoredInput,
         generation: i64,
-    ) -> Result<()> {
+    ) -> Result<HistoryStep<()>> {
         self.install_diagnostic_input(input, InputInstallation::Pending { generation }, None)
     }
     pub(crate) fn cache_diagnostic_evidence(&mut self, input: RestoredInput) -> Result<()> {
-        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, None)
+        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, None)?.saved()
     }
     /// Every archived capture clears what nobody holds. Without this, a queue that is being cleared could take the
     /// evidence away again while the rest of the same history is still on its way.
     pub(crate) fn hold_original_history(&mut self, evidence: RestoredInput, holder: &str) -> Result<()> {
-        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))
+        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))?.saved()
     }
     pub(crate) fn release_original_histories(&mut self) -> Result<()> {
         self.journal.with_tx(|tx| {
@@ -542,7 +544,7 @@ impl CaptureStore {
         input: RestoredInput,
         installation: InputInstallation,
         holder: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<HistoryStep<()>> {
         if !matches!(&self.authority, RevisionAuthority::Recovery {store_id} if *store_id==input.store_id) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -584,7 +586,7 @@ impl CaptureStore {
             if let InputInstallation::Pending { generation } = installation
                 && super::retirement::generation(tx)? != generation
             {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                return Ok(HistoryStep::Stale(locate_error!(DeliveryProblem::Conflict.error())));
             }
             stored::restore_input(
                 tx,
@@ -614,7 +616,8 @@ impl CaptureStore {
             if let Some(holder) = holder {
                 super::original_history::hold(tx, holder, &input.parent.capture.observation_id)?;
             }
-            pin_restored_input(tx, &input, installation)
+            pin_restored_input(tx, &input, installation)?;
+            Ok(HistoryStep::Saved(()))
         })
     }
 }

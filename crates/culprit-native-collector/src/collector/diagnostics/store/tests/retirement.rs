@@ -88,19 +88,21 @@ impl Fixture {
             .optional()
             .unwrap()
     }
-    async fn cache(&mut self, committed: &CommittedRange) {
+    async fn recovered(&self, committed: &CommittedRange) -> RestoredInput {
         let recovered = load_diagnostic_input(&self.store, &committed.manifest().range_id).await.unwrap();
         let (range, rows) = recovered.into_parts();
-        self.files
-            .cache_diagnostic_evidence(RestoredInput {
-                store_id: self.store.id().into(),
-                parent: capture_reference(range.manifest()).unwrap(),
-                source: range.manifest().source.clone(),
-                investigation: range.manifest().investigation.clone(),
-                connection: "fixture".into(),
-                rows,
-            })
-            .unwrap();
+        RestoredInput {
+            store_id: self.store.id().into(),
+            parent: capture_reference(range.manifest()).unwrap(),
+            source: range.manifest().source.clone(),
+            investigation: range.manifest().investigation.clone(),
+            connection: "fixture".into(),
+            rows,
+        }
+    }
+    async fn cache(&mut self, committed: &CommittedRange) {
+        let recovered = self.recovered(committed).await;
+        self.files.cache_diagnostic_evidence(recovered).unwrap();
     }
 }
 
@@ -252,17 +254,9 @@ async fn a_stale_pending_proof_cannot_install_work_after_metadata_retirement() {
     fixture.derive(second.clone(), update(&second, vec![], "second"), true).await;
     assert!(fixture.files.evict(&native_second).unwrap());
     assert!(fixture.files.journal.with_conn(super::super::retirement::generation).unwrap() > stale_generation);
-    let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
-    let (range, rows) = recovered.into_parts();
-    let restored = RestoredInput {
-        store_id: fixture.store.id().into(),
-        parent: capture_reference(range.manifest()).unwrap(),
-        source: range.manifest().source.clone(),
-        investigation: range.manifest().investigation.clone(),
-        connection: "fixture".into(),
-        rows,
-    };
-    assert!(fixture.files.restore_diagnostic_input_at_generation(restored, stale_generation).is_err());
+    let restored = fixture.recovered(&native).await;
+    let step = fixture.files.restore_diagnostic_input_at_generation(restored, stale_generation).unwrap();
+    assert!(matches!(step, HistoryStep::Stale(_)));
     assert!(fixture.files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     let Fixture { root, files, store, owner: _owner, .. } = fixture;
     drop(files);
