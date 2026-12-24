@@ -12,6 +12,7 @@ mod collection;
 #[cfg(feature = "mssql")]
 mod first_minutes;
 mod full_queue;
+mod late_rows;
 mod lost_history;
 mod server_clock;
 mod shard;

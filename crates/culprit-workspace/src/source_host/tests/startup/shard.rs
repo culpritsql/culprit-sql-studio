@@ -2,6 +2,7 @@
 
 use super::collection::LocalProfiles;
 use super::*;
+use chrono::{DateTime, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_core::telemetry::fixture::recorded::{read_originals, replica_activity_original};
@@ -11,6 +12,7 @@ use culprit_evidence::delivery::object_store::transport::{
 };
 use culprit_evidence::delivery::{
     contract::Contract,
+    evidence::RowReceipt,
     receipts::ReceiptPage,
     recovery::{CommittedRange, RecoveryOrder},
     sign_in::SignIn,
@@ -29,7 +31,7 @@ use culprit_protocol::{
     TelemetryStream, source_observation::SourceObservation,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     ops::Range,
     path::PathBuf,
@@ -149,16 +151,99 @@ impl ObjectTransport for Archive {
     }
 }
 
+/// What the warehouse takes and doesn't show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Held {
+    /// The last row of a range. The others are there.
+    Rows,
+    Markers,
+}
+
+/// One transfer to the warehouse.
+#[derive(Clone, Debug)]
+pub(super) struct Sent {
+    pub(super) at: DateTime<Utc>,
+    pub(super) visible: DateTime<Utc>,
+    pub(super) range_id: String,
+    /// None for the marker that makes the range readable.
+    pub(super) batch: Option<(TelemetryStream, String)>,
+}
+
+/// As in ADX, the first transfer to a table opens a window, and all that joins it is visible some seconds after its end.
+#[derive(Default)]
+struct Windows {
+    length: Duration,
+    ingestion: Duration,
+    /// When the last window of each table ends. None is the table of the markers.
+    ends: HashMap<Option<TelemetryStream>, DateTime<Utc>>,
+}
+
 /// A warehouse that keeps what it gets, except while it is away.
 #[derive(Clone)]
 pub(super) struct Warehouse {
     root: PathBuf,
     away: Arc<AtomicBool>,
+    held: Arc<Mutex<Option<(Held, String)>>>,
+    windows: Arc<Mutex<Windows>>,
+    sent: Arc<Mutex<Vec<Sent>>>,
 }
 
 impl Warehouse {
     pub(super) fn at(root: &Path) -> Self {
-        Self { root: root.join("warehouse"), away: Arc::default() }
+        Self {
+            root: root.join("warehouse"),
+            away: Arc::default(),
+            held: Arc::default(),
+            windows: Arc::default(),
+            sent: Arc::default(),
+        }
+    }
+    pub(super) fn with_windows(self, length: Duration, ingestion: Duration) -> Self {
+        *self.windows.lock().unwrap() = Windows { length, ingestion, ends: HashMap::new() };
+        self
+    }
+    /// From now on for one database, until `release`.
+    pub(super) fn hold(&self, held: Held, database: &str) {
+        *self.held.lock().unwrap() = Some((held, database.into()));
+    }
+    pub(super) fn release(&self) {
+        *self.held.lock().unwrap() = None;
+    }
+    pub(super) fn sent(&self) -> Vec<Sent> {
+        self.sent.lock().unwrap().clone()
+    }
+    fn holds(&self, held: Held, range: &CommittedRange<NativeRange>) -> bool {
+        let CollectionTarget::Database(target) = &range.manifest().source.target else { return false };
+        self.held.lock().unwrap().as_ref().is_some_and(|known| *known == (held, target.database.clone()))
+    }
+    fn take(&self, range: &CommittedRange<NativeRange>, batch_id: Option<&str>) {
+        let range = range.manifest();
+        let batch = range.batches.iter().find(|batch| Some(batch.batch_id.as_str()) == batch_id);
+        if batch.is_some_and(|batch| batch.rows.is_empty()) {
+            return; // Nothing travels.
+        }
+        let batch = batch.map(|batch| (batch.stream, batch.batch_id.clone()));
+        let (at, windows) = (clock::now(), &mut *self.windows.lock().unwrap());
+        let end = windows.ends.entry(batch.as_ref().map(|(stream, _)| *stream)).or_insert(at);
+        if *end <= at {
+            *end = at + windows.length;
+        }
+        let visible = *end + windows.ingestion;
+        self.sent.lock().unwrap().push(Sent { at, visible, range_id: range.range_id.clone(), batch });
+    }
+    /// The rows of this range that aren't there yet.
+    fn hidden(&self, range: &RangeManifest) -> Vec<RowReceipt> {
+        let (sent, now) = (self.sent.lock().unwrap(), clock::now());
+        let on_its_way = |batch: &str| {
+            let same = |sent: &&Sent| sent.batch.as_ref().is_some_and(|(_, id)| id == batch);
+            !sent.iter().filter(same).any(|sent| sent.range_id == range.range_id && sent.visible <= now)
+        };
+        let batches = range.batches.iter().filter(|batch| on_its_way(&batch.batch_id));
+        batches.flat_map(|batch| batch.rows.iter().cloned()).collect()
+    }
+    fn shows_marker(&self, range: &RangeManifest) -> bool {
+        let (sent, now) = (self.sent.lock().unwrap(), clock::now());
+        sent.iter().any(|sent| sent.batch.is_none() && sent.range_id == range.range_id && sent.visible <= now)
     }
     pub(super) fn answers(&self, answers: bool) {
         self.away.store(!answers, Ordering::SeqCst);
@@ -169,19 +254,19 @@ impl Warehouse {
             let known = warehouse.root.exists();
             let open = if known { FileTelemetrySink::open } else { FileTelemetrySink::create };
             let kept = open(&warehouse.root, contract, recovery)?;
-            Ok(Box::new(OpenWarehouse { kept, away: warehouse.away.clone() }))
+            Ok(Box::new(OpenWarehouse { kept, warehouse: warehouse.clone() }))
         })
     }
 }
 
 struct OpenWarehouse {
     kept: FileTelemetrySink<NativeRange>,
-    away: Arc<AtomicBool>,
+    warehouse: Warehouse,
 }
 
 impl OpenWarehouse {
     async fn answer(&self) -> Result<()> {
-        if self.away.load(Ordering::SeqCst) {
+        if self.warehouse.away.load(Ordering::SeqCst) {
             tokio::time::sleep(WAREHOUSE_GIVEN_UP).await;
             return Err(DeliveryProblem::Transport.error());
         }
@@ -202,6 +287,7 @@ impl TelemetrySink<NativeRange> for OpenWarehouse {
         batch_id: &str,
     ) -> Result<Submission> {
         self.answer().await?;
+        self.warehouse.take(range, Some(batch_id));
         self.kept.dispatch(range, attempt, batch_id).await
     }
     async fn receipts(
@@ -211,10 +297,17 @@ impl TelemetrySink<NativeRange> for OpenWarehouse {
         page_rows: u32,
     ) -> Result<ReceiptPage> {
         self.answer().await?;
-        self.kept.receipts(range, cursor, page_rows).await
+        let mut page = self.kept.receipts(range, cursor, page_rows).await?;
+        let mut hidden = self.warehouse.hidden(range.manifest());
+        if self.warehouse.holds(Held::Rows, range) {
+            hidden.extend(range.manifest().expected_receipts().last().cloned());
+        }
+        page.rows.retain(|row| !hidden.contains(row));
+        Ok(page)
     }
     async fn publish(&self, range: &VerifiedRange<NativeRange>, attempt: &DeliveryAttempt) -> Result<Publication> {
         self.answer().await?;
+        self.warehouse.take(range.committed(), None);
         self.kept.publish(range, attempt).await
     }
     async fn publication_visible(
@@ -223,7 +316,8 @@ impl TelemetrySink<NativeRange> for OpenWarehouse {
         range: &CommittedRange<NativeRange>,
     ) -> Result<bool> {
         self.answer().await?;
-        self.kept.publication_visible(publication, range).await
+        let shown = self.warehouse.shows_marker(range.manifest()) && !self.warehouse.holds(Held::Markers, range);
+        Ok(self.kept.publication_visible(publication, range).await? && shown)
     }
 }
 
