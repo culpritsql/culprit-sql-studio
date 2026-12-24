@@ -70,6 +70,12 @@ struct Shard {
     moves_in_list: Mutex<bool>,
     /// How often it has moved.
     epoch: Mutex<u32>,
+    /// In the lists of this database, every hour ends when it starts.
+    wrong_lists: Option<&'static str>,
+    /// When a list of it was asked for.
+    lists: Mutex<Vec<DateTime<Utc>>>,
+    /// When a poll was complete, for each database.
+    polls: Mutex<BTreeMap<String, Vec<DateTime<Utc>>>>,
     /// How far back the schedule looks, and what it reconciles, in seconds.
     history: (u32, u32),
     captures: Mutex<Vec<Captured>>,
@@ -90,6 +96,9 @@ impl Shard {
             moves_in: Mutex::default(),
             moves_in_list: Mutex::default(),
             epoch: Mutex::default(),
+            wrong_lists: None,
+            lists: Mutex::default(),
+            polls: Mutex::default(),
             history: (7_200, 7_200),
             captures: Mutex::default(),
             reads: Mutex::default(),
@@ -205,6 +214,12 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
             })
             .skip(after)
             .collect::<Vec<_>>();
+        if self.wrong_lists == Some(connection) {
+            self.lists.lock().unwrap().push(*self.now.lock().unwrap());
+            for interval in &mut intervals {
+                interval.until = interval.from.clone();
+            }
+        }
         let limit = request.limit as usize;
         let more = intervals.len() > limit;
         intervals.truncate(limit);
@@ -383,6 +398,7 @@ async fn run_in(root: &Path, shard: &Shard, pools: &[&str], start: DateTime<Utc>
         if !matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
             now += Duration::from_secs(2);
             scheduler.finish(now, Outcome::Complete).unwrap();
+            shard.polls.lock().unwrap().entry(job.target).or_default().push(clock(now));
             continue;
         }
         *shard.now.lock().unwrap() = clock(now);
@@ -589,6 +605,25 @@ async fn a_list_that_a_moved_database_no_longer_continues_is_asked_from_the_star
     let hours = shard.by_hour();
     for hour in 0..14 {
         assert!(hours.contains_key(&("db0".to_owned(), format!("{hour:02}"))), "{hour}: {:?}", hours.keys());
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_cannot_be_used_delays_only_its_own_schedule() {
+    let shard = Shard { wrong_lists: Some("db0"), ..Shard::new(1) };
+    run(&shard, &["pool", "pool"], at("12:10:00"), at("15:00:00")).await;
+    let lists = shard.lists.lock().unwrap().clone();
+    let waits = lists.windows(2).map(|pair| (pair[1] - pair[0]).num_seconds()).collect::<Vec<_>>();
+    assert!(waits.len() >= 8, "{waits:?}");
+    for (wait, least) in waits.iter().zip([120, 240, 480].into_iter().chain(std::iter::repeat(900))) {
+        assert!((least..least + 75).contains(wait), "{waits:?}");
+    }
+    for (database, polls) in shard.polls.lock().unwrap().iter() {
+        let gaps = polls.windows(2).map(|pair| (pair[1] - pair[0]).num_seconds()).collect::<Vec<_>>();
+        assert!(gaps.len() > 100 && gaps.iter().all(|gap| *gap <= 75), "{database}: {gaps:?}");
+    }
+    for hour in ["11", "12", "13"] {
+        assert!(shard.by_hour().contains_key(&("db1".to_owned(), hour.to_owned())), "{hour}");
     }
 }
 

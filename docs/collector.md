@@ -1368,9 +1368,9 @@ gap. Once the source confirms that such a read stopped, the collector backs off 
 after each failure. The polls of the other databases in the pool go on two seconds later, as after a good
 read, and every other read waits for the measured cooldown. Pressure, timeouts after dispatch, a source
 that has moved to another server, and any read that may still run keep the longer pool delay for polls
-too. When the collector can prove a timeout or cancellation happened before dispatch, it backs off the
-affected schedule and leaves existing pool timers unchanged. A zero query count alone cannot establish
-that proof.
+too. When the collector can prove a timeout or cancellation happened before dispatch, or when only the
+archive failed and the database wasn't asked, it backs off the affected schedule and leaves existing pool
+timers unchanged. A zero query count alone cannot establish that proof.
 
 When the source refuses an investigation because the login lacks a right, the collector doesn't send that
 investigation to the same connection again for 24 hours. Each new incident records the missing permission

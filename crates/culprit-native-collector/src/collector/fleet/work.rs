@@ -111,7 +111,7 @@ pub(super) async fn execute(
         Ok(window) => window,
         // This machine's clock was set back. Nothing was read, so only this schedule waits.
         Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {
-            let mut result = failure(job, FleetWork::Capture, error, None)?;
+            let mut result = failure(job, FleetWork::Capture, error, SourceWorkState::NotStarted)?;
             result.outcome = Outcome::Skipped { more: false };
             return Ok(result);
         }
@@ -129,13 +129,7 @@ pub(super) async fn execute(
         Ok(progress) => progress,
         Err(Refusal::Capture(error)) => return capture_failure(job, error, gap, backend),
         Err(Refusal::OtherDatabase(other)) => {
-            return changed(
-                job,
-                FleetWork::Capture,
-                *other,
-                Some(capture.manifest.capture),
-                Some(backend.source_work()),
-            );
+            return changed(job, FleetWork::Capture, *other, Some(capture.manifest.capture), backend.source_work());
         }
         Err(Refusal::Checkpoint(error)) => return Err(error),
     };
@@ -173,10 +167,10 @@ pub(super) fn changed(
     work: FleetWork,
     OtherDatabase { expected, found }: OtherDatabase,
     capture: Option<CaptureIdentity>,
-    source_work: Option<SourceWorkState>,
+    source_work: SourceWorkState,
 ) -> Result<WorkResult> {
     let error = locate_error!(CollectionStop::SourceChanged.error(), "fleet.target.same_database");
-    let mut result = failure_for(job.into(), work, error, None, source_work)?;
+    let mut result = failure(job, work, error, source_work)?;
     result.event.capture = capture;
     let (target, connection) = (job.target.clone(), job.connection.clone());
     result.changed = Some(Box::new(ChangedDatabase { target, connection, expected, found }));
@@ -245,8 +239,8 @@ pub(super) fn completed_for(
         changed: None,
     })
 }
-pub(super) fn failure(job: &Job, work: FleetWork, error: Error, gap: Option<TelemetryRange>) -> Result<WorkResult> {
-    failure_for(job.into(), work, error, gap, None)
+pub(super) fn failure(job: &Job, work: FleetWork, error: Error, source_work: SourceWorkState) -> Result<WorkResult> {
+    failure_for(job.into(), work, error, None, Some(source_work))
 }
 /// What the read used counts, also when its answer can't be used.
 pub(super) fn capture_failure(

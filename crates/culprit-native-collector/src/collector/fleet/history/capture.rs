@@ -9,7 +9,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, NativeRange};
 use culprit_model::{ErrorCode, Result, TelemetryInterval, locate_error};
 use culprit_protocol::{
-    CapturedRange, CollectionStatus, CollectionStop, CollectionSubject, FleetWork, SourcePartition,
+    CapturedRange, CollectionStatus, CollectionStop, CollectionSubject, FleetWork, SourcePartition, SourceWorkState,
     collector_fleet::IntervalDiscoveryPage, query_definitions::hydration::MissingBody,
 };
 use tokio_util::sync::CancellationToken;
@@ -123,7 +123,11 @@ impl Interval {
                 || checkpoint.recent.is_settled(&self.range, self.discovered_at)?)
         {
             match storage.captured(&self.range).await {
-                Err(error) => return work::failure(job, FleetWork::SkipCommitted, error, None),
+                // The archive didn't answer, and the database wasn't asked. So its pool has nothing to rest for.
+                Err(error) => {
+                    let failure = work::failure(job, FleetWork::SkipCommitted, error, SourceWorkState::NotStarted)?;
+                    return Ok(WorkResult { outcome: Outcome::NotStarted, ..failure });
+                }
                 Ok(true) => {
                     let more = advance(checkpoint, job.lane, self.now)?;
                     journal.save(&job.key, checkpoint).await?;
@@ -147,7 +151,7 @@ impl Interval {
                 Ok(None) => {}
                 Ok(Some(other)) => {
                     let (capture, source_work) = (capture.manifest.capture, backend.source_work());
-                    return work::changed(job, FleetWork::Capture, other, Some(capture), Some(source_work));
+                    return work::changed(job, FleetWork::Capture, other, Some(capture), source_work);
                 }
                 Err(error) => return work::capture_failure(job, error, None, backend),
             }
@@ -258,9 +262,7 @@ mod tests {
             },
         );
         let job = crate::collector::fleet::test_support::job(&inventory);
-        let failed = |error: Error, source_work| {
-            work::failure_for((&job).into(), FleetWork::Capture, error, None, Some(source_work))
-        };
+        let failed = |error: Error, source_work| work::failure(&job, FleetWork::Capture, error, source_work);
         let tried = |error: Error, source_work| was_tried_in_vain(&failed(error, source_work).unwrap());
         for stop in [
             CollectionStop::TimedOut,
@@ -287,7 +289,8 @@ mod tests {
         ] {
             assert!(!tried(stop.error(), source_work), "{stop:?} {source_work:?}");
         }
-        let archive = work::failure(&job, FleetWork::SkipCommitted, CollectionStop::TimedOut.error(), None).unwrap();
+        let archive =
+            work::failure(&job, FleetWork::SkipCommitted, CollectionStop::TimedOut.error(), NotStarted).unwrap();
         assert!(!was_tried_in_vain(&archive), "the archive didn't say whether it has the interval");
     }
 }

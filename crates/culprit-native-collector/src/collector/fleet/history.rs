@@ -22,7 +22,7 @@ use culprit_core::telemetry::{NativeRange, ScheduledCollection};
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
     CollectionStatus, CollectionStop, CollectionTarget, FleetCollectionEvent, FleetGapReason, FleetWork,
-    TelemetryRange,
+    SourceWorkState, TelemetryRange,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 pub(super) use failing::Failing;
@@ -384,17 +384,19 @@ async fn discover(
             return end_refused_list(journal, job, checkpoint, &request, failed).await;
         }
     };
+    // The host hands out a page only after its source has settled, and otherwise fails.
+    let ended = SourceWorkState::Quiescent;
     let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     if !scan.accepts(&page, &request) {
         let error = locate_error!(CollectionStop::InvalidPage.error());
-        let failed = work::failure(job, FleetWork::DiscoverIntervals, error, None)?;
+        let failed = work::failure(job, FleetWork::DiscoverIntervals, error, ended)?;
         return end_refused_list(journal, job, checkpoint, &request, failed).await;
     }
     let (aim, began) = (scan.aim, scan.began);
     match checkpoint.pin_target(&CollectionTarget::Database(page.database.clone())) {
         Ok(None) => {}
-        Ok(Some(other)) => return work::changed(job, FleetWork::DiscoverIntervals, other, None, None),
-        Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, None),
+        Ok(Some(other)) => return work::changed(job, FleetWork::DiscoverIntervals, other, None, ended),
+        Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, ended),
     }
     let is_empty = request.cursor.is_none() && page.intervals.is_empty();
     let mut vanished = None;
