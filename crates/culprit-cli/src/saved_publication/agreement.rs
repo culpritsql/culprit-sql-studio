@@ -115,6 +115,10 @@ impl Published {
             }
             "brief" => Some(json!(self.brief)),
             "total" => Some(json!(self.report["findings"].as_array()?.len())),
+            "unlisted" => {
+                let assessments = serde_json::from_value::<Vec<_>>(self.report["assessments"].clone()).ok()?;
+                Some(json!(culprit_model::check_evidence::unlisted_findings(&assessments)))
+            }
             "queries_total" => Some(json!(snapshot["workload"]["queries"].as_array()?.len())),
             "locked" => {
                 let locked = self.report["locked"].as_array()?;
