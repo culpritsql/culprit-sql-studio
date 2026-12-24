@@ -23,7 +23,7 @@ import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { svgLine, svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { key, t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
 import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
@@ -118,7 +118,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
             <button type="button" role="tab" aria-selected={activeTab === "sessions"} tabIndex={activeTab === "sessions" ? 0 : -1} className={activeTab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
               {t("ui.live.tab.sessions")}
-              {census.waiting > 0 && <span className="tab-count warn">{t(census.blocked === null ? "ui.live.waiting_at_least" : "ui.live.waiting", { n: census.waiting, count: String(census.waiting) })}</span>}
+              {census.waiting > 0 && <span className="tab-count warn">{t(census.blocked === null ? key("ui.live.waiting_at_least") : key("ui.live.waiting"), { n: census.waiting, count: String(census.waiting) })}</span>}
             </button>
             <button type="button" role="tab" aria-selected={activeTab === DEADLOCK_GRAPHS_TAB} tabIndex={activeTab === DEADLOCK_GRAPHS_TAB ? 0 : -1} className={activeTab === DEADLOCK_GRAPHS_TAB ? "on" : ""} onClick={() => chooseTab(DEADLOCK_GRAPHS_TAB)}>
               {t("ui.live.tab.deadlocks")}
