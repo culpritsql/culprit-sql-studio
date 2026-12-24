@@ -139,6 +139,16 @@ fn mssql_integrity_check_skips_azure_sql_db_and_replicas() {
     }
 }
 
+/// The two reads fail apart: what one of them answered stays, and two that failed leave no posture to judge.
+#[test]
+fn one_of_the_two_reads_is_enough_for_a_posture() {
+    let sessions = DatabasePosture::observed(Some(3), None).unwrap().snapshot();
+    assert_eq!((sessions.unencrypted_sessions, sessions.last_integrity_check_days), (Some(3), None));
+    let check = DatabasePosture::observed(None, Some(IntegrityCheck::Recorded { days: 2.0 })).unwrap().snapshot();
+    assert_eq!((check.unencrypted_sessions, check.last_integrity_check_days), (None, Some(2.0)));
+    assert!(DatabasePosture::observed(None, None).is_none());
+}
+
 /// The database's age says how long a check could have run, not when one did.
 #[test]
 fn a_database_without_a_recorded_check_never_gets_the_age_of_one() {

@@ -1014,22 +1014,31 @@ impl ScanEvidenceSource for ScopedSource {
     }
 }
 
+fn posture_answers(measure: PostureMeasure, posture: PostureSnapshot) -> bool {
+    let scan = ScopedSource(assemble(fields()), Some(posture));
+    let access = EngineAccess::admitted(profile::engine());
+    matches!(assess_in(&[Requirement::Posture(measure)], &scan, access), CheckEvidence::Available)
+}
+
 /// The check judges the oldest backup it knows of, whichever of the three facts says so.
 #[test]
 fn any_fact_about_backups_is_enough_to_judge_them() {
-    let judged = |posture: PostureSnapshot| {
-        let scan = ScopedSource(assemble(fields()), Some(posture));
-        let access = EngineAccess::admitted(profile::engine());
-        matches!(
-            assess_in(&[Requirement::Posture(PostureMeasure::BackupRetention)], &scan, access),
-            CheckEvidence::Available
-        )
-    };
+    let judged = |posture| posture_answers(PostureMeasure::BackupRetention, posture);
     let nothing = PostureSnapshot::default;
     assert!(judged(PostureSnapshot { backup_retention_days: Some(7), ..nothing() }));
     assert!(judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
     assert!(judged(PostureSnapshot { days_without_full_backup: Some(1.0), ..nothing() }));
     assert!(!judged(PostureSnapshot { last_integrity_check_days: Some(1.0), ..nothing() }));
+}
+
+/// A recorded check has an age. Without one, the age of the database is all there is, and it is enough.
+#[test]
+fn either_fact_about_integrity_checks_is_enough_to_judge_them() {
+    let judged = |posture| posture_answers(PostureMeasure::IntegrityCheck, posture);
+    let nothing = PostureSnapshot::default;
+    assert!(judged(PostureSnapshot { last_integrity_check_days: Some(1.0), ..nothing() }));
+    assert!(judged(PostureSnapshot { days_without_integrity_check: Some(400.0), ..nothing() }));
+    assert!(!judged(PostureSnapshot { last_full_backup_days: Some(1.0), ..nothing() }));
 }
 
 #[test]

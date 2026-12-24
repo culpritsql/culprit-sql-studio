@@ -85,9 +85,10 @@ mod tests {
         for (grouping, fewest) in
             [(QueryFamilyGrouping::CachedStatements, 20.0), (QueryFamilyGrouping::NormalizedValueLists, 5.0)]
         {
-            assert!(left_out(grouping, FAMILIES_READ, fewest));
-            assert!(!left_out(grouping, FAMILIES_READ, fewest - 1.0), "one more family would have even fewer copies");
-            assert!(!left_out(grouping, MOST_FAMILIES, fewest));
+            // Fifteen are listed, and the sixteenth tells that there are others.
+            assert!(left_out(grouping, 16, fewest));
+            assert!(!left_out(grouping, 16, fewest - 1.0), "one more family would have even fewer copies");
+            assert!(!left_out(grouping, 15, fewest));
         }
         assert!(families_left_out(QueryFamilyGrouping::CachedStatements, std::iter::empty()).is_none());
     }

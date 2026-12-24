@@ -211,6 +211,9 @@ async fn a_full_read_says_that_there_can_be_other_families() {
         let read = query_families(&mut cache, 60, Some(&mut stored)).await.unwrap();
         assert_eq!((read.families.len(), read.left_out.is_some()), (listed, others), "{families} {fewest_copies}");
     }
-    assert!(crate::query_store::reads::families::sql().contains("SELECT TOP (16) query_hash"));
+    // The finding links to a family's five heaviest queries, and the read has room for all of them.
+    let stored = crate::query_store::reads::families::sql();
+    assert!(stored.contains("SELECT TOP (16) query_hash") && stored.contains("AND r.rn <= 5\n"), "{stored}");
+    assert_eq!(crate::query_store::reads::families::MOST_ROWS, 16 * 5);
     assert!(cache_families_sql(0).contains("SELECT TOP (16) "));
 }
