@@ -2861,7 +2861,7 @@ on release tags). The image runs `/usr/local/bin/culprit` directly, so operators
 without installing a local CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json
 ```
 
 The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector`, source in
@@ -2886,7 +2886,7 @@ they are there.
 what is missing, and run the result as a database admin:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store adx --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store adx --format json |
   jq -r '".execute database script with (ContinueOnErrors=false) <|\n" + ([.commands[]
     | sub("^\\.create table (?<name>\\w+) \\("; ".create-merge table \(.name) (")
     | sub("^\\.create "; ".create-or-alter ")] | join("\n\n"))' > adx-upgrade.kql
@@ -2903,7 +2903,7 @@ yourself, and replace the views:
 ```sh
 echo 'ALTER TABLE CulpritCollectorConnectionsV1 ADD COLUMN IF NOT EXISTS Purpose String;
 ALTER TABLE CulpritPublishedRangesV1 ADD COLUMN IF NOT EXISTS DatabaseIdentified Nullable(Bool);' > clickhouse-upgrade.sql
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.2 collect schema --store clickhouse --format json |
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.3 collect schema --store clickhouse --format json |
   jq -r '.commands[] | sub("^CREATE VIEW IF NOT EXISTS"; "CREATE OR REPLACE VIEW") + ";\n"' >> clickhouse-upgrade.sql
 ```
 
