@@ -2,10 +2,10 @@ use super::*;
 use culprit_model::{error_detail::CollectionStop, time::canonical_time};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
-const FROM: &str = "2020-01-01T06:02:00Z";
-const UNTIL: &str = "2020-01-01T06:02:01Z";
+pub(super) const FROM: &str = "2020-01-01T06:02:00Z";
+pub(super) const UNTIL: &str = "2020-01-01T06:02:01Z";
 
-fn authority(edition: i64, writable: bool, at: &str) -> NativeRow {
+pub(super) fn authority(edition: i64, writable: bool, at: &str) -> NativeRow {
     replace(
         &database_context(edition),
         &[
@@ -31,7 +31,7 @@ fn native_owner(edition: i64, row: NativeRow) -> Replies {
     ]
 }
 
-fn replies(read: CatalogRead, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
+pub(super) fn replies(read: CatalogRead, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
     let mut replies = vec![Ok(vec![NativeRow::of(&[("edition", Val::Int(edition))])])];
     replies.extend(native_owner(edition, before));
     if read != CatalogRead::IndexOperations {

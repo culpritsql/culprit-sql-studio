@@ -218,20 +218,9 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
 
 #[tokio::test]
 async fn a_wait_capture_change_prevents_empty_native_streams_from_verifying_complete() {
-    let mut replies = description_rows();
-    replies.extend([
-        Ok(vec![pressure()]),
-        Ok(vec![]),
-        Ok(vec![pressure()]),
-        Ok(vec![]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-    ]);
-    let mut closing = closing_rows(0);
-    let Ok(settings) = &mut closing[0] else { panic!("native settings") };
+    let mut replies = empty_replies();
+    let Ok(settings) = &mut replies[14] else { panic!("native settings") };
     settings[0] = replace(&settings[0], &[("wait_stats_capture_mode_desc", Val::Text("OFF".into()))]);
-    replies.extend(closing);
     let (mut source, _) = source(replies, &request(), None);
     source.describe().await.unwrap();
     for stream in [

@@ -2,7 +2,7 @@
 
 use culprit_protocol::{CollectionBudget, CollectionSubject, TelemetryStream};
 mod basic;
-mod boxed;
+pub(super) mod boxed;
 mod family;
 mod page_server;
 
@@ -116,6 +116,22 @@ pub(super) fn closing_rows(availability: i64) -> Replies {
     let mut current = rows.drain(3..).collect::<Vec<_>>();
     current.push(Ok(vec![authority(5)]));
     current
+}
+
+/// A history without a single row: four streams, each behind its own look at the load.
+pub(super) fn empty_replies() -> Replies {
+    let mut replies = description_rows();
+    replies.extend([
+        Ok(vec![pressure()]),
+        Ok(vec![]),
+        Ok(vec![pressure()]),
+        Ok(vec![]),
+        Ok(vec![pressure()]),
+        Ok(vec![pressure()]),
+        Ok(vec![pressure()]),
+    ]);
+    replies.extend(closing_rows(0));
+    replies
 }
 
 pub(super) fn runtime_row(duration: i64) -> NativeRow {

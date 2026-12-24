@@ -71,7 +71,7 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
     ]
 }
 
-fn full_local_replies(ed: i64, writable: bool) -> Replies {
+pub(in super::super) fn full_local_replies(ed: i64, writable: bool) -> Replies {
     let mut full = local_file_replies(ed, writable);
     full[6] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
     let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(ed))]);
@@ -286,6 +286,29 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
+pub(in super::super) fn shared_operational_replies(final_meta: NativeRow) -> Replies {
+    vec![
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![replace(&space_row(), &[("database_name", Val::Null)])]),
+        Ok(vec![temp_log_layout_row()]),
+        Ok(vec![temp_log_row()]),
+        Ok(vec![memory_clerks_row()]),
+        Ok(vec![tempdb_metadata_layout_row()]),
+        Ok(vec![tempdb_metadata_row()]),
+        Ok(vec![replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
+        Ok(scheduler_columns()),
+        Ok(vec![schedulers_row()]),
+        Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
+        Ok(vec![replace(&processor_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
+        Ok(vec![compiler_gateway_row()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![final_meta]),
+        Ok(vec![instance_epoch(100)]),
+    ]
+}
+
 #[tokio::test]
 async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_closed_pages() {
     let request = CollectionRequest {
@@ -293,30 +316,8 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
-    let replies = |final_meta: NativeRow| -> Replies {
-        vec![
-            Ok(vec![instance_metadata()]),
-            Ok(vec![instance_epoch(100)]),
-            Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-            Ok(vec![replace(&space_row(), &[("database_name", Val::Null)])]),
-            Ok(vec![temp_log_layout_row()]),
-            Ok(vec![temp_log_row()]),
-            Ok(vec![memory_clerks_row()]),
-            Ok(vec![tempdb_metadata_layout_row()]),
-            Ok(vec![tempdb_metadata_row()]),
-            Ok(vec![replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-            Ok(scheduler_columns()),
-            Ok(vec![schedulers_row()]),
-            Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
-            Ok(vec![replace(&processor_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-            Ok(vec![compiler_gateway_row()]),
-            Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-            Ok(vec![final_meta]),
-            Ok(vec![instance_epoch(100)]),
-        ]
-    };
 
-    let (mut source, _) = source(replies(instance_metadata()), &request, Some(1));
+    let (mut source, _) = source(shared_operational_replies(instance_metadata()), &request, Some(1));
     let description = source.describe().await.unwrap();
     assert!(description.is_partition_qualified());
     assert_eq!(description.observation.snapshot().unwrap().records, 13);
@@ -343,7 +344,7 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let (mut changed, _) = super::super::source(
-        replies(replace(&instance_metadata(), &[("process_id", Val::Int(43))])),
+        shared_operational_replies(replace(&instance_metadata(), &[("process_id", Val::Int(43))])),
         &request,
         Some(1),
     );
@@ -352,7 +353,8 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
     assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
 
-    let (mut unconfirmed, trace) = super::super::source(replies(instance_metadata()), &request, Some(1));
+    let (mut unconfirmed, trace) =
+        super::super::source(shared_operational_replies(instance_metadata()), &request, Some(1));
     trace.unconfirmed_shutdown();
     unconfirmed.describe().await.unwrap();
     assert_eq!(unconfirmed.close().await, SourceShutdown::Unconfirmed);

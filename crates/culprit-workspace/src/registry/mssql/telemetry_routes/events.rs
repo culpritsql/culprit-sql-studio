@@ -243,29 +243,30 @@ async fn late_or_changed_events_prevent_complete_observation_commit() {
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
 }
 
+/// Under approval, the server's clock is read once more.
+pub(super) fn approved_database_replies(physical: &str, created: &str, event: String) -> Replies {
+    let identity = replace(&db_identity(), &[("physical_incarnation", Val::Text(physical.into()))]);
+    let target = db_target(&[event]);
+    vec![
+        Ok(vec![db_server()]),
+        Ok(vec![identity.clone()]),
+        Ok(vec![db_server()]),
+        Ok(vec![replace(&db_configuration(), &[("created", Val::Text(created.into()))])]),
+        Ok(vec![db_pressure()]),
+        Ok(vec![target.clone()]),
+        Ok(vec![identity]),
+        Ok(vec![replace(&db_server(), &[("observed_at", Val::Text("2020-01-01T06:02:05Z".into()))])]),
+        Ok(vec![db_pressure()]),
+        Ok(vec![target]),
+    ]
+}
+
 async fn profiled_database_record(physical: &str, created: &str, event: String) -> String {
     let mut request = db_request();
     request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, || true);
-    let identity = replace(&db_identity(), &[("physical_incarnation", Val::Text(physical.into()))]);
-    let target = db_target(&[event]);
-    let (mut source, trace) = safety_source(
-        vec![
-            Ok(vec![db_server()]),
-            Ok(vec![identity.clone()]),
-            Ok(vec![db_server()]),
-            Ok(vec![replace(&db_configuration(), &[("created", Val::Text(created.into()))])]),
-            Ok(vec![db_pressure()]),
-            Ok(vec![target.clone()]),
-            Ok(vec![identity]),
-            Ok(vec![replace(&db_server(), &[("observed_at", Val::Text("2020-01-01T06:02:05Z".into()))])]),
-            Ok(vec![db_pressure()]),
-            Ok(vec![target]),
-        ],
-        &request,
-        &profile,
-        Some(1),
-    );
+    let (mut source, trace) =
+        safety_source(approved_database_replies(physical, created, event), &request, &profile, Some(1));
     let description = source.describe().await.unwrap();
     let history = description.observation.events().unwrap();
     assert!(!history.history_complete && history.retained_from.is_none() && history.unavailable_error.is_none());

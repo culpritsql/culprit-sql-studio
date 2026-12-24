@@ -1,7 +1,7 @@
 //! Composed SQL Server resource-history tests driven through the installed SQL Server binding.
-mod database;
+pub(super) mod database;
 mod managed_instance;
-mod pool;
+pub(super) mod pool;
 mod readable_member;
 
 use super::*;

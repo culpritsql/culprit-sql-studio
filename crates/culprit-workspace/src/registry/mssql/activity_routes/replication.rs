@@ -254,6 +254,10 @@ fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<TelemetrySource> {
 }
 
 fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {
+    open(complete(edition, data), &request())
+}
+
+fn complete(edition: i64, data: Vec<Reply>) -> Vec<Reply> {
     let mut replies = authority(edition, BEFORE);
     if edition == 5 {
         replies.push(Ok(vec![pressure()]));
@@ -264,7 +268,7 @@ fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {
     }
     replies.extend(recheck(edition, AFTER));
     replies.extend(recheck(edition, FINAL));
-    open(replies, &request())
+    replies
 }
 
 async fn drain(source: &mut TelemetrySource) -> Vec<TelemetryRecord> {

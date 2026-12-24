@@ -65,7 +65,7 @@ pub(super) fn azure_pressure(high: bool) -> NativeRow {
     ])
 }
 
-pub(super) fn instance_subject() -> CollectionSubject {
+pub(in super::super) fn instance_subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: engine_ids::MSSQL,
@@ -76,7 +76,7 @@ pub(super) fn instance_subject() -> CollectionSubject {
     }
 }
 
-pub(super) fn pool_subject() -> CollectionSubject {
+pub(in super::super) fn pool_subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: engine_ids::MSSQL,

@@ -47,21 +47,21 @@ fn pool_row(at: &str) -> NativeRow {
     ])
 }
 
+pub(in super::super) fn replies() -> Replies {
+    vec![
+        edition(),
+        Ok(vec![pool_member()]),
+        Ok(vec![inventory_row()]),
+        Ok(vec![pool_member()]),
+        Ok(vec![pool_row("2020-01-01T06:00:15Z"), pool_row("2020-01-01T06:00:30Z")]),
+        Ok(vec![pool_member()]),
+        Ok(vec![inventory_row()]),
+    ]
+}
+
 #[tokio::test]
 async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_database_or_replica() {
-    let (mut source, trace) = source(
-        vec![
-            edition(),
-            Ok(vec![pool_member()]),
-            Ok(vec![inventory_row()]),
-            Ok(vec![pool_member()]),
-            Ok(vec![pool_row("2020-01-01T06:00:15Z"), pool_row("2020-01-01T06:00:30Z")]),
-            Ok(vec![pool_member()]),
-            Ok(vec![inventory_row()]),
-        ],
-        &request(),
-        None,
-    );
+    let (mut source, trace) = source(replies(), &request(), None);
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));
     assert_eq!(description.source, culprit_core::source_id::POOL_RESOURCES);

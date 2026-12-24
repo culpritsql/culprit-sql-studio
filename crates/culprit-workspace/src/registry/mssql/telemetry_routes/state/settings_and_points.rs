@@ -19,7 +19,7 @@ fn framed_settings_row(row: NativeRow) -> NativeRow {
     NativeRow::of(&columns)
 }
 
-fn boxed_settings_replies() -> Replies {
+pub(in super::super) fn boxed_settings_replies() -> Replies {
     let properties = replace(
         &database_properties_row("2020-01-01T06:02:00Z"),
         &[
@@ -85,6 +85,116 @@ fn mi_settings_replies(major: u32) -> Replies {
     rows[6] = Ok(vec![framed_settings_row(properties)]);
     rows[12] = Ok(vec![framed_settings_row(replace(&query_store_options_row(), &[("engine_edition", Val::Int(8))]))]);
     rows
+}
+
+pub(in super::super) fn azure_settings_replies() -> Replies {
+    let mut rows =
+        vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(true, "2020-01-01T06:02:00Z")])];
+    for row in [database_properties_row("2020-01-01T06:02:00Z"), scoped_setting_row(), query_store_options_row()] {
+        rows.extend([Ok(vec![azure_pressure(false)]), Ok(vec![row])]);
+    }
+    rows.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+    rows
+}
+
+pub(in super::super) fn azure_wait_replies() -> Replies {
+    vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![azure_identity()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![wait_row("WRITELOG", 9_007_199_254_740_993), wait_row("SLEEP_TASK", 10)]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![azure_identity()]),
+    ]
+}
+
+pub(in super::super) fn azure_operational_replies() -> Replies {
+    let configured_identity = extend(
+        &azure_identity(),
+        &[
+            ("configured_log_database_id", Val::Int(7)),
+            ("configured_log_group_id", Val::Int(12)),
+            ("configured_log_workload_group", Val::Int(9_007_199_254_740_993)),
+            ("configured_log_resource_pool", Val::Int(0)),
+            ("configured_log_instance", Val::Null),
+            ("configured_log_observed_at", Val::Text("2020-01-01T06:01:59Z".into())),
+        ],
+    );
+    vec![
+        Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(1))])]),
+        Ok(vec![configured_identity]),
+        Ok(vec![database_properties_row("2020-01-01T06:02:00Z")]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![space_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![space_row(), file_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![sequence_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![storage_io_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![queue_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![queue_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![queue_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![version_store_row()]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![pvs_layout(5, 12, 1, 1)]),
+        Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]),
+        Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
+        Ok(vec![azure_identity()]),
+    ]
+}
+
+pub(in super::super) fn plan_cache_replies() -> Replies {
+    vec![
+        Ok(vec![edition(5)]),
+        Ok(vec![azure_identity()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(vec![azure_pressure(false)]),
+        Ok(vec![cache_summary_row()]),
+        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
+        Ok(vec![azure_identity()]),
+    ]
+}
+
+pub(in super::super) fn azure_missing_index_replies(metadata: bool, final_metadata: bool, links: bool) -> Replies {
+    let mut replies =
+        vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")])];
+    if metadata {
+        replies.extend([Ok(vec![azure_pressure(false)]), Ok(vec![missing_index_row()])]);
+        replies.push(if links { Ok(vec![]) } else { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) });
+    }
+    replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+    replies
+}
+
+pub(in super::super) fn boxed_missing_index_replies() -> Replies {
+    let authority = |at: &str| {
+        replace(
+            &local_authority(3, at, true),
+            &[("selected_database_id", Val::Int(5)), ("catalog_database_id", Val::Int(5))],
+        )
+    };
+    vec![
+        Ok(vec![edition(3)]),
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:02:00Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
+        Ok(vec![instance_pressure()]),
+        Ok(vec![missing_index_row()]),
+        Ok(vec![]),
+        Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
+        Ok(vec![instance_metadata()]),
+        Ok(vec![instance_epoch(100)]),
+        Ok(vec![authority("2020-01-01T06:02:02Z")]),
+    ]
 }
 
 #[tokio::test]
@@ -185,21 +295,12 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
 
     // Azure SQL Settings paginates 46 distinct ExportedRecord IDs across multiple pages and matches profiled WaitCounters.
-    let azure_settings_rows = || -> Replies {
-        let mut rows =
-            vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(true, "2020-01-01T06:02:00Z")])];
-        for row in [database_properties_row("2020-01-01T06:02:00Z"), scoped_setting_row(), query_store_options_row()] {
-            rows.extend([Ok(vec![azure_pressure(false)]), Ok(vec![row])]);
-        }
-        rows.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
-        rows
-    };
     let paged_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { page_rows: 32, ..Default::default() },
     };
-    let (mut azure, _) = source(azure_settings_rows(), &paged_req, Some(1));
+    let (mut azure, _) = source(azure_settings_replies(), &paged_req, Some(1));
     let description = azure.describe().await.unwrap();
     let mut records = Vec::new();
     let mut cursor = None;
@@ -226,7 +327,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert_eq!(azure.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(azure.close().await, SourceShutdown::Quiescent);
 
-    let (mut az_prof_settings, _) = safety_source(azure_settings_rows(), &request, &admission, Some(1));
+    let (mut az_prof_settings, _) = safety_source(azure_settings_replies(), &request, &admission, Some(1));
     let az_desc = az_prof_settings.describe().await.unwrap();
     assert_eq!(az_desc.partition, SourcePartition::Target);
     assert_eq!(az_desc.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
@@ -242,16 +343,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
         budget: wait_budget(&CollectionBudget::default()),
     };
     let waits_admission = builtin_admission(&waits_req, || true);
-    let waits_rows = vec![
-        Ok(vec![edition(5)]),
-        Ok(vec![azure_identity()]),
-        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![wait_row("WRITELOG", 9_007_199_254_740_993), wait_row("SLEEP_TASK", 10)]),
-        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity()]),
-    ];
-    let (mut waits_src, _) = safety_source(waits_rows, &waits_req, &waits_admission, Some(1));
+    let (mut waits_src, _) = safety_source(azure_wait_replies(), &waits_req, &waits_admission, Some(1));
     let waits_desc = waits_src.describe().await.unwrap();
     assert_eq!(waits_desc.target, az_desc.target);
     assert_eq!(waits_desc.partition, SourcePartition::Target);
@@ -270,51 +362,12 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
 
 #[tokio::test]
 async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_exports() {
-    let configured_identity = extend(
-        &azure_identity(),
-        &[
-            ("configured_log_database_id", Val::Int(7)),
-            ("configured_log_group_id", Val::Int(12)),
-            ("configured_log_workload_group", Val::Int(9_007_199_254_740_993)),
-            ("configured_log_resource_pool", Val::Int(0)),
-            ("configured_log_instance", Val::Null),
-            ("configured_log_observed_at", Val::Text("2020-01-01T06:01:59Z".into())),
-        ],
-    );
-    let op_replies = vec![
-        Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(1))])]),
-        Ok(vec![configured_identity]),
-        Ok(vec![database_properties_row("2020-01-01T06:02:00Z")]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![space_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![space_row(), file_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![sequence_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![storage_io_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![queue_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![queue_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![queue_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![version_store_row()]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![pvs_layout(5, 12, 1, 1)]),
-        Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]),
-        Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity()]),
-    ];
     let op_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
-    let (mut op_src, _) = source(op_replies, &op_req, Some(1));
+    let (mut op_src, _) = source(azure_operational_replies(), &op_req, Some(1));
     let description = op_src.describe().await.unwrap();
     let records = drain_stream(op_src.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(records.len(), 12);
@@ -359,13 +412,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     for (metadata, final_metadata, links) in
         [(true, true, true), (true, true, false), (true, false, true), (false, false, true)]
     {
-        let mut replies =
-            vec![Ok(vec![edition(5)]), Ok(vec![azure_identity()]), Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")])];
-        if metadata {
-            replies.extend([Ok(vec![azure_pressure(false)]), Ok(vec![missing_index_row()])]);
-            replies.push(if links { Ok(vec![]) } else { Err(scripted::refusal(ErrorCode::PermissionDenied, 300)) });
-        }
-        replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity()])]);
+        let replies = azure_missing_index_replies(metadata, final_metadata, links);
         let (mut mi_src, _) = source(replies, &mi_req, Some(1));
         let description = mi_src.describe().await.unwrap();
         let coverage = &description.observation.snapshot().unwrap().sources[0];
@@ -394,27 +441,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     }
 
     // Local MissingIndexes emits SnapshotCaptureHeader::LocalResource { database_writable: true }.
-    let authority = |at: &str| {
-        replace(
-            &local_authority(3, at, true),
-            &[("selected_database_id", Val::Int(5)), ("catalog_database_id", Val::Int(5))],
-        )
-    };
-    let mi_replies = vec![
-        Ok(vec![edition(3)]),
-        Ok(vec![instance_metadata()]),
-        Ok(vec![instance_epoch(100)]),
-        Ok(vec![authority("2020-01-01T06:02:00Z")]),
-        Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
-        Ok(vec![instance_pressure()]),
-        Ok(vec![missing_index_row()]),
-        Ok(vec![]),
-        Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
-        Ok(vec![instance_metadata()]),
-        Ok(vec![instance_epoch(100)]),
-        Ok(vec![authority("2020-01-01T06:02:02Z")]),
-    ];
-    let (mut mi_src, _) = source(mi_replies, &mi_req, Some(1));
+    let (mut mi_src, _) = source(boxed_missing_index_replies(), &mi_req, Some(1));
     let description = mi_src.describe().await.unwrap();
     assert!(matches!(
         description.observation,
@@ -432,15 +459,6 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     assert_eq!(mi_src.close().await, SourceShutdown::Quiescent);
 
     // PlanCacheSummary paginates 6 records across page_rows=2 and exports cleanly.
-    let cache_replies = vec![
-        Ok(vec![edition(5)]),
-        Ok(vec![azure_identity()]),
-        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![azure_pressure(false)]),
-        Ok(vec![cache_summary_row()]),
-        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity()]),
-    ];
     let cache_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -448,7 +466,7 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
         ))),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
-    let (mut cache_src, _) = source(cache_replies, &cache_req, Some(1));
+    let (mut cache_src, _) = source(plan_cache_replies(), &cache_req, Some(1));
     let description = cache_src.describe().await.unwrap();
     let rows = drain_stream(cache_src.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(rows.len(), 6);

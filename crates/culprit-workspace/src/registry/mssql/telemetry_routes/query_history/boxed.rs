@@ -52,7 +52,12 @@ fn plan_definition() -> NativeRow {
     NativeRow::of(&fields)
 }
 
-fn complete_replies(edition: i64, partitioned: bool, runtime: Vec<NativeRow>, waits: Vec<NativeRow>) -> Replies {
+pub(in super::super) fn complete_replies(
+    edition: i64,
+    partitioned: bool,
+    runtime: Vec<NativeRow>,
+    waits: Vec<NativeRow>,
+) -> Replies {
     let has_definitions = !runtime.is_empty() || !waits.is_empty();
     let mut rows = description(edition, partitioned);
     rows.extend([Ok(vec![instance_pressure()]), Ok(runtime), Ok(vec![instance_pressure()]), Ok(waits)]);
