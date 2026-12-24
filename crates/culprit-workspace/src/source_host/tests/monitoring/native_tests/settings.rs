@@ -76,7 +76,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         .into_iter()
         .find(|entry| entry.capture == *selected)
         .unwrap();
-    let original = Box::pin(archive.capture(&outbox, &entry, &fixture.cancellation)).await.unwrap();
+    let original = Box::new(Box::pin(archive.capture(&outbox, &entry, &fixture.cancellation)).await.unwrap());
     let context = original.source.observation.snapshot_acquisition_context().unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.database_writable, Some(true));

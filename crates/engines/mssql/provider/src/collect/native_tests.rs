@@ -173,7 +173,7 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                 let checks = reader
                     .query(
                         &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES),
-                        vec![Parameter::Integer(1000)],
+                        [1000, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
                         1000,
                     )
                     .await
