@@ -109,6 +109,8 @@ fn a_wide_spread_is_three_averages_and_a_slowest_run_of_fifty() {
     // Under a second, nobody waits for the slowest run.
     assert!(excess(100_000.0, 1.0, 20.0, 1_000.0).is_some());
     assert_eq!(excess(100_000.0, 1.0, 20.0, 999.0), None);
+    // So few runs can't average a fiftieth of the slowest one.
+    assert_eq!([0.0, 1.0, 9.0, 49.0].map(|runs| excess(runs, 20.0, 200.0, 1_000.0)), [None; 4]);
 }
 
 /// The slowest run took all the time the average leaves for a thousand runs, yet the total has five times as much.

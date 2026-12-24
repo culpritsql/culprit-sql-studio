@@ -9,7 +9,7 @@ use culprit_check_kit::{
     ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
     evidence::{
         complete_workload, query_stopped,
-        requirements::{MIN_RUNS_TO_COMPARE, QueryMeasure, Requirement},
+        requirements::{QueryMeasure, Requirement},
         severity_for_workload_time,
     },
     lock_advice::{CaptureWords, LockHolder},
@@ -162,9 +162,10 @@ const UNSTABLE_MAX_FACTOR: f64 = 50.0;
 /// runs (a lock wait during a migration, a cold cache after a restart) inflates the standard deviation on its own: the
 /// spread has to stay wide without the slowest run's share of it. Returns the least time the slow runs spent beyond
 /// the average (ms): every slow run is at most the slowest one, so the variance they explain needs at least that much.
+/// How many runs there were needs no limit: a slowest run of fifty averages takes at least fifty runs.
 fn unstable_excess_ms(q: &QueryStat) -> Option<f64> {
     let (sd, max, n, mean) = (q.stddev_time_ms?, q.max_time_ms?, q.executions, q.mean_time_ms);
-    if n < MIN_RUNS_TO_COMPARE || sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
+    if sd / mean < UNSTABLE_CV || max < mean * UNSTABLE_MAX_FACTOR || max < 1000.0 {
         return None;
     }
     let variance = sd * sd;
