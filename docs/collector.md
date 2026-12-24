@@ -2726,7 +2726,9 @@ Each schedule also tells what its last attempt brought:
 `…` stands for `culprit_collector`. Not every source says how much it covers: activity polls, query history and
 available deadlock reads have no coverage line. A complete read of a source that wasn't available has
 `state="unavailable"`. That is no observation, and neither is a failed read. The event of a failed read in the log has
-its cause and, for a busy server, the measured value and its limit.
+its cause and, for a busy server, the measured value and its limit. Before some hours of query history the collector
+asks the archive whether it has them already. When the archive doesn't answer, the read counts as failed, with
+`source-unavailable` or `timed-out`, although nobody asked the database.
 
 A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
 

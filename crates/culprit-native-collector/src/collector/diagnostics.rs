@@ -496,7 +496,7 @@ async fn recover_activity_evidence(
 }
 
 /// Several databases must not wait one after the other for the same silent archive.
-pub(crate) fn check_archive_answers(store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>) -> Result<()> {
+pub(crate) fn check_archive_answers<D: culprit_protocol::RangeDomain>(store: &dyn RecoveryStore<D>) -> Result<()> {
     match store.silence() {
         Some(silence) if silence.last_asked.elapsed() < ASK_SILENT_ARCHIVE_AFTER => {
             Err(locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.silent"))
@@ -512,9 +512,13 @@ pub(crate) async fn read_recovery<T>(
     // No source or cache mutation has started. Dropping this read on shutdown leaves every obligation untouched.
     tokio::select! { biased;
         _ = cancellation.cancelled() => Ok(None),
-        result = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read) =>
-            result.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?.map(Some),
+        result = read_in_time(read) => result.map(Some),
     }
+}
+
+pub(crate) async fn read_in_time<T>(read: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let read = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read).await;
+    read.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?
 }
 
 fn analyze(

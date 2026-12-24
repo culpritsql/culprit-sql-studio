@@ -35,6 +35,7 @@ pub(super) struct Memory {
     sequence: u64,
     fault: Option<Fault>,
     silent: bool,
+    hangs: bool,
     pub(super) reads: BTreeMap<String, usize>,
 }
 #[derive(Default)]
@@ -59,6 +60,10 @@ impl MemoryBlobs {
     /// Whether it answers no read at all.
     pub fn set_silent(&self, silent: bool) {
         self.0.lock().unwrap().silent = silent;
+    }
+    /// Every read from now on waits for an answer that never comes.
+    pub fn hang(&self) {
+        self.0.lock().unwrap().hangs = true;
     }
     pub fn lose(&self, key: &str) {
         self.0.lock().unwrap().objects.remove(key).unwrap();
@@ -120,6 +125,9 @@ impl ObjectTransport for MemoryBlobs {
 #[async_trait]
 impl ObjectReadTransport for MemoryBlobs {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        if self.0.lock().unwrap().hangs {
+            return std::future::pending().await;
+        }
         let mut state = self.0.lock().unwrap();
         *state.reads.entry(key.into()).or_default() += 1;
         if state.silent {
