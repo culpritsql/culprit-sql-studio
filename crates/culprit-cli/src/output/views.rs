@@ -1,7 +1,7 @@
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
-use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
+use culprit_model::reports::advice::{AdviceGap, CleanupKind, IndexAdvice};
 use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use culprit_workspace::presentation::records;
@@ -571,8 +571,13 @@ impl Out {
                 },
             )
         ));
-        if !a.incomplete && a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() {
-            self.line(format_args!("\n{}", t!("cli.indexes.nothing")));
+        if a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() && !a.definitions_unread() {
+            let nothing =
+                if a.unjudged.is_empty() { t!("cli.indexes.nothing") } else { t!("cli.indexes.nothing_unjudged") };
+            self.line(format_args!("\n{nothing}"));
+        }
+        for unjudged in a.unjudged.iter().filter(|unjudged| unjudged.gap != AdviceGap::Definitions) {
+            self.line(self.paint(DIM, &unjudged.why));
         }
         if !a.candidates.is_empty() {
             self.line(format_args!(

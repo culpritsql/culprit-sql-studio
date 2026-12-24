@@ -16,7 +16,7 @@ use culprit_check_kit::test_support::{
     step,
 };
 use culprit_model::{
-    IndexState, Profile, ResolvedServer,
+    IndexState, MissingCapability, Profile, ResolvedServer,
     catalog::TableStat,
     finding::{Actionability, CatalogObjectRef, Category, Finding, FindingCause, QueryRef},
     plan::{NodeKind, PlanAutomaticIndex, PlanNode},
@@ -161,6 +161,43 @@ fn an_index_the_engine_keeps_building_is_proposed_once() {
         Case::of(&scan).proposed().len()
     };
     assert_eq!((indexed(false), indexed(true)), (0, 1), "an enabled index already leads with the key");
+}
+
+/// An empty list says that all is well only when the scan had what it takes to fill it.
+#[test]
+fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
+    use AdviceGap::{NoPlans, NoQueryHistory, NoUsageCounters, YoungUsageCounters};
+    use AdviceList::{Candidates, Cleanups, Tables};
+    let without = |scan: ScanFixture, capability| {
+        let why = message!("health.label.whole_server", label = "No right.");
+        scan.with(|fields| fields.server.missing.push(MissingCapability::new(capability, why)))
+    };
+    let gaps = |scan: ScanFixture, days: f64| {
+        let scan = scan.admit();
+        let unjudged = Case { days, ..Case::of(&scan) }.advice().unjudged;
+        assert!(unjudged.iter().all(|unjudged| !unjudged.why.is_empty()));
+        unjudged.into_iter().map(|unjudged| (unjudged.list, unjudged.gap)).collect::<Vec<_>>()
+    };
+    let read = || busy(orders(), "one", Some(step(NodeKind::Seek, 1.0)));
+    assert_eq!(gaps(read(), 10.0), []);
+    assert_eq!(gaps(without(read(), Capability::IndexUsage), 10.0), [(Cleanups, NoUsageCounters)]);
+    let uncounted = || {
+        read().with(|fields| {
+            fields.tables.iter_mut().for_each(|table| (table.seq_scans, table.inserts) = (None, None));
+        })
+    };
+    let neither = [(Cleanups, NoUsageCounters), (Tables, NoUsageCounters)];
+    assert_eq!(gaps(without(uncounted(), Capability::IndexUsage), 10.0), neither);
+    assert_eq!(gaps(uncounted(), 10.0), [], "an engine may count full scans nowhere but in plans");
+    assert_eq!(gaps(read(), 2.0), [(Cleanups, YoungUsageCounters)]);
+    let started = read().with(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(0.5));
+    let half_an_hour = [(Cleanups, YoungUsageCounters), (Tables, YoungUsageCounters)];
+    assert_eq!(gaps(started, 0.02), half_an_hour, "no rate comes from less than an hour");
+    let no_plan = || busy(orders(), "one", None);
+    assert_eq!(gaps(no_plan(), 10.0), [], "the optimizer says what it misses");
+    assert_eq!(gaps(without(no_plan(), Capability::MissingIndexes), 10.0), [(Candidates, NoPlans)]);
+    let without_history = orders().with(|fields| fields.workload = None);
+    assert_eq!(gaps(without_history, 10.0), [(Candidates, NoQueryHistory)]);
 }
 
 /// Only the finding about an index the engine builds is linked to that proposal.

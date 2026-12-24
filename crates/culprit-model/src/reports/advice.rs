@@ -29,14 +29,54 @@ pub struct IndexAdvice {
     pub rewrites: Vec<AdviceQuery>,
     /// What this engine or login can't tell the advisor, in plain language.
     pub notes: Vec<ReportText>,
-    /// The scan didn't read enough definitions to choose any change, so an empty list doesn't mean that all is well.
-    /// The note says what is missing.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub incomplete: bool,
+    /// The lists that this scan had too little to judge. Such a list doesn't mean that all is well when it is empty.
+    #[serde(default)]
+    pub unjudged: Vec<UnjudgedAdvice>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct UnjudgedAdvice {
+    pub list: AdviceList,
+    pub gap: AdviceGap,
+    /// What is missing, as a sentence.
+    pub why: ReportText,
+}
+
+/// The three lists of an [`IndexAdvice`].
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum AdviceList {
+    Candidates,
+    Cleanups,
+    Tables,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum AdviceGap {
+    /// The index and schema definitions weren't read in full, so nothing can be chosen.
+    Definitions,
+    NoQueryHistory,
+    NoPlans,
+    NoUsageCounters,
+    /// The counters don't show a full week, so an index they never saw used may still be needed.
+    YoungUsageCounters,
 }
 
 impl IndexAdvice {
+    /// Why this scan couldn't judge `list`.
+    pub fn unjudged(&self, list: AdviceList) -> Option<&UnjudgedAdvice> {
+        self.unjudged.iter().find(|unjudged| unjudged.list == list)
+    }
+
+    /// Nothing could be chosen: the scan didn't read the definitions.
+    pub fn definitions_unread(&self) -> bool {
+        self.unjudged.iter().any(|unjudged| unjudged.gap == AdviceGap::Definitions)
+    }
+
     /// Build the advice twice, the second time to learn the recipe of each sentence, so that a shared copy can write it
     /// again.
     pub fn worded(build: impl Fn() -> Self) -> Self {
@@ -56,9 +96,10 @@ impl IndexAdvice {
     }
 
     fn sentences(&mut self) -> Vec<&mut ReportText> {
-        let Self { counters, candidates, cleanups, tables, notes, .. } = self;
+        let Self { counters, candidates, cleanups, tables, notes, unjudged, .. } = self;
         let mut all = vec![counters];
         all.extend(notes);
+        all.extend(unjudged.iter_mut().map(|unjudged| &mut unjudged.why));
         for IndexCandidate { reason, write_cost, verify, .. } in candidates {
             all.extend([reason].into_iter().chain(write_cost).chain(verify));
         }

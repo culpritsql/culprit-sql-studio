@@ -165,6 +165,7 @@
   "cli.indexes.merges": "{n, plural, one {merges {count} optimizer request} other {merges {count} optimizer requests}}",
   "cli.indexes.no_counters": "index usage counters unavailable",
   "cli.indexes.nothing": "Nothing to add or clean up.",
+  "cli.indexes.nothing_unjudged": "Nothing to add or clean up in what this scan could read.",
   "cli.indexes.queries": "{n, plural, one {{count} query} other {{count} queries}}",
   "cli.indexes.share_queries": "{n, plural, one {{share} of DB time · {count} query} other {{share} of DB time · {count} queries}}",
   "cli.indexes.tables": "Tables ({count})",

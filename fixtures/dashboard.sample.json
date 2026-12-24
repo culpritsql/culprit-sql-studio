@@ -3838,7 +3838,7 @@
         "title": "Deadlocks"
       },
       {
-        "detail": "PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.",
+        "detail": "Unused indexes can't be judged yet: the usage counters don't show a full week.",
         "fix_sql": null,
         "items": [],
         "key": "indexes",
@@ -3869,8 +3869,8 @@
           }
         ],
         "next": null,
-        "status": "good",
-        "takeaway": "No index changes stand out.",
+        "status": "info",
+        "takeaway": "No index changes found in what this scan could read.",
         "title": "Indexes"
       },
       {
@@ -4306,7 +4306,7 @@
         "title": "Deadlocks"
       },
       {
-        "detail": "Candidates come from YSQL plans, the index catalog and foreign keys; DocDB does not publish missing-index requests.",
+        "detail": "Unused indexes can't be judged: the usage counters aren't readable.",
         "fix_sql": null,
         "items": [],
         "key": "indexes",
@@ -4337,8 +4337,8 @@
           }
         ],
         "next": null,
-        "status": "good",
-        "takeaway": "No index changes stand out.",
+        "status": "info",
+        "takeaway": "No index changes found in what this scan could read.",
         "title": "Indexes"
       },
       {

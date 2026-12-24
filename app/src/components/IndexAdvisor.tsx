@@ -13,7 +13,7 @@ import type { TableAdviceKind } from "../gen/TableAdviceKind";
 import { api } from "../lib/api";
 import { bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
-import { addedWorth, freedSize } from "../lib/index-advice";
+import { addedWorth, freedSize, tablesShape } from "../lib/index-advice";
 import { AboutFold } from "./ui/AboutFold";
 import { t, useLanguage } from "../lib/i18n";
 import { catalogTableKey } from "../lib/schema-model";
@@ -136,7 +136,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
 }
 
 /** One report's advice, opened on its first suggestion. */
-function Advice({ report, advice, onOpenTable }: { report: Report; advice: IndexAdvice; onOpenTable: (key: string) => void }) {
+export function Advice({ report, advice, onOpenTable }: { report: Report; advice: IndexAdvice; onOpenTable: (key: string) => void }) {
   const [filter, setFilter] = useState<Section | null>(null);
   const [open, setOpen] = useState(() => new Set(advice.candidates.length ? ["add:0"] : advice.cleanups.length ? ["cleanup:0"] : []));
   const [focus, setFocus] = useState(0);
@@ -182,6 +182,7 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
   }, [focus, filter]);
 
   const empty = advice.candidates.length + advice.cleanups.length + advice.tables.length === 0;
+  const definitionsUnread = advice.unjudged.some(({ gap }) => gap === "definitions");
   const indexCount = report.snapshot.indexes.length;
   const checkedArgs = { indexCount, indexes: count(indexCount), tableCount: report.snapshot.tables.length, tables: count(report.snapshot.tables.length) };
   const requests = report.snapshot.server.capabilities.includes("missing-indexes");
@@ -190,11 +191,11 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
   return (
     <div className="ia">
       <Header />
-      {advice.incomplete ? (
+      {definitionsUnread ? (
         <div className="ia-empty">
           <p>{advice.notes[0]}</p>
         </div>
-      ) : empty ? (
+      ) : empty && advice.unjudged.length === 0 ? (
         <div className="ia-empty">
           <span className="ia-empty-mark">
             <Check size={18} />
@@ -214,7 +215,7 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
         <div className="ia-tiles" role="tablist" aria-label={t("ui.index_advisor.show")}>
           <Tile on={filter === "add"} n={advice.candidates.length} label={t("ui.index_advisor.tile.add")} sub={addedWorth(advice)} onClick={() => (setFilter((f) => (f === "add" ? null : "add")), setFocus(0))} />
           <Tile on={filter === "cleanup"} n={advice.cleanups.length} label={t("ui.index_advisor.tile.cleanup")} sub={freedSize(advice)} onClick={() => (setFilter((f) => (f === "cleanup" ? null : "cleanup")), setFocus(0))} />
-          <Tile on={filter === "tables"} n={advice.tables.length} label={t("ui.index_advisor.tile.tables", { n: advice.tables.length })} sub={advice.tables.length ? t("ui.index_advisor.tile.shape_costs") : t("ui.index_advisor.tile.all_in_shape")} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
+          <Tile on={filter === "tables"} n={advice.tables.length} label={t("ui.index_advisor.tile.tables", { n: advice.tables.length })} sub={tablesShape(advice)} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
         </div>
       )}
 
@@ -262,7 +263,7 @@ function Advice({ report, advice, onOpenTable }: { report: Report; advice: Index
       )}
       <AboutFold>
         <p>{advice.counters ? t("ui.index_advisor.usage_counted", { counters: advice.counters }) : t("ui.index_advisor.no_usage_counters")}</p>
-        {!advice.incomplete && advice.notes.map((note) => <p key={note}>{note}</p>)}
+        {!definitionsUnread && advice.notes.map((note) => <p key={note}>{note}</p>)}
         <p>{t("ui.index_advisor.suggests_only")}</p>
       </AboutFold>
       {!empty && (

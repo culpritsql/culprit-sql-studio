@@ -410,6 +410,9 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::advice::CleanupKind::export(&config)?;
     crate::reports::advice::AdviceTotals::export(&config)?;
     crate::reports::advice::IndexAdvice::export(&config)?;
+    crate::reports::advice::UnjudgedAdvice::export(&config)?;
+    crate::reports::advice::AdviceList::export(&config)?;
+    crate::reports::advice::AdviceGap::export(&config)?;
     crate::reports::advice::IndexCandidate::export(&config)?;
     crate::reports::advice::IndexCleanup::export(&config)?;
     crate::reports::advice::MergedRequest::export(&config)?;

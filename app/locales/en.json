@@ -2609,7 +2609,6 @@
   "ui.scan_recovery.verify": "Check the database’s activity monitor or ask its administrator whether the earlier Culprit request is still running.",
   "ui.scan_recovery.verify_ssh": "Use the OpenSSH configuration that was used for the earlier request. A jump or alias can resolve the database address differently.",
   "ui.schema.advisor_title": "Index advisor: what to add, what to clean up ( {key} )",
-  "ui.schema.all_good": "all good",
   "ui.schema.compare": "Compare with another connection: indexes, columns and settings that differ",
   "ui.schema.find": "Find a table",
   "ui.schema.hide_tables": "Hide tables ( {key} )",

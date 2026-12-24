@@ -111,7 +111,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     Digest DigestChanges DigestCounts DigestDay DigestDeadlockPattern DigestDeadlocks DigestDetail
     DigestFinding DigestIndexAdvice DigestIndexCreate DigestIndexDrop DigestMetric DigestQuery DigestTopQuery
     PlanBaseline
-    AdviceQuery AdviceTotals CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice
+    AdviceGap AdviceList AdviceQuery AdviceTotals CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice UnjudgedAdvice
     TableAdviceKind
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck

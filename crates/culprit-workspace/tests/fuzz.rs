@@ -945,7 +945,7 @@ mod leak {
             counters: format!("counters {VALUE}").into(),
             rewrites: Vec::new(),
             notes: vec![format!("note {VALUE}").into()],
-            incomplete: false,
+            unjudged: vec![],
             candidates: vec![culprit_model::reports::advice::IndexCandidate {
                 schema: SCHEMA.into(),
                 table: TABLE.into(),
@@ -1551,7 +1551,7 @@ mod leak {
             let drift = drift_in(&seen, &blind, access, access);
             let mut shared_drift = drift.clone();
             disclosure::drift(&mut shared_drift, policy, policy, roster).unwrap();
-            assert!(advice.incomplete, "{file}: the index advice has to miss something");
+            assert!(advice.definitions_unread(), "{file}: the index advice has to miss something");
             assert!(!drift.b.unread.is_empty(), "{file}: the comparison has to miss something");
             let why = culprit_model::message!("provider.mssql.progress.changed_request");
             let engine = blind.snapshot.server.engine.clone();

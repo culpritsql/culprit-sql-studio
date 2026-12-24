@@ -82,7 +82,14 @@
       "freed_at_least": false,
       "freed_bytes": 10420224.0,
       "needed_share": null
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "mssql-demo": {
     "candidates": [
@@ -262,7 +269,19 @@
       "freed_at_least": false,
       "freed_bytes": 28459008.0,
       "needed_share": 0.0751174029654745
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "mssql-demo-staging": {
     "candidates": [
@@ -349,7 +368,24 @@
       "freed_at_least": false,
       "freed_bytes": 28459008.0,
       "needed_share": null
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "no-query-history",
+        "list": "candidates",
+        "why": "New indexes can't be judged without query history."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "mysql-demo": {
     "candidates": [],
@@ -434,7 +470,14 @@
       "freed_at_least": false,
       "freed_bytes": 11468800.0,
       "needed_share": null
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "pg-demo": {
     "candidates": [
@@ -585,7 +628,14 @@
       "freed_at_least": false,
       "freed_bytes": 14311424.0,
       "needed_share": 0.27566136201980307
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      }
+    ]
   },
   "sqlite-demo": {
     "candidates": [
@@ -693,7 +743,19 @@
       "freed_at_least": false,
       "freed_bytes": 3649536.0,
       "needed_share": 0.9887727501019123
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "no-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged: the usage counters aren't readable."
+      },
+      {
+        "gap": "no-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged: the usage counters aren't readable."
+      }
+    ]
   },
   "timescale-demo": {
     "candidates": [],
@@ -711,7 +773,19 @@
       "freed_at_least": false,
       "freed_bytes": null,
       "needed_share": null
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "young-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged yet: the usage counters don't show a full week."
+      },
+      {
+        "gap": "young-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged yet: the usage counters don't show a full hour."
+      }
+    ]
   },
   "yugabyte-demo": {
     "candidates": [],
@@ -730,6 +804,18 @@
       "freed_at_least": false,
       "freed_bytes": null,
       "needed_share": null
-    }
+    },
+    "unjudged": [
+      {
+        "gap": "no-usage-counters",
+        "list": "cleanups",
+        "why": "Unused indexes can't be judged: the usage counters aren't readable."
+      },
+      {
+        "gap": "no-usage-counters",
+        "list": "tables",
+        "why": "Table activity can't be judged: the usage counters aren't readable."
+      }
+    ]
   }
 }

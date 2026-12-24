@@ -2248,6 +2248,7 @@ prefixes = [
   "view.advisor.note.",
   "view.advisor.plan_scan.",
   "view.advisor.table.",
+  "view.advisor.unjudged.",
   "view.blocking.limit.",
   "view.blocking.summary.",
   "view.blocking.synthesis.idle_transaction.",

@@ -3,7 +3,7 @@
 use culprit_model::{
     catalog_key, format,
     reports::{
-        advice::IndexAdvice,
+        advice::{AdviceList, IndexAdvice},
         dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus},
     },
     t,
@@ -11,7 +11,7 @@ use culprit_model::{
 
 pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
     let note = advice.notes.first().map(|note| note.message().render());
-    if advice.incomplete {
+    if advice.definitions_unread() {
         return Tile::new(TileKey::Indexes, TileStatus::Unavailable, note.unwrap_or_default());
     }
     let totals = advice.totals();
@@ -24,12 +24,18 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
     let size = reclaim.filter(|size| *size > 0.0).map(format::bytes);
     let (a, c) = (format::digits(adds.to_string()), format::digits(cleanups.to_string()));
     let takeaway = match (adds, cleanups) {
-        (0, 0) if !has_workload => t!("view.dashboard.indexes.none_no_history"),
+        (0, 0) if !has_workload && advice.unjudged(AdviceList::Cleanups).is_none() => {
+            t!("view.dashboard.indexes.none_no_history")
+        }
         (0, n) if !has_workload => match &size {
             Some(size) => t!("view.dashboard.indexes.cleanup_no_history_sized", n = n, count = &c, size = size),
             None => t!("view.dashboard.indexes.cleanup_no_history", n = n, count = &c),
         },
+        (0, 0) if !advice.unjudged.is_empty() => t!("view.dashboard.indexes.none_unjudged"),
         (0, 0) => t!("view.dashboard.indexes.nothing"),
+        (0, n) if advice.unjudged(AdviceList::Candidates).is_some() => {
+            t!("view.dashboard.indexes.cleanup_unjudged", n = n, count = &c)
+        }
         (0, n) => match &size {
             Some(size) => t!("view.dashboard.indexes.cleanup_only_sized", n = n, count = &c, size = size),
             None => t!("view.dashboard.indexes.cleanup_only", n = n, count = &c),
@@ -74,13 +80,14 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
     };
     let status = if adds > 0 && share >= 0.1 {
         TileStatus::Watch
-    } else if adds + cleanups > 0 || !has_workload {
+    } else if adds + cleanups > 0 || !has_workload || !advice.unjudged.is_empty() {
         TileStatus::Info
     } else {
         TileStatus::Good
     };
     let mut tile = Tile::new(TileKey::Indexes, status, takeaway);
-    tile.detail = note.or_else(|| {
+    let nothing_seen = advice.unjudged.first().filter(|_| adds + cleanups == 0);
+    tile.detail = nothing_seen.map(|unjudged| unjudged.why.message().render()).or(note).or_else(|| {
         (!advice.counters.is_empty()).then(|| t!("view.dashboard.indexes.counted", period = &advice.counters))
     });
     tile.metrics = vec![
@@ -144,7 +151,9 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::reports::advice::{AdviceQuery, CandidateSource, CleanupKind, IndexCandidate, IndexCleanup};
+    use culprit_model::reports::advice::{
+        AdviceGap, AdviceQuery, CandidateSource, CleanupKind, IndexCandidate, IndexCleanup, UnjudgedAdvice,
+    };
 
     fn candidate(source: CandidateSource, id: &str, share: f64) -> IndexCandidate {
         IndexCandidate {
@@ -271,9 +280,30 @@ mod tests {
 
     #[test]
     fn definitions_that_nobody_could_read_are_no_all_clear() {
-        let advice = IndexAdvice { incomplete: true, notes: vec!["Nobody could look.".into()], ..Default::default() };
-        let tile = indexes(&advice, true);
+        let unread = unjudged(AdviceList::Candidates, AdviceGap::Definitions);
+        let notes = vec!["Nobody could look.".into()];
+        let tile = indexes(&IndexAdvice { unjudged: vec![unread], notes, ..Default::default() }, true);
         assert_eq!((tile.status, tile.takeaway.as_str()), (TileStatus::Unavailable, "Nobody could look."));
+    }
+
+    fn unjudged(list: AdviceList, gap: AdviceGap) -> UnjudgedAdvice {
+        UnjudgedAdvice { list, gap, why: "Too little to go on.".into() }
+    }
+
+    #[test]
+    fn a_list_that_nobody_could_judge_is_no_all_clear() {
+        let tile = |list, gap, cleanups| {
+            let advice = IndexAdvice { unjudged: vec![unjudged(list, gap)], cleanups, ..Default::default() };
+            indexes(&advice, gap != AdviceGap::NoQueryHistory)
+        };
+        let nothing = tile(AdviceList::Cleanups, AdviceGap::YoungUsageCounters, vec![]);
+        assert_eq!(nothing.status, TileStatus::Info);
+        assert_eq!(nothing.takeaway, t!("view.dashboard.indexes.none_unjudged"));
+        assert_eq!(nothing.detail.as_deref(), Some("Too little to go on."));
+        let no_history = tile(AdviceList::Candidates, AdviceGap::NoQueryHistory, vec![]);
+        assert_eq!(no_history.takeaway, t!("view.dashboard.indexes.none_no_history"));
+        let one = tile(AdviceList::Candidates, AdviceGap::NoPlans, vec![cleanup(None)]);
+        assert_eq!(one.takeaway, t!("view.dashboard.indexes.cleanup_unjudged", n = 1, count = "1"));
     }
 
     #[test]

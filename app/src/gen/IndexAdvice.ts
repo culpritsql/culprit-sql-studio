@@ -6,6 +6,7 @@ import type { IndexCandidate } from "./IndexCandidate";
 import type { IndexCleanup } from "./IndexCleanup";
 import type { ReportText } from "./ReportText";
 import type { TableAdvice } from "./TableAdvice";
+import type { UnjudgedAdvice } from "./UnjudgedAdvice";
 
 /**
  * The index advisor's plan for a database, built from one report: indexes to add, indexes to clean up, and tables
@@ -30,7 +31,6 @@ rewrites?: Array<AdviceQuery>,
  */
 notes: Array<ReportText>, 
 /**
- * The scan didn't read enough definitions to choose any change, so an empty list doesn't mean that all is well.
- * The note says what is missing.
+ * The lists that this scan had too little to judge. Such a list doesn't mean that all is well when it is empty.
  */
-incomplete?: boolean, };
+unjudged: Array<UnjudgedAdvice>, };
