@@ -4,11 +4,14 @@ use crate::{
     request_work::PostgresCopyProgress,
 };
 use culprit_model::Counter;
-use culprit_model::{format::digits, t};
+use culprit_model::{
+    i18n::{MessageValue, ReportText},
+    message, t,
+};
 
 /// Postgres doesn't count rows per operator while a query runs; only these commands report how far along they are.
-pub fn no_operator_progress() -> String {
-    t!("provider.postgres.progress.no_operator_progress")
+pub fn no_operator_progress() -> ReportText {
+    message!("provider.postgres.progress.no_operator_progress").into()
 }
 
 /// Derive whether a PostgreSQL backend is running from its request key and idle flag.
@@ -33,7 +36,7 @@ pub fn maintenance_phase(
 }
 
 /// Supply PostgreSQL's fallback note only when neither a maintenance phase nor a COPY note was observed.
-pub fn fallback_note(phase: Option<&str>, note: Option<String>) -> Option<String> {
+pub fn fallback_note(phase: Option<&str>, note: Option<ReportText>) -> Option<ReportText> {
     if phase.is_none() && note.is_none() { Some(no_operator_progress()) } else { note }
 }
 
@@ -90,11 +93,15 @@ fn ratio(done: Option<f64>, total: Option<f64>) -> Option<f64> {
 }
 
 /// A native COPY caption has exact row counts and is not a progress phase.
-pub fn copy_text(progress: &PostgresCopyProgress) -> String {
+pub fn copy_text(progress: &PostgresCopyProgress) -> ReportText {
     let step = format!("{} {}", progress.command.as_native(), progress.io_type.as_native());
     match progress.tuples_processed.map(Counter::get) {
-        Some(n) => t!("provider.postgres.progress.copy_rows", step = step, n = n, count = digits(n.to_string())),
-        None => step,
+        Some(n) => {
+            let count = MessageValue::Digits(n.to_string());
+            message!("provider.postgres.progress.copy_rows", step = MessageValue::name(&step), n = n, count = count)
+                .into()
+        }
+        None => step.into(),
     }
 }
 

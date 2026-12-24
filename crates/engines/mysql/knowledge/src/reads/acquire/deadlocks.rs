@@ -10,8 +10,8 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, plan::deadlock::DeadlockReport,
-    wait_resources::ObservedWaitResource, workload::StatementOrigin,
+    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, i18n::ReportText, message,
+    plan::deadlock::DeadlockReport, wait_resources::ObservedWaitResource, workload::StatementOrigin,
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
@@ -22,7 +22,7 @@ pub struct BlockingEvidence {
     pub blockers: HashMap<String, String>,
     pub locks: Vec<locks::LiveLockWait>,
     pub resources: HashMap<String, Vec<ObservedWaitResource>>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
 }
 
 pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
@@ -65,7 +65,15 @@ async fn blocking_for_version(
         blockers: direct_blockers(&pairs),
         locks,
         resources,
-        notes: coverage.finish().2.into_iter().map(|n| format!("{}: {}", n.collector, n.message)).collect(),
+        notes: coverage
+            .finish()
+            .2
+            .into_iter()
+            .map(|note| {
+                let (source, said) = (note.collector, note.message.message());
+                message!("provider.mysql.live.source_note", source = source, message = said).into()
+            })
+            .collect(),
     }
 }
 

@@ -75,7 +75,7 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub phase_fraction: Option<f64>,
     pub phase_basis: Option<String>,
     /// Why the view is coarser than full per-operator progress on this engine or server, in plain language.
-    pub note: Option<String>,
+    pub note: Option<culprit_model::i18n::ReportText>,
     pub current_work: Option<Box<Work>>,
     pub current_work_report: Option<Box<crate::reports::current_request_work_report::CurrentRequestWorkReport>>,
     /// Independent session observations carry no request-generation or cached-plan ownership.

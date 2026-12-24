@@ -24,10 +24,6 @@ use culprit_model::{
 use crate::presentation::findings;
 use crate::presentation::mask::{mask_localized_text, project_generic_section, shown_wait};
 
-fn mask_string(value: &mut String, policy: SqlDisclosure) {
-    *value = policy.opaque(value).into();
-}
-
 fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
     if let Some(text) = value {
         *text = policy.opaque(text).into();
@@ -49,12 +45,6 @@ fn withhold_invalid_instant_opt(value: &mut Option<String>) {
 fn bound_page_server_reads(reads: &mut String) {
     if culprit_model::Counter::from_native_decimal(reads).is_none() {
         *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
-    }
-}
-
-fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
-    for text in values {
-        mask_string(text, policy);
     }
 }
 
@@ -506,7 +496,7 @@ pub fn query_progress(
         let plan_policy = policy.for_owner(plan_owner);
         *plan = culprit_model::disclosure::publish_plan(plan, plan_policy)?;
     }
-    mask_opt_string(note, policy);
+    *note = note.as_ref().map(|note| policy.report_text(note));
     *current_work = None;
     *current_work_report = None;
     *session_context = None;
@@ -539,7 +529,9 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
     session_actions.clear();
     *session_actions_note = None;
     *session_action_route = None;
-    mask_strings(notes, policy);
+    for note in notes {
+        *note = policy.report_text(note);
+    }
     withhold_invalid_instant(taken_at);
     for session in idle_in_transaction {
         hide_secrets([session]);

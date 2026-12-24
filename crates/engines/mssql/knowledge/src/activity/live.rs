@@ -19,7 +19,7 @@ pub struct LiveParticipant {
 pub struct LiveReading {
     pub census: ActivityFrame<LiveParticipant>,
     pub action_context: Option<NativeReadContext>,
-    pub notes: Vec<String>,
+    pub notes: Vec<culprit_model::i18n::ReportText>,
 }
 
 pub struct ProjectedLive {

@@ -2,7 +2,7 @@
 
 use crate::blocking::blocking_status;
 use culprit_check_kit::statement_handle::statement_handle;
-use culprit_model::{Profile, catalog_key, changes::short_time, format, profile::SessionActivity, t};
+use culprit_model::{Profile, catalog_key, changes::short_time, format, i18n::ReportText, profile::SessionActivity, t};
 
 use culprit_model::reports::dashboard::{
     Dashboard, ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus,
@@ -17,7 +17,7 @@ const VISIBLE_ROWS_PER_GROUP: usize = 3;
 
 pub struct LiveStateInput<'a, Native> {
     pub taken_at: &'a str,
-    pub notes: &'a [String],
+    pub notes: &'a [ReportText],
     pub sessions: &'a [Session],
     pub chains: &'a [BlockingChain<Native>],
     /// How many sessions wait for another one, across all chains.
@@ -197,7 +197,8 @@ fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Til
     tile.items = items;
     // The time it was read, then what the read couldn't see.
     let read = t!("view.dashboard.now.read_at", time = short_time(live.taken_at));
-    tile.detail = Some(std::iter::once(&read).chain(live.notes).map(String::as_str).collect::<Vec<_>>().join(" "));
+    let notes = live.notes.iter().map(|note| note.message().render());
+    tile.detail = Some(std::iter::once(read).chain(notes).collect::<Vec<_>>().join(" "));
     tile
 }
 

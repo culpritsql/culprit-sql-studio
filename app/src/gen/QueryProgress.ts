@@ -2,6 +2,7 @@
 import type { CurrentRequestWorkReport } from "./CurrentRequestWorkReport";
 import type { Engine } from "./Engine";
 import type { NodeProgress } from "./NodeProgress";
+import type { ReportText } from "./ReportText";
 import type { SessionProgressContext } from "./SessionProgressContext";
 import type { StatementEstimate } from "./StatementEstimate";
 import type { WaitClass } from "./WaitClass";
@@ -53,7 +54,7 @@ phase_fraction: number | null, phase_basis: string | null,
 /**
  * Why the view is coarser than full per-operator progress on this engine or server, in plain language.
  */
-note: string | null, current_work: Work | null, current_work_report: CurrentRequestWorkReport | null, 
+note: ReportText | null, current_work: Work | null, current_work_report: CurrentRequestWorkReport | null, 
 /**
  * Independent session observations carry no request-generation or cached-plan ownership.
  */

@@ -4,7 +4,7 @@ use super::{
     probe::{self, node_id},
 };
 use crate::{activity::LiveRow, interactive::YsqlSessions};
-use culprit_model::{Engine, Environment, Result, t};
+use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, t};
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, TransactionWaitOwner,
     activity::LockWait,
@@ -57,8 +57,8 @@ pub async fn read_live(
         SessionIndex::from_activity(&p, owner, activity.rows, activity.limited, partial, action_context.as_ref());
     let waits = live.read_locks(observed, p.oid, &mut notes).await?;
     let sessions = live.sessions;
-    notes.sort();
-    notes.dedup();
+    notes.sort_by(|one, other| one.as_str().cmp(other.as_str()));
+    notes.dedup_by(|one, other| one.as_str() == other.as_str());
     let session_actions = crate::family::session::actions::offered(&sessions, environment, owner.spec());
     Ok(YsqlSessions {
         taken_at: activity.at,
@@ -114,25 +114,25 @@ impl SessionIndex {
         limited: bool,
         partial: bool,
         context: Option<&NativeReadContext>,
-    ) -> (Self, Vec<String>) {
+    ) -> (Self, Vec<ReportText>) {
         let mut notes = vec![];
         if !p.global {
             notes.push(match p.node.as_deref() {
-                Some(node) => t!("provider.yugabyte.sessions.node_scope", node = node),
-                None => t!("provider.yugabyte.sessions.unknown_node_scope"),
+                Some(node) => message!("provider.yugabyte.sessions.node_scope", node = node).into(),
+                None => message!("provider.yugabyte.sessions.unknown_node_scope").into(),
             });
         }
         if partial {
-            notes.push(t!("provider.yugabyte.sessions.node_skipped"));
+            notes.push(message!("provider.yugabyte.sessions.node_skipped").into());
         }
         if limited {
-            notes.push(t!("provider.yugabyte.sessions.truncated"));
+            notes.push(message!("provider.yugabyte.sessions.truncated").into());
         }
 
         let mut index = Self::default();
         for row in rows {
             if row.pid.is_empty() || row.pid == "0" {
-                notes.push(t!("provider.yugabyte.sessions.no_backend"));
+                notes.push(message!("provider.yugabyte.sessions.no_backend").into());
                 continue;
             }
             index.include(owner, row, context, &mut notes);
@@ -140,10 +140,16 @@ impl SessionIndex {
         (index, notes)
     }
 
-    fn include(&mut self, owner: Engine, row: LiveRow, context: Option<&NativeReadContext>, notes: &mut Vec<String>) {
+    fn include(
+        &mut self,
+        owner: Engine,
+        row: LiveRow,
+        context: Option<&NativeReadContext>,
+        notes: &mut Vec<ReportText>,
+    ) {
         let node = row.node;
         if node.is_none() {
-            notes.push(t!("provider.yugabyte.sessions.unknown_node"));
+            notes.push(message!("provider.yugabyte.sessions.unknown_node").into());
         }
         let original = row.actor.and_then(|actor| actions::original(actor, node.as_deref()?));
         let id = original
@@ -167,7 +173,7 @@ impl SessionIndex {
             self.transactions.insert(tx, id.clone());
         }
         if row.statement.is_none() && row.state.as_deref().is_none_or(|s| s == "active") {
-            notes.push(t!("provider.yugabyte.sessions.hidden"));
+            notes.push(message!("provider.yugabyte.sessions.hidden").into());
         }
         let active = row.state.as_deref() == Some("active");
         let maintenance = active
@@ -208,7 +214,7 @@ impl SessionIndex {
         &mut self,
         observed: &mut impl NoticeRead,
         database: u32,
-        notes: &mut Vec<String>,
+        notes: &mut Vec<ReportText>,
     ) -> Result<Vec<LockWait<Infallible>>> {
         // This session's metadata filter may include young waiters without changing application or cluster settings.
         // Native lock collection still has transaction/per-tablet caps; an empty result cannot establish absence.
@@ -216,9 +222,9 @@ impl SessionIndex {
             if error.detail.is_some() {
                 return Err(error);
             }
-            notes.push(t!("provider.yugabyte.sessions.young_locks"));
+            notes.push(message!("provider.yugabyte.sessions.young_locks").into());
         }
-        notes.push(t!("provider.yugabyte.sessions.lock_limits"));
+        notes.push(message!("provider.yugabyte.sessions.lock_limits").into());
         let count = observed.notices();
         let (locks_sql, locks_params) = crate::activity::lock_query(database, None, LOCK_READ_LIMIT)?;
         let locks = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await;
@@ -226,12 +232,14 @@ impl SessionIndex {
         match locks {
             Ok(rows) => {
                 if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
-                    notes.push(t!("provider.yugabyte.sessions.locks_partial"));
+                    notes.push(message!("provider.yugabyte.sessions.locks_partial").into());
                 }
 
                 waits.extend(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)));
             }
-            Err(error) if error.detail.is_none() => notes.push(t!("provider.yugabyte.sessions.locks_unavailable")),
+            Err(error) if error.detail.is_none() => {
+                notes.push(message!("provider.yugabyte.sessions.locks_unavailable").into())
+            }
             Err(error) => return Err(error),
         }
         Ok(waits)

@@ -79,7 +79,7 @@ async fn native_mars_cardinality_is_not_filtered_into_one_established_request() 
     let mut io = FakeRead::new(vec![Ok(vec![layout(true, true)]), Ok(vec![row])]);
     let progress = observe(&mut io).await.unwrap();
     assert_eq!(progress.running, None);
-    assert_eq!(progress.note, Some(t!("provider.mssql.progress.ambiguous_request")));
+    assert_eq!(progress.note.as_deref(), Some(t!("provider.mssql.progress.ambiguous_request").as_str()));
     assert_eq!(io.calls.len(), 2);
     let sql = &io.calls[1].sql;
     assert!(

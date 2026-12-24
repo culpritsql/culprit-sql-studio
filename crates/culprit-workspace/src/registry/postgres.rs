@@ -10,6 +10,7 @@ use culprit_core::{LiveState, SnapshotAcquisition, facts::postgres::bind_plan};
 use culprit_model::{
     ServerInfo, SessionAction,
     error::Result,
+    i18n::Message,
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
 };
@@ -81,9 +82,12 @@ impl ProviderReads for PostgresBinding {
                     progress.plan = Some(plan);
                 }
                 Err(error) => {
-                    let base = progress.note.take().unwrap_or_default();
-                    let failed = culprit_model::t!("provider.postgres.progress.plan_failed", error = &error.message);
-                    progress.note = Some(format!("{base} {failed}").trim().to_string());
+                    let failed =
+                        culprit_model::message!("provider.postgres.progress.plan_failed", error = &error.message);
+                    progress.note = Some(match progress.note.take() {
+                        Some(base) => Message::append_paragraph(base.into_message(), failed).into(),
+                        None => failed.into(),
+                    });
                 }
             }
         }

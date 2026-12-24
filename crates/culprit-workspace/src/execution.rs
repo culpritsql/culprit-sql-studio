@@ -802,7 +802,7 @@ impl Execution<'_> {
                     Err(error) => {
                         live.notes.push(
                             culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
-                                .render(),
+                                .into(),
                         );
                         Vec::new()
                     }

@@ -320,7 +320,7 @@ mod telemetry_model {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub session_census: Option<Box<culprit_protocol::reports::session_census_report::SessionCensusReport>>,
-        pub notes: Vec<String>,
+        pub notes: Vec<culprit_model::i18n::ReportText>,
         pub taken_at: String,
         pub sessions: Vec<Session>,
         /// The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot

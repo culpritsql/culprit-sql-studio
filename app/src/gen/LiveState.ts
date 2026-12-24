@@ -2,13 +2,14 @@
 import type { ActivityCensusRead } from "./ActivityCensusRead";
 import type { Blocking } from "./Blocking";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
+import type { ReportText } from "./ReportText";
 import type { Session } from "./Session";
 import type { SessionAction } from "./SessionAction";
 import type { SessionActionRoute } from "./SessionActionRoute";
 import type { SessionCensusReport } from "./SessionCensusReport";
 import type { WaitStat } from "./WaitStat";
 
-export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<string>, taken_at: string, sessions: Array<Session>, 
+export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<ReportText>, taken_at: string, sessions: Array<Session>, 
 /**
  * The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
  * while running nothing. Set when the read is bound to its engine (`classify_sessions`), so nothing

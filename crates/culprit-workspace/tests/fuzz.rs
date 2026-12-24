@@ -847,7 +847,7 @@ mod leak {
 
         let mut progress = QueryProgress::unobserved(LOGIN, engine.clone(), "2026-01-01T00:00:00Z".into());
         progress.statement = Some(sql.into());
-        progress.note = Some(format!("progress {VALUE}"));
+        progress.note = Some(ReportText::display_only(format!("progress {VALUE}")));
         hits.project("query-progress", label, progress, |mut progress| {
             query_progress(&mut progress, policy, roster)?;
             Ok(progress)
@@ -1553,6 +1553,19 @@ mod leak {
             disclosure::drift(&mut shared_drift, policy, policy, roster).unwrap();
             assert!(advice.incomplete, "{file}: the index advice has to miss something");
             assert!(!drift.b.unread.is_empty(), "{file}: the comparison has to miss something");
+            let why = culprit_model::message!("provider.mssql.progress.changed_request");
+            let engine = blind.snapshot.server.engine.clone();
+            let mut progress = QueryProgress::unobserved("51", engine, "2026-01-01T00:00:00Z".into());
+            progress.note = Some(why.clone().into());
+            let mut shared_progress = progress.clone();
+            query_progress(&mut shared_progress, policy, roster).unwrap();
+            let mut live: LiveState = serde_json::from_value(serde_json::json!({
+                "notes": [], "taken_at": "2026-01-01T00:00:00Z", "sessions": [], "waits": [], "session_actions": []
+            }))
+            .unwrap();
+            live.notes.push(why.into());
+            let mut shared_live = live.clone();
+            disclosure::live(&mut shared_live, policy);
             let digest = digest_in(&admitted, None, 5, 5).unwrap();
             let shared_digest = DigestView::for_publication(&admitted).unwrap().digest(None, 5, 5).unwrap();
             let [board, shared_board] = dashboards(&admitted);
@@ -1562,6 +1575,8 @@ mod leak {
                 ("drift", json(&drift), json(&shared_drift)),
                 ("digest", json(&digest), json(&shared_digest)),
                 ("dashboard", board, shared_board),
+                ("progress", json(&progress), json(&shared_progress)),
+                ("live", json(&live), json(&shared_live)),
             ] {
                 let lost = super::disclosure_both_sides::Comparison::default().differences(&whole, &shared);
                 found.extend(lost.into_iter().map(|line| format!("{file}, {record}: {line}")));

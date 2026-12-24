@@ -25,7 +25,7 @@ pub struct MssqlProgress {
     pub plan: Option<PlanWire<MssqlPlanFacts>>,
     pub nodes: Vec<NodeProgress>,
     pub command_completion: Option<CommandCompletion>,
-    pub note: Option<String>,
+    pub note: Option<culprit_model::i18n::ReportText>,
 }
 
 impl MssqlProgress {

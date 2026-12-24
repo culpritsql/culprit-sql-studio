@@ -2,20 +2,29 @@
 use super::*;
 use crate::reads::acquire::native_plan::MysqlPlan;
 use culprit_model::Counter;
-use culprit_model::{format, plan::PlanKind, t};
+use culprit_model::{
+    format,
+    i18n::{Message, ReportText},
+    message,
+    plan::PlanKind,
+    t,
+};
 
 /// What MySQL can say about a running statement, where it says no more.
-fn no_operator_progress() -> String {
-    t!("provider.mysql.progress.no_operator_progress")
+fn no_operator_progress() -> Message {
+    message!("provider.mysql.progress.no_operator_progress")
 }
 
 /// [`no_operator_progress`], when the plan it is executing couldn't be read either (the server's `error`).
-fn plan_unavailable(error: &str) -> String {
-    [no_operator_progress(), t!("provider.mysql.progress.plan_unavailable", error = error)].join(" ")
+fn plan_unavailable(error: &str) -> Message {
+    Message::paragraph(vec![
+        no_operator_progress(),
+        message!("provider.mysql.progress.plan_unavailable", error = error),
+    ])
 }
 
-fn mariadb_no_analyze() -> String {
-    t!("provider.mysql.progress.no_show_analyze")
+fn mariadb_no_analyze() -> Message {
+    message!("provider.mysql.progress.no_show_analyze")
 }
 
 #[cfg(test)]
@@ -52,17 +61,20 @@ pub(super) async fn plan<R: QueryRead>(
         return Ok(PlanEvidence::default());
     }
     if !crate::activity::live_plan_supported(flavor, version) {
-        return Ok(PlanEvidence { note: Some(mariadb_no_analyze()), ..Default::default() });
+        return Ok(PlanEvidence { note: Some(mariadb_no_analyze().into()), ..Default::default() });
     }
     let sql = crate::activity::live_plan_sql(flavor, session);
     let record = match reader.explain(&sql).await {
         Ok(record) => record,
         Err(error) if optional(&error) => {
             return Ok(PlanEvidence {
-                note: Some(match flavor {
-                    Flavor::Mysql => plan_unavailable(&error.message),
-                    Flavor::Mariadb => mariadb_no_analyze(),
-                }),
+                note: Some(
+                    match flavor {
+                        Flavor::Mysql => plan_unavailable(&error.message),
+                        Flavor::Mariadb => mariadb_no_analyze(),
+                    }
+                    .into(),
+                ),
                 ..Default::default()
             });
         }
@@ -84,7 +96,7 @@ pub(super) async fn plan<R: QueryRead>(
     ) {
         Ok(plan) => plan,
         Err(error) => {
-            return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message)), ..Default::default() });
+            return Ok(PlanEvidence { note: Some(plan_unavailable(&error.message).into()), ..Default::default() });
         }
     };
     plan.edit_portable(|plan| {
@@ -97,7 +109,7 @@ pub(super) async fn plan<R: QueryRead>(
 #[derive(Default)]
 pub(super) struct PlanEvidence {
     pub(super) plan: Option<Box<MysqlPlan>>,
-    note: Option<String>,
+    note: Option<ReportText>,
 }
 
 pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> MysqlProgress {
@@ -110,7 +122,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
     progress.current_work = Some(Box::new(snapshot));
     let Some(point) = point else {
         if progress.running.is_none() {
-            progress.note = Some(t!("provider.mysql.progress.unavailable"));
+            progress.note = Some(message!("provider.mysql.progress.unavailable").into());
         }
         return progress;
     };
@@ -142,10 +154,13 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
     }
     // A stage's native work estimate is never the completion percentage of the whole statement.
     if progress.note.is_none() && progress.phase_fraction.is_none() {
-        progress.note = Some(match flavor {
-            Flavor::Mysql => no_operator_progress(),
-            Flavor::Mariadb => mariadb_no_analyze(),
-        });
+        progress.note = Some(
+            match flavor {
+                Flavor::Mysql => no_operator_progress(),
+                Flavor::Mariadb => mariadb_no_analyze(),
+            }
+            .into(),
+        );
     }
     progress
 }
@@ -160,13 +175,13 @@ mod tests {
                      MySQL is executing, how long it has run and, for plans MySQL counts as it goes, how many rows it \
                      has examined so far. ALTER TABLE and other long statements report stage progress when \
                      performance_schema stage events are on.";
-        assert_eq!(no_operator_progress(), mysql);
+        assert_eq!(no_operator_progress().render(), mysql);
         assert_eq!(
-            plan_unavailable("Unknown thread id: 42"),
+            plan_unavailable("Unknown thread id: 42").render(),
             format!("{mysql} Its plan couldn't be shown: Unknown thread id: 42")
         );
         assert_eq!(
-            mariadb_no_analyze(),
+            mariadb_no_analyze().render(),
             "MariaDB reports a running statement's operators through SHOW ANALYZE, which needs MariaDB 10.9 or newer. \
              Culprit shows how long it has run and, for plans MariaDB counts as it goes, how many rows it has examined \
              so far."

@@ -316,7 +316,7 @@ pub struct MysqlProgress {
     pub nodes: Vec<culprit_model::actual::NodeProgress>,
     pub phase: Option<String>,
     pub phase_fraction: Option<f64>,
-    pub note: Option<String>,
+    pub note: Option<culprit_model::i18n::ReportText>,
     pub current_work: Option<Box<MysqlCurrentRequestRead>>,
     pub session_context: Option<Box<culprit_protocol::activity::SessionProgressContext>>,
 }
