@@ -3099,6 +3099,7 @@ keys = [
   "ui.health.signals",
   "ui.health.since_start",
   "ui.health.slot_holds",
+  "ui.health.slot_holds_unknown",
   "ui.health.version_store",
   "ui.indexes.captured",
   "ui.indexes.clustered",

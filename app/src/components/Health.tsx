@@ -29,7 +29,6 @@ const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, good: 2, info
 function OpenTransactionCard({ txn, status }: { txn: OpenTransaction; status: SignalStatus }) {
   // A replication slot has no start time: how far it holds the horizon back is what tells.
   const slot = txn.holder === "replication-slot";
-  const behind = txn.xid_age ?? 0;
   const session = <b>{txn.session}</b>;
   const long = status === "bad" || status === "watch";
   return (
@@ -38,7 +37,9 @@ function OpenTransactionCard({ txn, status }: { txn: OpenTransaction; status: Si
       <div>
         <div className="open-txn-title">
           {slot
-            ? tx("ui.health.slot_holds", { cleanup: txn.catalog_only ? "catalog" : "all", count: Math.round(behind) }, { slot: session })
+            ? txn.xid_age == null
+              ? tx("ui.health.slot_holds_unknown", { cleanup: txn.catalog_only ? "catalog" : "all" }, { slot: session })
+              : tx("ui.health.slot_holds", { cleanup: txn.catalog_only ? "catalog" : "all", count: Math.round(txn.xid_age) }, { slot: session })
             : txn.holder === "prepared-transaction"
               ? tx("ui.health.oldest_prepared", { duration: duration(txn.seconds * 1000) }, { session })
               : tx("ui.health.oldest_open", { duration: duration(txn.seconds * 1000) }, { session })}
@@ -196,9 +197,16 @@ function ResourceChart({ label, qualification, signal, times, values }: { label:
   const to = times[times.length - 1]!;
   const x = (time: number) => ((time - from) / Math.max(1, to - from)) * VW;
   const y = (v: number) => VH - (Math.min(100, Math.max(0, v)) / 100) * VH;
-  const points = values.map((v, i) => (v == null ? null : [x(times[i]!), y(v)] as const)).filter((p): p is readonly [number, number] => p != null);
-  const line = points.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
-  const area = `${line}L${points[points.length - 1]![0]},${VH}L${points[0]![0]},${VH}Z`;
+  // A sample that wasn't read leaves a gap: nobody knows the load between its neighbours.
+  const runs: (readonly [number, number])[][] = [[]];
+  values.forEach((v, i) => {
+    if (v != null) runs[runs.length - 1]!.push([x(times[i]!), y(v)]);
+    else if (runs[runs.length - 1]!.length) runs.push([]);
+  });
+  const drawn = runs.filter((run) => run.length > 0);
+  const path = (run: (readonly [number, number])[]) => run.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
+  const line = drawn.map((run) => (run.length > 1 ? path(run) : `${path(run)}h0`)).join("");
+  const area = drawn.map((run) => `${path(run)}L${run[run.length - 1]![0]},${VH}L${run[0]![0]},${VH}Z`).join("");
   const limit = signal?.limit;
   const peakIndex = values.reduce<number>((best, v, i) => (v != null && v > (values[best] ?? -1) ? i : best), 0);
   const peak = values[peakIndex] ?? 0;

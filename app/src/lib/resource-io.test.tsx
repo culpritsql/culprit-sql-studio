@@ -58,3 +58,13 @@ test("a chart draws the limit and says the share that came with its signal, and 
   expect(without).not.toContain('class="limit');
   expect(without).toContain("recorded peak 99%");
 });
+
+test("a sample that wasn't read leaves a gap in the line and in the area", () => {
+  const read = samples("data-files");
+  const missing = { ...read[0]!, at: "2020-01-01T06:01:00Z", data_io_pct: null };
+  const after = read.map((sample) => ({ ...sample, at: sample.at.replace("06:00", "06:02") }));
+  const html = renderToStaticMarkup(<ResourceCharts samples={[...read, missing, ...after]} signals={[]} />);
+  const path = (name: string) => html.match(new RegExp(`class="${name}" d="([^"]+)"`))![1]!;
+  expect(path("line").match(/M/g)?.length).toBe(2);
+  expect(path("area").match(/Z/g)?.length).toBe(2);
+});

@@ -1321,6 +1321,7 @@
   "ui.health.signals": "Health signals",
   "ui.health.since_start": "“Since start” covers {duration} since {engine} started or its statistics were reset.",
   "ui.health.slot_holds": "Replication slot {slot} holds {cleanup, select, catalog {system-catalog cleanup} other {cleanup}} back by {count, plural, one {# transaction} other {# transactions}}",
+  "ui.health.slot_holds_unknown": "Replication slot {slot} holds {cleanup, select, catalog {system-catalog cleanup} other {cleanup}} back; how far isn't known",
   "ui.health.status.bad": "Needs attention",
   "ui.health.status.good": "Healthy",
   "ui.health.status.watch": "Worth a look",
