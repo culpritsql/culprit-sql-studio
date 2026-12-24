@@ -34,4 +34,9 @@ idle_in_transaction?: Array<string>,
 /**
  * Someone who waits for a lock may be missing from `blocking`, so no chains doesn't mean that nobody waits.
  */
-blocking_incomplete: boolean, };
+blocking_incomplete: boolean, 
+/**
+ * The one part the engine's read says itself: its notes are about something else than who waits for whom.
+ * Without it, a note means that a waiting session may be missing.
+ */
+notes_beside_blocking?: boolean, };

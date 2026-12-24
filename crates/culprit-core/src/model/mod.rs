@@ -321,6 +321,18 @@ mod telemetry_model {
         /// Someone who waits for a lock may be missing from `blocking`, so no chains doesn't mean that nobody waits.
         #[serde(default)]
         pub blocking_incomplete: bool,
+        /// The one part the engine's read says itself: its notes are about something else than who waits for whom.
+        /// Without it, a note means that a waiting session may be missing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        pub notes_beside_blocking: bool,
+    }
+
+    impl FinishedRead {
+        /// For a read whose notes never concern blocking.
+        pub fn notes_beside_blocking() -> Self {
+            Self { notes_beside_blocking: true, ..Self::default() }
+        }
     }
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -363,7 +375,8 @@ mod telemetry_model {
                 })
                 .map(|session| session.id.clone())
                 .collect();
-            self.finished = FinishedRead { idle_in_transaction, blocking_incomplete: self.blocking_incomplete() };
+            self.finished.blocking_incomplete = self.blocking_incomplete();
+            self.finished.idle_in_transaction = idle_in_transaction;
         }
 
         /// How many sessions wait for another one. Every answer about live sessions gives this number.
@@ -371,11 +384,12 @@ mod telemetry_model {
             self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
         }
 
-        /// Whether someone who waits may be missing: the read has limitations, or a session waits for a lock and the
+        /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits for a lock and the
         /// read names no other session that holds it.
         pub fn blocking_incomplete(&self) -> bool {
             let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
-            !self.notes.is_empty() || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
+            let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
+            limited || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
         }
 
         pub fn action_request_in(

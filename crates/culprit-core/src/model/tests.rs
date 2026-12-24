@@ -34,13 +34,17 @@ fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
         "session_actions_note": null, "blocking": null, "sessions": []
     }))
     .unwrap();
-    let mut published = || {
+    let published = |live: &mut LiveState| {
         live.finish_read(profile);
-        let said = serde_json::to_value(&live).unwrap()["blocking_incomplete"].clone();
-        live.notes.clear();
-        said
+        serde_json::to_value(live).unwrap()["blocking_incomplete"].clone()
     };
-    assert_eq!([published(), published()], [true, false]);
+    assert_eq!(published(&mut live), true);
+    // ClickHouse always says which queries it shows, and SQL Server that some statement texts are missing.
+    live.finished = super::FinishedRead::notes_beside_blocking();
+    assert_eq!(published(&mut live), false, "the note is about something else");
+    let session = serde_json::json!({"id": "7", "state": "active", "waiting_on_lock": true});
+    live.sessions = vec![serde_json::from_value(session).unwrap()];
+    assert_eq!(published(&mut live), true, "nobody is named for this wait");
 }
 
 #[test]

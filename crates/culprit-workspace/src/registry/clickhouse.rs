@@ -156,7 +156,7 @@ impl Provider for ClickHouseBinding {
             })
             .collect();
         Ok(LiveState {
-            finished: Default::default(),
+            finished: culprit_core::model::FinishedRead::notes_beside_blocking(),
             taken_at: read.taken_at,
             sessions,
             notes: read.notes,
