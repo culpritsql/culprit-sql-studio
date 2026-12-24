@@ -280,6 +280,24 @@ mod tests {
     use super::*;
     use crate::i18n::MessageValue;
     use crate::identity::{BaselinePurpose, NativeActivityIdentity};
+
+    /// A server's own word is shown, also one that only a later version has. What can carry a value of a query isn't.
+    #[test]
+    fn a_state_word_has_at_most_64_letters_and_marks_but_no_value() {
+        for (text, shown) in [
+            ("NOT SYNCHRONIZING", true),
+            ("idle in transaction (aborted)", true),
+            ("read-only_replica", true),
+            (&"a".repeat(64), true),
+            (&"a".repeat(65), false),
+            ("suspended 7", false),
+            ("waiting for 'acme'", false),
+            ("(aborted)", false),
+            ("", false),
+        ] {
+            assert_eq!(is_state_word(text), shown, "{text}");
+        }
+    }
     use crate::measurement::CounterUnit;
     use crate::native_counters::{CounterNature, MeasurementValue, NativeCounterSample};
     use crate::{EngineId, MeasurementScope};

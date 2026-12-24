@@ -221,4 +221,15 @@ mod tests {
             ["db-note", "cloud-note"]
         );
     }
+
+    /// That the server has no check on record was observed too, and another source doesn't replace it.
+    #[test]
+    fn a_missing_record_of_an_integrity_check_is_an_observation_that_a_merge_keeps() {
+        let unrecorded = |days| PostureSnapshot { days_without_integrity_check: Some(days), ..Default::default() };
+        assert!(unrecorded(400.0).has_any_observation());
+        let mut merged = PostureSnapshot::default();
+        merged.merge(unrecorded(400.0));
+        merged.merge(unrecorded(3.0));
+        assert_eq!(merged, unrecorded(400.0));
+    }
 }
