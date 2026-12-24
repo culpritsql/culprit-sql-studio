@@ -297,7 +297,6 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let owner = scope.registration(wire.engine_id())?;
     let mut redacted = PlanWire::from_parts(redact::portable(input), wire.native().cloned())?;
     redacted.redact_native(owner.policy)?;
-    redacted.facts_mut().constants_redacted = true;
     if let Some(recorded) = &wire.insights {
         let context = PlanViewContext { measurement: None, runs: None, insights: None };
         let insights = insights::with_owner(&redacted, owner, &context, Some(recorded))?;

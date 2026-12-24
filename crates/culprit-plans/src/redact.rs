@@ -332,6 +332,7 @@ pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
             portable.facts.statement_hints = None;
         }
         let f = &mut portable.facts;
+        f.constants_redacted = true;
         f.memory_grant_feedback = f.memory_grant_feedback.take().filter(|feedback| feedback.is_valid());
         f.flavor = f.flavor.as_deref().and_then(|v| policy.plan.declared_fact("flavor", v));
         f.server_version = f
