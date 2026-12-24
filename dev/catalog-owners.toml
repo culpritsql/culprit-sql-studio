@@ -211,6 +211,7 @@ keys = [
   "check.connection_churn.detail.mssql",
   "check.connection_churn.detail.pooled_reuse",
   "check.connection_churn.fix.mssql",
+  "check.missing_index.condition",
   "check.missing_index.fix.literal_include",
   "check.missing_index.fix.literal_index",
   "check.missing_index.fix.literal_nothing",

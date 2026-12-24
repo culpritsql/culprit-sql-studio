@@ -103,7 +103,7 @@ fn oversized_grant(cx: &Cx, granted: f64, used: f64) -> Draft {
             .facts()
             .memory_grant_warning
             .as_ref()
-            .map(|warning| message!("insight.memory_grant.oversized.warned", warning = warning)),
+            .map(|warning| message!("insight.memory_grant.oversized.warned", warning = MessageValue::name(warning))),
     );
     draft.fix = message!("insight.memory_grant.oversized.fix");
     draft.verify = message!("insight.memory_grant.oversized.verify");

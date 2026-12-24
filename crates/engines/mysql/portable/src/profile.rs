@@ -854,7 +854,7 @@ fn counter_start_override(server: ServerPolicyInput<'_>) -> Option<culprit_model
 }
 
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mysql", verb = verb)
+    t!("queries.many_keys.mysql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {

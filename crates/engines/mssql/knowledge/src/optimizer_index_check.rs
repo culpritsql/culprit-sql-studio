@@ -136,8 +136,12 @@ enum Remainder {
     Index { keys: Vec<String>, include: Vec<String> },
 }
 
+/// Each condition is a sentence of its own, so that a shared copy keeps the column and hides the value, also in a list.
 fn condition_literals(conditions: &[(String, String)]) -> String {
-    format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
+    let condition = |(column, value): &(String, String)| {
+        t!("check.missing_index.condition", expression = format!("{column} = {value}"))
+    };
+    format::list(&conditions.iter().map(condition).collect::<Vec<_>>())
 }
 
 impl<'a> FilteredIndex<'a> {

@@ -114,9 +114,18 @@ pub fn last_hours(w: &mut culprit_core::Workload, hours: f64) {
     w.window_start = w.window_end.as_deref().and_then(epoch_seconds).map(|end| iso_from_epoch(end - hours * 3600.0));
 }
 
+/// A shared copy hides a plain text that no list calls a name, and nobody would notice. So every finding whose words a
+/// test reads is asked for one: its name goes on the list, or on the list of what is withheld, with the reason.
+#[track_caller]
+fn assert_sorted(f: &culprit_core::Finding) {
+    let unsorted = culprit_check_kit::test_support::unsorted_arguments(&f.facts.base.messages);
+    assert!(unsorted.is_empty(), "{}: {}", f.id, unsorted.join("\n"));
+}
+
 /// Everything a finding says, one line each (title with its grade, summary, impact, metrics, query notes, fix, verify,
 /// caveats): what a test pins word for word, so a check's English can't change when its words move to the catalog.
 pub fn words(engine: &culprit_model::EngineId, f: &culprit_core::Finding) -> String {
+    assert_sorted(f);
     let mut out = vec![format!("{} · {:?} · {:?}", f.title, f.severity, f.confidence), f.summary.clone()];
     out.push(format!("impact: {}", f.impact.label));
     for m in &f.metrics {

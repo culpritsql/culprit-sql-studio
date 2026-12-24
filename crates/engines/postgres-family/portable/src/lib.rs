@@ -388,7 +388,7 @@ pub fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 pub fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.postgres", verb = verb)
+    t!("queries.many_keys.postgres", verb = culprit_model::format::name(verb))
 }
 
 pub fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {

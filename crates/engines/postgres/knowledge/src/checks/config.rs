@@ -381,7 +381,7 @@ fn words<P, C, V, W>(
         }
         Case::WalBuffers { full, current } => {
             let current = match current {
-                Some(current) => current.to_string(),
+                Some(current) => format::name(current),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
             let change =

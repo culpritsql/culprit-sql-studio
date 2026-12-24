@@ -900,7 +900,7 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
 }
 
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mssql", verb = verb)
+    t!("queries.many_keys.mssql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(_: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {

@@ -140,8 +140,9 @@ pub fn without_a_recipe<Facts>(finding: &Finding<Facts>, messages: &FindingMessa
 
 /// Text arguments that a shared copy withholds, and why. Every other argument names something or has a type.
 pub const WITHHELD_ARGUMENTS: &[(&str, &str)] = &[
+    ("bound", "the end of a partition is a value of its key"),
     ("context", "the parameters that a plan was compiled with are values"),
-    ("literals", "a statement's constants are values"),
+    ("date", "only the day on which a partition ends is a plain text, and it's a value of its key"),
 ];
 
 /// Text arguments that neither [`shows_argument`] nor [`WITHHELD_ARGUMENTS`] knows, which a number without a type also
@@ -152,17 +153,20 @@ pub fn unsorted_arguments(messages: &FindingMessages) -> Vec<String> {
         _ => None,
     });
     let own = [&messages.title, &messages.summary, &messages.fix_summary].into_iter().flatten();
+    own.chain(&messages.verify).chain(&messages.other).chain(texts).flat_map(unsorted_in).collect()
+}
+
+/// As [`unsorted_arguments`], for one sentence.
+pub fn unsorted_in(recipe: &Message) -> Vec<String> {
     let mut unsorted = Vec::new();
-    for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
-        redact_message_with(&mut recipe.clone(), &mut |name, value| {
-            let withheld = WITHHELD_ARGUMENTS.iter().any(|(withheld, _)| *withheld == name);
-            if !withheld && !value.is_empty() && !shows_argument(name) {
-                let said = recipe.render();
-                unsorted.push(format!("is {name} = {value} a name, a value or a number for `format` in {said:?}?"));
-            }
-            value.to_owned()
-        });
-    }
+    redact_message_with(&mut recipe.clone(), &mut |name, value| {
+        let withheld = WITHHELD_ARGUMENTS.iter().any(|(withheld, _)| *withheld == name);
+        if !withheld && !value.is_empty() && !shows_argument(name) {
+            let said = recipe.render();
+            unsorted.push(format!("is {name} = {value} a name, a value or a number for `format` in {said:?}?"));
+        }
+        value.to_owned()
+    });
     unsorted
 }
 

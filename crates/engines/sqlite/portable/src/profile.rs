@@ -510,7 +510,7 @@ fn wait_report_scope_and_source(_period: WaitPolicyPeriod<'_>, _attributed: bool
 }
 
 fn many_keys_phrase(verb: &str) -> String {
-    t!("queries.many_keys.mysql", verb = verb)
+    t!("queries.many_keys.mysql", verb = culprit_model::format::name(verb))
 }
 
 fn sequence_allocation_advice(_server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {

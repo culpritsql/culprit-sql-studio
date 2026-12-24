@@ -40,6 +40,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
 
 /// Everything a finding says, one line a part.
 fn words(f: &Finding) -> String {
+    super::assert_sorted(f);
     let mut out = vec![
         format!("{} · {:?} · {:?} · {:?}", f.id, f.severity, f.confidence, f.actionability),
         format!("title: {}", f.title),

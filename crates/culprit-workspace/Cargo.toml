@@ -146,6 +146,7 @@ libc = "0.2"
 
 [dev-dependencies]
 flate2.workspace = true
+culprit-check-kit = { workspace = true, features = ["test-support"] }
 tokio-util.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-collector.workspace = true

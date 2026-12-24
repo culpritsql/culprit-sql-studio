@@ -36,6 +36,12 @@ fn words(dir: &str) -> String {
         .unwrap()
         .items
         {
+            // A shared copy hides a text without a recipe, and a plain text that no list calls a name.
+            for text in [&i.title, &i.detail, &i.fix, &i.verify].into_iter().filter(|text| !text.is_empty()) {
+                let recipe = text.source().unwrap_or_else(|| panic!("{name}: {} has no recipe for {text:?}", i.rule));
+                let unsorted = culprit_check_kit::test_support::unsorted_in(recipe);
+                assert!(unsorted.is_empty(), "{name}: {}", unsorted.join("\n"));
+            }
             let _ = writeln!(out, "[{}] {}", i.rule, i.title);
             let _ = writeln!(out, "  detail: {}", i.detail);
             let _ = writeln!(out, "  fix: {}", i.fix);

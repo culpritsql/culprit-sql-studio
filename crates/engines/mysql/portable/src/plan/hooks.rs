@@ -185,7 +185,9 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 .join(", ")
         }) {
             Some(keys) => {
-                d.title = recipe(|| t!("insight.join_buffer.title_possible", table = &leaf, how = &how));
+                d.title = recipe(|| {
+                    t!("insight.join_buffer.title_possible", table = &leaf, how = culprit_model::format::name(&how))
+                });
                 d.detail = message!(
                     "insight.join_buffer.detail_possible",
                     keys = &keys,
@@ -214,7 +216,8 @@ fn join_buffer(cx: &Context<'_>) -> Vec<InsightDraft> {
                 if before.is_some_and(|outer| outer * 10.0 >= rows_read(n)) {
                     continue;
                 }
-                d.title = recipe(|| t!("insight.join_buffer.title", table = &leaf, how = &how));
+                d.title =
+                    recipe(|| t!("insight.join_buffer.title", table = &leaf, how = culprit_model::format::name(&how)));
                 d.detail =
                     message!("insight.join_buffer.detail", table = &leaf, n = read, rows = MessageValue::Count(read));
                 d.fix = message!(

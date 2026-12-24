@@ -19,6 +19,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<OwnedFinding> {
 
 /// Everything a finding says, a field a line.
 fn words((engine, f): &OwnedFinding) -> String {
+    super::assert_sorted(f);
     let mut out = vec![
         format!("id: {}", f.id),
         format!("title: {}", f.title),

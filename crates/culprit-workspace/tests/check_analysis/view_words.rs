@@ -2,6 +2,7 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
+use culprit_check_kit::test_support::unsorted_in;
 use culprit_core::{IndexStat, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::drift::Drift;
@@ -102,6 +103,12 @@ fn names(v: &[&str]) -> Vec<String> {
 
 /// Everything the advisor says, one line a part, for the tables `only` names (every table when empty).
 fn advice_words(a: &IndexAdvice, only: &[&str]) -> String {
+    let (candidates, cleanups, tables) = (&a.candidates, &a.cleanups, &a.tables);
+    let said = (candidates.iter().flat_map(|c| [&c.reason].into_iter().chain(&c.write_cost).chain(&c.verify)))
+        .chain(cleanups.iter().flat_map(|c| [&c.reason].into_iter().chain(&c.caveats)))
+        .chain(tables.iter().map(|t| &t.reason));
+    let unsorted: Vec<_> = said.filter_map(|text| text.source()).flat_map(unsorted_in).collect();
+    assert!(unsorted.is_empty(), "{}", unsorted.join("\n"));
     let shown = |table: &str| only.is_empty() || only.contains(&table);
     let mut out = vec![format!("counters: {}", a.counters)];
     for c in a.candidates.iter().filter(|c| shown(&c.table)) {

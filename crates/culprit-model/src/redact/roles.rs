@@ -14,6 +14,7 @@ use crate::{REDACTED_PLACEHOLDER, without_secrets};
 /// under them is a number, a sentence of ours or a [`MessageValue::Word`].
 pub const NAMES: &[&str] = &[
     "ability",
+    "add",
     "brin",
     "by",
     "capability",
@@ -21,6 +22,7 @@ pub const NAMES: &[&str] = &[
     "checks",
     "child",
     "child_type",
+    "children",
     "class",
     "cluster",
     "code",
@@ -32,21 +34,30 @@ pub const NAMES: &[&str] = &[
     "data_type",
     "destination",
     "engine",
+    "equality",
     "event",
     "fast",
     "field",
+    "filegroup",
     "first",
     "fk_columns",
     "foreign_key",
     "format",
     "from",
+    "function",
     "group",
     "handle",
     "head",
+    "held",
+    "id",
+    "ids",
     "include",
     "index",
+    "index_keys",
     "indexes",
     "inner",
+    "input",
+    "input_column",
     "instance",
     "keeper",
     "keeper_keys",
@@ -54,14 +65,20 @@ pub const NAMES: &[&str] = &[
     "keys",
     "kind",
     "label",
+    "lacking",
+    "large",
     "last",
     "lead",
+    "leaf",
+    "library",
     "lock",
     "log",
+    "missing",
     "mode",
     "name",
     "names",
     "native",
+    "native_type",
     "new",
     "object",
     "objects",
@@ -73,17 +90,23 @@ pub const NAMES: &[&str] = &[
     "outer",
     "owners",
     "param",
+    "parameter",
     "parent",
     "parent_column",
     "parent_table",
     "parent_type",
+    "parents",
+    "part",
     "permission",
     "plan",
     "platform",
     "product",
     "query",
+    "range",
     "region",
     "rule",
+    "second",
+    "seeks",
     "server",
     "service",
     "setting",
@@ -91,17 +114,20 @@ pub const NAMES: &[&str] = &[
     "slow",
     "source",
     "stage",
+    "starts_with",
     "state",
     "status",
     "subject",
     "table",
     "tables",
     "target",
+    "thread",
     "to",
     "used",
     "version",
     "view",
     "wait",
+    "wanted",
     "wider",
     "wider_keys",
     "zone",
@@ -109,7 +135,8 @@ pub const NAMES: &[&str] = &[
 
 /// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The values
 /// that a type lists are schema.
-const WHOLE: &[&str] = &["by", "child_type", "column_type", "data_type", "native", "parent_type", "source"];
+const WHOLE: &[&str] =
+    &["by", "child_type", "column_type", "data_type", "id", "native", "native_type", "parent_type", "source"];
 
 /// Names of a query. A text whose recipe is lost can be the whole statement instead, such as `SET app.tenant = 7`.
 const QUERIES: &[&str] = &["handle", "label", "query"];
@@ -123,7 +150,7 @@ const CONTROL: &[&str] =
 const STATEMENTS: &[&str] = &["definition", "definitions", "sample", "sql", "statement"];
 
 /// Arguments that hold a part of a statement, such as a condition.
-const FRAGMENTS: &[&str] = &["definition_a", "definition_b", "expression", "filter", "hint", "predicate"];
+const FRAGMENTS: &[&str] = &["condition", "definition_a", "definition_b", "expression", "filter", "hint", "predicate"];
 
 /// The parameters that a statement declares. They're shown whole when they are nothing but names and types.
 const PARAMETERS: &[&str] = &["declaration", "declarations", "parameters"];
@@ -420,7 +447,7 @@ mod tests {
     #[test]
     fn a_type_is_shown_whole_and_an_index_on_an_expression_without_its_value() {
         let shown = |role, value| shown_argument(role, value, &TEST_GRAMMAR);
-        for role in ["child_type", "column_type", "data_type", "native", "parent_type"] {
+        for role in ["child_type", "column_type", "data_type", "id", "native", "native_type", "parent_type"] {
             for data_type in ["varchar(36)", "enum('new','paid')"] {
                 assert_eq!(shown(role, data_type).as_deref(), Some(data_type), "{role}");
             }

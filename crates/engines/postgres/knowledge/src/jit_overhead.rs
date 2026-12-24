@@ -206,7 +206,7 @@ fn words(
             ran = case.burst.as_ref().and_then(Cadence::when).unwrap_or_else(|| window_words(case.workload))
         ),
         match case.threshold {
-            Some(threshold) => t!("check.jit_overhead.summary.threshold", threshold = threshold),
+            Some(threshold) => t!("check.jit_overhead.summary.threshold", threshold = format::name(threshold)),
             None => t!("check.jit_overhead.summary.threshold_unread"),
         },
         t!("check.jit_overhead.summary.pays_off"),

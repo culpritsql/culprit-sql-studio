@@ -40,7 +40,12 @@ pub fn log_next_waits(
     let on = if already { "yes" } else { "no" };
     let logs = match threshold.as_deref() {
         Some(threshold) => {
-            t!("support.lock_holder.postgres.logs_slow", on = on, deadlock = deadlock, threshold = threshold)
+            t!(
+                "support.lock_holder.postgres.logs_slow",
+                on = on,
+                deadlock = deadlock,
+                threshold = culprit_model::format::name(threshold)
+            )
         }
         None => t!("support.lock_holder.postgres.logs", on = on, deadlock = deadlock),
     };
