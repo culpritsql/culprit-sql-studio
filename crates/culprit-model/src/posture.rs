@@ -169,6 +169,32 @@ mod tests {
     }
 
     #[test]
+    fn each_value_alone_is_an_observation() {
+        let empty = PostureSnapshot::default;
+        assert!(!empty().has_any_observation());
+        for (field, alone) in [
+            ("public_network_access", PostureSnapshot { public_network_access: Some(false), ..empty() }),
+            ("private_endpoint_only", PostureSnapshot { private_endpoint_only: Some(false), ..empty() }),
+            ("tls_enforced", PostureSnapshot { tls_enforced: Some(false), ..empty() }),
+            ("min_tls_version", PostureSnapshot { min_tls_version: Some("1.2".into()), ..empty() }),
+            ("unencrypted_sessions", PostureSnapshot { unencrypted_sessions: Some(0), ..empty() }),
+            ("password_auth_enabled", PostureSnapshot { password_auth_enabled: Some(false), ..empty() }),
+            ("auditing_enabled", PostureSnapshot { auditing_enabled: Some(false), ..empty() }),
+            ("exported_log_types", PostureSnapshot { exported_log_types: Some(Vec::new()), ..empty() }),
+            ("backup_retention_days", PostureSnapshot { backup_retention_days: Some(0), ..empty() }),
+            ("last_full_backup_days", PostureSnapshot { last_full_backup_days: Some(0.0), ..empty() }),
+            ("days_without_full_backup", PostureSnapshot { days_without_full_backup: Some(0.0), ..empty() }),
+            ("last_integrity_check_days", PostureSnapshot { last_integrity_check_days: Some(0.0), ..empty() }),
+            (
+                "coverage_notes",
+                PostureSnapshot { coverage_notes: vec![crate::LocalizedText::engine("note")], ..empty() },
+            ),
+        ] {
+            assert!(alone.has_any_observation(), "{field}");
+        }
+    }
+
+    #[test]
     fn merge_combines_db_and_cloud_posture_without_overwriting_existing_observations() {
         let mut db = PostureSnapshot {
             unencrypted_sessions: Some(2),

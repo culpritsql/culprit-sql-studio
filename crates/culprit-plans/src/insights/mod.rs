@@ -931,6 +931,20 @@ mod tests {
         assert_eq!(judge(Some(1.0), runs(Some(1.0), 4.0)), CheapPlanRuns::Cheap);
     }
 
+    /// PostgreSQL estimates that an update returns no rows. What feeds it says how many it was planned to change.
+    #[test]
+    fn a_change_is_compared_with_the_rows_that_feed_it() {
+        let judge = |op, kind| {
+            let fed = step(2, "Index Scan", NodeKind::Seek, Some(5_000.0), Vec::new());
+            with_input(step(1, op, kind, Some(0.0), vec![fed]), |plan| {
+                cheap_plan_runs_with_context(plan, Some(&runs(Some(5_000.0), 10.0)))
+            })
+        };
+        assert_eq!(judge("Update", NodeKind::Modify), CheapPlanRuns::Cheap);
+        let more = CheapPlanRuns::MoreRows { expected: 1.0, rows: 5_000.0 };
+        assert_eq!(judge("Aggregate", NodeKind::Aggregate), more);
+    }
+
     #[test]
     fn a_nested_loop_is_blamed_only_on_an_estimate_that_the_plan_states() {
         let blamed = |estimate| {

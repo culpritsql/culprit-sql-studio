@@ -278,3 +278,18 @@ fn findings_are_settled_and_ranked() {
     let order: Vec<_> = found.iter().map(|finding| finding.subject.name.as_str()).collect();
     assert_eq!(order, ["app.high", "app.costly", "app.low", "app.past"]);
 }
+
+/// A last run that is only the first scan says nothing about when the statement stopped. That matters for history alone.
+#[test]
+fn only_a_finding_about_the_past_can_end_at_the_first_scan() {
+    let first = culprit_model::UtcInstant::parse(ScanFixture::WINDOW_START).unwrap();
+    let later = culprit_model::UtcInstant::parse(ScanFixture::TAKEN_AT).unwrap();
+    for (inactive, last_seen, expected) in
+        [(true, Some(&first), true), (true, Some(&later), false), (true, None, false), (false, Some(&first), false)]
+    {
+        let mut found = vec![finding("one", "orders")];
+        (found[0].inactive, found[0].last_seen) = (inactive, last_seen.cloned());
+        finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding, |last| last == first.as_str());
+        assert_eq!(found[0].facts.last_seen_by_first_scan, expected, "{inactive} {last_seen:?}");
+    }
+}
