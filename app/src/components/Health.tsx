@@ -12,7 +12,7 @@ import { findingStatus, transactionState, worstFinding } from "../lib/health";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { sectionBody } from "../lib/report-sections";
-import { svgPoint } from "../lib/svg";
+import { svgSeries } from "../lib/svg";
 import { isHistoricalSignalScope } from "../lib/waits";
 import { Replication, StorageLatency } from "./BeyondTime";
 import { HealthEvidence, type HealthPresentation, hasSharedEvidence, hasSharedReadIssue, readSharedHealth } from "./HealthEvidence";
@@ -197,16 +197,7 @@ function ResourceChart({ label, qualification, signal, times, values }: { label:
   const to = times[times.length - 1]!;
   const x = (time: number) => ((time - from) / Math.max(1, to - from)) * VW;
   const y = (v: number) => VH - (Math.min(100, Math.max(0, v)) / 100) * VH;
-  // A sample that wasn't read leaves a gap: nobody knows the load between its neighbours.
-  const runs: (readonly [number, number])[][] = [[]];
-  values.forEach((v, i) => {
-    if (v != null) runs[runs.length - 1]!.push([x(times[i]!), y(v)]);
-    else if (runs[runs.length - 1]!.length) runs.push([]);
-  });
-  const drawn = runs.filter((run) => run.length > 0);
-  const path = (run: (readonly [number, number])[]) => run.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
-  const line = drawn.map((run) => (run.length > 1 ? path(run) : `${path(run)}h0`)).join("");
-  const area = drawn.map((run) => `${path(run)}L${run[run.length - 1]![0]},${VH}L${run[0]![0]},${VH}Z`).join("");
+  const { line, area } = svgSeries(values.map((value, i) => ({ at: times[i]!, value })), { x, y, floor: VH });
   const limit = signal?.limit;
   const peakIndex = values.reduce<number>((best, v, i) => (v != null && v > (values[best] ?? -1) ? i : best), 0);
   const peak = values[peakIndex] ?? 0;

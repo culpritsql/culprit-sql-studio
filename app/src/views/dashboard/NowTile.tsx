@@ -5,8 +5,7 @@ import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
 import { api, errorMessage, type ApiError } from "../../lib/api";
 import { when } from "../../lib/format";
-import type { Sample } from "../../lib/live-census";
-import { svgLine, svgPoint } from "../../lib/svg";
+import { appendSample, type Sample, sampledSeries } from "../../lib/live-census";
 import { t } from "../../lib/i18n";
 import { pollResource } from "../../lib/use-resource";
 import { usePollClock } from "../../lib/use-poll-clock";
@@ -15,8 +14,8 @@ import { Detail, Frame, metricText, metricValue } from "./Tiles";
 
 /** Sessions are read this often while the dashboard is on screen; never while the window is hidden. */
 const REFRESH_MS = 5000;
-/** Five minutes of reads for the activity line. */
-const HISTORY = Math.round((5 * 60 * 1000) / REFRESH_MS);
+/** The activity line shows this much time. */
+const HISTORY_MS = 5 * 60 * 1000;
 
 export type LiveNow = {
   dashboard: DashboardModel | null;
@@ -65,7 +64,7 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
           const blocked = tile?.metrics.find((m) => m.key === "blocked")?.value ?? null;
           setRead((old) => {
             const previous = old?.selection === selection ? old.history : [];
-            const history = next.live && active != null ? [...previous.slice(-(HISTORY - 1)), { at: Date.now(), active, blocked }] : previous;
+            const history = next.live && active != null ? appendSample(previous, { at: Date.now(), active, blocked }, HISTORY_MS) : previous;
             return { scope, selection, view: next, error: null, history };
           });
           if (next.error?.code === "unsupported") return "stop";
@@ -150,8 +149,8 @@ export function NowTile({ tile, live, sessions }: { tile: Tile; live: LiveNow; s
 }
 
 /** Running sessions over the last few minutes, blocked ones on top. */
-function Activity({ samples }: { samples: Sample[] }) {
-  const span = Math.round((HISTORY * REFRESH_MS) / 60000);
+export function Activity({ samples }: { samples: Sample[] }) {
+  const span = Math.round(HISTORY_MS / 60000);
   if (samples.length < 2) {
     return (
       <>
@@ -163,26 +162,26 @@ function Activity({ samples }: { samples: Sample[] }) {
   const w = 200;
   const h = 34;
   const peak = Math.max(2, ...samples.map((s) => s.active)) * 1.25;
-  const x = (i: number) => (i / (HISTORY - 1)) * w;
   // The newest read sits at the right edge; history grows leftward as it fills.
-  const offset = HISTORY - samples.length;
+  const newest = samples.at(-1)!.at, oldest = samples[0]!.at;
+  const x = (at: number) => w - ((newest - at) / HISTORY_MS) * w;
   const y = (v: number) => h - 2 - (v / peak) * (h - 4);
-  const line = (key: "active" | "blocked") => svgLine(samples.map((s) => s[key]), (i) => x(i + offset), y);
-  const area = `${line("active")}L${svgPoint(x(HISTORY - 1), h)}L${svgPoint(x(offset), h)}Z`;
+  const drawn = (key: "active" | "blocked") => sampledSeries(samples, key, REFRESH_MS, { x, y, floor: h });
+  const active = drawn("active");
   const blocked = samples.some((s) => s.blocked != null && s.blocked > 0);
-  const minutes = Math.max(1, Math.round((samples.length * REFRESH_MS) / 60000));
-  const filling = offset > 0;
+  const minutes = Math.max(1, Math.round((newest - oldest + REFRESH_MS) / 60000));
+  const filling = newest - oldest + 3 * REFRESH_MS < HISTORY_MS;
   return (
     <>
       <svg className="dash-activity" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={blocked
         ? t("ui.dashboard.now_tile.activity_blocked", { minutes: String(minutes) })
         : t("ui.dashboard.now_tile.activity", { minutes: String(minutes) })}>
         {/* A baseline across the whole window, dashed where no sample has arrived yet, so a young chart reads as filling. */}
-        {filling && <line className="pending" x1={0} x2={x(offset)} y1={h - 0.5} y2={h - 0.5} />}
-        <line className="base" x1={x(offset)} x2={w} y1={h - 0.5} y2={h - 0.5} />
-        <path className="area" d={area} />
-        <path className="line" d={line("active")} />
-        {blocked && <path className="blocked" d={line("blocked")} />}
+        {filling && <line className="pending" x1={0} x2={x(oldest)} y1={h - 0.5} y2={h - 0.5} />}
+        <line className="base" x1={x(oldest)} x2={w} y1={h - 0.5} y2={h - 0.5} />
+        <path className="area" d={active.area} />
+        <path className="line" d={active.line} />
+        {blocked && <path className="blocked" d={drawn("blocked").line} />}
       </svg>
       <div className="dash-activity-cap">
         <span>{filling ? t("ui.dashboard.now_tile.filling", { minutes: String(minutes), span: String(span) }) : t("ui.dashboard.now_tile.last", { span: String(span) })}</span>

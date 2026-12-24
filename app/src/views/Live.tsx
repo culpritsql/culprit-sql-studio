@@ -6,7 +6,7 @@ import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { LiveCalm } from "../components/LiveCalm";
 import { SessionCensus } from "../components/SessionCensus";
-import { type Sample, sessionPresentationKey } from "../lib/live-census";
+import { sampledSeries, type Sample, sessionPresentationKey } from "../lib/live-census";
 import { savedConnectionRouteKey } from "../lib/saved-connection-route";
 import { LIVE_REFRESH_MS, useLiveSessions } from "../lib/use-live-sessions";
 import { useSessionDetail, useSessionLocation } from "../lib/use-session-detail";
@@ -21,7 +21,6 @@ import { SessionActionControls } from "../components/SessionActionControls";
 import { api } from "../lib/api";
 import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
-import { svgLine, svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
@@ -215,21 +214,22 @@ function Sparkline({ samples }: { samples: Sample[] }) {
   // Headroom above the busiest moment, so a steady load reads as a calm line rather than a filled block.
   const top = Math.max(2, peak) * 1.4;
   // Spread what has been seen so far across the full width; the label says how long that is.
-  const x = (i: number) => (i / (samples.length - 1)) * w;
+  const from = samples[0]!.at, span = Math.max(1, samples.at(-1)!.at - from);
+  const x = (at: number) => ((at - from) / span) * w;
   const y = (v: number) => h - 2 - (v / top) * (h - 4);
-  const line = (key: "active" | "blocked") => svgLine(samples.map((s) => s[key]), x, y);
+  const drawn = (key: "active" | "blocked") => sampledSeries(samples, key, LIVE_REFRESH_MS, { x, y, floor: h });
+  const active = drawn("active");
   const blockedPeak = Math.max(0, ...samples.map((s) => s.blocked ?? 0));
   const anyBlocked = blockedPeak > 0;
-  const area = `${line("active")} L ${svgPoint(x(samples.length - 1), h)} L ${svgPoint(x(0), h)} Z`;
   const sparkMinutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at + LIVE_REFRESH_MS) / 60000));
   return (
     <svg className="live-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={anyBlocked
       ? t("ui.live.spark.label_blocked", { n: sparkMinutes, minutes: String(sparkMinutes), peak: String(peak), blocked: String(blockedPeak) })
       : t("ui.live.spark.label", { n: sparkMinutes, minutes: String(sparkMinutes), peak: String(peak) })}>
       <title>{anyBlocked ? t("ui.live.spark.title_blocked", { peak: String(peak), blocked: String(blockedPeak) }) : t("ui.live.spark.title", { peak: String(peak) })}</title>
-      <path d={area} className="spark-area" />
-      <path d={line("active")} className="spark-line" />
-      {anyBlocked && <path d={line("blocked")} className="spark-blocked" />}
+      <path d={active.area} className="spark-area" />
+      <path d={active.line} className="spark-line" />
+      {anyBlocked && <path d={drawn("blocked").line} className="spark-blocked" />}
     </svg>
   );
 }

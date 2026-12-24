@@ -4,8 +4,7 @@ import type { Session } from "../gen/Session";
 import { blockingEvidence } from "../test/blocking";
 import { sessionCensusLive } from "../test/session-census";
 import { partial } from "../test/fixtures";
-import { liveSessionPresentation, sessionPresentationKey } from "./live-census";
-import { svgLine } from "./svg";
+import { appendSample, liveSessionPresentation, type Sample, sampledSeries, sessionPresentationKey } from "./live-census";
 
 function singleCurrentState() {
   const state = sessionCensusLive("mars");
@@ -78,6 +77,13 @@ test("an incomplete read counts at least the sessions it found and leaves a gap 
   const live = { ...blockingEvidence(), blocking_incomplete: true };
   expect(liveSessionPresentation(live)).toMatchObject({ waiting: live.blocking!.waiting, blocked: null });
   expect(liveSessionPresentation(null).blocked).toBeNull();
-  const line = (values: (number | null)[]) => svgLine(values, (i) => i, (value) => value);
-  expect(line([1, 2, null, 0, 3])).toBe("M0.0,1.0L1.0,2.0M3.0,0.0L4.0,3.0");
+});
+
+test("samples from before a pause aren't joined to new ones and drop out by their age", () => {
+  const at = (...times: number[]) => times.reduce<Sample[]>((samples, time) => appendSample(samples, { at: time, active: 1, blocked: null }, 60), []);
+  expect(at(0, 5, 10).map((sample) => sample.at)).toEqual([0, 5, 10]);
+  expect(at(0, 5, 3600).map((sample) => sample.at)).toEqual([3600]);
+  const scale = { x: (time: number) => time, y: (value: number) => value, floor: 9 };
+  expect(sampledSeries(at(0, 5, 20, 40, 45), "active", 5, scale).line).toBe("M0.0,1.0L5.0,1.0L20.0,1.0M40.0,1.0L45.0,1.0");
+  expect(sampledSeries(at(0, 5), "blocked", 5, scale).line).toBe("");
 });
