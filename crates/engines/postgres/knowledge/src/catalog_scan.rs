@@ -463,6 +463,19 @@ fn opclasses(list: Option<&str>) -> Option<Vec<String>> {
 mod index_tests {
     use super::*;
     #[test]
+    fn the_read_dates_its_counters_and_compares_keys_by_all_that_orders_them() {
+        for (version, dated) in [(150_000, "'r', 'm')"), (160_000, "'r', 'm', 'i')")] {
+            let sql = index_query(version, false, true, None);
+            assert!(sql.contains(dated) && sql.contains("LIMIT 5000)"), "{version}: {sql}");
+            assert_eq!(sql.contains("pg_stat_get_lastscan"), version == 160_000);
+            assert!(sql.contains(
+                "THEN 'COLLATE ' || quote_ident(coll.collname) END, \
+                 CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END)"
+            ));
+        }
+    }
+
+    #[test]
     fn operator_classes_and_collations_per_key() {
         assert_eq!(opclasses(None), None);
         assert_eq!(opclasses(Some("")), None);

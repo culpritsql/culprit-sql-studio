@@ -525,3 +525,21 @@ pub fn project_check_constraint(
 ) -> Option<culprit_model::catalog::ConstraintIssue> {
     crate::family::catalog::project_constraint_issue(properties, culprit_model::catalog::ConstraintKind::Check, false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {
+        for sql in [indexes_sql(), OriginalRelation::Index.sql(10)] {
+            assert!(
+                sql.contains(
+                    "THEN 'COLLATE ' || quote_ident(coll.collname) END, \
+                     CASE x.indoption[k - 1] & 3 WHEN 1 THEN 'NULLS LAST' WHEN 2 THEN 'NULLS FIRST' END)"
+                ),
+                "{sql}"
+            );
+        }
+    }
+}
