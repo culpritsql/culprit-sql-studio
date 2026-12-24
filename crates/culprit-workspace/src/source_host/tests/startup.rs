@@ -16,6 +16,8 @@ mod late_rows;
 mod lost_history;
 mod server_clock;
 mod shard;
+#[cfg(feature = "mssql")]
+mod short_waits;
 mod simulated_day;
 mod troubled_pool;
 mod unfinished_restore;
