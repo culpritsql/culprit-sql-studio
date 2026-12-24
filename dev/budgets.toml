@@ -48,6 +48,16 @@ one-engine-lines = 18135
 one-engine-questions = 70
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
+# Why these stay, by the struct that holds them:
+# - GrammarProfile and the grammar structs in it: the lexer that all engines and the browser share reads them. How
+#   MySQL quotes a name or where a batch ends can't be known before the text is split.
+# - ConnectionProfile, ConnectionDisplay, ConnectionAuthentication, FileConnection: one parser tries every engine's
+#   spelling of an address before it knows the engine.
+# - PlanProfile, PlanAnalysisPolicy and the wording structs in them: rules for all plans ask them for one engine's
+#   exception, such as a plan that states no estimate. The browser has no Knowledge package to ask.
+# - CapabilityProfile, EvidenceValues, EngineAnalysisPolicy, StatementMetricValues: every engine answers, and one differs
+#   from the rest today.
+# - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 154
 # Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
 # that the report says what is missing. In the ones left, each value the read would have given stays unknown.
