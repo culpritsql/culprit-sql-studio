@@ -87,20 +87,20 @@ fn a_file_feed_moves_only_with_the_capture_that_holds_its_page() {
 }
 
 #[test]
-fn an_archived_position_restores_an_empty_feed_and_never_moves_a_local_one_back() {
+fn an_archived_position_restores_an_empty_feed_also_in_a_full_queue_and_never_moves_a_local_one_back() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
+    reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let max_bytes = journal.status(1, None).unwrap().charged_bytes;
+    journal.set_limits(&OutboxLimits { max_bytes, max_captures: 1 }).unwrap();
     let [early, late] = [3, 9].map(|offset| read_to(offset, None));
     let feed = &early.feed_id;
-    let full = journal.with_tx(|tx| file_feeds::restore(tx, feed, &late.end, 0)).unwrap_err();
-    assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    assert_eq!(journal.with_conn(|conn| file_feeds::position(conn, feed)).unwrap(), None);
     for archived in [&late.end, &early.end, &late.end] {
-        journal.with_tx(|tx| file_feeds::restore(tx, feed, archived, 1 << 30)).unwrap();
+        journal.with_tx(|tx| file_feeds::restore(tx, feed, archived)).unwrap();
         assert_eq!(journal.with_conn(|conn| file_feeds::position(conn, feed)).unwrap().as_ref(), Some(&late.end));
     }
     let ahead = read_to(12, None).end;
-    let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead, 1 << 30)).unwrap_err();
+    let diverged = journal.with_tx(|tx| file_feeds::restore(tx, feed, &ahead)).unwrap_err();
     assert_eq!(diverged.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
 }
 

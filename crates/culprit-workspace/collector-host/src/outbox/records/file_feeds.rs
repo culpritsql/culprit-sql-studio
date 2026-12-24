@@ -1,6 +1,6 @@
 //! How far each file feed has read. A head moves only with the capture that holds the bytes before it.
 use super::*;
-use crate::outbox::repository::{bytes_from_sql, decode, encode, settle_file_capture, used_bytes};
+use crate::outbox::repository::{bytes_from_sql, decode, encode, settle_file_capture};
 use culprit_protocol::{CollectionStop, FileFeedPosition, FileFeedRange};
 
 pub(crate) const SCHEMA: &str = "CREATE TABLE file_feed_heads(
@@ -23,7 +23,8 @@ pub fn position(conn: &JournalRead<'_>, feed_id: &str) -> Result<Option<FileFeed
     Ok(position)
 }
 
-pub fn restore(tx: &CaptureTx<'_>, id: &str, archived: &FileFeedPosition, max_bytes: u64) -> Result<()> {
+/// A full queue takes it too: it is a kilobyte at most, and without it the collector can't start.
+pub fn restore(tx: &CaptureTx<'_>, id: &str, archived: &FileFeedPosition) -> Result<()> {
     if let Some(local) = position(tx, id)? {
         if local.segment > archived.segment
             || local.segment == archived.segment
@@ -41,9 +42,6 @@ pub fn restore(tx: &CaptureTx<'_>, id: &str, archived: &FileFeedPosition, max_by
     tx.db()
         .execute("INSERT INTO file_feed_heads(feed_id,position) VALUES(?1,?2)", params![id, encode(archived)?])
         .map_err(failed_here!())?;
-    if used_bytes(tx)? > max_bytes {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
-    }
     Ok(())
 }
 

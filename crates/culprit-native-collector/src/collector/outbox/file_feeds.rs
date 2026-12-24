@@ -33,10 +33,7 @@ impl Outbox {
         self.files
             .run(|| {
                 let id = feed_id.to_owned();
-                move |files| {
-                    let max_bytes = files.journal.limits().max_bytes;
-                    files.journal.with_tx(|tx| file_feeds::restore(tx, &id, &archived, max_bytes))
-                }
+                move |files| files.journal.with_tx(|tx| file_feeds::restore(tx, &id, &archived))
             })
             .await
     }
