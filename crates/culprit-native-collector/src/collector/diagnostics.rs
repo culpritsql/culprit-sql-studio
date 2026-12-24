@@ -19,6 +19,7 @@ use crate::collector::delivery::recovery::{RecoveryStore, is_unusable, unreachab
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
+use crate::collector::outbox::SelectedInput;
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
@@ -151,18 +152,9 @@ struct NativeQueue<'a> {
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &'a CancellationToken,
-    selected: Option<Selected>,
+    selected: Option<SelectedInput>,
     /// Up to here, every pending input belongs to a target that was set aside.
     passed: i64,
-}
-
-/// What the analysis can't settle for now, oldest first.
-pub(crate) type SetAside = Vec<(Selected, Error)>;
-
-pub(crate) struct Selected {
-    observation: String,
-    /// All inputs of one target continue the same checkpoint, so they keep their order.
-    target: String,
 }
 
 impl<'a> NativeQueue<'a> {
@@ -186,7 +178,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, waiting, self.passed).await?;
         let Some((passed, input)) = next else { return Ok(None) };
         self.passed = passed;
-        self.selected = Some(Selected {
+        self.selected = Some(SelectedInput {
             observation: input.parent.capture.observation_id.clone(),
             target: input.controller_target()?.telemetry_id()?,
         });

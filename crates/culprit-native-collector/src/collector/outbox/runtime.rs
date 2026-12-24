@@ -1,7 +1,7 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
 
 use super::{
-    Files, OutboxQuarantines, Reservation, UnsettledCapture, extensions, problem,
+    Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
     records::connection_control as record, repository::JournalRead, room::Room,
 };
 use crate::collector::{
@@ -37,8 +37,9 @@ pub struct Outbox {
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
-    /// A slow turn makes way for the reads that are due, and the next one goes on behind these.
-    pub(crate) set_aside: crate::collector::diagnostics::SetAside,
+    /// What the analysis can't settle for now, oldest first. A slow turn makes way for the reads that are due, and the
+    /// next one goes on behind these.
+    pub(crate) set_aside: Vec<(SelectedInput, Error)>,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.

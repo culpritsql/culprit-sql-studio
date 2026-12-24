@@ -24,6 +24,13 @@ pub enum DiagnosticInputState {
     Consumed,
 }
 
+/// The sample that the analysis works on.
+pub(crate) struct SelectedInput {
+    pub observation: String,
+    /// All inputs of one target continue the same checkpoint, so they keep their order.
+    pub target: String,
+}
+
 /// Diagnostic-role rows have verified original receipts. A typed SourceRead control input retains only its
 /// authenticated capture/header/lineage; its history body is not materialized as a diagnostic row roster.
 #[derive(Clone, Debug)]
