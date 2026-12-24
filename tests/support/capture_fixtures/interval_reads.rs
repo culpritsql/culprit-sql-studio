@@ -144,6 +144,8 @@ pub fn unidentified() -> IntervalCase {
     let reads = [(51, 330), (52, 340)].map(|(sequence, executions)| {
         let mut read = read(11, ("outbox", 1, sequence), executions);
         let CollectionTarget::Database(database) = &mut read.source.target else { unreachable!() };
+        // A name of its own. Other captures of the plain fixture database share the warehouse with these cases.
+        database.database = "unidentified".into();
         database.incarnation = None;
         window::rebind(&read.source, &mut read.records);
         read
