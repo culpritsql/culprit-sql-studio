@@ -215,6 +215,7 @@ SQL Server
   settings                  settings · adds detail
   database settings         database configuration and status · adds detail
   database-properties       Selected database catalog · adds detail
+  unencrypted-sessions      the number of unencrypted sessions · adds detail
   database scoped settings  database scoped configurations · adds detail
   server settings           configured and active server settings · adds detail
   query store settings      Query Store configuration and status · adds detail
@@ -259,12 +260,17 @@ PostgreSQL
   settings                  settings · adds detail
   database statistics       pg_stat_database · adds detail
   checkpoints               checkpoint counters · adds detail
+  connection-use            connections in use and their limit · adds detail
+  wal-buffers               how often the WAL buffers were full (14+) · adds detail
+  unencrypted-sessions      the number of unencrypted sessions · adds detail
   open transactions         open transactions · adds detail
   cleanup slots             replication slots retaining row or catalog cleanup · adds detail
   cleanup prepared          prepared transactions retaining cleanup · adds detail
+  statement-reset           when the statement statistics began, and how often statements were dropped (14+) · adds detail
   query costs               statement costs · adds detail
   query_families            query families · adds detail
   table storage             table storage · adds detail
+  bloat-estimate            estimated table bloat · adds detail
   constraints               constraints · adds detail
   advice settings           the settings advice depends on · adds detail
   file latency              file latency · adds detail

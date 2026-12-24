@@ -82,7 +82,7 @@ impl StatementInfo {
 }
 
 pub enum StatementsAccess {
-    Usable { relation: QuotedRelation, info: Option<StatementInfo>, parallel_workers: bool },
+    Usable { relation: QuotedRelation, info: culprit_model::Result<Option<StatementInfo>>, parallel_workers: bool },
     NotInstalled,
     NotLoaded(String),
     Failed(String),
@@ -373,12 +373,12 @@ async fn statements_access(
     if let Err(e) = client.query(&statements_access_sql(&relation), 1).await {
         return classify_statement_access_failure(e);
     }
-    let mut info = None;
-    if let Some(sql) = statements_info_sql(&info_relation, version_num)
-        && let Ok(Some(row)) = culprit_protocol::text_query::query_one(client, &sql).await
-    {
-        info = StatementInfo::decode(&row);
-    }
+    let info = match statements_info_sql(&info_relation, version_num) {
+        Some(sql) => culprit_protocol::text_query::query_one(client, &sql)
+            .await
+            .map(|row| row.as_ref().and_then(StatementInfo::decode)),
+        None => Ok(None),
+    };
     StatementsAccess::Usable { relation, info, parallel_workers }
 }
 
@@ -664,7 +664,7 @@ mod tests {
         );
         let mut old = probe(StatementsAccess::Usable {
             relation: statements_relation("public", &culprit_postgres_portable::PROFILE).unwrap(),
-            info: None,
+            info: Ok(None),
             parallel_workers: false,
         });
         old.version_num = 110_022;
@@ -742,6 +742,17 @@ mod access_tests {
         assert!(
             matches!(classify_statement_access_failure(failure), StatementsAccess::NotLoaded(message) if message == "native prerequisite")
         );
+    }
+
+    #[tokio::test]
+    async fn an_unread_statement_reset_keeps_its_error() {
+        use culprit_protocol::{CollectionStop, text_query::scripted::Reader};
+        let mut reader =
+            Reader { replies: [Ok(vec![]), Err(CollectionStop::TimedOut.error())].into(), ..Reader::default() };
+        let access =
+            statements_access(&mut reader, "public", 140_000, false, crate::reads::fixture_owner().spec()).await;
+        let StatementsAccess::Usable { info: Err(error), .. } = access else { panic!("the statements can be read") };
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 
     #[test]

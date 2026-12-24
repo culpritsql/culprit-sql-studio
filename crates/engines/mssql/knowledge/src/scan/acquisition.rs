@@ -126,12 +126,15 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
             },
         )
         .await;
-        let posture = collect_posture(&mut client, &self.probe, server.database_properties.as_deref()).await;
+        let mut posture_coverage = Coverage::default();
+        let posture =
+            collect_posture(&mut client, &self.probe, server.database_properties.as_deref(), &mut posture_coverage)
+                .await;
         session::finish(&mut client, Ok(())).await?;
         base.waits = server.waits;
         base.settings = server.settings;
         base.query_families = server.query_families;
-        for coverage in signals.coverage {
+        for coverage in signals.coverage.into_iter().chain([posture_coverage]) {
             coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
         }
         let storage = operations::collect(

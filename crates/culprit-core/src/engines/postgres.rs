@@ -292,7 +292,7 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
         &self,
         snapshot: &crate::SnapshotDraft,
     ) -> Option<culprit_model::LocalizedText> {
-        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
+        culprit_postgres_knowledge::settings::settings_problem(&snapshot.postgres_configuration()?, &snapshot.sources)
     }
 }
 

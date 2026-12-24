@@ -292,14 +292,23 @@ mod tests {
             (vec![row(Val::Null)], None),
         ] {
             let mut reader = FakeRead::new(vec![Ok(rows)]);
-            let observed = super::collect_posture(&mut reader, &probe, None).await;
+            let mut coverage = culprit_model::Coverage::default();
+            let observed = super::collect_posture(&mut reader, &probe, None, &mut coverage).await;
             assert_eq!(observed.and_then(|posture| posture.unencrypted_sessions), expected);
+            let source = culprit_mssql_knowledge::sources::UNENCRYPTED_SESSIONS.name;
+            let outcomes = coverage.outcomes();
+            let [outcome] = &outcomes[..] else { panic!("one read, one outcome: {outcomes:?}") };
+            assert!(
+                outcome.source == source
+                    && (outcome.state == culprit_model::SourceState::Collected) == expected.is_some()
+            );
             assert_eq!(reader.calls.len(), 1);
         }
         probe.can_view_database_state = Some(false);
         let mut reader = FakeRead::new(vec![]);
-        assert!(super::collect_posture(&mut reader, &probe, None).await.is_none());
-        assert!(reader.calls.is_empty());
+        let mut coverage = culprit_model::Coverage::default();
+        assert!(super::collect_posture(&mut reader, &probe, None, &mut coverage).await.is_none());
+        assert!(reader.calls.is_empty() && coverage.outcomes().is_empty());
     }
 
     #[tokio::test]

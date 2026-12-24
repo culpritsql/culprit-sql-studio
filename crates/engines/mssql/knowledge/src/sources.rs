@@ -152,6 +152,12 @@ pub const DATABASE_PROPERTIES: Source = Source {
     reads: culprit_model::key!("view.database_properties.source"),
     delivers: &[],
 };
+/// sys.dm_exec_connections: the sessions of this database that nothing encrypts.
+pub const UNENCRYPTED_SESSIONS: Source = Source {
+    name: "unencrypted-sessions",
+    reads: culprit_model::key!("provider.mssql.source.unencrypted_sessions"),
+    delivers: &[],
+};
 pub const FOREIGN_KEYS: Source = Source {
     name: read_sources::catalog::FOREIGN_KEYS.id,
     reads: read_sources::catalog::FOREIGN_KEYS.reads,
@@ -505,6 +511,7 @@ pub const ALL: &[Source] = &[
     SETTINGS,
     DATABASE_SETTINGS,
     DATABASE_PROPERTIES,
+    UNENCRYPTED_SESSIONS,
     SCOPED_SETTINGS,
     SERVER_SETTINGS,
     QUERY_STORE_SETTINGS,

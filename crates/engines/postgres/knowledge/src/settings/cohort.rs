@@ -4,7 +4,12 @@ use culprit_protocol::settings::{
 };
 use std::collections::BTreeSet;
 
-use culprit_model::{DatabaseIdentity, LocalizedText, MeasurementScope, SharedResourceKind, catalog::Setting, message};
+use culprit_model::{
+    DatabaseIdentity, LocalizedText, MeasurementScope, SharedResourceKind,
+    catalog::Setting,
+    coverage::{SourceOutcome, source_gap},
+    message,
+};
 use culprit_postgres_portable::ID;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -277,8 +282,9 @@ fn qualified_context(context: &NativeReadContext) -> bool {
             if member.kind == SharedResourceKind::Instance)
 }
 
-/// Explain why a PostgreSQL settings cohort cannot authorize advice.
-pub fn settings_problem(advice: &PostgresConfigurationAdvice) -> Option<LocalizedText> {
+/// Why the settings check can't say that nothing is wrong: the settings weren't read in full, or one of the counters
+/// that it judges them by wasn't.
+pub fn settings_problem(advice: &PostgresConfigurationAdvice, sources: &[SourceOutcome]) -> Option<LocalizedText> {
     use PostgresSettingsAdviceLimit as Limit;
     if advice.limitations.contains(&Limit::RecoveryMaintenanceInactive) {
         Some(message!("engine.collected_analysis.recovery_settings").into())
@@ -289,7 +295,7 @@ pub fn settings_problem(advice: &PostgresConfigurationAdvice) -> Option<Localize
     } else if !advice.is_complete() {
         Some(message!("engine.collected_analysis.partial_settings").into())
     } else {
-        None
+        source_gap(sources, crate::scan_sources::CONFIGURATION)
     }
 }
 
@@ -300,14 +306,24 @@ mod problem_tests {
     #[test]
     fn settings_problem_prioritizes_recovery_then_acquisition_then_partial() {
         let mut advice = PostgresConfigurationAdvice { settings: Vec::new(), limitations: Vec::new() };
-        assert_eq!(settings_problem(&advice), None);
+        assert_eq!(settings_problem(&advice, &[]), None);
+
+        // The settings check also judges by two counters. The connections in use aren't one of them.
+        let unread = |source: &culprit_model::Source| {
+            let mut coverage = culprit_model::Coverage::default();
+            coverage.source_failed(source, &culprit_model::Error::invalid("Refused."));
+            settings_problem(&advice, &coverage.outcomes()).map(|reason| reason.to_string())
+        };
+        assert_eq!(unread(&crate::scan_sources::WAL_BUFFERS).as_deref(), Some("Refused."));
+        assert_eq!(unread(&crate::scan_sources::STATEMENT_RESET).as_deref(), Some("Refused."));
+        assert_eq!(unread(&crate::scan_sources::CONNECTIONS), None);
 
         advice.limitations = vec![PostgresSettingsAdviceLimit::UnavailableValue];
-        assert_eq!(settings_problem(&advice), Some(message!("engine.collected_analysis.partial_settings").into()));
+        assert_eq!(settings_problem(&advice, &[]), Some(message!("engine.collected_analysis.partial_settings").into()));
 
         advice.limitations = vec![PostgresSettingsAdviceLimit::UnqualifiedAcquisition];
         assert_eq!(
-            settings_problem(&advice),
+            settings_problem(&advice, &[]),
             Some(message!("evidence.postgres.settings_acquisition_unavailable").into())
         );
 
@@ -315,7 +331,10 @@ mod problem_tests {
             PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
             PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive,
         ];
-        assert_eq!(settings_problem(&advice), Some(message!("engine.collected_analysis.recovery_settings").into()));
+        assert_eq!(
+            settings_problem(&advice, &[]),
+            Some(message!("engine.collected_analysis.recovery_settings").into())
+        );
     }
 }
 

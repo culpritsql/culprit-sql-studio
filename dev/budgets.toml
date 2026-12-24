@@ -65,7 +65,7 @@ one-engine-questions = 70
 one-engine-settings = 154
 # Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
 # that the report says what is missing. In the ones left, each value the read would have given stays unknown.
-swallowed-reads = 26
+swallowed-reads = 25
 
 [loosened]
 swallowed-reads = { to = 26, reason = "It now counts `.await.ok()` too, which drops an error just as `.await.unwrap_or_default()` does." }

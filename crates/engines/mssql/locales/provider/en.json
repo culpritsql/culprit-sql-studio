@@ -260,6 +260,7 @@
   "provider.mssql.source.tuning": "automatic tuning",
   "provider.mssql.source.tuning_options": "automatic tuning options",
   "provider.mssql.source.tuning_recommendations": "tuning recommendations",
+  "provider.mssql.source.unencrypted_sessions": "the number of unencrypted sessions",
   "provider.mssql.source.version_store": "tempdb version-store space for this database",
   "provider.mssql.source.wait_totals": "wait totals",
   "provider.mssql.source.waits": "wait statistics",

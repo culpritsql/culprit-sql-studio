@@ -37,11 +37,12 @@ pub async fn collect_workload(
     let StatementsAccess::Usable { relation, info, parallel_workers } = &probe.statements else {
         return Ok(None);
     };
+    let info = info.as_ref().ok().and_then(Option::as_ref);
     let base = statements_base(relation, probe.version_num, *parallel_workers);
-    match collect_with_base(planner, client, probe, options, &base, info.as_ref()).await {
+    match collect_with_base(planner, client, probe, options, &base, info).await {
         // An extension left on its pre-13 column names after pg_upgrade.
         Err(e) if e.code == ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
-            collect_with_base(planner, client, probe, options, &statements_base_legacy(relation), info.as_ref()).await
+            collect_with_base(planner, client, probe, options, &statements_base_legacy(relation), info).await
         }
         other => other,
     }

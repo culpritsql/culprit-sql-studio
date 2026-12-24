@@ -1,6 +1,7 @@
 //! PostgreSQL settings populations and applicability of primary-only maintenance.
 
 pub mod cohort;
+pub use cohort::settings_problem;
 
 use crate::family::settings::SettingsRead;
 use culprit_check_kit::query_health::{ImageCompression, StatementPolicy};

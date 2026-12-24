@@ -366,6 +366,37 @@ fn the_plan_cache_totals_complete_the_check_that_needs_them() {
     assert_eq!(CheckAssessment::unique(&report.assessments, "query-family").unwrap().reason, None);
 }
 
+/// A login that can't read one value still gets a sure answer from each check that doesn't need it.
+#[test]
+fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
+    use culprit_postgres_knowledge::scan_sources::{
+        BLOAT_ESTIMATE, CONNECTIONS, STATEMENT_RESET, UNENCRYPTED_SESSIONS, WAL_BUFFERS,
+    };
+    let mut postgres: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+    crate::analysis::postgres_settings_fixture::record_settings_acquisition(&mut postgres, true);
+    let mssql: SnapshotDraft = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    for (scan, source, needed_by) in [
+        (&postgres, CONNECTIONS, &[][..]),
+        (&postgres, BLOAT_ESTIMATE, &[]),
+        (&postgres, UNENCRYPTED_SESSIONS, &[]),
+        (&postgres, WAL_BUFFERS, &["config"]),
+        (&postgres, STATEMENT_RESET, &["config"]),
+        (&mssql, culprit_mssql::sources::UNENCRYPTED_SESSIONS, &[]),
+    ] {
+        let mut scan = serde_json::to_value(scan).unwrap();
+        let read = analyze(scan.clone()).unwrap();
+        let unread = json!({ "source": source.name, "state": "unavailable" });
+        scan["sources"].as_array_mut().unwrap().push(unread);
+        let less = analyze(scan).unwrap();
+        let unsure: Vec<_> = (read.assessments.iter().zip(&less.assessments))
+            .filter(|(before, now)| json!(before) != json!(now))
+            .map(|(before, _)| before.check.as_str())
+            .collect();
+        assert_eq!(unsure, needed_by, "without {}", source.name);
+    }
+}
+
 #[test]
 fn less_evidence_never_makes_a_report_say_more() {
     let demos = Demo::all();

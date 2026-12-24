@@ -5,7 +5,7 @@ use crate::catalog::database_properties::{
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{Coverage, Error, ErrorCode, Result};
 use culprit_protocol::CollectionStop;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -179,15 +179,15 @@ pub async fn collect_posture(
     client: &mut impl SqlServerSession,
     probe: &crate::probe::Probe,
     properties: Option<&DatabasePropertiesRead>,
+    coverage: &mut Coverage,
 ) -> Option<DatabasePosture> {
     let integrity_check = properties.and_then(|read| read.scan_integrity_check(probe.capabilities.deployment));
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
-        crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
+        let count = crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)
             .await
-            .ok()
-            .and_then(|row| integer(&row, "unencrypted_sessions").ok())
-            .and_then(|count| u64::try_from(count).ok())
+            .and_then(|row| Ok(integer(&row, "unencrypted_sessions")?.unsigned_abs()));
+        crate::sources::read(coverage, &crate::sources::UNENCRYPTED_SESSIONS, count, || probe.grant_hint())
     } else {
         None
     };
