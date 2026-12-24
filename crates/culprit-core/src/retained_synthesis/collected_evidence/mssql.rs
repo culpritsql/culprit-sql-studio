@@ -25,15 +25,15 @@ fn populate_backup_history(
         original.is_read_complete(),
     )?;
     RetainedCoverage::record(&mut snapshot.sources, culprit_mssql::backup_history::source_outcome(&report)?);
-    if let Some(age) = culprit_mssql::backup_history::last_full_backup(&report) {
-        if let Some(key) = age.observation_key {
+    if let Some(backup) = culprit_mssql::backup_history::last_full_backup(&report) {
+        if let Some(key) = backup.observation_key() {
             let &(position, _) = points
                 .iter()
                 .find(|(_, row)| row.source == MSSQL_BACKUP_HISTORY_SOURCE && row.key == key)
                 .ok_or_else(|| locate_error!(invalid()))?;
             measured.record(FindingCause::FullBackupAge, position);
         }
-        snapshot.posture_or_insert_default()?.last_full_backup_days = Some(age.days);
+        backup.record(snapshot.posture_or_insert_default()?);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())

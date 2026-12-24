@@ -836,7 +836,9 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(measure: PostureMeasure, s: 
         PostureMeasure::PasswordAuth => posture.password_auth_enabled.is_some(),
         PostureMeasure::Auditing => posture.auditing_enabled.is_some(),
         PostureMeasure::BackupRetention => {
-            posture.backup_retention_days.is_some() || posture.last_full_backup_days.is_some()
+            posture.backup_retention_days.is_some()
+                || posture.last_full_backup_days.is_some()
+                || posture.days_without_full_backup.is_some()
         }
         PostureMeasure::IntegrityCheck => posture.last_integrity_check_days.is_some(),
     };

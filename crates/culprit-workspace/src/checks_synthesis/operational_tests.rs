@@ -1327,6 +1327,32 @@ fn captured_backup_metadata_explains_its_native_retention_limit() {
     );
 }
 
+/// A history that was cleaned up, or that another replica keeps, looks the same as one of a database without backups.
+#[test]
+fn an_empty_backup_history_never_becomes_the_age_of_a_backup() {
+    let (_, mut source, _) = azure_backup_input(0);
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope, ..
+            })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    let created = "2025-03-25T12:00:00.0000000".to_owned();
+    scope.native_database.qualifiers.insert("database_created_without_offset".into(), created);
+    let retained = RetainedCaptureBuffer::new(source, "azure-no-backup", Vec::new());
+    let report = retained_projection_report(&retained.projection()).unwrap();
+    let posture = report.snapshot.posture().unwrap();
+    assert_eq!(posture.last_full_backup_days, None);
+    assert!(posture.days_without_full_backup.is_some_and(|days| days > 360.0));
+    let found = report.findings.iter().find(|finding| finding.check == "backup-retention-short").unwrap();
+    assert_eq!(found.severity, culprit_model::Severity::Medium);
+    assert!(found.title.contains("has no full backup"), "{}", found.title);
+}
+
 #[test]
 fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
     let (_, source, full) = azure_backup_input(3);

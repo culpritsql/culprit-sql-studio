@@ -25,6 +25,8 @@ const MAX_FULL_BACKUP_AGE_DAYS: f64 = 7.0;
 enum Shortfall {
     Retention(u32),
     FullBackup(f64),
+    /// No full backup is recorded for a database this old. There may still be one.
+    NoRecord(f64),
 }
 
 pub struct Case {
@@ -40,8 +42,12 @@ fn decide(scan: &Scan<'_>, evidence: &PostureSnapshot) -> Option<Case> {
     let production = scan.environment().is_production();
     let min_days = if production { MIN_PROD_RETENTION_DAYS } else { 1 };
     let retention = evidence.backup_retention_days.filter(|d| *d < min_days);
-    let stale_full = evidence.last_full_backup_days.filter(|age| age.is_finite() && *age > MAX_FULL_BACKUP_AGE_DAYS);
-    let shortfall = retention.map(Shortfall::Retention).or_else(|| stale_full.map(Shortfall::FullBackup))?;
+    let too_long = |days: &f64| days.is_finite() && *days > MAX_FULL_BACKUP_AGE_DAYS;
+    let stale_full = evidence.last_full_backup_days.filter(too_long);
+    let shortfall = retention
+        .map(Shortfall::Retention)
+        .or_else(|| stale_full.map(Shortfall::FullBackup))
+        .or_else(|| evidence.days_without_full_backup.filter(too_long).map(Shortfall::NoRecord))?;
     Some(Case { production, shortfall, stale_full })
 }
 
@@ -51,6 +57,7 @@ fn metrics(case: &Case) -> Result<Vec<MetricEvidence>> {
             number("check.backup_retention_short.metric.retention_days", f64::from(days), Unit::Days)
         }
         Shortfall::FullBackup(age) => number("check.backup_retention_short.metric.last_backup_days", age, Unit::Days),
+        Shortfall::NoRecord(age) => number("check.backup_retention_short.metric.database_days", age, Unit::Days),
     }?;
     Ok(vec![metric])
 }
@@ -85,13 +92,25 @@ fn word(wording: &Wording<'_>, case: &Case) -> Words {
                 t!("check.backup_retention_short.metric.last_backup_days"),
             )
         }
+        Shortfall::NoRecord(age) => {
+            let days = format::count(age.round());
+            (
+                t!("check.backup_retention_short.title.no_record", database = db),
+                t!("check.backup_retention_short.summary.no_record", database = db, days = &days),
+                t!("check.backup_retention_short.metric.database_days"),
+            )
+        }
+    };
+    let fix = match case.shortfall {
+        Shortfall::NoRecord(_) => t!("check.backup_retention_short.fix.no_record"),
+        Shortfall::Retention(_) | Shortfall::FullBackup(_) => t!("check.backup_retention_short.fix"),
     };
     Words {
         title,
         summary,
         metric_labels: vec![label],
         impact_label: t!("check.backup_retention_short.impact"),
-        fix: Some(Fix { summary: t!("check.backup_retention_short.fix"), sql: None, cost: None }),
+        fix: Some(Fix { summary: fix, sql: None, cost: None }),
         verify: vec![t!("check.backup_retention_short.verify")],
         ..Default::default()
     }

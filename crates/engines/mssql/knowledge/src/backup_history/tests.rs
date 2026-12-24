@@ -228,8 +228,20 @@ fn a_backup_age_needs_a_read_that_shows_every_backup() {
         entries: vec![entry],
     };
     // The server's clock may run 14 hours ahead of UTC, so the backup is at least five days old.
-    let age = FullBackupAge { days: 5.0, observation_key: Some("backup") };
+    let age = FullBackup::Recorded { days: 5.0, observation_key: "backup" };
     assert_eq!(last_full_backup(&report), Some(age));
+
+    // A history without a full backup says how old the database is, never that a backup is that old.
+    let mut empty = report.clone();
+    empty.entries.clear();
+    let created = |report: &mut BackupHistoryReport, time: &str| {
+        let qualifiers = &mut report.scope.native_database.qualifiers;
+        qualifiers.insert("database_created_without_offset".into(), time.into());
+    };
+    created(&mut empty, "2026-09-05T22:00:05.0000000");
+    assert_eq!(last_full_backup(&empty), Some(FullBackup::NotRecorded { database_days: 25.0 }));
+    empty.source.stopped = Some(CollectionStop::RowLimit);
+    assert_eq!(last_full_backup(&empty), None, "a full backup may be in the rows that weren't read");
 
     let without = |change: fn(&mut BackupHistoryReport)| {
         let mut report = report.clone();

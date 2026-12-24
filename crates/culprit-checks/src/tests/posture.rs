@@ -76,6 +76,9 @@ fn posture_is_graded_by_age_and_environment() {
     assert_eq!(graded!(backup_retention_short, last_full_backup_days: 7.0), [None, None]);
     assert_eq!(graded!(backup_retention_short, last_full_backup_days: 14.0), [Some(Medium), Some(Medium)]);
     assert_eq!(graded!(backup_retention_short, last_full_backup_days: 14.1), [Some(High), Some(Medium)]);
+    assert_eq!(graded!(backup_retention_short, days_without_full_backup: 7.0), [None, None]);
+    // Without a record there may still be a backup.
+    assert_eq!(graded!(backup_retention_short, days_without_full_backup: 900.0), [Some(Medium), Some(Medium)]);
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 14.0), [None, None]);
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 30.0), [Some(Medium), Some(Medium)]);
     assert_eq!(graded!(integrity_check_overdue, last_integrity_check_days: 30.1), [Some(High), Some(Medium)]);

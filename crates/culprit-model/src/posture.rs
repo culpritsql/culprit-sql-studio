@@ -55,6 +55,11 @@ pub struct PostureSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_full_backup_days: Option<f64>,
+    /// Age in days of a database whose backup history was read in full and holds no usable full backup. The history
+    /// may have been cleaned up or be kept on another replica, so this isn't the age of a backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub days_without_full_backup: Option<f64>,
     /// Age in days since the last known-good physical integrity check (`DBCC CHECKDB` / `dbccLastKnownGood`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -76,6 +81,7 @@ impl PostureSnapshot {
             || self.exported_log_types.is_some()
             || self.backup_retention_days.is_some()
             || self.last_full_backup_days.is_some()
+            || self.days_without_full_backup.is_some()
             || self.last_integrity_check_days.is_some()
             || !self.coverage_notes.is_empty()
     }
@@ -123,6 +129,9 @@ impl PostureSnapshot {
         }
         if self.last_full_backup_days.is_none() {
             self.last_full_backup_days = other.last_full_backup_days;
+        }
+        if self.days_without_full_backup.is_none() {
+            self.days_without_full_backup = other.days_without_full_backup;
         }
         if self.last_integrity_check_days.is_none() {
             self.last_integrity_check_days = other.last_integrity_check_days;
