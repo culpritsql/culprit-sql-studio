@@ -8,6 +8,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, requirements::Requirement},
     settings::uptime_words,
+    workload_finding::total_wait,
 };
 
 use culprit_model::{
@@ -436,19 +437,6 @@ fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> 
         )],
         ..Words::default()
     }
-}
-
-fn total_wait(ms: f64) -> String {
-    let seconds = (ms / 1_000.0).round();
-    if !(60.0..3_600.0).contains(&seconds) {
-        return format::duration(ms);
-    }
-    let (minutes, rest) = ((seconds / 60.0).floor(), seconds % 60.0);
-    let minutes = t!("common.duration.min", n = format::digits(format!("{minutes:.0}")));
-    if rest == 0.0 {
-        return minutes;
-    }
-    [minutes, t!("common.duration.s", n = format::digits(format!("{rest:.0}")))].join(" ")
 }
 
 pub fn stopped_replica_advice() -> String {

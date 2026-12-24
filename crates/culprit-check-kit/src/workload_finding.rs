@@ -297,6 +297,13 @@ pub fn runs_of<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QuerySta
     }
 }
 
+/// A statement that takes this share of the database's time is one of the heaviest.
+pub const HEAVY_SHARE: f64 = 0.05;
+
+/// Pages (rows examined, MySQL) from which a run that returns nothing reads for nothing: many times what a lookup that
+/// finds nothing reads (an index's few levels).
+pub const NOTHING_READS: f64 = 100.0;
+
 /// A total wait to the second under an hour: "1 min 29 s", where `format::duration` would round 88,960 ms down to
 /// "1 min" next to an average that says otherwise, and 152 s up to "3 min".
 pub fn total_wait(ms: f64) -> String {

@@ -7,6 +7,7 @@ use crate::index_widening::{
     RecommendedCreate, WideningDecision, assess_query_store_command, assess_widening,
 };
 use crate::workload_advice::QueryStorePolicy;
+use culprit_check_kit::workload_finding::{HEAVY_SHARE, NOTHING_READS};
 use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
 use culprit_model::plan::MISESTIMATE_FACTOR;
 use culprit_model::{ResolvedServer, SqlIdent, format};
@@ -14,9 +15,8 @@ use culprit_model::{ResolvedServer, SqlIdent, format};
 /// Azure's score below which it expects an index to save little next to what it costs every write.
 const LOW_SCORE: f64 = 10.0;
 
-/// An average run under this is fast: no slow read for an index to speed up (the bar from which a plan does real work,
-/// `culprit_plans::insights`' ten milliseconds).
-const SLOW_RUN_MS: f64 = 10.0;
+/// An average run under this is fast: no slow read for an index to speed up (the bar from which a plan does real work).
+const SLOW_RUN_MS: f64 = culprit_model::plan::MATERIAL_MS;
 
 /// Statements listed under a recommendation, the heaviest first; the rest are counted.
 const LISTED: usize = 5;
@@ -497,12 +497,6 @@ impl Leading<'_> {
 fn leads(existing: &IndexStat, ix: &RecommendedIndex) -> String {
     format::list(&existing.key_names()[..ix.columns.len()].iter().map(|k| k.to_string()).collect::<Vec<_>>())
 }
-
-/// The heavy-query check's bar: a statement that takes this share of database time is one of the heaviest.
-const HEAVY_SHARE: f64 = 0.05;
-
-/// Pages a run from which a read that returns nothing is reading for nothing (the heavy-query check's own bar).
-const NOTHING_READS: f64 = 100.0;
 
 /// A statement behind a recommendation measured heavy and reading for nothing.
 struct HeavyReader<'a> {

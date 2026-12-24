@@ -12,7 +12,8 @@ use culprit_check_kit::{
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
-        QueryImpact, query_impact, rate_per_day_of, scans_sentence, severity_for_statement_share, statement_runs,
+        HEAVY_SHARE, NOTHING_READS, QueryImpact, query_impact, rate_per_day_of, scans_sentence,
+        severity_for_statement_share, statement_runs,
     },
 };
 use culprit_model::{
@@ -55,12 +56,10 @@ use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};
 use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
-use idle::NOTHING_READS;
 use rewrite::narrowing_above;
 use shape::calls;
 
 pub const ID: &str = SharedCheck::HeavyQuery.name();
-const HEAVY_SHARE: f64 = 0.05;
 const HEAVY_QUERIES: usize = 6;
 
 /// Only an admitted native plan can supply a catalog-qualified lookup.

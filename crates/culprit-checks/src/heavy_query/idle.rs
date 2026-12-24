@@ -230,9 +230,6 @@ const PAGE_READ_MS: f64 = 10.0;
 const ROW_READ_MS: f64 = 1.0;
 /// CPU under this share of the time: the statement isn't computing for most of it.
 const CPU_SMALL: f64 = 0.2;
-/// Pages (rows examined, MySQL) a run of a read that returns nothing reads before its title says so: many times what a
-/// lookup that finds nothing reads (an index's few levels).
-pub(super) const NOTHING_READS: f64 = 100.0;
 /// Materiality policy only: summed native waits need not be exclusive portions of elapsed time.
 const MATERIAL_WAIT_RUNTIME_RATIO: f64 = 0.5;
 const IDLE_WAIT_RUNTIME_RATIO: f64 = 0.25;
