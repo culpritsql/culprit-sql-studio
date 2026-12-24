@@ -18,7 +18,7 @@ fn a_cached_day_cannot_supply_an_hours_assessment() {
     let start = 1_791_720_000.0;
     let end = start + 86400.0;
     let signals = rds_judge(&Resource::default(), Default::default(), start, end, 300);
-    let fetch = Fetch { signals, at: end, lang: "en".into() };
+    let fetch = Fetch::new(signals, end, "en");
     assert!(fixed(start, end).accepts(&fetch, end));
     assert!(!fixed(end - 3600.0, end).accepts(&fetch, end));
     assert!(!fixed(end - 6.0 * 3600.0, end).accepts(&fetch, end));
@@ -30,7 +30,7 @@ fn fresh_fixed_periods_cannot_slide_and_relative_periods_move_less_than_one_samp
     let start = 1_791_720_000.0;
     let end = start + 3600.0;
     let signals = rds_judge(&Resource::default(), Default::default(), start, end, 60);
-    let fetch = Fetch { signals, at: end, lang: "en".into() };
+    let fetch = Fetch::new(signals, end, "en");
     for shift in [-7200.0, -30.0, 30.0, 1800.0, 7200.0] {
         assert!(!fixed(start + shift, end + shift).accepts(&fetch, end + 1.0));
     }
@@ -48,7 +48,7 @@ fn a_fetch_said_in_another_language_is_not_reused() {
     let start = 1_791_720_000.0;
     let end = start + 86400.0;
     let signals = rds_judge(&Resource::default(), Default::default(), start, end, 300);
-    let fetch = Fetch { signals, at: end, lang: "fr".into() };
+    let fetch = Fetch::new(signals, end, "fr");
     assert!(!fixed(start, end).accepts(&fetch, end));
 }
 
@@ -113,7 +113,7 @@ fn only_a_final_bad_bucket_covering_the_requested_end_is_ongoing() {
     assert!(!stale.summary.contains("still going"));
     // A previous cache version could have recorded just such an episode as ongoing.
     stale.episodes[0].ongoing = true;
-    let fetch = Fetch { signals: stale, at: start, lang: "en".into() };
+    let fetch = Fetch::new(stale, start, "en");
     assert!(!fixed(start, start + 14_400.0).accepts(&fetch, start));
 }
 
@@ -131,7 +131,7 @@ fn a_final_hot_sample_covers_the_measured_end_of_a_fractional_request() {
     );
     assert_eq!(signals.episodes[0].end, signals.end);
     assert!(signals.episodes[0].ongoing);
-    let fetch = Fetch { signals, at: end, lang: "en".into() };
+    let fetch = Fetch::new(signals, end, "en");
     assert!(fixed(start, end).accepts(&fetch, end));
 }
 
@@ -248,7 +248,14 @@ fn words(s: &CloudSignals) -> Vec<String> {
             out.push(format!("limit {}: {limit}", series.metric));
         }
     }
-    for e in &s.episodes {
+    let grammar = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().grammar();
+    let kept = serde_json::to_vec(&Fetch::new(s.clone(), 0.0, "en")).unwrap();
+    let again = serde_json::from_slice::<Fetch>(&kept).unwrap().signals();
+    for (e, again) in s.episodes.iter().zip(&again.episodes) {
+        // Every word is ours, so a shared copy says the same, also when the signals come from the cache.
+        for (text, again) in [(&e.title, &again.title), (&e.detail, &again.detail)] {
+            assert_eq!(again.message().shared(grammar).unwrap().render(), text.as_str());
+        }
         out.push(format!("episode {}: {}", e.metric, e.title));
         out.push(format!("detail {}: {}", e.metric, e.detail));
     }

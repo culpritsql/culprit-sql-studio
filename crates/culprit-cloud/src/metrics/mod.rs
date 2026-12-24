@@ -20,7 +20,9 @@ pub(crate) use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::{
     EngineId,
     error::{Error, ErrorCode, Result},
-    format, message, t,
+    format,
+    i18n::LocalizedText,
+    message, t,
 };
 use serde::{Deserialize, Serialize};
 
@@ -140,9 +142,27 @@ struct Cache {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Fetch {
     pub(crate) signals: CloudSignals,
+    /// The title and the detail of each episode with their recipes. The signals keep only the words, and a shared copy
+    /// hides words without a recipe.
+    episodes: Vec<[LocalizedText; 2]>,
     pub(crate) at: f64,
     /// The language its words were said in: a fetch in another isn't reused.
     pub(crate) lang: String,
+}
+
+impl Fetch {
+    pub(crate) fn new(signals: CloudSignals, at: f64, lang: &str) -> Self {
+        let words = |episode: &ThrottleEpisode| [&episode.title, &episode.detail].map(|text| text.localized().clone());
+        Self { episodes: signals.episodes.iter().map(words).collect(), signals, at, lang: lang.into() }
+    }
+
+    fn signals(&self) -> CloudSignals {
+        let mut signals = self.signals.clone();
+        for (episode, [title, detail]) in signals.episodes.iter_mut().zip(&self.episodes) {
+            (episode.title, episode.detail) = (title.into(), detail.into());
+        }
+        signals
+    }
 }
 
 fn read_cache(cache: &dyn MetricsCache, host: &str, provider: &str) -> Cache {
@@ -241,7 +261,7 @@ pub(crate) async fn signals(
     let mut cache = read_cache(store, &cache_key, provider.name());
     if let Some(fetch) = cache.fetches.iter().find(|fetch| request.accepts(fetch, now)) {
         store.hit();
-        return Ok(fetch.signals.clone());
+        return Ok(fetch.signals());
     }
     let resource = match (&cache.resource, cache.resolved_at) {
         (Some(r), Some(at)) if !request.refresh && now - at < RESOLVE_SECONDS => r.clone(),
@@ -254,7 +274,7 @@ pub(crate) async fn signals(
     };
     let signals = timed(provider.read(&resource, request.start, request.end)).await?;
     cache.fetches.retain(|f| f.signals.period_seconds != signals.period_seconds);
-    cache.fetches.push(Fetch { signals: signals.clone(), at: now, lang: culprit_model::i18n::current().code.clone() });
+    cache.fetches.push(Fetch::new(signals.clone(), now, &culprit_model::i18n::current().code));
     write_cache(store, &cache);
     Ok(signals)
 }

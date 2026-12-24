@@ -7,7 +7,9 @@ use culprit_model::cloud::{
 };
 use culprit_model::{
     error::{Error, ErrorCode, Result},
-    format, key, message, t,
+    format,
+    i18n::Message,
+    key, message, t,
 };
 use serde_json::Value;
 
@@ -240,7 +242,7 @@ impl RdsMetrics {
         series: CloudSeries,
         kind: ThrottleKind,
         threshold: f64,
-        title: String,
+        title: Message,
         said: String,
         detail: impl Fn(f64, &str) -> String,
     ) {
@@ -252,7 +254,7 @@ impl RdsMetrics {
             threshold,
             floor: series.floor,
             min_points: if series.floor { 2 } else { 3 },
-            title: &title,
+            title,
             said: &said,
             detail: &detail,
         };
@@ -271,7 +273,7 @@ impl RdsMetrics {
             cpu,
             ThrottleKind::CpuLimit,
             90.0,
-            t!("engine.cloud.episode.cpu_high"),
+            message!("engine.cloud.episode.cpu_high"),
             t!("engine.cloud.episode_said.cpu_high"),
             |worst, lasted| t!("engine.cloud.rds.detail.cpu", lasted = lasted, worst = whole(worst)),
         );
@@ -287,7 +289,7 @@ impl RdsMetrics {
                 .floor(),
             ThrottleKind::CpuCredits,
             0.0,
-            t!("engine.cloud.episode.cpu_credits"),
+            message!("engine.cloud.episode.cpu_credits"),
             t!("engine.cloud.episode_said.cpu_credits"),
             |_, lasted| {
                 if unlimited {
@@ -316,7 +318,7 @@ impl RdsMetrics {
                 iops.limit(limit, t!("engine.cloud.rds.limit.provisioned_iops", iops = format::count(limit))),
                 ThrottleKind::IoLimit,
                 limit * 0.95,
-                t!("engine.cloud.rds.episode.provisioned_iops"),
+                message!("engine.cloud.rds.episode.provisioned_iops"),
                 t!("engine.cloud.rds.episode_said.provisioned_iops"),
                 |worst, lasted| {
                     t!(
@@ -345,7 +347,7 @@ impl RdsMetrics {
                 CloudSeries::new("BurstBalance", &label, CloudUnit::Percent, burst).floor(),
                 ThrottleKind::IoCredits,
                 0.0,
-                t!("engine.cloud.rds.episode.burst"),
+                message!("engine.cloud.rds.episode.burst"),
                 t!("engine.cloud.rds.episode_said.burst"),
                 |_, lasted| t!("engine.cloud.rds.detail.burst", lasted = lasted, iops = format::count(base)),
             );
@@ -363,7 +365,7 @@ impl RdsMetrics {
                 CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), CloudUnit::Percent, points).floor(),
                 ThrottleKind::IoCredits,
                 0.0,
-                t!("engine.cloud.rds.episode.ebs_burst"),
+                message!("engine.cloud.rds.episode.ebs_burst"),
                 t!("engine.cloud.rds.episode_said.ebs_burst"),
                 |_, lasted| t!("engine.cloud.rds.detail.ebs_burst", class = class, lasted = lasted),
             );
@@ -389,7 +391,7 @@ impl RdsMetrics {
                 latency,
                 ThrottleKind::DiskLatency,
                 20.0,
-                t!("engine.cloud.rds.episode.disk_latency"),
+                message!("engine.cloud.rds.episode.disk_latency"),
                 t!("engine.cloud.rds.episode_said.disk_latency"),
                 |worst, lasted| {
                     t!("engine.cloud.rds.detail.disk_latency", worst = format::duration(worst), lasted = lasted)
@@ -412,7 +414,7 @@ impl RdsMetrics {
             series.limit(v, t!("engine.cloud.rds.limit.vcpus", n = v, count = whole(v))),
             ThrottleKind::Load,
             v * 1.5,
-            t!("engine.cloud.rds.episode.load"),
+            message!("engine.cloud.rds.episode.load"),
             t!("engine.cloud.rds.episode_said.load"),
             |worst, lasted| {
                 t!(
@@ -442,7 +444,7 @@ impl RdsMetrics {
                 .limit(floor, limit),
                 ThrottleKind::Storage,
                 floor,
-                t!("engine.cloud.episode.storage_full"),
+                message!("engine.cloud.episode.storage_full"),
                 t!("engine.cloud.episode_said.storage_full"),
                 |worst, lasted| {
                     t!("engine.cloud.rds.detail.free_storage", worst = format::bytes(worst), lasted = lasted)

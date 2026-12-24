@@ -9,7 +9,9 @@ use culprit_core::ChangeEvent;
 use culprit_model::{
     error::{Error, Result},
     events::{EventKind, EventSource},
-    format, parse_utc_instant, t,
+    format,
+    i18n::MessageValue,
+    message, parse_utc_instant, t,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -38,7 +40,9 @@ impl Mark {
     }
 
     pub fn event(&self) -> ChangeEvent {
-        let mut event = ChangeEvent::new(EventKind::Mark, EventSource::Mark, &self.id, &self.at, self.text.clone());
+        // What a person or a pipeline said about the moment. It's no value from a table, so a shared copy shows it.
+        let title = message!("engine.marks.title", text = MessageValue::name(&self.text));
+        let mut event = ChangeEvent::new(EventKind::Mark, EventSource::Mark, &self.id, &self.at, title);
         event.by = Some(self.by.clone());
         event.mark_id = Some(self.id.clone());
         event
@@ -178,6 +182,35 @@ mod tests {
         let legacy: ChangeEvent = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(legacy.mark_id, None);
         assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
+    }
+
+    /// Somebody typed it about a deploy, so nobody has to guess what happened then. A password in it stays a password.
+    #[test]
+    fn everybody_reads_a_mark_and_nobody_a_password_in_it() {
+        use culprit_model::{disclosure::SqlDisclosure, events::around_then, i18n::ReportText};
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let policy = SqlDisclosure::redacted(engine);
+        for (typed, shown) in
+            [("deploy v1.4.2 (4217)", "deploy v1.4.2 (4217)"), ("run password=hunter2", "run password=")]
+        {
+            let mark = Mark {
+                id: "1".into(),
+                at: "2026-10-11T14:05:00Z".into(),
+                text: typed.into(),
+                by: "app".into(),
+                created_at: "2026-10-11T14:05:00Z".into(),
+            };
+            let mut event = mark.event();
+            assert_eq!(event.title.text(), typed);
+            let before = [event.clone()];
+            let around = ReportText::worded(|| around_then(&before).unwrap());
+            assert_eq!(around, format!("a mark (\"{typed}\")"));
+            crate::presentation::disclosure::change_event(&mut event, policy);
+            for text in [event.title.text().to_owned(), policy.report_text(&around).to_string()] {
+                assert!(text.contains(shown) && !text.contains("hunter2"), "{text}");
+            }
+        }
     }
 
     #[test]

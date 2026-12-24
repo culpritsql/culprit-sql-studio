@@ -18,6 +18,12 @@ pub fn digits(fixed: String) -> String {
     if lang.decimal == "." { fixed } else { fixed.replace('.', &lang.decimal) }
 }
 
+/// What something is called, for a sentence whose argument doesn't say so by its own name. Never a text from a table or a
+/// statement: a shared copy shows it, like [`MessageValue::name`].
+pub fn name(text: &str) -> String {
+    i18n::token(|| MessageValue::name(text)).unwrap_or_else(|| text.to_owned())
+}
+
 /// A moment as its source wrote it, or a part of it: the day, the minute or the time of day.
 pub fn moment(text: &str) -> String {
     i18n::token(|| MessageValue::Timestamp(text.to_owned())).unwrap_or_else(|| text.to_owned())

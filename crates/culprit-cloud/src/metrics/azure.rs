@@ -5,7 +5,9 @@ use culprit_model::cloud::{
 use culprit_model::{
     EngineId,
     error::{Error, ErrorCode, Result},
-    format, key, message, t,
+    format,
+    i18n::Message,
+    key, message, t,
 };
 use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
@@ -248,7 +250,7 @@ pub(crate) async fn azure_signals(
 
 /// How an Azure metric is judged: the kind of episode, the threshold, whether lower is worse, the title (and how a
 /// summary lists it) and the sentence.
-type Judged = (ThrottleKind, f64, bool, (String, String), Box<dyn Fn(f64, &str) -> String>);
+type Judged = (ThrottleKind, f64, bool, (Message, String), Box<dyn Fn(f64, &str) -> String>);
 
 pub(crate) fn azure_judge(
     target: &Target,
@@ -289,49 +291,49 @@ pub(crate) fn azure_judge(
                 ThrottleKind::CpuLimit,
                 95.0,
                 false,
-                (t!("engine.cloud.azure.episode.cpu_limit"), t!("engine.cloud.azure.episode_said.cpu_limit")),
+                (message!("engine.cloud.azure.episode.cpu_limit"), t!("engine.cloud.azure.episode_said.cpu_limit")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.cpu"))),
             )),
             ("cpu_percent", _) => Some((
                 ThrottleKind::CpuLimit,
                 95.0,
                 false,
-                (t!("engine.cloud.episode.cpu_high"), t!("engine.cloud.episode_said.cpu_high")),
+                (message!("engine.cloud.episode.cpu_high"), t!("engine.cloud.episode_said.cpu_high")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.cpu"))),
             )),
             ("physical_data_read_percent", _) => Some((
                 ThrottleKind::IoLimit,
                 95.0,
                 false,
-                (t!("engine.cloud.azure.episode.data_io"), t!("engine.cloud.azure.episode_said.data_io")),
+                (message!("engine.cloud.azure.episode.data_io"), t!("engine.cloud.azure.episode_said.data_io")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.data_io"))),
             )),
             ("log_write_percent", _) => Some((
                 ThrottleKind::LogRate,
                 95.0,
                 false,
-                (t!("engine.cloud.azure.episode.log_writes"), t!("engine.cloud.azure.episode_said.log_writes")),
+                (message!("engine.cloud.azure.episode.log_writes"), t!("engine.cloud.azure.episode_said.log_writes")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.log_writes"))),
             )),
             ("workers_percent", _) => Some((
                 ThrottleKind::Workers,
                 90.0,
                 false,
-                (t!("engine.cloud.azure.episode.workers"), t!("engine.cloud.azure.episode_said.workers")),
+                (message!("engine.cloud.azure.episode.workers"), t!("engine.cloud.azure.episode_said.workers")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.workers"))),
             )),
             ("sessions_percent", _) => Some((
                 ThrottleKind::Workers,
                 90.0,
                 false,
-                (t!("engine.cloud.azure.episode.sessions"), t!("engine.cloud.azure.episode_said.sessions")),
+                (message!("engine.cloud.azure.episode.sessions"), t!("engine.cloud.azure.episode_said.sessions")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.sessions"))),
             )),
             ("disk_iops_consumed_percentage" | "io_consumption_percent", _) => Some((
                 ThrottleKind::IoLimit,
                 95.0,
                 false,
-                (t!("engine.cloud.azure.episode.iops"), t!("engine.cloud.azure.episode_said.iops")),
+                (message!("engine.cloud.azure.episode.iops"), t!("engine.cloud.azure.episode_said.iops")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.iops"))),
             )),
             // Allocated memory can include useful cache; a high percentage alone establishes no shortage.
@@ -340,14 +342,14 @@ pub(crate) fn azure_judge(
                 ThrottleKind::Storage,
                 95.0,
                 false,
-                (t!("engine.cloud.episode.storage_full"), t!("engine.cloud.episode_said.storage_full")),
+                (message!("engine.cloud.episode.storage_full"), t!("engine.cloud.episode_said.storage_full")),
                 Box::new(limit_detail(key!("engine.cloud.azure.detail.storage"))),
             )),
             ("cpu_credits_remaining", _) if burstable => Some((
                 ThrottleKind::CpuCredits,
                 0.0,
                 true,
-                (t!("engine.cloud.episode.cpu_credits"), t!("engine.cloud.episode_said.cpu_credits")),
+                (message!("engine.cloud.episode.cpu_credits"), t!("engine.cloud.episode_said.cpu_credits")),
                 Box::new(|_: f64, lasted: &str| t!("engine.cloud.azure.detail.credits", lasted = lasted)),
             )),
             _ => None,
@@ -364,7 +366,7 @@ pub(crate) fn azure_judge(
             found.extend(episodes(
                 &s,
                 period,
-                &Rule { metric, kind, threshold, floor, min_points: 2, title: &title, said: &said, detail: &*detail },
+                &Rule { metric, kind, threshold, floor, min_points: 2, title, said: &said, detail: &*detail },
             ));
         }
         series.push(s);

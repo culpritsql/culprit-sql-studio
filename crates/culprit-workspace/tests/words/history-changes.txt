@@ -21,7 +21,7 @@ index:public.products.products_sku_key:2026-10-11T08:00:00Z · Index Some(Change
   detail: -
 index:public.customers.ix_was_never:2026-10-11T08:00:00Z · Index Some(Dropped) · 2026-10-10T08:00:00Z
   title: Index ix_was_never was dropped from public.customers
-  detail: UNIQUE (id)
+  detail: UNIQUE (id) WHERE region = 'north'
 index:public.events.events_customer_idx:2026-10-11T08:00:00Z · Index Some(Changed) · 2026-10-10T08:00:00Z
   title: Index events_customer_idx on public.events was redefined
   detail: (customer_id) → (customer_id, extra_col)

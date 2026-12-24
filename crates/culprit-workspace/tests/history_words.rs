@@ -7,10 +7,12 @@ use culprit_core::analysis::history;
 use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{ChangeEvent, Report, SnapshotDraft as Snapshot};
 use culprit_model::{
-    Capability,
+    Capability, Engine,
     catalog::{ConstraintIssue, ConstraintKind, ForeignKey, Setting},
+    disclosure::SqlDisclosure,
     engine_access::EngineAccess,
 };
+use culprit_workspace::presentation::disclosure;
 
 use crate::export_words::pin;
 
@@ -36,6 +38,13 @@ fn said(events: &[ChangeEvent]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What a reader without access to values gets.
+fn masked(mut events: Vec<ChangeEvent>, engine: Engine) -> Vec<ChangeEvent> {
+    let policy = SqlDisclosure::redacted(engine);
+    events.iter_mut().for_each(|event| disclosure::event_text(event, policy));
+    events
 }
 
 fn setting(name: &str, value: &str) -> Setting {
@@ -85,6 +94,7 @@ fn pair() -> (Snapshot, Snapshot) {
         (0..after.indexes.len()).filter(|i| after.indexes[*i].table != dropped.name).take(6).collect();
     let [created, dropped_ix, renamed, disabled, enabled, redefined] = on_kept[..] else { panic!("six indexes") };
     before.indexes[created].name = "ix_was_never".into();
+    before.indexes[created].filter = Some("region = 'north'".into());
     after.indexes[dropped_ix].name = "ix_gone_now".into();
     let mut renamed_before = before.indexes[renamed].clone();
     renamed_before.name = "ix_old_name".into();
@@ -167,13 +177,13 @@ fn every_change_between_two_scans_says_what_it_said() {
     let (before, after) = pair();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
-    let mut out = vec![said(&diff_in(Some(&before), &after, Vec::new(), access))];
+    let mut events = vec![diff_in(Some(&before), &after, Vec::new(), access)];
     // The first scan: the server started, and statistics dated since.
     let mut first = after.clone();
     for t in first.tables.iter_mut().take(2) {
         t.last_analyze = Some("2026-10-11T06:00:00Z".into());
     }
-    out.push(said(&diff_in(None, &first, Vec::new(), access)));
+    events.push(diff_in(None, &first, Vec::new(), access));
     // Many settings at once fold into one change.
     let mut many = before.clone();
     for i in 0..14 {
@@ -184,8 +194,16 @@ fn every_change_between_two_scans_says_what_it_said() {
     for s in changed.settings.iter_mut().filter(|s| s.name.starts_with("setting_")) {
         s.value = "2".into();
     }
-    out.push(said(&diff_in(Some(&many), &changed, Vec::new(), access)));
-    pin("history-changes", &out.join("\n=== next\n"));
+    events.push(diff_in(Some(&many), &changed, Vec::new(), access));
+    let told =
+        |events: &[Vec<ChangeEvent>]| events.iter().map(|events| said(events)).collect::<Vec<_>>().join("\n=== next\n");
+    let whole = told(&events);
+    pin("history-changes", &whole);
+    // The schema is no customer data. Only the value in the filter of an index is.
+    let engine = roster.require(&after.server.engine).unwrap();
+    let shown = told(&events.into_iter().map(|events| masked(events, engine)).collect::<Vec<_>>());
+    assert!(whole.contains("detail: UNIQUE (id) WHERE region = 'north'\n"));
+    assert_eq!(shown, whole.replace("region = 'north'", "region = '?'"));
 }
 
 #[test]

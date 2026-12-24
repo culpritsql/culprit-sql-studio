@@ -304,10 +304,7 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
         withhold_invalid_instant_opt(until);
     }
     hide_secrets([id]);
-    mask_localized_text(title, policy);
-    if let Some(detail) = detail {
-        mask_localized_text(detail, policy);
-    }
+    event_words(title, detail.as_mut(), policy);
     if let Some(table) = table {
         hide_secrets([&mut table.schema]);
         hide_secrets([&mut table.name]);
@@ -315,6 +312,18 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
     *object = object.as_deref().map(|name| without_secrets(name).into_owned());
     *by = by.as_deref().map(|name| without_secrets(name).into_owned());
     *job_execution = None;
+}
+
+fn event_words(title: &mut LocalizedText, detail: Option<&mut LocalizedText>, policy: SqlDisclosure) {
+    for text in std::iter::once(title).chain(detail) {
+        mask_localized_text(text, policy);
+    }
+}
+
+/// The words of `culprit events` for a person at their own database: only the values of a statement go, such as the one
+/// in the filter of an index.
+pub fn event_text(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure) {
+    event_words(&mut event.title, event.detail.as_mut(), policy);
 }
 
 /// One shared disclosure projection for [`culprit_core::Changes`] across CLI JSON and other surfaces.

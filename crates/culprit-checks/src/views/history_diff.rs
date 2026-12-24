@@ -14,7 +14,7 @@ use culprit_model::{
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
-    i18n::Message,
+    i18n::{Message, MessageValue},
     message,
     period::epoch,
     reports::jobs::NativeJobIdentity,
@@ -268,6 +268,15 @@ fn table_change<Identity>(
         .between(after)
 }
 
+/// A type, a rule or anything else of the schema. It holds no value of a row, so a shared copy shows it whole.
+fn schema_word(text: &str) -> Message {
+    message!("engine.history.schema_word", word = MessageValue::name(text))
+}
+
+fn before_after(before: impl Into<MessageValue>, after: impl Into<MessageValue>) -> Message {
+    message!("engine.history.before_after", before = before.into(), after = after.into())
+}
+
 fn columns<Identity>(
     lists: &Compared<'_, ColumnInfo>,
     common: &CatalogTables<'_>,
@@ -294,10 +303,11 @@ fn columns<Identity>(
                 None => changes.push(message!(
                     "engine.history.column.added",
                     column = display,
-                    shape = shape(ty, *nullable)
+                    shape = MessageValue::name(&shape(ty, *nullable))
                 )),
                 Some((_, old, old_null)) if !old.eq_ignore_ascii_case(ty) || old_null != nullable => {
-                    changes.push(format!("{display} {} → {}", shape(old, *old_null), shape(ty, *nullable)).into())
+                    let before = format!("{display} {}", shape(old, *old_null));
+                    changes.push(before_after(MessageValue::name(&before), MessageValue::name(&shape(ty, *nullable))));
                 }
                 Some(_) => {}
             }
@@ -328,6 +338,16 @@ fn columns<Identity>(
                 .detail(Message::sequence(changes, "; "))
                 .between(after),
         );
+    }
+}
+
+/// The definition of an index. A shared copy shows it without the values in its filter, as a comparison of two databases
+/// does. Some engines give the whole statement that creates it, which only the masking of a statement can read.
+fn definition(i: &IndexStat) -> Message {
+    let text = describe(i);
+    match text.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("CREATE ")) {
+        true => message!("engine.history.index.statement", statement = text),
+        false => message!("engine.history.index.definition", expression = text),
     }
 }
 
@@ -417,7 +437,7 @@ fn indexes<Identity>(
                 message!("engine.history.index.created", index = &i.name, table = &table),
                 EventAction::Created,
             )
-            .detail(describe(i)),
+            .detail(definition(i)),
         );
     }
     for i in dropped.into_values().flatten().filter(|_| lists.went).map(|old| old.index) {
@@ -432,7 +452,7 @@ fn indexes<Identity>(
                 message!("engine.history.index.dropped", index = &i.name, table = &table),
                 EventAction::Dropped,
             )
-            .detail(describe(i)),
+            .detail(definition(i)),
         );
     }
     for (identity, &current) in &ib {
@@ -455,7 +475,7 @@ fn indexes<Identity>(
             let title = message!("engine.history.index.redefined", index = &b.name, table = &table);
             out.push(
                 object_change(EventKind::Index, (after, at), owner, &b.name, title, EventAction::Changed)
-                    .detail(format!("{} → {}", describe(a), describe(b))),
+                    .detail(before_after(definition(a), definition(b))),
             );
         }
     }
@@ -472,6 +492,10 @@ fn describe_fk(fk: &ForeignKey) -> String {
         text.push_str(&format!(" ON DELETE {}", rule.to_ascii_uppercase()));
     }
     text
+}
+
+fn delete_rule(rule: &str) -> MessageValue {
+    MessageValue::name(&format!("ON DELETE {}", rule.to_ascii_uppercase()))
 }
 
 fn fk_map<'a>(rows: &'a [ForeignKey], common: &CatalogTables<'_>) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
@@ -504,12 +528,12 @@ fn foreign_keys<Identity>(
             Some((old, new)) => (
                 message!("engine.history.fk.delete_rule", name = &current.name, table = &table),
                 EventAction::Changed,
-                format!("ON DELETE {} → ON DELETE {}", old.to_ascii_uppercase(), new.to_ascii_uppercase()),
+                before_after(delete_rule(old), delete_rule(new)),
             ),
             None => (
                 message!("engine.history.fk.added", name = &current.name, table = &table),
                 EventAction::Created,
-                describe_fk(current),
+                schema_word(&describe_fk(current)),
             ),
         };
         out.push(object_change(EventKind::Table, (after, at), owner, &current.name, title, action).detail(detail));
@@ -527,7 +551,7 @@ fn foreign_keys<Identity>(
                     message!("engine.history.fk.dropped", name = &a.name, table = &table),
                     EventAction::Dropped,
                 )
-                .detail(describe_fk(a)),
+                .detail(schema_word(&describe_fk(a))),
             );
         }
     }
@@ -576,7 +600,7 @@ fn constraints<Identity>(
             } else {
                 message!("engine.history.constraint.is_untrusted", name = &current.name, table = &table)
             };
-            (title, format!("{:?}", current.kind).to_ascii_uppercase().into())
+            (title, schema_word(&format!("{:?}", current.kind).to_ascii_uppercase()))
         };
         out.push(
             object_change(EventKind::Table, (after, at), owner, &current.name, title, EventAction::Changed)
@@ -651,13 +675,16 @@ fn triggers<Identity>(
             (
                 message!("engine.history.trigger.redefined", name = current.name, table = table.qualified()),
                 EventAction::Changed,
-                format!("{} → {events}", describe_trigger_events(previous.events)),
+                before_after(
+                    MessageValue::name(&describe_trigger_events(previous.events)),
+                    MessageValue::name(&events),
+                ),
             )
         } else {
             (
                 message!("engine.history.trigger.created", name = current.name, table = table.qualified()),
                 EventAction::Created,
-                events,
+                schema_word(&events),
             )
         };
         out.push(object_change(EventKind::Code, interval, table, current.name, title, action).detail(detail));
@@ -668,7 +695,7 @@ fn triggers<Identity>(
             let title = message!("engine.history.trigger.dropped", name = previous.name, table = table.qualified());
             out.push(
                 object_change(EventKind::Code, interval, table, previous.name, title, EventAction::Dropped)
-                    .detail(describe_trigger_events(previous.events)),
+                    .detail(schema_word(&describe_trigger_events(previous.events))),
             );
         }
     }
@@ -700,13 +727,11 @@ pub fn setting_changes<'a, Identity>(
 ) -> Vec<ChangeEvent<Identity>> {
     let changed = changed_settings(current, previous, non_config_settings).collect::<Vec<_>>();
     if changed.len() > MAX_SETTINGS {
-        let detail: Vec<String> = changed
-            .iter()
-            .take(8)
-            .map(|(setting, old)| {
-                format!("{}: {} → {}", setting.name, setting_text(&old.value), setting_text(&setting.value))
-            })
-            .collect();
+        let first = changed.iter().take(8).map(|(setting, old)| {
+            let before = format!("{}: {}", setting.name, setting_text(&old.value));
+            before_after(MessageValue::name(&before), MessageValue::name(&setting_text(&setting.value)))
+        });
+        let first = Message::sequence(first.collect(), "; ");
         return vec![
             ChangeEvent::settings_change(
                 None,
@@ -717,19 +742,19 @@ pub fn setting_changes<'a, Identity>(
                     count = culprit_model::i18n::MessageValue::Digits(changed.len().to_string())
                 ),
             )
-            .detail(format!("{}; …", detail.join("; "))),
+            .detail(message!("engine.history.settings_more", settings = first)),
         ];
     }
     changed
         .into_iter()
         .map(|(setting, old)| {
             let name = &setting.name;
-            let from = setting_text(&old.value);
-            let to = setting_text(&setting.value);
+            let from = MessageValue::name(&setting_text(&old.value));
+            let to = MessageValue::name(&setting_text(&setting.value));
             ChangeEvent::settings_change(
                 Some(name),
                 (after, at),
-                message!("engine.history.setting_changed", name = name, from = &from, to = &to),
+                message!("engine.history.setting_changed", name = name, from = from, to = to),
             )
         })
         .collect()
@@ -750,7 +775,7 @@ fn version<Identity>(
         EventSource::Scans,
         c.version,
         at,
-        message!("engine.history.version", from = a, to = b),
+        message!("engine.history.version", from = MessageValue::name(&a), to = MessageValue::name(&b)),
     )
     .action(EventAction::Changed);
     // Upgrades restart the server, which dates them.

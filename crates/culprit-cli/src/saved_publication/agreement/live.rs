@@ -7,12 +7,12 @@ use culprit_core::{ChangeEvent, Changes, LiveState, QueryProgress, SnapshotAcqui
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_model::changes::{ChangeRequest, ChangeStatus, Period, PeriodData, QueryPeriods};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::{Engine, EngineId, Result, format, t};
+use culprit_model::{Engine, EngineId, Result, catalog::IndexStat, format, t};
 use culprit_portable_roster::BuiltinPlan;
 use culprit_protocol::{Session, SourceShutdown};
 use culprit_workspace::presentation::{disclosure, records};
 use culprit_workspace::{
-    AgentAccess, EventsRequest, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads,
+    AgentAccess, EventLog, EventsRequest, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads,
     ProviderRegistration,
 };
 use serde_json::{Value, json};
@@ -233,6 +233,33 @@ fn at_the_periods_of(record: &Value, mut printed: Value) -> Value {
     printed
 }
 
+/// The timeline as a door has to print it. These words are written out here, because the function that masks them for
+/// the doors can't vouch for itself: a mark, a name and a definition are shown to everybody, and the value in the filter
+/// of an index only to a reader who may see the statements. The recordings keep no recipe, so a masked reader gets
+/// nothing of their words.
+fn timeline_as_printed(log: &EventLog, created: &IndexStat, masked: bool) -> Value {
+    let table = culprit_model::events::EventTable::new(&created.schema, &created.table).qualified();
+    let filtered = if masked { "(status) WHERE status = '?'" } else { "(status) WHERE status = 'paid'" };
+    let mut record = json!(log);
+    let mut noticed = 0;
+    for event in record["events"].as_array_mut().unwrap() {
+        if event["title"]["source"].is_null() {
+            for words in ["title", "detail"].into_iter().filter(|_| masked) {
+                if !event[words].is_null() {
+                    event[words]["text"] = json!("…");
+                }
+            }
+        } else if event["kind"] == "index" {
+            noticed += 1;
+            event["title"]["text"] = json!(format!("Index {} was created on {table}", created.name));
+            event["detail"]["text"] = json!(filtered);
+            event["detail"]["source"]["arguments"]["expression"]["value"] = json!(filtered);
+        }
+    }
+    assert_eq!(noticed, 1, "the scans differ by one index");
+    record
+}
+
 /// How far each step is, in the order of the plan, as a person reads it.
 fn steps_as_read(progress: &QueryProgress) -> Vec<String> {
     let steps = progress.plan.iter().flat_map(|plan| plan.nodes());
@@ -272,6 +299,10 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let mut saved = ws.reports().analyze_file(&file).unwrap();
         // So that both periods come from the recording: other sources than Query Store compare Culprit's saved scans.
         saved.snapshot.workload.as_mut().unwrap().windowed = true;
+        let created = saved.snapshot.indexes.last_mut().unwrap();
+        (created.columns, created.include) = (vec!["status".into()], Vec::new());
+        (created.filter, created.definition, created.is_unique) = (Some("status = 'paid'".into()), None, false);
+        let created = created.clone();
         let connection =
             NewConnection { name: "demo".into(), input: (*input).into(), engine: Some(id), ..Default::default() };
         ws.connections().add(connection).unwrap();
@@ -323,7 +354,12 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
         let noticed = |event: &ChangeEvent| event.table.is_some() && event.detail.is_some() && event.after.is_some();
         assert!(log.events.iter().any(noticed), "{live}: the timeline lacks the change between two scans");
         let printed = workspace.json(&["--format", "json", "events", "demo", "--since", SINCE, "--until", UNTIL]).await;
-        hold("culprit events", &printed, &json!(log));
+        hold("culprit events", &printed, &timeline_as_printed(&log, &created, true));
+        let text = workspace.publish(&["--format", "text", "events", "demo", "--since", SINCE, "--until", UNTIL]).await;
+        for words in ["deploy v2", "(status) WHERE status = '?'"] {
+            assert!(text.contains(words), "{words} is missing in {text}");
+        }
+        assert!(!text.contains("'paid'"), "{text}");
 
         let blocked = Blocked::of(&json!(app));
         let board = workspace.json(&["--format", "json", "dashboard", "demo"]).await;
@@ -384,10 +420,12 @@ async fn every_door_says_a_live_answer_in_the_words_of_its_record() {
             let record = json!(compared);
             hold("what_changed", &at_the_periods_of(&record, printed), record, 400);
             let mut log = ws.timeline().events(&connections.select("demo").unwrap(), &around).await.unwrap();
-            log.events.iter_mut().for_each(|event| disclosure::change_event(event, policy));
             log.notes.iter_mut().for_each(|note| *note = policy.report_text(note));
+            // It takes the statements to remove a mark, so only that agent gets its ID.
+            let masked = access == AgentAccess::Stats;
+            log.events.iter_mut().filter(|_| masked).for_each(|event| event.mark_id = None);
             let printed = ask(&server, "events", &json!({ "since": SINCE, "until": UNTIL })).await;
-            hold("events", &printed, json!(log), 400);
+            hold("events", &printed, timeline_as_printed(&log, &created, masked), 400);
             let printed = ask(&server, "mark", &json!({ "text": "deploy v3", "at": MARKED })).await;
             hold("mark", &printed, last_mark(), 400);
         }

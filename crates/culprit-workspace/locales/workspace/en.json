@@ -135,6 +135,7 @@
   "engine.marks.future": "A mark can't be in the future",
   "engine.marks.not_found": "No mark '{id}' on this connection",
   "engine.marks.not_found_hint": "`culprit events <connection>` lists them",
+  "engine.marks.title": "{text}",
   "engine.marks.too_long": "A mark is at most {max} characters",
   "engine.no_saved_report": "No saved report for '{name}'",
   "engine.operation.busy": "Background workers are busy; try again after the current work finishes",

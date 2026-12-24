@@ -14,6 +14,7 @@ pub use crate::CloudProvider;
 
 mod telemetry_cloud {
     use super::{CloudProvider, Deserialize, Serialize, TS};
+    use crate::i18n::{Message, ReportText};
     use crate::period::epoch;
     use crate::resources::SignalStatus;
     use crate::t;
@@ -157,14 +158,16 @@ mod telemetry_cloud {
         /// The worst value in the episode (lowest for floors).
         pub worst: f64,
         /// "CPU credits ran out".
-        pub title: String,
+        #[ts(as = "String")]
+        pub title: ReportText,
         /// The episode as a summary lists it, inside a sentence ("storage nearly full"): said when it was found, for
         /// [`summarize`].
         #[serde(skip)]
         #[ts(skip)]
         pub said: String,
         /// What it meant for queries, in a sentence or two.
-        pub detail: String,
+        #[ts(as = "String")]
+        pub detail: ReportText,
         /// Still going at the end of the period.
         pub ongoing: bool,
         // Near a limit does not itself prove query latency or throttling.
@@ -230,7 +233,7 @@ mod telemetry_cloud {
         pub floor: bool,
         /// Consecutive bad points before it counts (one 5-minute spike is not an episode).
         pub min_points: usize,
-        pub title: &'a str,
+        pub title: Message,
         /// The episode as a summary lists it, inside a sentence ("storage nearly full"): its own message, never the title
         /// with its first letter lowered.
         pub said: &'a str,
@@ -275,15 +278,14 @@ mod telemetry_cloud {
                 let end = chrono::DateTime::from_timestamp(end_epoch as i64, 0)
                     .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
                     .unwrap_or_else(|| points[b].at.clone());
-                let lasted =
-                    crate::format::duration((end_epoch - epoch(&start).unwrap_or(end_epoch)).max(step) * 1000.0);
+                let lasted_ms = (end_epoch - epoch(&start).unwrap_or(end_epoch)).max(step) * 1000.0;
                 ThrottleEpisode {
                     kind: rule.kind,
                     metric: series.metric.clone(),
                     worst,
-                    title: rule.title.to_string(),
+                    title: rule.title.clone().into(),
                     said: rule.said.to_string(),
-                    detail: (rule.detail)(worst, &lasted),
+                    detail: ReportText::worded(|| (rule.detail)(worst, &crate::format::duration(lasted_ms))),
                     ongoing: b + 1 == points.len(),
                     start,
                     end,
@@ -408,8 +410,8 @@ mod telemetry_cloud {
     #[cfg(test)]
     mod tests {
         use super::{
-            CloudLimitKind, CloudPoint, CloudSeries, CloudUnit, Rule, SignalStatus, ThrottleEpisode, ThrottleKind,
-            episodes, gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
+            CloudLimitKind, CloudPoint, CloudSeries, CloudUnit, ReportText, Rule, SignalStatus, ThrottleEpisode,
+            ThrottleKind, episodes, gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
         };
 
         #[test]
@@ -443,7 +445,7 @@ mod telemetry_cloud {
                 threshold: 0.5,
                 floor: true,
                 min_points: 2,
-                title: "CPU credits ran out",
+                title: "CPU credits ran out".into(),
                 said: "CPU credits ran out",
                 detail: &detail,
             };
@@ -464,9 +466,9 @@ mod telemetry_cloud {
                 end: end.into(),
                 metric: String::new(),
                 worst: 0.0,
-                title: String::new(),
+                title: ReportText::default(),
                 said: said.into(),
-                detail: String::new(),
+                detail: ReportText::default(),
                 ongoing,
                 status: SignalStatus::Watch,
             };
@@ -499,7 +501,7 @@ mod telemetry_cloud {
                 threshold: 95.0,
                 floor: false,
                 min_points: 2,
-                title: "CPU near its limit",
+                title: "CPU near its limit".into(),
                 said: "CPU near its limit",
                 detail: &detail,
             };
@@ -520,7 +522,7 @@ mod telemetry_cloud {
                 threshold: 95.0,
                 floor: false,
                 min_points: 2,
-                title: "CPU near its limit",
+                title: "CPU near its limit".into(),
                 said: "CPU near its limit",
                 detail: &detail,
             };
@@ -572,7 +574,7 @@ mod telemetry_cloud {
                 threshold: 0.5,
                 floor: true,
                 min_points: 2,
-                title: "CPU credits ran out",
+                title: "CPU credits ran out".into(),
                 said: "CPU credits ran out",
                 detail: &detail,
             };
@@ -611,9 +613,9 @@ pub fn signal_events<Identity>(signals: &CloudSignals) -> Vec<crate::events::Cha
         .episodes
         .iter()
         .map(|e| {
-            ChangeEvent::new(EventKind::Throttle, EventSource::Cloud, e.kind_slug(), &e.start, e.title.clone())
+            ChangeEvent::new(EventKind::Throttle, EventSource::Cloud, e.kind_slug(), &e.start, e.title.message())
                 .until(&e.end)
-                .detail(e.detail.clone())
+                .detail(e.detail.message())
                 .object(signals.resource.clone())
         })
         .collect()

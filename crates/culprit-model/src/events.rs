@@ -326,7 +326,7 @@ pub fn around_then<E: TimelineEvent>(events: &[E]) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     match marks.as_slice() {
         [] => {}
-        [one] => parts.push(t!("core.events.around.mark", title = clip(one.title().text(), 60))),
+        [one] => parts.push(t!("core.events.around.mark", title = format::name(&clip(one.title().text(), 60)))),
         many => {
             parts.push(t!("core.events.around.marks", n = many.len(), count = format::digits(many.len().to_string())))
         }
