@@ -201,17 +201,6 @@ pub fn redact_space_usage(space: &mut crate::resources::SpaceUsage) {
     hide_secrets(std::iter::once(&mut space.name).chain(space.parts.iter_mut().map(|part| &mut part.name)));
 }
 
-pub fn redact_deadlock_report(report: &mut crate::deadlock::DeadlockReport, profile: &crate::Profile) {
-    hide_secrets([&mut report.source]);
-    report.counted_since = report.counted_since.take().filter(|at| is_valid_timestamp(at));
-    for deadlock in &mut report.deadlocks {
-        crate::deadlock::redact_in(deadlock, profile);
-    }
-    if let Some(note) = &mut report.note {
-        note.share(profile.grammar());
-    }
-}
-
 #[cfg(feature = "native-profile")]
 pub fn redact_pressure_signal(signal: &mut crate::resources::Signal, profile: &crate::Profile) {
     signal.redact_label(profile.grammar(), |key, scope| profile.scoped_signal_label(key, scope));

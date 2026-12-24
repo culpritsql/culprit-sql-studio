@@ -531,14 +531,32 @@ fn validated_identifier_parts(
 
 /// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`. A name that was
 /// shared before can lead with `….`, and one can leave out its schema. Returns `None` for empty, malformed,
-/// control/BiDi/line-separator, path-like, or multi-token inputs, and when another component is empty.
+/// control/BiDi/line-separator or path-like inputs, for SQL, and when another component is empty.
 pub(crate) fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
     let name = text.strip_prefix("….").unwrap_or(text);
-    let parts = validated_identifier_parts(name, grammar, 4, false)?;
     let empty = |&(start, end): &(usize, usize)| {
         start < end && crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty()
     };
-    (!parts.iter().any(empty)).then(|| text.to_owned())
+    let scanned = || validated_identifier_parts(name, grammar, 4, false).is_some_and(|parts| !parts.iter().any(empty));
+    (scanned() || is_unquoted_graph_name(name)).then(|| text.to_owned())
+}
+
+/// A graph prints a name without its quotes, so one with a hyphen or a space (`sales-eu.dbo.Order Details`) is no
+/// identifier in SQL. Neither is a table of SAP, whose name starts with its namespace (`/BIC/FSALES`).
+fn is_unquoted_graph_name(name: &str) -> bool {
+    let after_namespace = |part: &str| {
+        let (namespace, table) = part.strip_prefix('/')?.split_once('/')?;
+        namespace.chars().all(char::is_alphanumeric).then_some(part.len() - table.len())
+    };
+    let is_part = |part: &str| {
+        let part = &part[after_namespace(part).unwrap_or(0)..];
+        part.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
+            && part.starts_with(|first: char| first.is_alphabetic() || first == '_')
+            && part.ends_with(|last: char| last.is_alphanumeric() || last == '_')
+            && part.chars().all(|c| c.is_alphanumeric() || "_- $#@".contains(c))
+            && !part.contains("--")
+    };
+    name.split('.').count() <= 4 && name.split('.').all(is_part)
 }
 
 /// Validate a single format-delimited (Class-1) SQL identifier component (`SqlIdent`, JSON

@@ -8,7 +8,8 @@ use crate::ClientName;
 use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
-use crate::{LocalizedText, MeasurementScope, catalog_key, key, t};
+use crate::redact::public;
+use crate::{LocalizedText, MeasurementScope, catalog_key, hide_secrets, key, t};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -474,6 +475,39 @@ pub struct DeadlockReport {
 }
 
 impl DeadlockReport {
+    /// Takes the passwords out of the names. A reader with query access sees everything else as it was recorded.
+    pub fn hide_secrets(&mut self) {
+        hide_secrets([&mut self.source]);
+        for deadlock in &mut self.deadlocks {
+            hide_secrets([&mut deadlock.id, &mut deadlock.source]);
+            hide_names_secrets(&mut deadlock.processes, &mut deadlock.resources);
+        }
+    }
+
+    /// What a reader without query access sees, and what a shared scan keeps.
+    pub fn redact(&mut self, plan: &crate::PlanProfile, grammar: &crate::GrammarProfile) {
+        let DeadlockReport {
+            scope,
+            deadlocks,
+            source,
+            since_hours,
+            counted,
+            counted_since,
+            note,
+            recent_only,
+            lock_waits_logged,
+        } = self;
+        public((scope, since_hours, counted, recent_only, lock_waits_logged));
+        hide_secrets([source]);
+        *counted_since = counted_since.take().filter(|at| disclosure::is_timestamp(at));
+        for deadlock in deadlocks {
+            redact_with_policy(plan, grammar, deadlock);
+        }
+        if let Some(note) = note {
+            note.share(grammar);
+        }
+    }
+
     /// Only a database-scoped source can establish counts and findings for the snapshot's current database.
     pub fn has_database_scope(&self) -> bool {
         self.scope == Some(MeasurementScope::Database)
@@ -863,7 +897,7 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
             | "core.deadlock.participant.process"
             | "core.deadlock.participant.process_opening",
             "id",
-        ) => text.to_owned(),
+        ) => crate::without_secrets(text).into_owned(),
         ("core.deadlock.fix.retry.detail_code" | "core.deadlock.fix.retry.detail_error", "code") => redaction
             .plan
             .and_then(|plan| plan.deadlock_retry_detail)
@@ -895,23 +929,62 @@ fn redact_recorded_prose(
     }
 }
 
-fn redact_processes(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
+/// Keep who took part, and close the engine's own words to the spellings that are known. A lock's native ID can hold the
+/// key of a row, so each one gets its place in the graph instead.
+fn redact_participants(
+    processes: &mut [DeadlockProcess],
+    resources: &mut [DeadlockResource],
+    grammar: &crate::dialect::GrammarProfile,
+) {
+    hide_names_secrets(processes, resources);
+    let name = |raw: &mut Option<String>| {
+        *raw = raw.take().and_then(|name| crate::plan::redact::sanitize_deadlock_identifier(&name, grammar));
+    };
+    let word = |raw: &mut Option<String>, known: fn(&str) -> &'static str| {
+        *raw = raw.as_deref().map(|word| known(word).into());
+    };
     for process in processes {
-        process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
-        process.procedure = process
-            .procedure
-            .as_deref()
-            .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar));
-        process.hide_secrets();
+        let DeadlockProcess {
+            id,
+            session,
+            victim,
+            statement,
+            procedure,
+            login,
+            host,
+            application,
+            database,
+            isolation,
+            wait_mode,
+            log_used,
+        } = process;
+        public((id, session, victim, login, host, application, database, log_used));
+        *statement = statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        name(procedure);
+        word(isolation, disclosure::isolation);
+        word(wait_mode, disclosure::lock_mode);
+    }
+    for (place, resource) in resources.iter_mut().enumerate() {
+        let DeadlockResource { id, kind, object, index, holders, waiters } = resource;
+        *id = format!("r{}", place + 1);
+        *kind = disclosure::resource_kind(kind).into();
+        name(object);
+        name(index);
+        for LockHolder { process, mode } in holders.iter_mut().chain(waiters) {
+            public(process);
+            word(mode, disclosure::lock_mode);
+        }
     }
 }
 
-fn redact_resources(resources: &mut [DeadlockResource], grammar: &crate::dialect::GrammarProfile) {
+/// The names of sessions and databases without a password that somebody put into one.
+fn hide_names_secrets(processes: &mut [DeadlockProcess], resources: &mut [DeadlockResource]) {
+    for process in processes {
+        process.hide_secrets();
+        hide_secrets(std::iter::once(&mut process.id).chain(&mut process.session).chain(&mut process.database));
+    }
     for resource in resources {
-        resource.object =
-            resource.object.as_deref().and_then(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar));
-        resource.index =
-            resource.index.as_deref().and_then(|idx| crate::plan::redact::sanitize_deadlock_identifier(idx, grammar));
+        hide_secrets(resource.holders.iter_mut().chain(&mut resource.waiters).map(|lock| &mut lock.process));
     }
 }
 
@@ -920,10 +993,7 @@ pub fn redact_processes_and_resources_in(
     resources: &mut [DeadlockResource],
     profile: &crate::Profile,
 ) {
-    let grammar = profile.grammar();
-    disclosure::close_labels(processes, resources);
-    redact_processes(processes, grammar);
-    redact_resources(resources, grammar);
+    redact_participants(processes, resources, profile.grammar());
 }
 
 fn redact_deadlock_body(
@@ -931,33 +1001,44 @@ fn redact_deadlock_body(
     plan: Option<&crate::PlanProfile>,
     deadlock: &mut Deadlock,
 ) {
-    deadlock.id = disclosure::graph_id(&deadlock.id).to_owned();
-    deadlock.at = deadlock.at.take().filter(|at| disclosure::is_timestamp(at));
-    deadlock.source = crate::without_secrets(&deadlock.source).into_owned();
-    disclosure::close_labels(&mut deadlock.processes, &mut deadlock.resources);
-    redact_processes(&mut deadlock.processes, grammar);
-    redact_resources(&mut deadlock.resources, grammar);
-    deadlock.objects = deadlock
-        .objects
+    let Deadlock {
+        id,
+        at,
+        source,
+        processes,
+        resources,
+        pattern,
+        objects,
+        headline,
+        explanation,
+        fixes,
+        messages: DeadlockMessages { headline: headline_recipe, explanation: explanation_recipe },
+        advice_engine,
+    } = deadlock;
+    public((pattern, advice_engine));
+    *id = disclosure::graph_id(id).to_owned();
+    hide_secrets([source]);
+    *at = at.take().filter(|at| disclosure::is_timestamp(at));
+    redact_participants(processes, resources, grammar);
+    *objects = objects
         .iter()
         .filter_map(|obj| crate::plan::redact::sanitize_deadlock_identifier(obj, grammar))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
 
-    let redaction = MessageRedaction::after_redacting(&deadlock.processes, plan, grammar);
-    redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, MessageSlot::Headline, &redaction);
-    redact_recorded_prose(
-        &mut deadlock.explanation,
-        &mut deadlock.messages.explanation,
-        MessageSlot::Explanation,
-        &redaction,
-    );
-    for fix in &mut deadlock.fixes {
-        let allowed = fix.kind.and_then(DeadlockFixKind::related_finding);
-        fix.finding = fix.finding.take().filter(|id| Some(id.as_str()) == allowed);
-        redact_recorded_prose(&mut fix.title, &mut fix.messages.title, MessageSlot::FixTitle, &redaction);
-        redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, MessageSlot::FixDetail, &redaction);
+    let redaction = MessageRedaction::after_redacting(processes, plan, grammar);
+    redact_recorded_prose(headline, headline_recipe, MessageSlot::Headline, &redaction);
+    redact_recorded_prose(explanation, explanation_recipe, MessageSlot::Explanation, &redaction);
+    for fix in fixes {
+        let DeadlockFix { title, detail, sql, finding, kind, messages } = fix;
+        let DeadlockFixMessages { title: title_recipe, detail: detail_recipe } = messages;
+        // Each caller redacts the SQL, because one of them refuses what can't be redacted.
+        public(sql);
+        let allowed = kind.and_then(DeadlockFixKind::related_finding);
+        *finding = finding.take().filter(|id| Some(id.as_str()) == allowed);
+        redact_recorded_prose(title, title_recipe, MessageSlot::FixTitle, &redaction);
+        redact_recorded_prose(detail, detail_recipe, MessageSlot::FixDetail, &redaction);
     }
 }
 

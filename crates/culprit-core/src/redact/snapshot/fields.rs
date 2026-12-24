@@ -6,8 +6,8 @@ use crate::{NativeIndexFacts, NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
-    public, redact_catalog_settings, redact_deadlock_report, redact_identity, redact_measurement,
-    redact_native_identity, redact_partition_parent, redact_reference, redact_resource_identity, redact_space_usage,
+    public, redact_catalog_settings, redact_identity, redact_measurement, redact_native_identity,
+    redact_partition_parent, redact_reference, redact_resource_identity, redact_space_usage,
     redact_table_storage_partitions, sanitize_partition_expiry,
 };
 use culprit_model::resources::{CountBaseline, OperationalCounter, SizeBaseline};
@@ -131,7 +131,7 @@ impl SnapshotShare<'_> {
             *sample = self.statement(sample);
         }
         if let Some(report) = deadlocks {
-            redact_deadlock_report(report, profile);
+            report.redact(profile.plan, grammar);
         }
 
         if let Some(CountBaseline { reference, measurement, count, restarted }) = evictions_before {

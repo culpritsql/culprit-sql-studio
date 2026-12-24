@@ -1,6 +1,5 @@
 //! Closed spellings for native graph labels.
 
-use super::{DeadlockProcess, DeadlockResource};
 use crate::{LocalizedText, REDACTED_PLACEHOLDER};
 
 pub fn is_timestamp(value: &str) -> bool {
@@ -133,22 +132,6 @@ pub fn lock_mode(raw: &str) -> &'static str {
         "AI (insert intention)",
     ];
     canonical(raw, EXACT)
-}
-
-/// Keep who took part, and close the engine's own words to the spellings that are known. A lock's native ID can hold the
-/// key of a row, so each one gets its place in the graph instead.
-pub(super) fn close_labels(processes: &mut [DeadlockProcess], resources: &mut [DeadlockResource]) {
-    for process in processes {
-        process.isolation = process.isolation.as_deref().map(|value| isolation(value).into());
-        process.wait_mode = process.wait_mode.as_deref().map(|value| lock_mode(value).into());
-    }
-    for (index, resource) in resources.iter_mut().enumerate() {
-        resource.id = format!("r{}", index + 1);
-        resource.kind = resource_kind(&resource.kind).into();
-        for edge in resource.holders.iter_mut().chain(&mut resource.waiters) {
-            edge.mode = edge.mode.as_deref().map(|value| lock_mode(value).into());
-        }
-    }
 }
 
 /// Product graph IDs are either the native SHA-256 reference or the 16-digit event fingerprint.

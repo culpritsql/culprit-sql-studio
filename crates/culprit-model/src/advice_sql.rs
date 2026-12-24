@@ -2318,6 +2318,8 @@ pub(crate) mod tests {
             "shop.dbo.orders",
             "srv.shop.dbo.orders",
             "….orders",
+            "sales-eu.dbo.Order Details",
+            "bw.sap./BIC/FSALES",
         ] {
             assert_eq!(crate::plan::sanitize_deadlock_identifier(name, &TEST_GRAMMAR).as_deref(), Some(name));
         }
@@ -2339,6 +2341,10 @@ pub(crate) mod tests {
             "canary_db\u{2029}.orders",
             "a.b.c.d.e",
             "orders; DROP TABLE x",
+            "sales-eu.dbo.Order Details = 7",
+            "sales-eu.dbo.orders --note",
+            "sales-eu.7",
+            "/private/var/orders",
         ] {
             assert_eq!(crate::plan::sanitize_deadlock_identifier(bad, &TEST_GRAMMAR), None, "`{bad}`");
         }
