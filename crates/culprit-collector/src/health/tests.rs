@@ -68,7 +68,7 @@ fn a_diagnosis_that_cannot_be_saved_names_what_moved_and_how_long_it_has_been_pe
     };
     let error = culprit_model::locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.head");
     let moved = error.diagnostic().unwrap().code_rule();
-    let hour_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    let hour_ago = crate::clock::now().timestamp_millis() - 3_600_000;
     health.stale_input(Some(StaleInput { moved: moved.clone(), collected_until_ms: Some(hour_ago) })).unwrap();
     let [stale, ahead, age] = &lines()[..] else { panic!("{:?}", lines()) };
     assert_eq!(stale, "culprit_collector_diagnosis_stale{moved=\"diagnostic.commit.head\"} 1");
@@ -116,12 +116,12 @@ fn an_empty_queue_and_a_queue_that_could_not_be_read_look_different() {
     assert_eq!(waiting(), (Some(0), None, None), "an empty queue has a count and no age");
     let mut sample = status(0);
     sample.unarchived = 3;
-    sample.oldest_unarchived_ms = Some(chrono::Utc::now().timestamp_millis() - 90_000);
+    sample.oldest_unarchived_ms = Some(crate::clock::now().timestamp_millis() - 90_000);
     health.outbox(&sample).unwrap();
     let (count, age, ahead) = waiting();
     assert_eq!((count, ahead), (Some(3), Some(0)));
     assert!((90..150).contains(&age.unwrap()), "{age:?}");
-    sample.oldest_unarchived_ms = Some(chrono::Utc::now().timestamp_millis() + 90_000);
+    sample.oldest_unarchived_ms = Some(crate::clock::now().timestamp_millis() + 90_000);
     health.outbox(&sample).unwrap();
     assert_eq!(waiting(), (Some(3), Some(0), Some(1)));
     health.with(|state| state.outbox.as_mut().unwrap().updated_at -= MAX_STATUS_AGE + Duration::from_secs(1)).unwrap();
