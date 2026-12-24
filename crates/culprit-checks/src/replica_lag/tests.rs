@@ -33,7 +33,7 @@ fn reported_where(
         inspect_slot: Some(inspect),
         measures_seconds,
     };
-    ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap()
+    ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap().listed
 }
 
 fn replica(role: ReplicaRole, change: impl FnOnce(&mut Replica)) -> Vec<Finding> {
@@ -218,7 +218,7 @@ fn a_slot_needs_its_owners_statement() {
         slot.wal_status = Some("lost".into());
         let scan = ScanFixture::healthy().pressure(|pressure| pressure.replicas.push(slot)).admit();
         let advice = NativeAdvice { inspect_slot, ..NativeAdvice::default() };
-        ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap().len()
+        ReplicaLagDiagnosis::bind(scan.engine(), advice).run(&scan.scan()).unwrap().listed.len()
     };
     assert_eq!(lost(Some(inspect)), 1);
     assert_eq!(lost(None), 0);

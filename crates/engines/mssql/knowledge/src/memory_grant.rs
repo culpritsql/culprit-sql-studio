@@ -11,8 +11,8 @@ use culprit_mssql_portable::reports::statements::StatementGrantReference;
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::requirements::Requirement, workload_finding::number,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Findings, MetricEvidence, MetricValue, Scan,
+    Tense, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
     CaptureIdentity, Counter, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
@@ -27,7 +27,6 @@ use culprit_model::{
 };
 
 const STATEMENT_TITLE_CHARACTERS: usize = 160;
-const MAX_RECORDED_IMBALANCES: usize = 5;
 
 #[derive(Clone, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -97,7 +96,7 @@ impl<'a> MemoryGrantDiagnosis<'a> {
     pub fn run_with_receipts(
         &self,
         scan: &Scan<'_>,
-    ) -> Result<Vec<(culprit_check_kit::Finding, StatementGrantReference)>> {
+    ) -> Result<Findings<(culprit_check_kit::Finding, StatementGrantReference)>> {
         culprit_check_kit::run_diagnosis_with(self, scan, |case| case.entry.reference())
     }
 }
@@ -132,6 +131,10 @@ impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let entries = scan.contribution(&self.0)?;
         let mut cases = entries
@@ -150,7 +153,6 @@ impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
         Ok(cases
             .into_iter()
             .filter(|(entry, _)| unique.insert(entry.entry_key.as_str()))
-            .take(MAX_RECORDED_IMBALANCES)
             .map(|(entry, averages)| {
                 let subject_key = entry.entry_key.clone();
                 let subject = Subject { kind: SubjectKind::Query, name: subject_key.clone() };

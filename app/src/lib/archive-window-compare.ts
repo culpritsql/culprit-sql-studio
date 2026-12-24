@@ -38,14 +38,21 @@ function activeFindings(pages: WindowPages): Map<string, DerivedFinding> {
 const readInFull = (pages: WindowPages) =>
   pages.at(-1)?.next === null && !pages.some((page) => page.gaps.some((gap) => HIDES_FINDINGS[gap.kind]));
 
+/** The checks that found more than they list. Such a check can still see a finding it doesn't show. */
+const cutShort = (pages: WindowPages) => new Set(pages.flatMap((page) => page.published)
+  .flatMap((analysis) => analysis.context.description.finding_evaluations.checks)
+  .flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []));
+
 /** The active findings that only one of two windows shows. `null` when the other window wasn't read in full: the
  * finding may stand on a page that nobody read. */
 export function compareArchivedFindings(baseline: WindowPages, current: WindowPages) {
   const before = activeFindings(baseline), after = activeFindings(current);
-  const onlyIn = (findings: Map<string, DerivedFinding>, other: Map<string, DerivedFinding>) =>
-    [...findings].flatMap(([id, finding]) => other.has(id) ? [] : [finding]);
+  const onlyIn = (findings: Map<string, DerivedFinding>, other: Map<string, DerivedFinding>, pages: WindowPages) => {
+    const unlisted = cutShort(pages);
+    return [...findings].flatMap(([id, row]) => other.has(id) || unlisted.has(row.finding.check) ? [] : [row]);
+  };
   return {
-    newFindings: readInFull(baseline) ? onlyIn(after, before) : null,
-    resolvedFindings: readInFull(current) ? onlyIn(before, after) : null,
+    newFindings: readInFull(baseline) ? onlyIn(after, before, baseline) : null,
+    resolvedFindings: readInFull(current) ? onlyIn(before, after, current) : null,
   };
 }

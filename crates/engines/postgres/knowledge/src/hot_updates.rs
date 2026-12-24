@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words, WorstCases,
     severity_score as base_score, workload_finding::number,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat, TableStat};
@@ -34,6 +34,10 @@ impl Diagnosis for HotUpdatesDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -133,7 +137,6 @@ fn cold_updates_from<'s>(
         .collect();
     // Ranked by severity alone (they carry no statement), keeping their order within one.
     cases.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
-    cases.truncate(5);
     cases
 }
 

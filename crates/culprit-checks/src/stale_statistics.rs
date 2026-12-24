@@ -11,8 +11,8 @@ use culprit_check_kit::statement_handle::{TableTarget, first_verb};
 use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
-    statistics::StaleStatistics,
+    Scan, ScoreBasis, SharedCheck, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement,
+    severity_score, statistics::StaleStatistics,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
@@ -66,7 +66,6 @@ fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: 
 }
 
 pub const CHANGES_SINCE_UPDATE: &str = key!("check.stale_stats.metric.changes");
-const MAX_TABLES: usize = 8;
 
 /// Only the selected native compilation can supply statistic names. Positions
 /// refer to the unfiltered workload and are checked before considering any row.
@@ -148,9 +147,9 @@ fn change_ratio(statistic: &StaleStatistics) -> f64 {
     statistic.modifications / statistic.rows.max(1.0)
 }
 
-fn highest_change_ratios(mut candidates: Vec<StaleStatistics>) -> impl Iterator<Item = StaleStatistics> {
-    candidates.sort_by(|a, b| change_ratio(b).total_cmp(&change_ratio(a)));
-    candidates.into_iter().take(MAX_TABLES)
+fn most_changed_first(mut stale: Vec<StaleStatistics>) -> Vec<StaleStatistics> {
+    stale.sort_by(|a, b| change_ratio(b).total_cmp(&change_ratio(a)));
+    stale
 }
 
 pub struct StaleTable {
@@ -168,13 +167,18 @@ impl Diagnosis for StaleStatsDiagnosis<'_> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(8))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         self.catalog.require_scan(scan)?;
         let captured = scan.statement_contributions(&self.captured)?;
         let fields = scan.base().fields();
         let assessment = self.policies.assess_statistics(scan.engine(), scan.base());
         let auto_update = assessment.automatic_updates;
-        highest_change_ratios(assessment.stale)
+        most_changed_first(assessment.stale)
+            .into_iter()
             .map(|statistic| {
                 let target = TableTarget::from_catalog(
                     &fields.server.database,

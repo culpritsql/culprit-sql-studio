@@ -324,15 +324,15 @@ mod tests {
             if scan.runs(check.declaration()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);
             } else {
-                assert!(check.run(&another).unwrap().is_empty(), "{} skips this engine", check.declaration().id);
+                assert!(check.run(&another).unwrap().listed.is_empty(), "{} skips this engine", check.declaration().id);
             }
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
             assert_eq!(
-                serde_json::to_value(check.run(&scan).unwrap()).unwrap(),
+                serde_json::to_value(check.run(&scan).unwrap().listed).unwrap(),
                 serde_json::to_value(expected).unwrap()
             );
         }
-        let findings = catalog[0].run(&scan).unwrap();
+        let findings = catalog[0].run(&scan).unwrap().listed;
         assert!(!findings.is_empty(), "the fixture has duplicate index evidence");
         assert_eq!(findings[0].facts.fix_kind, Some(culprit_model::finding::FixActionKind::DropIndex));
         assert_eq!(findings[0].facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Cleanup));

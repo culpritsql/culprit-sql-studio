@@ -2,6 +2,7 @@
 use super::markdown::metric_text;
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Report};
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::{Severity, Unit, format, t};
 use culprit_plans::export::html::{notes_html_for, page};
@@ -222,6 +223,9 @@ fn report_page(
             );
         }
         body.push_str("</ul>");
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            let _ = write!(body, "<p>{}</p>", escape(&more));
+        }
         for (i, f) in report.findings.iter().take(10).enumerate() {
             finding_body(&mut body, &export, f, "h1", i + 1)?;
         }

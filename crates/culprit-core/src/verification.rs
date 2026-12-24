@@ -11,6 +11,7 @@ fn scan(report: &Report) -> Scan<'_, crate::FindingFacts> {
         findings: report.findings.iter().map(|finding| &finding.base).collect(),
         history: report.snapshot.workload.as_ref().map(History::from),
         no_workload: report.summary.no_workload.as_deref(),
+        coverage: report.coverage(),
     }
 }
 
@@ -177,6 +178,7 @@ mod counter_verification_tests {
             status: culprit_model::check_evidence::CheckStatus::NotApplicable,
             reason: Some(culprit_model::LocalizedText::engine("The complete catalog contains no such objects.")),
             assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
         });
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
     }

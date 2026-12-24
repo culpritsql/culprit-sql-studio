@@ -13,7 +13,7 @@ use culprit_model::reports::digest::{
     DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, PlanBaseline,
 };
 use culprit_model::{
-    Environment, Severity, SnapshotBase, UtcInstant,
+    CheckAssessment, Environment, FindingId, Severity, SnapshotBase, UtcInstant,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
     finding::{Finding, SubjectKind, VerificationBasis},
@@ -43,6 +43,7 @@ pub struct DigestFindingInput<'a, Facts> {
 pub struct DigestBaseline<'a, Facts> {
     reference: ScanReference,
     findings: Vec<DigestFinding>,
+    unlisted: Vec<FindingId>,
     originals: BTreeMap<&'a str, Option<&'a Finding<Facts>>>,
 }
 
@@ -54,7 +55,11 @@ fn record_original<'a, Facts>(
 }
 
 impl<'a, Facts> DigestBaseline<'a, Facts> {
-    pub fn from_scan(reference: ScanReference, findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>) -> Self {
+    pub fn from_scan(
+        reference: ScanReference,
+        findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>,
+        assessments: &[CheckAssessment],
+    ) -> Self {
         let mut originals = BTreeMap::new();
         let findings = findings
             .filter(|input| !input.evidence.inactive)
@@ -63,21 +68,21 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
                 finding_item(&input, None)
             })
             .collect();
-        Self { reference, findings, originals }
+        Self { reference, findings, unlisted: unlisted(assessments), originals }
     }
 
     /// Imported digests have no private scan ID. Never reuse their display details for a later scan.
     pub fn published(previous: &Digest) -> Self {
         let reference =
             ScanReference { id: None, taken_at: previous.taken_at.clone(), database: previous.identity.clone() };
-        Self::import(reference, previous.findings.clone())
+        Self { unlisted: previous.unlisted.clone(), ..Self::import(reference, previous.findings.clone()) }
     }
 
     fn import(reference: ScanReference, mut findings: Vec<DigestFinding>) -> Self {
         for finding in &mut findings {
             finding.detail = None;
         }
-        Self { reference, findings, originals: BTreeMap::new() }
+        Self { reference, findings, unlisted: Vec::new(), originals: BTreeMap::new() }
     }
 
     pub fn observed_at(&self) -> Option<UtcInstant> {
@@ -105,6 +110,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
             taken_at: self.reference.taken_at.clone(),
             new: active
                 .iter()
+                .filter(|input| !self.unlisted.contains(&input.evidence.id))
                 .filter(|input| {
                     previous
                         .get(input.evidence.id.as_str())
@@ -154,6 +160,7 @@ impl<'a, Facts> DigestBaseline<'a, Facts> {
 pub struct DigestComposeInput<'a, Facts> {
     pub base: &'a SnapshotBase,
     pub findings: &'a [DigestFindingInput<'a, Facts>],
+    pub assessments: &'a [CheckAssessment],
     pub headline: &'a str,
     pub measurement: Option<MeasurementContext>,
     pub baseline: Option<DigestBaseline<'a, Facts>>,
@@ -171,6 +178,10 @@ pub struct DigestWorkload<'a, P, C, V, W> {
     pub display: Option<&'a Workload<P, C, V, W>>,
     pub engine: culprit_model::Engine,
     pub policies: &'a AnalysisPolicies,
+}
+
+fn unlisted(assessments: &[CheckAssessment]) -> Vec<FindingId> {
+    assessments.iter().flat_map(|assessment| &assessment.unlisted).cloned().collect()
 }
 
 struct Candidate<'a, Query> {
@@ -217,6 +228,7 @@ pub fn compose<Facts>(
         since,
         top: grouped(&active, input.top),
         findings: input.findings.iter().filter(|f| !f.evidence.inactive).map(|f| finding_item(f, None)).collect(),
+        unlisted: unlisted(input.assessments),
         top_queries: input.top_queries,
         index_advice: Some(input.index_advice),
         deadlocks: Some(input.deadlocks),

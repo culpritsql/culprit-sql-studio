@@ -64,7 +64,7 @@ fn reported_with(scan: ScanFixture, history: IntervalHistoryPolicy) -> Vec<Findi
         .collect();
     let holder: CaptureWords =
         |_, _, bar, _| LockHolder { lead: format!("Log runs over {:?}.", bar.unwrap()), sql: None };
-    UnstableDiagnosis::bind(scan.contributed(owners), holder, None, history).run(&scan.scan()).unwrap()
+    UnstableDiagnosis::bind(scan.contributed(owners), holder, None, history).run(&scan.scan()).unwrap().listed
 }
 
 fn reported(scan: ScanFixture) -> Vec<Finding> {

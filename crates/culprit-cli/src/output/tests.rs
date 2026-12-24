@@ -1583,6 +1583,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         status: CheckStatus::InsufficientEvidence,
         reason: Some(culprit_model::LocalizedText::engine("CANARY_ASSESSMENT_REASON")),
         assessed_queries: vec![],
+        unlisted: Vec::new(),
     }];
 
     // Nested task_space canaries.

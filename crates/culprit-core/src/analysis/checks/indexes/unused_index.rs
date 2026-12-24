@@ -20,7 +20,7 @@ impl PortableCheck for UnusedCheck<'_> {
     fn declaration(&self) -> &CheckDecl {
         self.portable.declaration()
     }
-    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<culprit_check_kit::Findings> {
         let mut findings = self.portable.run(scan)?;
         if let Some(invalid) = &self.invalid {
             findings.extend(invalid.run(scan)?);

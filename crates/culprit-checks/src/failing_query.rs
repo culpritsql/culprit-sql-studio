@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, SharedCheck, Tense, Verdict,
-    Wording, Words,
+    Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::{
         complete_workload, lock_advice, query_stopped,
@@ -94,6 +94,10 @@ impl Diagnosis for FailureDiagnosis<'_> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let Some(source) = self.policies.statements_for(scan.engine()).failures else { return Ok(Vec::new()) };
         let fields = scan.base().fields();
@@ -166,7 +170,6 @@ impl Diagnosis for FailureDiagnosis<'_> {
             _ => unreachable!("statement evidence supplies a ranking score"),
         };
         decisions.sort_by(|a, b| score(b).total_cmp(&score(a)));
-        decisions.truncate(5);
         Ok(decisions)
     }
 

@@ -4,6 +4,7 @@ mod brin;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, SharedCheck, Verdict, Wording, Words,
+    WorstCases,
     evidence::requirements::{Requirement, TableMeasure},
     partition_tail::ExpiringPartition,
     severity_score as base_score,
@@ -50,6 +51,10 @@ impl Diagnosis for TableBloatDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        matches!(case, TableBloat::Bloated(_)).then_some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -161,7 +166,6 @@ fn cases<'s>(snapshot: &'s SnapshotBaseFields, partitions: &[ExpiringPartition])
         })
         .collect();
     bloated.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
-    bloated.truncate(5);
     let mut cases: Vec<TableBloat<'_>> = bloated.into_iter().map(TableBloat::Bloated).collect();
     cases.extend(
         snapshot

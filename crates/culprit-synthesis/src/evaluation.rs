@@ -94,6 +94,7 @@ fn check_states(
             }),
             missing: vec![],
             assessed_queries: assessment.assessed_queries.len().try_into().map_err(|_| capacity())?,
+            unlisted: assessment.unlisted.len().try_into().map_err(|_| capacity())?,
         });
     }
     let mut locks = BTreeSet::new();
@@ -115,6 +116,7 @@ fn check_states(
                 reason: None,
                 missing: lock.missing.clone(),
                 assessed_queries: 0,
+                unlisted: 0,
             });
         }
     }

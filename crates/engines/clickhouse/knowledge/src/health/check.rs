@@ -3,6 +3,7 @@
 use crate::ClickhouseCheck;
 use std::sync::{Arc, LazyLock};
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan,
     ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
@@ -140,18 +141,13 @@ fn select_context<P, C, V, W>(
     };
     let mut context = Vec::new();
     if incident == ClickHouseIncident::PartsLimit {
-        context.extend(
-            points
-                .iter()
-                .copied()
-                .filter_map(|other| match other {
-                    ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => {
-                        Some(IncidentContext::Parts(row.clone()))
-                    }
-                    _ => None,
-                })
-                .take(5),
-        );
+        let parts = points.iter().copied().filter_map(|other| match other {
+            ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => {
+                Some(IncidentContext::Parts(row.clone()))
+            }
+            _ => None,
+        });
+        context.extend(first_few(5, parts));
     }
     if let ClickHouseObservation::Replica(replica) = point
         && let Some(task) = replica.oldest_postponement(points.iter().copied())

@@ -513,6 +513,21 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
     });
 }
 
+/// A reader who sees the five worst tables has to know that there are more.
+#[test]
+fn a_report_says_how_many_findings_it_does_not_list() {
+    let mut report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let exports = |report: &Report| {
+        let (admitted, options) = (crate::fixture_admission::admit_report(report), ExportOptions::default());
+        [report_markdown_in(&admitted, &options).unwrap(), report_html_in(&admitted, &options).unwrap()]
+    };
+    let more = "2 more findings aren";
+    assert!(exports(&report).iter().all(|text| !text.contains(more)));
+    let id = |key: &str| culprit_model::FindingId::parse(key).unwrap();
+    report.assessments[0].unlisted = vec![id("fixture:dbo.A"), id("fixture:dbo.B")];
+    assert!(exports(&report).iter().all(|text| text.contains(more)));
+}
+
 #[test]
 fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
     culprit_model::i18n::scope("en", || {

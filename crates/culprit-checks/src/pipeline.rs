@@ -1,6 +1,6 @@
 //! Pure portable pipeline stages: snapshot preparation, check-evidence gating, and post-refinement ranking.
 
-use culprit_check_kit::query_health::InflatedLockTime;
+use culprit_check_kit::{Findings, query_health::InflatedLockTime};
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
 use culprit_model::i18n::Message;
@@ -141,7 +141,7 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
     roster: &culprit_model::Roster,
     describe: impl Fn(&Slot) -> culprit_model::Result<CheckInfo>,
     evidence: impl Fn(&Slot) -> CheckEvidence,
-    run: impl Fn(&Slot) -> culprit_model::Result<Vec<Output>>,
+    run: impl Fn(&Slot) -> culprit_model::Result<Findings<Output>>,
 ) -> culprit_model::Result<Detection<Output>> {
     roster.require(&server.engine)?;
     let mut findings = Vec::new();
@@ -167,14 +167,15 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             status: CheckStatus::Assessed,
             reason: None,
             assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
         };
-        let eligible = apply_check_evidence(&mut assessment, evidence(check));
-        assessments.push(assessment);
-        if eligible {
+        if apply_check_evidence(&mut assessment, evidence(check)) {
             let emitted = run(check)?;
-            roster.admit_value(&emitted)?;
-            findings.extend(emitted);
+            roster.admit_value(&emitted.listed)?;
+            findings.extend(emitted.listed);
+            assessment.unlisted = emitted.unlisted;
         }
+        assessments.push(assessment);
     }
     Ok(Detection { registered_checks, findings, locked, assessments })
 }
@@ -202,6 +203,7 @@ fn missing_capabilities_assessment(
         status: CheckStatus::Unavailable,
         reason: Some(Message::paragraph(reason).into()),
         assessed_queries: Vec::new(),
+        unlisted: Vec::new(),
     };
     (assessment, LockedCheck { check: info, missing })
 }
@@ -260,14 +262,14 @@ pub fn finalize_and_rank_findings<T, Facts: PortableFacts>(
     crate::rank_by(findings, portable);
 }
 
-/// Mark every check assessment that produced at least one finding.
+/// Mark every check assessment that produced at least one finding, or knows of one that the report doesn't list.
 pub fn finalize_check_assessments<T, Facts>(
     assessments: &mut [CheckAssessment],
     findings: &[T],
     portable: impl Fn(&T) -> &Finding<Facts>,
 ) {
     for assessment in assessments {
-        if findings.iter().any(|f| portable(f).check == assessment.check) {
+        if !assessment.unlisted.is_empty() || findings.iter().any(|f| portable(f).check == assessment.check) {
             assessment.status = CheckStatus::Findings;
         }
     }

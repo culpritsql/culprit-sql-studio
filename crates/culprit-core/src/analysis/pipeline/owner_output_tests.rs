@@ -124,8 +124,8 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
             &self.declaration
         }
 
-        fn run(&self, _: &Scan<'_>) -> culprit_model::Result<Vec<culprit_check_kit::Finding>> {
-            Ok(self.findings.clone())
+        fn run(&self, _: &Scan<'_>) -> culprit_model::Result<culprit_check_kit::Findings> {
+            Ok(self.findings.clone().into())
         }
     }
 
@@ -149,7 +149,7 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
         ),
         findings: vec![admitted.clone()],
     };
-    assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted]);
+    assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted].into());
     plugin.findings.push(original);
     let standalone = culprit_checks::analyze(&scan, &roster, &[&plugin]);
     let replay = crate::analysis::analyze_portable_snapshot(source, Contributions::default(), &[&plugin]);

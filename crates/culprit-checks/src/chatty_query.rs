@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
         MEDIUM_MS_A_DAY, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -57,6 +57,10 @@ impl Diagnosis for ChattyDiagnosis<'_> {
     type Case<'s> = ChattyQuery<'s>;
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(4))
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
@@ -235,7 +239,6 @@ fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalH
             let profile = scan.application_query_profile(position, plans)?;
             (!culprit_model::sql::is_session_statement(&query.text)).then_some((query, profile))
         })
-        .take(4)
         .map(|(q, profile)| {
             let exec_share = workload.statement_runs_share(q);
             let burst = workload.cadence(q).is_burst();

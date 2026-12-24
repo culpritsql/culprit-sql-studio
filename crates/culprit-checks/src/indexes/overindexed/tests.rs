@@ -34,7 +34,7 @@ fn busy(profile: &'static Profile) -> ScanFixture {
 /// Runs the check once: without its own counters the table counts other writes, and these scans lie between the two answers.
 fn found(scan: ScanFixture) -> Vec<Finding> {
     let fixture = scan.admit();
-    CatalogCheck::bind(admitted_catalog(&fixture, 10.0), CatalogRule::OverIndexed).run(&fixture.scan()).unwrap()
+    CatalogCheck::bind(admitted_catalog(&fixture, 10.0), CatalogRule::OverIndexed).run(&fixture.scan()).unwrap().listed
 }
 
 fn storage(hot_updates: f64) -> TableStorage {

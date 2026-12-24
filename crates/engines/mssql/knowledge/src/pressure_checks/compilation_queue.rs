@@ -4,6 +4,7 @@ use crate::MssqlCheck;
 use crate::query_store::compilation::report::BoundCompilationCase;
 use std::{sync::LazyLock, time::Duration};
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, Scan, Tense, Verdict, Wording,
     Words, evidence::requirements::Requirement, workload_finding::number,
@@ -39,8 +40,7 @@ pub struct CompilationQueueDiagnosis<'a>(Contributed<Vec<RecentCompiler<'a>>>);
 impl<'a> CompilationQueueDiagnosis<'a> {
     pub(super) fn bind(origin: SectionProvenance, mut candidates: Vec<RecentCompiler<'a>>) -> Self {
         candidates.sort_by(|a, b| b.memory_bytes.total_cmp(&a.memory_bytes).then_with(|| a.query_id.cmp(b.query_id)));
-        candidates.truncate(MAX_CANDIDATES);
-        Self(Contributed::new(origin, candidates))
+        Self(Contributed::new(origin, first_few(MAX_CANDIDATES, candidates)))
     }
 }
 

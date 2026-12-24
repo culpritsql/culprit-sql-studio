@@ -132,7 +132,7 @@ mod telemetry_finding {
             self.evidence.as_ref().map_or(&self.snapshot, |e| e.input.as_ref())
         }
 
-        fn coverage(&self) -> culprit_checks::views::verification::Coverage<'_> {
+        pub(crate) fn coverage(&self) -> culprit_checks::views::verification::Coverage<'_> {
             culprit_checks::views::verification::Coverage {
                 locked: &self.locked,
                 assessments: &self.assessments,

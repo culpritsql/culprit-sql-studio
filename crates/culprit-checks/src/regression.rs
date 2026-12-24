@@ -10,7 +10,7 @@ use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FA
 use culprit_check_kit::workload_finding::query_refs;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole,
@@ -142,7 +142,7 @@ pub struct Regression<
     pub restarted: bool,
 }
 
-/// The six statements that got slower by the most, of those whose step is a real part of the workload.
+/// The statements that got slower, by the most first, of those whose step is a real part of the workload.
 pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
     workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
@@ -167,7 +167,6 @@ pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
         })
         .collect();
     cases.sort_by(|a, b| b.score.total_cmp(&a.score));
-    cases.truncate(6);
     cases
 }
 
@@ -263,6 +262,10 @@ impl Diagnosis for RegressionDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(6))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

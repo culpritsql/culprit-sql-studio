@@ -156,6 +156,7 @@ fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::
             reason: None,
             missing: vec![],
             assessed_queries: 0,
+            unlisted: 0,
         }],
         assessments: vec![],
         assessment_count: 1,

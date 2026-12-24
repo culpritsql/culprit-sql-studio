@@ -1,6 +1,7 @@
 use super::*;
 use culprit_check_kit::test_support::{FixtureScan, ScanFixture};
 use culprit_model::LocalizedText;
+use culprit_model::check_evidence::CheckStatus;
 use culprit_model::finding::{Actionability, QueryRef};
 
 fn evidence(subject: &str) -> Finding<()> {
@@ -48,7 +49,8 @@ fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
         Finding { verification_basis: VerificationBasis::CounterChange, ..evidence("counter") },
         Finding { actionability: Actionability::Information, ..evidence("context") },
     ];
-    let prior = DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected));
+    let prior =
+        DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected), &[]);
     let stopped = Finding { inactive: true, ..evidence("present") };
     let changes = prior.changes(
         &[projected(&stopped)],
@@ -66,14 +68,33 @@ fn recovery_needs_assessed_absence_and_never_uses_counter_or_stopped_rows() {
     assert_eq!(changes.fixed[0].impact, "shared impact");
 }
 
+/// The earlier report found it too, but its list was full.
+#[test]
+fn a_finding_that_gets_its_place_on_the_list_back_is_not_new() {
+    let [back, new] = [evidence("back"), evidence("new")];
+    let assessment = CheckAssessment {
+        check: back.check.clone(),
+        title: String::new(),
+        status: CheckStatus::Findings,
+        reason: None,
+        assessed_queries: Vec::new(),
+        unlisted: vec![back.id.clone()],
+    };
+    let prior =
+        DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), std::iter::empty(), &[assessment]);
+    let inputs = [projected(&back), projected(&new)];
+    let changes = prior.changes(&inputs, &inputs.iter().collect::<Vec<_>>(), 3, |_| false, |_, _, _| None);
+    assert_eq!(changes.new.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["test:new"]);
+}
+
 #[test]
 fn ambiguous_or_imported_event_evidence_cannot_authorize_growth() {
     let repeated = [evidence("same"), evidence("same")];
     let reference = ScanReference::dated("2026-01-01T00:05:00Z");
     let inputs = repeated.each_ref().map(projected);
     for (prior, current) in [
-        (DigestBaseline::from_scan(reference.clone(), repeated.iter().map(projected)), &inputs[..1]),
-        (DigestBaseline::from_scan(reference.clone(), repeated[..1].iter().map(projected)), &inputs[..]),
+        (DigestBaseline::from_scan(reference.clone(), repeated.iter().map(projected), &[]), &inputs[..1]),
+        (DigestBaseline::from_scan(reference.clone(), repeated[..1].iter().map(projected), &[]), &inputs[..]),
         (DigestBaseline::import(reference.clone(), vec![finding_item(&inputs[0], None)]), &inputs[..1]),
     ] {
         let active = current.iter().collect::<Vec<_>>();
@@ -86,7 +107,7 @@ fn ambiguous_or_imported_event_evidence_cannot_authorize_growth() {
 fn event_growth_uses_the_matching_scan_and_active_finding_even_after_reordering() {
     let before = [evidence("rising"), evidence("flat")];
     let reference = ScanReference { id: Some("previous".into()), ..ScanReference::dated("2026-01-01T00:05:00Z") };
-    let prior = DigestBaseline::from_scan(reference.clone(), before.iter().map(projected));
+    let prior = DigestBaseline::from_scan(reference.clone(), before.iter().map(projected), &[]);
     let now = [evidence("new"), evidence("flat"), evidence("rising")];
     let current = now.each_ref().map(projected);
     let active = current.iter().collect::<Vec<_>>();
@@ -354,7 +375,8 @@ fn changes(
     now: &[DigestFindingInput<'_, ()>],
     top: usize,
 ) -> [Vec<(String, Option<Severity>)>; 3] {
-    let prior = DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected));
+    let prior =
+        DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected), &[]);
     let active: Vec<_> = now.iter().filter(|input| input.evidence.is_actionable()).collect();
     let changes = prior.changes(now, &active, top, |_| true, |_, _, _| None);
     assert!(changes.again.is_empty());
@@ -585,6 +607,7 @@ fn a_digest_counts_what_needs_attention_by_grade() {
         DigestComposeInput {
             base: scan.base(),
             findings: &inputs,
+            assessments: &[],
             headline: "One thing to look at.",
             measurement: None,
             baseline: None,

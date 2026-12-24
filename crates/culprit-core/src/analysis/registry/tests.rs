@@ -43,7 +43,7 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         },
         |&id| {
             executed.borrow_mut().push(id);
-            Ok(vec![MSSQL])
+            Ok(vec![MSSQL].into())
         },
     )
     .unwrap();
@@ -78,8 +78,8 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
         |id| Ok(describe(id)),
         |_| CheckEvidence::Available,
         |&id| match id {
-            "first" => Ok(vec![MSSQL]),
-            "foreign" => Ok(vec![POSTGRES]),
+            "first" => Ok(vec![MSSQL].into()),
+            "foreign" => Ok(vec![POSTGRES].into()),
             _ => panic!("a failed owner check cannot permit a later callback"),
         },
     );
@@ -108,10 +108,10 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
             &self.declaration
         }
 
-        fn run(&self, scan: &Scan<'_>) -> culprit_check_kit::Result<Vec<culprit_check_kit::Finding>> {
+        fn run(&self, scan: &Scan<'_>) -> culprit_check_kit::Result<culprit_check_kit::Findings> {
             assert_eq!(scan.engine().id(), MSSQL);
             self.calls.lock().unwrap().push(self.name);
-            Ok(Vec::new())
+            Ok(Default::default())
         }
     }
 

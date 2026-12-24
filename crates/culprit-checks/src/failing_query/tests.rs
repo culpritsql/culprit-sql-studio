@@ -67,7 +67,7 @@ fn reported(scan: ScanFixture, statements: &StatementPolicy) -> Vec<Finding> {
     let scan = admitted(scan, statements);
     let holder: CaptureWords =
         |_, _, _, _| culprit_check_kit::lock_advice::LockHolder { lead: "log".into(), sql: None };
-    FailureDiagnosis::bind(scan.policies(), holder).run(&scan.scan()).unwrap()
+    FailureDiagnosis::bind(scan.policies(), holder).run(&scan.scan()).unwrap().listed
 }
 
 fn only(scan: ScanFixture, statements: &StatementPolicy) -> Finding {

@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use culprit_check_kit::CheckDecl;
 use culprit_model::finding::Category;
 
-use culprit_check_kit::{Check, Contributions, Scan};
+use culprit_check_kit::{Check, Contributions, Findings, Scan};
 use culprit_checks::{analyze, open_scan};
-use culprit_model::{Result, Roster, finding::Finding};
+use culprit_model::{Result, Roster};
 
 culprit_check_kit::check_list! {
     enum ReplayCheck {
@@ -40,9 +40,9 @@ impl Check for CountedCheck {
         &self.declaration
     }
 
-    fn run(&self, _: &Scan<'_>) -> Result<Vec<Finding>> {
+    fn run(&self, _: &Scan<'_>) -> Result<Findings> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        Ok(Vec::new())
+        Ok(Findings::default())
     }
 }
 

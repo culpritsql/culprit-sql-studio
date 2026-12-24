@@ -224,7 +224,7 @@ fn a_locked_check_says_what_is_missing() {
         scan.roster(),
         |check| Ok(check.clone()),
         |check| evidence(check.id.as_str()),
-        |check| Ok(vec![finding(check.id.as_str(), "orders")]),
+        |check| Ok(vec![finding(check.id.as_str(), "orders")].into()),
     )
     .unwrap();
     let mut assessments = detection.assessments;

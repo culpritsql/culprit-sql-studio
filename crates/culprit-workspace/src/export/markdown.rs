@@ -1,6 +1,7 @@
 //! Finding, report and verification wording projects the original decisions.
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
 use culprit_core::Finding;
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::reports::digest::{DigestDetail, DigestMetric, DigestQuery};
 use culprit_model::reports::verification::{Verification, VerifyStatus};
@@ -261,6 +262,9 @@ fn report_document(export: ReportExport<'_>) -> culprit_model::error::Result<Str
                 writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&finding.title), cell(&finding.impact.label));
         }
         let _ = writeln!(out);
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            let _ = writeln!(out, "_{more}_\n");
+        }
         for f in report.findings.iter().take(5) {
             finding_section(&mut out, &export, f, "###")?;
         }

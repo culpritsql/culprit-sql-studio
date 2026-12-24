@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 
 use clap::ValueEnum;
 use culprit_core::{Finding, Report};
+use culprit_model::check_evidence::unlisted_findings;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
@@ -875,6 +876,9 @@ impl Out {
             }
         }
         let list: Vec<&Finding> = active.iter().chain(stopped.iter()).copied().collect();
+        if let Some(more) = unlisted_findings(&report.assessments) {
+            self.line(format_args!("\n{more}"));
+        }
         if !report.assessments.is_empty() {
             let counts = culprit_model::check_evidence::assessment_counts(&report.assessments);
             let coverage = format!(
@@ -1076,6 +1080,9 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
     if !stopped.is_empty() {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
+    }
+    if let Some(more) = unlisted_findings(&report.assessments) {
+        out.push_str(&format!("\n{more}\n"));
     }
     out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.sections));
     for section in ReportSections::prepared(&report.sections).iter() {

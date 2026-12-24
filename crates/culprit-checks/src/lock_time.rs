@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, SharedCheck, Tense, Verdict, Wording,
-    Words,
+    Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::{
         LockAdvice, complete_workload, lock_advice, query_stopped, rate_per_day,
@@ -27,7 +27,6 @@ const LOCK_HIGH_MS_PER_DAY: f64 = 30.0 * 60_000.0;
 const LOCK_MEDIUM_MS_PER_DAY: f64 = 5.0 * 60_000.0;
 const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
-const MAX_LOCK_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
@@ -71,6 +70,10 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -128,7 +131,6 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
             });
         }
         cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));
-        cases.truncate(MAX_LOCK_FINDINGS);
         Ok(cases.into_iter().map(|case| decision(case, complete)).collect())
     }
 

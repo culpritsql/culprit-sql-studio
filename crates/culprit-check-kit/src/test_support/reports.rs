@@ -14,7 +14,7 @@ use super::{
     FixtureScan,
     measurements::{MAY_SHOW_AS_LOW, SETTING},
 };
-use crate::{Check, ListedCheck, SharedCheck};
+use crate::{Check, Findings, ListedCheck, SharedCheck};
 
 /// A finding that says nothing yet, for a test to word.
 pub fn unworded_finding() -> Finding {
@@ -76,6 +76,7 @@ pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -
 /// One run of a check.
 pub struct Run {
     found: Vec<Finding>,
+    unlisted: Vec<FindingId>,
     /// Finding nothing would mean that nothing is wrong.
     looked: bool,
     refused: Option<Error>,
@@ -85,8 +86,10 @@ pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
     let (scan, declaration) = (fixture.scan(), check.declaration());
     assert!(scan.runs(declaration), "{} is not for this engine", declaration.id);
     match check.run(&scan) {
-        Ok(found) => Run { found, looked: declaration.can_assess_absence(&scan), refused: None },
-        Err(refused) => Run { found: Vec::new(), looked: false, refused: Some(refused) },
+        Ok(Findings { listed: found, unlisted }) => {
+            Run { found, unlisted, looked: declaration.can_assess_absence(&scan), refused: None }
+        }
+        Err(refused) => Run { found: Vec::new(), unlisted: Vec::new(), looked: false, refused: Some(refused) },
     }
 }
 
@@ -103,7 +106,10 @@ fn unfounded(more: &Run, less: &Run, lost: &str) -> impl Iterator<Item = String>
         None if Some(now.severity) > left.max(may_show) => Some(format!("{} appears, {:?}", now.id, now.severity)),
         _ => None,
     });
-    let gone = more.found.iter().filter(move |before| less.looked && find(less, before).is_none());
+    let gone = more
+        .found
+        .iter()
+        .filter(move |before| less.looked && find(less, before).is_none() && !less.unlisted.contains(&before.id));
     said_more.chain(gone.map(|before| format!("{} counts as fixed", before.id)))
 }
 

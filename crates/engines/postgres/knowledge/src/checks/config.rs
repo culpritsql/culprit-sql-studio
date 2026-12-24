@@ -1,6 +1,7 @@
 //! PostgreSQL configuration and `pg_stat_statements` eviction diagnoses.
 use std::sync::LazyLock;
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
@@ -119,7 +120,7 @@ impl<'s> VacuumScaleAdvice<'s> {
                 .then_with(|| a.table.name.cmp(&b.table.name))
         });
         let more_tables = targets.len() > MAX_VACUUM_TARGETS;
-        let mut selected = targets.into_iter().take(MAX_VACUUM_TARGETS);
+        let mut selected = first_few(MAX_VACUUM_TARGETS, targets).into_iter();
         Some(Self {
             configured_factor: configured.value.clone(),
             largest: selected.next()?,

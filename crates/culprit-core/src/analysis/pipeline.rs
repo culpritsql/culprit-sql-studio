@@ -367,7 +367,7 @@ impl Pipeline {
             roster,
             |check| check.admitted_info_in(engines, source.policies()),
             |check| check.evidence_in(snapshot, source.access()),
-            |check| check.run_prepared(&checks),
+            |check| Ok(checks.with_unlisted(check.run_prepared(&checks)?)),
         )?;
         let refinement =
             crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut detection.findings, roster))?;

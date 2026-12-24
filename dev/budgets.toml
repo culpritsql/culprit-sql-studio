@@ -12,6 +12,10 @@
 # hand-written calendar. `culprit_model::time` reads the clocks. The others read a form nothing else has: a date without
 # a time, an HTTP date, a report ID, and SQL Server Agent's date and time numbers.
 clock-files = 5
+# Lists that a check cuts itself, in the files that hold a `Diagnosis`. A case left out this way looks fixed. Give the
+# list a length in `Diagnosis::list`, which keeps the IDs of the others. For what one finding mentions, such as its
+# statements, call `first_few`.
+cut-lists = 0
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
 guard-lines = 7975
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
@@ -30,7 +34,7 @@ one-engine-code = 315
 # - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
 # - engines: the answers that one-engine-questions counts, and those that several engines give.
 # - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 18135
+one-engine-lines = 18132
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,

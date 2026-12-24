@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, SharedCheck, Tense, Verdict, Wording, Words,
+    WorstCases,
     evidence::{
         MEDIUM_MS_A_DAY, RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -54,6 +55,10 @@ impl Diagnosis for PlanningTimeDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -154,7 +159,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.1.total_cmp(&a.1));
-    cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
 }
 

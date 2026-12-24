@@ -2,6 +2,7 @@
 use super::*;
 use crate::refine::RefinePlan;
 use culprit_check_kit::evidence::requirements::Requirement;
+use culprit_check_kit::first_few;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::TableTarget;
@@ -107,7 +108,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Chec
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> Result<culprit_check_kit::Findings> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
@@ -743,8 +744,8 @@ fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
             .metrics
             .push(IndexMetric::said_text(key!("check.unindexed_fk.metric.on_delete"), format!("ON DELETE {rule}")));
     }
-    decision.evidence.queries =
-        k.listed.iter().take(5).map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect();
+    let references = k.listed.iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None });
+    decision.evidence.queries = first_few(5, references);
     decision.facts.fix_kind = k.create_sql.is_some().then_some(FixActionKind::CreateIndex);
     decision.facts.index_advice = Some(IndexAdviceRole::Add);
     decision
@@ -1005,18 +1006,16 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
         },
         ..Words::default()
     };
-    let names = p
-        .small
-        .iter()
-        .take(4)
-        .map(|(fk, rows)| {
+    let names = first_few(
+        4,
+        p.small.iter().map(|(fk, rows)| {
             t!(
                 "check.unindexed_fk.pattern.key",
                 key = format!("{}({})", fk.table, fk.columns.join(", ")),
                 rows = format::count(*rows)
             )
-        })
-        .collect::<Vec<_>>();
+        }),
+    );
     let elsewhere = [
         (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = p.big)),
         (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = p.unknown)),

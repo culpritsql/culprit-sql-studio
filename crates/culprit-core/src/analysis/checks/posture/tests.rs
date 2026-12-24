@@ -149,6 +149,6 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let observed = culprit_model::PostureSnapshot { public_network_access: Some(true), ..Default::default() };
     let input = PostureInput::bind(original.base(), Some(&observed));
     let bound = public_endpoint::bind(input);
-    assert_eq!(bound.run(&same).unwrap().len(), 1);
+    assert_eq!(bound.run(&same).unwrap().listed.len(), 1);
     assert!(bound.run(&different).is_err());
 }

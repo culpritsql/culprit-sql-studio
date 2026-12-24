@@ -3,8 +3,8 @@
 //! An external consumer receives the admitted inputs and can produce a model finding directly.
 //!
 //! ```
-//! use culprit_check_kit::{Check, Contributions, Scan, engine_policy::AnalysisPolicies};
-//! use culprit_model::{Engine, Result, SnapshotBase, finding::Finding};
+//! use culprit_check_kit::{Check, Contributions, Findings, Scan, engine_policy::AnalysisPolicies};
+//! use culprit_model::{Engine, Result, SnapshotBase};
 //!
 //! fn analyze(
 //!     check: &dyn Check,
@@ -12,7 +12,7 @@
 //!     engine: Engine,
 //!     contributions: &Contributions,
 //!     policies: &AnalysisPolicies,
-//! ) -> Result<Vec<Finding>> {
+//! ) -> Result<Findings> {
 //!     check.run(&Scan::open(base, engine, contributions, policies)?)
 //! }
 //! ```
@@ -64,9 +64,9 @@ mod scan;
 mod wording;
 
 pub use check::{
-    Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, GradedSignal, ImpactEvidence,
-    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, run_diagnosis, run_diagnosis_with,
-    severity_score, share_score, word_decision,
+    Applicability, Check, CheckDecl, CheckText, Decision, Diagnosis, Evidence, Findings, GradedSignal, ImpactEvidence,
+    MetricEvidence, MetricValue, ScoreBasis, SignalGradeKind, Tense, Verdict, Words, WorstCases, first_few,
+    run_diagnosis, run_diagnosis_with, severity_score, share_score, word_decision,
 };
 pub use check_list::{ListedCheck, SharedCheck};
 pub use scan::{CaptureModeRemedy, ConfigCase, Contributed, Contributions, DashboardSignal, Scan};

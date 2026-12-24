@@ -116,6 +116,7 @@ impl<'a> DigestView<'a> {
                 DigestBaseline::from_scan(
                     culprit_model::identity::ScanReference::of(&p.source.wire().snapshot),
                     p.inputs(native),
+                    &p.source.wire().assessments,
                 )
             });
         build(self, native, baseline, top, top_queries)
@@ -157,6 +158,7 @@ fn build(
         DigestComposeInput {
             base: paired.base(),
             findings: &finding_inputs,
+            assessments: &report.assessments,
             headline: &view.headline,
             measurement: view.snapshot.identified_measurement(),
             baseline,
@@ -1120,6 +1122,7 @@ mod tests {
                 status: culprit_model::check_evidence::CheckStatus::Assessed,
                 reason: None,
                 assessed_queries: Vec::new(),
+                unlisted: Vec::new(),
             },
             culprit_model::check_evidence::CheckAssessment {
                 check: culprit_model::CheckId::from_static("team:policy"),
@@ -1127,6 +1130,7 @@ mod tests {
                 status: culprit_model::check_evidence::CheckStatus::Unavailable,
                 reason: Some(culprit_model::LocalizedText::engine("The policy source was unavailable.")),
                 assessed_queries: Vec::new(),
+                unlisted: Vec::new(),
             },
         ];
         assert!(

@@ -75,7 +75,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(live.verify.len(), 1);
     assert!(live.verify[0].contains("node-a"));
     assert_eq!(retained.finding.verify, live.verify);
-    let portable = portable.iter().find(|row| row.id == retained.finding.id).unwrap();
+    let portable = portable.listed.iter().find(|row| row.id == retained.finding.id).unwrap();
     assert_eq!(portable.summary, live.summary);
     assert_eq!(portable.title, live.title);
     assert_eq!(portable.impact.score, live.impact.score);

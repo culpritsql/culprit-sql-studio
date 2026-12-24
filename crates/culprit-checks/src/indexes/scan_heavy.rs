@@ -1,5 +1,6 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
+use culprit_check_kit::first_few;
 use std::sync::LazyLock;
 
 use super::*;
@@ -71,7 +72,7 @@ impl<'a> culprit_check_kit::Check for ScanHeavyCheck<'a> {
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> Result<culprit_check_kit::Findings> {
         culprit_check_kit::run_diagnosis(self, scan)
     }
 }
@@ -262,7 +263,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             continue;
         }
         // Read in full by statements that all stopped running: told in the past, as the finding then is.
-        let listed: Vec<_> = proven.iter().chain(&unplanned).map(|touch| touch.query).take(5).collect();
+        let listed = first_few(5, proven.iter().chain(&unplanned).map(|touch| touch.query));
         // Only the statements whose plans read it in full are behind the scans, and their time is the cost.
         let queries: Vec<_> = proven.iter().map(|touch| touch.query).collect();
         let workload = base.fields().workload.as_ref();
@@ -316,13 +317,12 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     }
     decision.rate_basis = counter_rate_basis(s.measured, s.days);
     decision.tense = if s.stopped { Tense::Historical } else { Tense::Current };
-    decision.evidence.queries = s
-        .proven
-        .iter()
-        .chain(&s.unplanned)
-        .take(5)
-        .map(|touch| QueryRef { id: touch.query.id.clone(), plan_node: None, note: None })
-        .collect();
+    let references = s.proven.iter().chain(&s.unplanned).map(|touch| QueryRef {
+        id: touch.query.id.clone(),
+        plan_node: None,
+        note: None,
+    });
+    decision.evidence.queries = first_few(5, references);
     if s.measured {
         decision.metrics.push(IndexMetric::said(
             key!("check.scan_heavy.metric.full_reads_per_day"),

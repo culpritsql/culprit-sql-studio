@@ -31,6 +31,7 @@ fn scan(findings: &[Finding], history: bool) -> Scan<'_, FindingFacts> {
         findings: findings.iter().collect(),
         history: history.then_some(History::Window { hours: 24.0 }),
         no_workload: None,
+        coverage: Coverage { locked: &[], assessments: &[], refinement: &[], capability_label: |_| String::new() },
     }
 }
 
@@ -38,6 +39,7 @@ struct Pair {
     before: Vec<Finding>,
     after: Vec<Finding>,
     histories: [bool; 2],
+    unlisted: [Vec<CheckAssessment>; 2],
     identity: Comparison,
     measurement: Comparison,
 }
@@ -47,6 +49,7 @@ fn pair(before: &[Finding], after: &[Finding]) -> Pair {
         before: before.to_vec(),
         after: after.to_vec(),
         histories: [true, true],
+        unlisted: Default::default(),
         identity: Comparison::Compatible,
         measurement: Comparison::Compatible,
     }
@@ -55,13 +58,12 @@ fn pair(before: &[Finding], after: &[Finding]) -> Pair {
 impl Pair {
     fn verify(&self, ids: &[&str], problem: Option<&str>) -> Verification {
         let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
-        ReportPair {
-            before: scan(&self.before, self.histories[0]),
-            after: scan(&self.after, self.histories[1]),
-            identity: self.identity.clone(),
-            measurement: self.measurement.clone(),
-        }
-        .verify(&ids, |_| problem.map(Into::into))
+        let [mut before, mut after] =
+            [(&self.before, 0), (&self.after, 1)].map(|(found, at)| scan(found, self.histories[at]));
+        [before.coverage.assessments, after.coverage.assessments] =
+            self.unlisted.each_ref().map(|list| list.as_slice());
+        ReportPair { before, after, identity: self.identity.clone(), measurement: self.measurement.clone() }
+            .verify(&ids, |_| problem.map(Into::into))
     }
 
     /// The status of the first finding, and its note.
@@ -173,6 +175,32 @@ fn a_new_finding_is_one_the_earlier_scan_would_have_shown() {
     assert!(pair(&[], &[new.clone(), new]).new_ones().is_empty(), "two findings share the name");
 }
 
+/// A report lists the worst cases of a check. One that lost its place to a worse case isn't fixed, and one that gets it
+/// back isn't new.
+#[test]
+fn a_finding_that_a_full_list_left_out_is_still_there() {
+    let known = about_table("orders");
+    let left_out = || {
+        vec![CheckAssessment {
+            check: known.check.clone(),
+            title: String::new(),
+            status: CheckStatus::Findings,
+            reason: None,
+            assessed_queries: Vec::new(),
+            unlisted: vec![known.id.clone()],
+        }]
+    };
+    let dropped = Pair { unlisted: [Vec::new(), left_out()], ..pair(std::slice::from_ref(&known), &[]) };
+    let (status, note) = dropped.first();
+    assert_eq!(status, VerifyStatus::StillPresent);
+    assert!(note.contains("no longer among the worst"), "{note}");
+
+    let back = Pair { unlisted: [left_out(), Vec::new()], ..pair(&[], std::slice::from_ref(&known)) };
+    assert!(back.new_ones().is_empty());
+    let asked = back.verify(&[known.id.as_str()], None).findings.remove(0);
+    assert_eq!(asked.status, VerifyStatus::StillPresent);
+}
+
 /// Two findings under one name can't tell which of them is left.
 #[test]
 fn a_name_used_twice_decides_nothing() {
@@ -195,6 +223,7 @@ fn assessed(check: &str, status: CheckStatus, reason: Option<&str>, queries: &[&
         status,
         reason: reason.map(LocalizedText::engine),
         assessed_queries: queries.iter().map(|query| (*query).to_owned()).collect(),
+        unlisted: Vec::new(),
     }
 }
 

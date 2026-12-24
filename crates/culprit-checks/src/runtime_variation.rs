@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, SharedCheck, Verdict, Wording, Words,
+    ScoreBasis, SharedCheck, Verdict, Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{QueryMeasure, Requirement},
     share_score,
@@ -28,7 +28,6 @@ const MIN_GAP_MS: f64 = 5.0;
 const MIN_TAIL_FACTOR: f64 = 10.0;
 const MIN_TAIL_BASE_MS: f64 = 0.05;
 const MIN_TAIL_MS: f64 = 200.0;
-const MAX_FINDINGS: usize = 6;
 pub const MIN_TAIL_RUNS: f64 = 3.0;
 
 #[derive(Debug)]
@@ -179,6 +178,10 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
         &DECLARATION
     }
 
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(6))
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         if !std::ptr::eq(self.base, scan.base()) {
             return Err(EngineRefusal::InvalidSource.into());
@@ -285,7 +288,6 @@ fn selected_cases<'s>(
         });
     }
     cases.sort_by(|left, right| right.score.total_cmp(&left.score));
-    cases.truncate(MAX_FINDINGS);
     Ok(cases)
 }
 

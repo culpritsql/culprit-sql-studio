@@ -128,7 +128,7 @@ static HOLDS_BLOBS: Profile = Profile {
 fn reported(fixture: ScanFixture) -> Vec<Finding> {
     let fixture = fixture.admit();
     let check = LargeRowsDiagnosis::bind(fixture.origin(), fixture.plans(), fixture.policies());
-    check.run(&fixture.scan()).unwrap()
+    check.run(&fixture.scan()).unwrap().listed
 }
 
 fn changed(change: impl FnOnce(&mut TableStat)) -> ScanFixture {

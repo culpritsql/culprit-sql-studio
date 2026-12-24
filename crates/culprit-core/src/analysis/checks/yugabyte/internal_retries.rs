@@ -58,7 +58,7 @@ mod tests {
             )
             .unwrap();
             let owner = &culprit_yugabyte_knowledge::retry_check::DECLARATION;
-            let retained = retained.into_iter().filter(|finding| finding.check == owner.id).collect::<Vec<_>>();
+            let retained = retained.listed.into_iter().filter(|finding| finding.check == owner.id).collect::<Vec<_>>();
             assert_eq!(serde_json::to_value(live).unwrap(), serde_json::to_value(retained).unwrap());
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
             assert!(evaluate_retries(&snapshot).is_empty());

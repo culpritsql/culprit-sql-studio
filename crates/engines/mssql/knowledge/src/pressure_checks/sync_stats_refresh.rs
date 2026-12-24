@@ -3,6 +3,7 @@
 use crate::MssqlCheck;
 use std::sync::LazyLock;
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::requirements::{Observation, Requirement},
@@ -104,7 +105,6 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
         .collect();
     queries.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
     let query_wait_ms: f64 = queries.iter().map(|(_, ms)| *ms).sum();
-    queries.truncate(5);
 
     let wait_ms = db_wait.0.max(query_wait_ms);
     if wait_ms < MIN_TOTAL_WAIT_MS {
@@ -125,7 +125,14 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
         // Over a period nobody knows, any amount could be small.
         _ => Severity::Low,
     };
-    Some(SyncStatsCase { database: &snapshot.server.database, wait_ms, tasks: db_wait.1, async_off, severity, queries })
+    Some(SyncStatsCase {
+        database: &snapshot.server.database,
+        wait_ms,
+        tasks: db_wait.1,
+        async_off,
+        severity,
+        queries: first_few(5, queries),
+    })
 }
 
 fn verdict(case: &SyncStatsCase<'_>) -> Verdict {

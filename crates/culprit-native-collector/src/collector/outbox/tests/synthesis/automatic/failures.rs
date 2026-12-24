@@ -30,6 +30,7 @@ impl Synthesizer for ScopedAssessment {
                 reason: (!self.full).then(|| "Requirements unavailable".into()),
                 missing: vec![],
                 assessed_queries: 0,
+                unlisted: 0,
             }],
             assessments: vec![DerivedFindingAssessment {
                 input: 0,

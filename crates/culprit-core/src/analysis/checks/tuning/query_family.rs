@@ -31,7 +31,7 @@ impl PortableCheck for FamilyChecks<'_> {
         self.portable.declaration()
     }
 
-    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<culprit_check_kit::Findings> {
         if !std::ptr::eq(scan.base(), self.base) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }

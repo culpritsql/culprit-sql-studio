@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    SharedCheck, Tense, Verdict, Wording, Words,
+    SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -40,6 +40,10 @@ impl Diagnosis for NetworkWaitDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -87,7 +91,6 @@ pub struct NetworkWait<'s> {
 const MATERIAL_NETWORK_RUNTIME_RATIO: f64 = 0.25;
 const MIN_QUERY_WORKLOAD_SHARE: f64 = 0.01;
 const LARGE_RECORDED_ROWS: f64 = 1_000.0;
-const MAX_NETWORK_FINDINGS: usize = 5;
 
 fn cases<'s>(
     workload: &'s Workload,
@@ -129,7 +132,6 @@ fn cases<'s>(
         })
         .collect();
     cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));
-    cases.truncate(MAX_NETWORK_FINDINGS);
     cases
 }
 

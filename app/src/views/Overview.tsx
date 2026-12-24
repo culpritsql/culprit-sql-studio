@@ -92,6 +92,7 @@ export default function Overview({ report }: { report: Report }) {
   // Chips count what their filter would list: dismissed findings only while they're shown.
   const listed = showDismissed ? report.findings : report.findings.filter((f) => !dismissed.has(f.id));
   const noOpportunities = listed.length > 0 && !listed.some(isActionable);
+  const unlistedCount = report.assessments.reduce((count, { unlisted }) => count + (unlisted?.length ?? 0), 0);
   const contextCount = listed.filter((f) => !isActionable(f)).length;
   const counted = showContext ? listed : listed.filter((f) => isActionable(f) || f.id === selected);
   const current = report.findings.find((f) => f.id === selected) ?? visible[0] ?? null;
@@ -164,6 +165,7 @@ export default function Overview({ report }: { report: Report }) {
               <p>{noOpportunities ? t("ui.overview.empty.no_opportunities_detail") : report.findings.length === 0 ? t("ui.overview.empty.nothing_detail") : t("ui.overview.empty.no_match_detail")}</p>
             </div>
           )}
+          {unlistedCount > 0 && <p className="muted">{t("model.findings.unlisted", { n: unlistedCount, count: String(unlistedCount) })}</p>}
           {contextCount > 0 && (
             <button type="button" className="btn ghost ov-list-toggle" onClick={() => setShowContext((v) => !v)}>
               {showContext ? t("ui.overview.hide_context", { count: String(contextCount) }) : t("ui.overview.show_context", { count: String(contextCount) })}

@@ -289,7 +289,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
         let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
         let scan = inputs.scan(&contributions).unwrap();
-        let findings = diagnosis.run(&scan).unwrap();
+        let findings = diagnosis.run(&scan).unwrap().listed;
         findings.iter().find(|finding| finding.id == "config:read-committed-snapshot").unwrap().summary.clone()
     };
     assert!(summary(&initial).contains("nearly all for a read from"));
@@ -697,6 +697,7 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
         culprit_sqlite_knowledge::checks::ConfigDiagnosis
             .run(&scan)
             .unwrap()
+            .listed
             .into_iter()
             .map(Finding::from)
             .collect::<Vec<_>>()

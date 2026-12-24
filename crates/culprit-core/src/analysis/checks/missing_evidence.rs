@@ -323,6 +323,10 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
             }
             continue;
         }
+        // It was there before, but its list was full.
+        if more.coverage().is_unlisted(finding.id.as_str()) {
+            continue;
+        }
         let mut causes = merged_into(more, finding.id.as_str(), &queries_of(finding));
         // Some IDs hold where the evidence was read. Without it, the same finding has another ID.
         causes.extend(more.findings.iter().filter(|before| {

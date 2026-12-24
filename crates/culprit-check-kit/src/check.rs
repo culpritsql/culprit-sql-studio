@@ -8,6 +8,8 @@ use culprit_model::{
     i18n::MessageValue,
 };
 
+use std::collections::BTreeMap;
+
 use crate::{
     ListedCheck, Scan, SharedCheck, Wording,
     engine_policy::AnalysisPolicies,
@@ -138,7 +140,57 @@ impl CheckDecl {
 
 pub trait Check: Send + Sync {
     fn declaration(&self) -> &CheckDecl;
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<Finding>>;
+    fn run(&self, scan: &Scan<'_>) -> Result<Findings>;
+}
+
+/// What a check found in one scan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Findings<T = Finding> {
+    pub listed: Vec<T>,
+    /// The check found these too, but its list has room for the worst only. They are not gone.
+    pub unlisted: Vec<FindingId>,
+}
+
+impl<T> Findings<T> {
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> Findings<U> {
+        Findings { listed: self.listed.into_iter().map(map).collect(), unlisted: self.unlisted }
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.listed.extend(other.listed);
+        self.unlisted.extend(other.unlisted);
+    }
+}
+
+impl<T> Default for Findings<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> From<Vec<T>> for Findings<T> {
+    fn from(listed: Vec<T>) -> Self {
+        Self { listed, unlisted: Vec::new() }
+    }
+}
+
+/// The first few of what one finding mentions, such as its statements. A list of cases is cut by [`Diagnosis::list`].
+pub fn first_few<T>(most: usize, mentioned: impl IntoIterator<Item = T>) -> Vec<T> {
+    mentioned.into_iter().take(most).collect()
+}
+
+/// A list with room for the worst cases of a check only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorstCases {
+    pub most: usize,
+    /// Tells apart cases of one check that don't compete for the same places.
+    pub of: &'static str,
+}
+
+impl WorstCases {
+    pub const fn first(most: usize) -> Self {
+        Self { most, of: "" }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -277,13 +329,19 @@ pub trait Diagnosis: Send + Sync {
     fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
         &self.declaration().id
     }
+    /// Every case, the worst first. Leave none out because there are many: [`Diagnosis::list`] does that.
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
+    /// The list this case competes for, if a report has room for the worst only. The kit cuts the list and keeps the
+    /// IDs of the others, so that nobody takes them for fixed.
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        None
+    }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict;
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words;
 }
 
-pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.into_iter().map(|(finding, ())| finding).collect())
+pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Findings> {
+    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.map(|(finding, ())| finding))
 }
 
 /// Carry a native custody reference from the same case used to construct the finding.
@@ -291,19 +349,25 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
     diagnosis: &D,
     scan: &Scan<'_>,
     receipt: impl Fn(&D::Case<'_>) -> Receipt,
-) -> Result<Vec<(Finding, Receipt)>> {
-    let declaration = diagnosis.declaration();
-    if !scan.runs(declaration) {
-        return Ok(Vec::new());
+) -> Result<Findings<(Finding, Receipt)>> {
+    let mut found = Findings::default();
+    if !scan.runs(diagnosis.declaration()) {
+        return Ok(found);
     }
-    diagnosis
-        .decide(scan)?
-        .into_iter()
-        .map(|decision| {
-            let anchor = receipt(&decision.case);
-            Ok((word_decision(diagnosis, scan, decision)?, anchor))
-        })
-        .collect()
+    let mut places = BTreeMap::new();
+    for decision in diagnosis.decide(scan)? {
+        if let Some(WorstCases { most, of }) = diagnosis.list(&decision.case) {
+            let taken = places.entry(of).or_insert(0);
+            if *taken == most {
+                found.unlisted.push(FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?);
+                continue;
+            }
+            *taken += 1;
+        }
+        let anchor = receipt(&decision.case);
+        found.listed.push((word_decision(diagnosis, scan, decision)?, anchor));
+    }
+    Ok(found)
 }
 
 /// Render one decision from an admitted scan with the same checks as a complete diagnosis run.
@@ -422,7 +486,7 @@ macro_rules! diagnose {
                 $crate::Diagnosis::declaration(self)
             }
 
-            fn run(&self, scan: &$crate::Scan<'_>) -> $crate::Result<Vec<$crate::Finding>> {
+            fn run(&self, scan: &$crate::Scan<'_>) -> $crate::Result<$crate::Findings> {
                 $crate::run_diagnosis(self, scan)
             }
         }

@@ -68,9 +68,12 @@ describe("archive fleet triage", () => {
 });
 
 /** One page of a window's published analyses. The last page has no cursor. */
-function windowPage(findings: Array<{ id: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null) {
+function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = []) {
   return {
-    published: [{ findings: findings.map(({ id, inactive = false }) => ({ finding: { finding: { id, inactive } } })) }],
+    published: [{
+      context: { description: { finding_evaluations: { checks: unlisted.map((check) => ({ check, unlisted: 3 })) } } },
+      findings: findings.map(({ id, check = "fixture", inactive = false }) => ({ finding: { finding: { id, check, inactive } } })),
+    }],
     next, gaps: next ? [{ kind: "more-published-analyses" }] : [],
   } as unknown as WarehouseWindowReport;
 }
@@ -150,6 +153,14 @@ describe("archived plan & window compare", () => {
     );
     expect(newFindings?.map(({ finding }) => finding.id)).toEqual(["new", "back"]);
     expect(resolvedFindings?.map(({ finding }) => finding.id)).toEqual(["old"]);
+  });
+
+  test("a finding that a full list may have dropped is neither new nor gone", () => {
+    const stale = { id: "stale-statistics:orders", check: "stale-statistics" }, other = { id: "other" };
+    const listed = [windowPage([stale, other])], full = [windowPage([], null, ["stale-statistics"])];
+    const resolved = compareArchivedFindings(listed, full).resolvedFindings;
+    expect(resolved?.map(({ finding }) => finding.id)).toEqual(["other"]);
+    expect(compareArchivedFindings(full, listed).newFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
   });
 
   test("a finding on a page nobody read is neither new nor gone", () => {

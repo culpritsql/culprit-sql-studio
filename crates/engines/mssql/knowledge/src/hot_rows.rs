@@ -8,8 +8,9 @@ use crate::catalog::index_operations::contention::{
     history::{ContentionBaseline, IndexPopulation},
     workload::IndexWorkload,
 };
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, WorstCases,
     evidence::{requirements::Requirement, severity_for_amount},
     query_health::per_execution,
     workload_finding::total_wait,
@@ -135,6 +136,10 @@ impl Diagnosis for HotRowsDiagnosis {
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
+    }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let reading = scan.contribution(&self.0)?;
         let rcsi_off = crate::catalog::settings::read_committed_snapshot(&scan.base().fields().settings) == Some(false);
@@ -240,14 +245,9 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
             } else {
                 Actionability::default()
             };
-            let mut locked = reading
-                .statements
-                .iter()
-                .filter(|row| row.schema == schema && row.table == table)
-                .cloned()
-                .collect::<Vec<_>>();
+            let mut locked: Vec<_> =
+                reading.statements.iter().filter(|row| row.schema == schema && row.table == table).cloned().collect();
             locked.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
-            locked.truncate(3);
             let per_day = rate.filter(|_| measured.is_some_and(|(_, h, _, _)| *h >= PER_DAY_MIN_HOURS));
             ContendedTable {
                 schema: schema.to_owned(),
@@ -262,7 +262,7 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
                 per_day,
                 severity,
                 actionability,
-                locked,
+                locked: first_few(3, locked),
                 rcsi_off,
             }
         })
@@ -271,7 +271,6 @@ fn contended_tables(reading: &ContentionRead, rcsi_off: bool) -> Vec<ContendedTa
     cases.sort_by(|a, b| {
         culprit_check_kit::severity_score(b.severity).total_cmp(&culprit_check_kit::severity_score(a.severity))
     });
-    cases.truncate(5);
     cases
 }
 

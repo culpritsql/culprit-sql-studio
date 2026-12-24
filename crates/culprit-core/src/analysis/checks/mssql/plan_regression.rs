@@ -246,7 +246,7 @@ mod tests {
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let optimizer = super::super::optimizer_inputs(resolved, catalog).unwrap();
         let advice = culprit_mssql::workload_advice::tuning::TuningCheck::bind(optimizer);
-        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
+        let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap().listed;
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
         let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;
         assert!(owner_facts.plan_change.is_some());

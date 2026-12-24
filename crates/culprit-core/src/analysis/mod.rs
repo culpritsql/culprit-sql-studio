@@ -262,7 +262,7 @@ mod tests {
                     independent.extend(returned.into_iter().map(|finding| finding.base.map_facts(|facts| facts.base)));
                 }
             }
-            let replay = super::analyze_portable_snapshot(source, Default::default(), &[]).unwrap();
+            let replay = super::analyze_portable_snapshot(source, Default::default(), &[]).unwrap().listed;
             assert!(!replay.is_empty(), "{engine:?} supplies a positive case");
             assert_eq!(independent.len(), replay.len(), "{engine:?}");
             for (expected, actual) in independent.iter().zip(&replay) {

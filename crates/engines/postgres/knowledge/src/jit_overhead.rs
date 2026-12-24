@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    WorstCases,
     evidence::{
         RateBasis, complete_workload, query_stopped,
         requirements::{QueryMeasure, Requirement},
@@ -38,6 +39,10 @@ impl Diagnosis for JitOverheadDiagnosis {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -92,7 +97,6 @@ impl Diagnosis for JitOverheadDiagnosis {
             _ => culprit_check_kit::severity_score(case.severity),
         };
         cases.sort_by(|a, b| score(b).total_cmp(&score(a)));
-        cases.truncate(5);
         Ok(cases.into_iter().map(evidence).collect())
     }
 

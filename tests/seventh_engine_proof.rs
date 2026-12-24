@@ -651,7 +651,8 @@ mod evidence {
         assert!(culprit_checks::analyze(&scan, &other, &checks).is_err());
 
         // English: both the seventh engine's check and the portable check emit findings; duplicate IDs run once.
-        let mut english = LanguageContext::english().run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let mut english =
+            LanguageContext::english().run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         culprit_checks::rank_findings(&mut english);
         assert_eq!(english.len(), 2);
         let en_portable = english.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
@@ -665,7 +666,7 @@ mod evidence {
 
         // French: explicit LanguageContext localizes both portable and owner-local ICU templates.
         let fr = LanguageContext::try_new("fr").expect("French catalog compiled in");
-        let french = fr.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let french = fr.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         assert_eq!(french.len(), 2);
         let fr_portable = french.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
         let fr_seventh = french.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
@@ -676,7 +677,7 @@ mod evidence {
 
         // German: portable catalog localizes in German while the seventh engine falls back to English.
         let de = LanguageContext::try_new("de").expect("German catalog compiled in");
-        let german = de.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap();
+        let german = de.run(|| culprit_checks::analyze(&scan, &seventh, &checks)).unwrap().listed;
         let de_portable = german.iter().find(|f| f.check.as_str() == "repeated-request").unwrap();
         let de_seventh = german.iter().find(|f| f.check.as_str() == "fixture-measured-access").unwrap();
         assert_eq!(de_seventh.summary, "The fixture measured zero rows.");
@@ -687,6 +688,6 @@ mod evidence {
         let absent = Contributions::default();
         let empty_scan = culprit_checks::open_scan(&seventh, &base, &absent, &policies).unwrap();
         let only_portable = culprit_checks::analyze(&empty_scan, &seventh, &[&measured]).unwrap();
-        assert!(only_portable.is_empty());
+        assert!(only_portable.listed.is_empty());
     }
 }

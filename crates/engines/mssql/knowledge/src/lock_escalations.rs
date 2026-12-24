@@ -1,6 +1,7 @@
 //! SQL Server lock escalations over admitted index and statement evidence.
 
 use crate::MssqlCheck;
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::requirements::Requirement,
@@ -317,7 +318,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                 .map(|(position, verb)| Ok((queries(*position)?, *verb)))
                 .collect::<Result<Vec<_>>>()?;
             candidates.sort_by(|(a, _), (b, _)| largest_first(a, b));
-            candidates.truncate(3);
+            let candidates = first_few(3, candidates);
             // Without a write or a measured escalation in this window, qualify reads separately.
             let mut reads = Vec::new();
             if candidates.is_empty() && !historical {
@@ -330,7 +331,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                         .cmp(&keeps_a.is_some())
                         .then(rows_per_run(b).unwrap_or(0.0).total_cmp(&rows_per_run(a).unwrap_or(0.0)))
                 });
-                reads.truncate(3);
+                reads = first_few(3, reads);
             }
             let unindexed_fk = if candidates.is_empty() && reads.is_empty() && !historical {
                 let mut candidates = Vec::new();
@@ -338,11 +339,10 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
                     let mut parent_writes =
                         fk.parent_writes.iter().map(|position| queries(*position)).collect::<Result<Vec<_>>>()?;
                     parent_writes.sort_by(|a, b| largest_first(a, b));
-                    parent_writes.truncate(3);
                     candidates.push(UnindexedParentFk {
                         fk_columns: fk.columns.join(", "),
                         parent: fk.parent.clone(),
-                        parent_writes,
+                        parent_writes: first_few(3, parent_writes),
                     });
                 }
                 candidates.sort_by_key(|fk| std::cmp::Reverse(fk.parent_writes.len()));

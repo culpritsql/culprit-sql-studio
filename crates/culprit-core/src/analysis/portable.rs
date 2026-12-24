@@ -3,7 +3,7 @@
 use crate::ResolvedSnapshot;
 use culprit_check_kit::{Check, Contributed, Contributions, Scan};
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::{EngineRefusal, Result, SectionProvenance, SnapshotBase, finding::Finding};
+use culprit_model::{EngineRefusal, Result, SectionProvenance, SnapshotBase};
 
 use crate::analysis::checks::{self, context::CheckContext};
 
@@ -73,7 +73,7 @@ pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
     contributions: Contributions,
     extra: &[&dyn Check],
-) -> Result<Vec<Finding>> {
+) -> Result<culprit_check_kit::Findings> {
     let inputs = ScanInputs::new(source)?;
     let mut contributions = inputs.contributions(contributions)?;
     let jobs = crate::analysis::jobs::explain_snapshot(
@@ -96,6 +96,7 @@ pub fn analyze_portable_snapshot(
             );
         }
     }
+    let mut findings = context.with_unlisted(findings);
     findings.extend(context.extensions(extra, ids)?);
     Ok(findings)
 }

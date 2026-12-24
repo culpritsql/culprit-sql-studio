@@ -29,6 +29,8 @@ struct PriorDigest {
     taken_at: UtcInstant,
     counts: DigestCounts,
     findings: Vec<PriorFinding>,
+    #[serde(default)]
+    unlisted: Vec<FindingId>,
     identity: Option<DatabaseIdentity>,
     measurement: Option<MeasurementContext>,
 }
@@ -91,6 +93,7 @@ impl PriorDigest {
             identity: self.identity,
             measurement: self.measurement,
             findings: self.findings.into_iter().map(PriorFinding::into_comparison).collect(),
+            unlisted: self.unlisted,
             ..Digest::default()
         })
     }

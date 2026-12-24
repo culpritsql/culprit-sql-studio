@@ -65,7 +65,7 @@ fn found(scan: ScanFixture, automatic_updates: bool, statistic: &(PlanRelationNa
     let catalog = admitted_catalog(&fixture, 10.0);
     let captured = fixture.contributed(BTreeMap::from([(0, vec![(&statistic.0, &statistic.1)])]));
     let check = StaleStatsDiagnosis::bind(catalog, fixture.plans(), fixture.policies(), captured);
-    check.run(&fixture.scan()).unwrap().remove(0)
+    check.run(&fixture.scan()).unwrap().listed.remove(0)
 }
 
 /// How many statements are listed with statistics that the engine updates itself.
@@ -122,9 +122,8 @@ fn automatic_updates_leave_only_a_note() {
     assert_eq!((automatic.caveats.len(), manual.caveats.len()), (1, 0));
 }
 
-/// The tables that changed the most for their size come first, and only eight of them.
 #[test]
-fn the_most_changed_tables_are_kept() {
+fn the_tables_that_changed_most_for_their_size_come_first() {
     let table = |changed: f64| StaleStatistics {
         schema: "app".into(),
         table: format!("t{changed}"),
@@ -135,6 +134,6 @@ fn the_most_changed_tables_are_kept() {
         names: Vec::new(),
         each: Vec::new(),
     };
-    let kept: Vec<_> = highest_change_ratios((1..=9).map(|at| table(f64::from(at))).collect()).collect();
-    assert_eq!((kept.len(), kept[0].table.as_str(), kept[7].table.as_str()), (8, "t9", "t2"));
+    let sorted = most_changed_first(vec![table(2.0), table(9.0), table(1.0)]);
+    assert_eq!(sorted.iter().map(|stale| stale.table.as_str()).collect::<Vec<_>>(), ["t9", "t2", "t1"]);
 }

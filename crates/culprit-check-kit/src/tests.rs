@@ -4,7 +4,7 @@ use culprit_model::{
     Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody, SectionCell,
     SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source, SourceId,
     SourceState, Unit, UtcInstant, catalog_key,
-    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingRole},
+    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole},
 };
 
 use crate::{
@@ -132,7 +132,7 @@ fn optional_rates_refuse_unknown_and_keep_measured_zero() {
 mod external_consumer {
     use culprit_check_kit::{
         CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
-        Verdict, Wording, Words, check, evidence::RateBasis,
+        Verdict, Wording, Words, WorstCases, check, evidence::RateBasis,
     };
     use culprit_model::{
         CheckId, MetricKey, Result, Severity, Unit,
@@ -142,6 +142,8 @@ mod external_consumer {
 
     pub(super) struct Detector {
         pub declaration: CheckDecl,
+        /// How many databases it finds, each with a number behind its name after the first.
+        pub cases: usize,
         pub visits: Mutex<Vec<&'static str>>,
     }
 
@@ -161,26 +163,33 @@ mod external_consumer {
         fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<&'s str>>> {
             self.visits.lock().unwrap().push("decide");
             let database = &scan.server().database;
-            Ok(vec![Decision {
-                case: database,
-                subject_key: database.clone(),
-                subject: Subject { kind: SubjectKind::Database, name: database.clone() },
-                evidence: Evidence {
-                    impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
-                    metrics: vec![
-                        MetricEvidence {
-                            key: Some(MetricKey::parse("common.metric.runs")?),
-                            value: MetricValue::Number { value: 0.0, unit: Unit::Count },
-                        },
-                        MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
-                    ],
-                    queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
-                    ..Default::default()
-                },
-                facts: FindingFacts::default(),
-                rate_basis: RateBasis::CounterHours(24.0),
-                tense: Tense::Historical,
-            }])
+            let case = |at: usize| {
+                Ok(Decision {
+                    case: database.as_str(),
+                    subject_key: if at == 0 { database.clone() } else { format!("{database}{at}") },
+                    subject: Subject { kind: SubjectKind::Database, name: database.clone() },
+                    evidence: Evidence {
+                        impact: ImpactEvidence { score: ScoreBasis::DatabaseTimeShare(0.04), ..Default::default() },
+                        metrics: vec![
+                            MetricEvidence {
+                                key: Some(MetricKey::parse("common.metric.runs")?),
+                                value: MetricValue::Number { value: 0.0, unit: Unit::Count },
+                            },
+                            MetricEvidence { key: None, value: MetricValue::Number { value: 1.0, unit: Unit::Count } },
+                        ],
+                        queries: vec![QueryRef { id: "statement".into(), plan_node: None, note: None }],
+                        ..Default::default()
+                    },
+                    facts: FindingFacts::default(),
+                    rate_basis: RateBasis::CounterHours(24.0),
+                    tense: Tense::Historical,
+                })
+            };
+            (0..self.cases).map(case).collect()
+        }
+
+        fn list(&self, _: &&str) -> Option<WorstCases> {
+            Some(WorstCases::first(2))
         }
 
         fn verdict(&self, case: &&str) -> Verdict {
@@ -220,6 +229,27 @@ crate::check_list! {
     }
 }
 
+/// A list has room for the worst cases only. The others keep their IDs, so nobody takes them for fixed.
+#[test]
+fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
+    let fixture = ScanFixture::healthy().admit();
+    let slots = Contributions::default();
+    let scan = Scan::open(fixture.base(), profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
+    let run = |cases| {
+        let declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
+            title: "External example".into(),
+            description: "External diagnosis used by the embedding application.".into(),
+        });
+        let found =
+            external_consumer::Detector { declaration, cases, visits: Mutex::new(Vec::new()) }.run(&scan).unwrap();
+        let listed: Vec<_> = found.listed.into_iter().map(|finding| finding.id.to_string()).collect();
+        (listed, found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>())
+    };
+    let ids = |names: &[&str]| names.iter().map(|name| format!("alternate-example:{name}")).collect::<Vec<_>>();
+    assert_eq!(run(2), (ids(&["orders", "orders1"]), ids(&[])));
+    assert_eq!(run(4), (ids(&["orders", "orders1"]), ids(&["orders2", "orders3"])));
+}
+
 #[test]
 fn external_check_preserves_decision_verdict_and_wording_order() {
     let fixture = ScanFixture::healthy().admit();
@@ -237,9 +267,9 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     assert!(!declaration.can_assess_absence(&scan));
-    let detector = external_consumer::Detector { declaration, visits: Mutex::new(Vec::new()) };
+    let detector = external_consumer::Detector { declaration, cases: 1, visits: Mutex::new(Vec::new()) };
     let check: &dyn Check = &detector;
-    let findings: Vec<Finding> = check.run(&scan).unwrap();
+    let findings = check.run(&scan).unwrap().listed;
     // The second wording keeps the recipe of every text.
     assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word", "word"]);
     assert_eq!(findings.len(), 1);

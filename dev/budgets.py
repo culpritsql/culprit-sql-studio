@@ -21,6 +21,8 @@ GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 # A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for.
 SWALLOWED_READ = re.compile(r"\.await\s*\.(?:unwrap_or_default|ok)\(\)")
+# Characters of a text may be cut: that hides no case.
+CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
 CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?097\b|\b719_?(?:468|162|163)\b")
 # The packages every engine shares, below Workspace. Storage packages are left out: they use SQLite and ClickHouse too.
@@ -71,6 +73,10 @@ def name_lookups(root):
 
 def swallowed_reads(root):
     return sum(len(SWALLOWED_READ.findall(text)) for text in production(root, "crates/engines"))
+
+
+def cut_lists(root):
+    return sum(len(CUT_LIST.findall(text)) for text in production(root, "crates") if "Diagnosis for" in text)
 
 
 def engines(root):
@@ -184,7 +190,7 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"clock-files": clock_files, "guard-lines": guard_lines, "name-lookups": name_lookups,
+COUNTS = {"clock-files": clock_files, "cut-lists": cut_lists, "guard-lines": guard_lines, "name-lookups": name_lookups,
           "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
           "swallowed-reads": swallowed_reads}

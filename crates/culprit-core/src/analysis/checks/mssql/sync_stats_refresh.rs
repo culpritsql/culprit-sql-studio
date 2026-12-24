@@ -100,7 +100,7 @@ mod tests {
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let check = bind(source, inputs.base());
         let supplied = culprit_check_kit::Contributions::default();
-        assert_eq!(culprit_check_kit::Check::run(&check, &inputs.scan(&supplied).unwrap()).unwrap().len(), 1);
+        assert_eq!(culprit_check_kit::Check::run(&check, &inputs.scan(&supplied).unwrap()).unwrap().listed.len(), 1);
         let mut other = snapshot.clone();
         other.id.push_str("-other");
         let pair = other.checked_pair().unwrap();

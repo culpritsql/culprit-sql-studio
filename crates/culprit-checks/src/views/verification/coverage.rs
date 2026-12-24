@@ -69,7 +69,7 @@ impl Coverage<'_> {
         baseline: Option<&PlanBaseline>,
         recovery: impl FnOnce(&PlanBaseline) -> PlanRecovery,
     ) -> Option<String> {
-        if let Some(baseline) = baseline {
+        if let Some(baseline) = baseline.filter(|_| !self.is_unlisted(finding)) {
             // This bypasses only the missing historical comparison, never a locked, unrun or failed check.
             if queries != [baseline.query.as_str()]
                 || self.locked.iter().any(|l| l.check.id.as_str() == check)
@@ -84,7 +84,18 @@ impl Coverage<'_> {
             }
             .or_else(|| self.refinement_absence_problem(finding));
         }
-        self.query_coverage_problem(check, queries).or_else(|| self.refinement_absence_problem(finding))
+        self.unlisted_problem(finding)
+            .or_else(|| self.query_coverage_problem(check, queries))
+            .or_else(|| self.refinement_absence_problem(finding))
+    }
+
+    /// The check still found it, but the report had no room for it.
+    fn unlisted_problem(&self, finding: &str) -> Option<String> {
+        self.is_unlisted(finding).then(|| t!("model.absence.unlisted"))
+    }
+
+    pub fn is_unlisted(&self, finding: &str) -> bool {
+        self.assessments.iter().any(|assessment| assessment.unlisted.iter().any(|id| id.as_str() == finding))
     }
 
     fn refinement_absence_problem(&self, finding: &str) -> Option<String> {

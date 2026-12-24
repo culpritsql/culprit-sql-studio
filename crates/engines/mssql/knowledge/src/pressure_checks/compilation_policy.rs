@@ -11,7 +11,7 @@ use crate::query_store::compilation::{
 };
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::requirements::Requirement,
+    Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind, VerificationBasis,
@@ -19,8 +19,6 @@ use culprit_model::finding::{
 };
 use culprit_model::{EngineOwners, Fix, MetricKey, Result, SectionProvenance, Severity, key, t};
 use std::sync::LazyLock;
-
-const MAX_POLICY_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
@@ -49,7 +47,6 @@ impl<'a> CompilationPolicyDiagnosis<'a> {
                 .total_cmp(&left.recompile.total_milliseconds)
                 .then_with(|| left.key.cmp(right.key))
         });
-        cases.truncate(MAX_POLICY_FINDINGS);
         Self(Contributed::new(origin, cases))
     }
 }
@@ -93,6 +90,10 @@ impl<'a> Diagnosis for CompilationPolicyDiagnosis<'a> {
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
+    }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

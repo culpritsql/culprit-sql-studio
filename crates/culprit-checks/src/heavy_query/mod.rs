@@ -4,9 +4,9 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
-    SharedCheck, Tense, Verdict, Wording, Words,
+    SharedCheck, Tense, Verdict, Wording, Words, WorstCases,
     evidence::{
-        complete_workload, query_stopped,
+        complete_workload, query_is_history, query_stopped,
         requirements::{QueryMeasure, Requirement},
     },
     lock_advice::LockHolder,
@@ -60,7 +60,6 @@ use rewrite::narrowing_above;
 use shape::calls;
 
 pub const ID: &str = SharedCheck::HeavyQuery.name();
-const HEAVY_QUERIES: usize = 6;
 
 /// Only an admitted native plan can supply a catalog-qualified lookup.
 pub struct StatementPlan {
@@ -206,6 +205,12 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         &DECLARATION
     }
 
+    /// Statements that stopped running don't take the places of those that still run.
+    fn list(&self, case: &Self::Case<'_>) -> Option<WorstCases> {
+        let history = query_is_history(case.snapshot.workload.as_ref(), case.query, case.complete);
+        Some(WorstCases { most: 6, of: if history { "stopped" } else { "running" } })
+    }
+
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let profile = self.catalog.require_scan(scan)?;
         let base = scan.base().fields();
@@ -219,14 +224,10 @@ impl Diagnosis for HeavyDiagnosis<'_> {
             }
         }
         selected.sort_by(|a, b| b.2.total_cmp(&a.2));
-        let (history, running): (Vec<_>, Vec<_>) = selected
-            .into_iter()
-            .partition(|(_, query, _)| culprit_check_kit::evidence::query_is_history(Some(workload), query, complete));
+        selected.sort_by_key(|(_, query, _)| query_is_history(Some(workload), query, complete));
         let cx = self.context(base, profile, complete);
-        Ok(running
+        Ok(selected
             .into_iter()
-            .take(HEAVY_QUERIES)
-            .chain(history.into_iter().take(HEAVY_QUERIES))
             .map(|(position, query, _)| decision(decide(&cx, base, query, cx.read(position, query))))
             .collect())
     }

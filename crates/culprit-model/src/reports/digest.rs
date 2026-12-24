@@ -39,6 +39,9 @@ pub struct Digest {
     /// Every finding about the database as it runs now: what the next digest compares with, so a scheduled job can
     /// keep this digest instead of the report (which holds statement text and parameter values).
     pub findings: Vec<DigestFinding>,
+    /// The IDs of the findings that the report left out of a full list. They are neither new nor fixed next time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<crate::FindingId>,
     /// The queries that used the most database time over the window, most first (`--top-queries`, 5 by default).
     pub top_queries: Vec<DigestTopQuery>,
     /// What the index advisor suggests creating and dropping, Azure SQL's own recommendations included.

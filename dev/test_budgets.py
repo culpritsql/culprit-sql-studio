@@ -36,7 +36,7 @@ class BudgetHistory(unittest.TestCase):
             (self.root / f"crates/clock/src/clock{index}.rs").write_text("Time::parse_from_str(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        values = {"clock-files": clocks, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
+        values = {"clock-files": clocks, "cut-lists": 0, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
                   "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
@@ -59,7 +59,7 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "clock-files 2, guard-lines 10, name-lookups 0, "
+        self.assertEqual(self.check(), (False, "clock-files 2, cut-lists 0, guard-lines 10, name-lookups 0, "
                                                "one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
                                                "one-engine-settings 0, swallowed-reads 0\n"))
 
@@ -88,6 +88,14 @@ class BudgetHistory(unittest.TestCase):
             "    .unwrap_or_default(); coverage.read_rows(&TRIGGERS, query(conn, SQL).await).unwrap_or_default();\n"
             "    query_one(conn, SQL).await.ok().flatten(); }\n")
         self.assertRefused("swallowed-reads: 3 now, and the limit is 0.")
+
+    def test_a_check_that_cuts_its_own_list_counts(self):
+        source = self.root / "crates/clock/src"
+        (source / "check.rs").write_text(
+            "impl Diagnosis for Slow {}\nfn decide() { cases.truncate(5); cases.take(8); cases.take(MAX_TABLES);\n"
+            "    text.chars().take(40); first_few(5, names); }\n")
+        (source / "reader.rs").write_text("fn read() { rows.truncate(5); }\n")
+        self.assertRefused("cut-lists: 3 now, and the limit is 0.")
 
     def test_each_way_to_read_a_clock_counts(self):
         source = self.root / "crates/clock/src"

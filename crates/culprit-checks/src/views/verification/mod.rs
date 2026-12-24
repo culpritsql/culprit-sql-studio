@@ -64,6 +64,7 @@ pub struct Scan<'a, Facts> {
     pub findings: Vec<&'a Finding<Facts>>,
     pub history: Option<History<'a>>,
     pub no_workload: Option<&'a str>,
+    pub coverage: Coverage<'a>,
 }
 
 impl<Facts: RecordedFindingMessages> Scan<'_, Facts> {
@@ -150,7 +151,7 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
                     );
                 }
                 let (was, now) = (prior.copied().flatten(), current.copied().flatten());
-                let (status, note) = self.status(was, now, absence_problem);
+                let (status, note) = self.status(id, was, now, absence_problem);
                 outcome(id, was, now, status, note)
             })
             .collect();
@@ -167,6 +168,7 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
                     && f.is_actionable()
                     && after[f.id.as_str()].is_some()
                     && !before.contains_key(f.id.as_str())
+                    && !self.before.coverage.is_unlisted(&f.id)
                     && !selected.contains(f.id.as_str())
             })
             .map(|f| outcome(f.id.as_str(), None, Some(f), VerifyStatus::New, None))
@@ -185,6 +187,7 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
 
     fn status(
         &self,
+        id: &str,
         was: Option<&Finding<Facts>>,
         now: Option<&Finding<Facts>>,
         absence_problem: impl FnOnce(&Finding<Facts>) -> Option<String>,
@@ -201,7 +204,13 @@ impl<Facts: RecordedFindingMessages> ReportPair<'_, Facts> {
         }
         match (was, now) {
             (Some(was), Some(now)) => (VerifyStatus::StillPresent, self.after.still_present_note(was, now)),
+            (_, None) if self.after.coverage.is_unlisted(id) => {
+                (VerifyStatus::StillPresent, Some(t!("model.absence.unlisted")))
+            }
             (Some(was), None) => self.absent(was, absence_problem),
+            (None, Some(_)) if self.before.coverage.is_unlisted(id) => {
+                (VerifyStatus::StillPresent, Some(t!("model.verify.listed_again")))
+            }
             (None, Some(_)) => (VerifyStatus::StillPresent, Some(t!("model.verify.newly_reported"))),
             (None, None) => (VerifyStatus::Unknown, Some(t!("model.verify.unreported"))),
         }

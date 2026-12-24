@@ -3,9 +3,10 @@
 use std::sync::LazyLock;
 
 use crate::refine::{MAX_REFINE_SQL_BYTES, RefineTable, admitted_query_plan};
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, SharedCheck,
-    Verdict, Wording, Words,
+    Verdict, Wording, Words, WorstCases,
     engine_policy::AnalysisPolicies,
     evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
@@ -76,6 +77,10 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
+
+    fn list(&self, _: &Self::Case<'_>) -> Option<WorstCases> {
+        Some(WorstCases::first(5))
+    }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
         let fields = scan.base().fields();
@@ -117,7 +122,6 @@ impl Diagnosis for LargeRowsDiagnosis<'_> {
             culprit_check_kit::severity_score(self.verdict(&b.case).severity)
                 .total_cmp(&culprit_check_kit::severity_score(self.verdict(&a.case).severity))
         });
-        cases.truncate(5);
         Ok(cases)
     }
 
@@ -174,8 +178,7 @@ fn linked_statements<'s>(
         }
     }
     found.sort_by(|a, b| b.logical_reads.unwrap_or(0.0).total_cmp(&a.logical_reads.unwrap_or(0.0)));
-    found.truncate(5);
-    found
+    first_few(5, found)
 }
 
 fn runs_at_least<P, C, V, W>(
@@ -467,7 +470,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     let (rows_said, size_said, average_said) = (format::count(rows), format::bytes(size), format::bytes(average));
     f.title =
         t!("check.large_rows.title", table = &t.name, size = &size_said, rows = &rows_said, average = &average_said);
-    let shown: Vec<String> = large.columns.iter().take(6).cloned().collect();
+    let shown = first_few(6, large.columns.iter().cloned());
     let mut summary = vec![match (shown.as_slice(), large.columns.len()) {
         ([], _) => t!(
             "check.large_rows.summary.size",

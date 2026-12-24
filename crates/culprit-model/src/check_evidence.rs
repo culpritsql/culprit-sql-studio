@@ -44,6 +44,10 @@ pub struct CheckAssessment {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub assessed_queries: Vec<String>,
+    /// Findings of this check that the report doesn't list, because it has room for the worst only. They are not gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::FindingId>>", optional)]
+    pub unlisted: Vec<crate::FindingId>,
 }
 
 impl CheckAssessment {
@@ -75,6 +79,12 @@ pub fn assessment_counts(assessments: &[CheckAssessment]) -> AssessmentCounts {
     counts
 }
 
+/// How many findings the checks left off their lists of the worst cases.
+pub fn unlisted_findings(assessments: &[CheckAssessment]) -> Option<String> {
+    let more: usize = assessments.iter().map(|assessment| assessment.unlisted.len()).sum();
+    (more > 0).then(|| crate::t!("model.findings.unlisted", n = more, count = more.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +98,7 @@ mod tests {
             status,
             reason: reason.map(LocalizedText::engine),
             assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
         };
         let list = [
             item("a", CheckStatus::Assessed, None),

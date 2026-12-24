@@ -347,7 +347,7 @@ pub fn decide_missing_histograms<'s>(
     let mut queries = queries_with_admitted_plans.iter().collect::<Vec<_>>();
     queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     let mut by_table = BTreeMap::<(String, String), (Vec<String>, f64, Vec<&HistogramQuery>)>::new();
-    for query in queries.into_iter().take(20) {
+    for query in queries {
         for step in &query.steps {
             if step.rows.unwrap_or(0.0) < 1_000.0 {
                 continue;

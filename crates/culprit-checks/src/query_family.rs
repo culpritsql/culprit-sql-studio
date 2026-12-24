@@ -1,5 +1,6 @@
 //! Shared findings for families of separately recorded statements.
 
+use culprit_check_kit::first_few;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
@@ -301,8 +302,7 @@ fn family_split(
                 declarations.push(d.to_string());
             }
         }
-        return (declarations.len() >= 2)
-            .then(|| SampleSplit::Declarations(declarations.into_iter().take(2).collect()));
+        return (declarations.len() >= 2).then(|| SampleSplit::Declarations(first_few(2, declarations)));
     }
     sample_split(&family.sample)
 }
