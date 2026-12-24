@@ -525,6 +525,12 @@ impl<Log: Accepted + Default> Shard<Log> {
     }
 }
 
+/// Another writer took the last slot, so this read hasn't started and stays due.
+pub(super) fn found_no_slot(event: &FleetCollectionEvent) -> bool {
+    let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
+    rule.is_some_and(|rule| rule.as_str() == "outbox.room.captures")
+}
+
 /// Every sample has to be complete.
 #[derive(Default)]
 pub(super) struct Samples {
@@ -539,6 +545,9 @@ pub(super) struct Samples {
 
 impl ServiceReporter for Samples {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        if found_no_slot(event) {
+            return Ok(());
+        }
         assert_eq!(event.status, CollectionStatus::Complete, "{:?}", event.diagnostic);
         let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
