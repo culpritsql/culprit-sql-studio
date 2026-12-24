@@ -36,7 +36,7 @@ one-engine-code = 315
 # - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
 # - engines: the answers that one-engine-questions counts, and those that several engines give.
 # - model: the parts of a saved scan that only one engine fills in.
-one-engine-lines = 18114
+one-engine-lines = 18112
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,

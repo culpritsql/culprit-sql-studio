@@ -161,6 +161,9 @@ captures may still be on their way.
   events such as deadlocks. The time before the first and after the last poll of the window counts too.
 - `long-poll-gaps-standalone`: each of these gaps above 75 seconds, with what happened in it.
 
+The two gap queries expect a connection of its own for every database. They can't tell a database from a target for its
+elastic pool that uses the same connection.
+
 The two freshness queries count what can be read, what is pending, and what is overdue after 120 seconds. They show
 the median and the 95th percentile in seconds: `Rows…` for the rows, `Marker…` for the publication row that follows
 them, and `Readable…` for the whole way. `InTimePercent` counts an overdue capture as a miss, although it has no time
