@@ -1369,9 +1369,9 @@ gap. Once the source confirms that such a read stopped, the collector backs off 
 after each failure. The polls of the other databases in the pool go on two seconds later, as after a good
 read, and every other read waits for the measured cooldown. A timeout, a failed statement or a table that
 changed during the read can also come from a server in trouble. After a poll that ended this way the whole
-pool waits a minute. After any other read only the reads beside the polls wait that long, because every
-poll looks at the load of its server first. Pressure and any read that may still run hold up the polls of
-the pool too. When the collector can prove a timeout or cancellation happened before dispatch, or when only
+pool waits a minute. After any other read only the reads beside the polls wait that long: a poll is short,
+and the first poll that ends this way too lets the whole pool wait. Pressure and any read that may still run
+hold up the polls of the pool too. When the collector can prove a timeout or cancellation happened before dispatch, or when only
 the archive failed and the database wasn't asked, it backs off the affected schedule and leaves existing
 pool timers unchanged. A zero query count alone cannot establish that proof.
 
@@ -2735,7 +2735,9 @@ A schedule that is held back on purpose names the reason too, also when it hasn'
 
 Only a full outbox gives a schedule no reason, because every read waits for room then.
 `culprit_collector_readiness_reason{reason="outbox-full"}` shows it. Otherwise `culprit_collector_schedule_overdue`
-without any reason means that a read was missed: nothing tried it, and nothing held it back on purpose.
+without any reason means that a read was missed: nothing tried it, and nothing held it back on purpose. When a pool's
+rest or a hold ends, the reason goes away at once, and each schedule stays overdue until its own next read. Let an alert
+wait for that.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:

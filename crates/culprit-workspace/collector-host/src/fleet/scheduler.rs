@@ -88,7 +88,8 @@ pub enum Outcome {
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
     /// The read has ended, and it doesn't show whether it or its server was the reason. After a poll the whole pool
-    /// waits. Any other read asks for more than a poll does, so the polls go on: each looks at the load first.
+    /// waits. Any other read asks for much more than a poll does, so the polls go on: a poll is short, and the first
+    /// one that ends this way too lets the pool wait after all.
     ReadStopped,
     /// The read may still run, or this machine can't keep the next one. Everything in its pool waits.
     Failed,
@@ -632,12 +633,13 @@ impl<N: Clone + Eq> Scheduler<N> {
                 // The reads behind it wait for what it cost, and the polls no longer than after a good read.
                 OutcomeKind::LocalFailure if resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
                 OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
+                OutcomeKind::Stopped => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
                 // It doesn't prove that a full pool has room again.
                 OutcomeKind::LocalFailure | OutcomeKind::NotReady => {
                     failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
                 }
-                // Nor does this one, so it doesn't shorten the rest of a full pool.
-                _ => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
+                // Also what the state on disk says while a read runs, in case the process ends before the read does.
+                _ => RESOURCE_GAP,
             };
             resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
             let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };

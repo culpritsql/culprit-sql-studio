@@ -357,11 +357,10 @@ fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     assert!(scheduler.take(seconds(900)).unwrap().is_some());
 }
 
-/// A timeout doesn't show that a full pool has room again.
+/// A timeout doesn't show that a full pool has room again. A read whose end is unknown holds its pool anyway.
 #[test]
-fn a_read_without_an_answer_does_not_shorten_the_rest_of_a_full_pool() {
-    let settled = Some(SourceWorkState::Quiescent);
-    for source_work in [settled, None] {
+fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
+    for (source_work, rest) in [(Some(SourceWorkState::Quiescent), 240), (None, 60)] {
         let mut value = inventory();
         value.targets.truncate(2);
         let mut scheduler = Scheduler::new(&value, "one").unwrap();
@@ -371,8 +370,8 @@ fn a_read_without_an_answer_does_not_shorten_the_rest_of_a_full_pool() {
         }
         scheduler.take(seconds(420)).unwrap().map(scheduled).unwrap();
         scheduler.finish(seconds(420), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
-        assert!(scheduler.take(seconds(659)).unwrap().is_none(), "{source_work:?}");
-        assert!(scheduler.take(seconds(660)).unwrap().is_some(), "{source_work:?}");
+        assert!(scheduler.take(seconds(419 + rest)).unwrap().is_none(), "{source_work:?}");
+        assert!(scheduler.take(seconds(420 + rest)).unwrap().is_some(), "{source_work:?}");
     }
 }
 
