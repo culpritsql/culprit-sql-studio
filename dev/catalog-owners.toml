@@ -1821,6 +1821,7 @@ keys = [
   "outbox.integrity",
   "outbox.invalid_limits",
   "outbox.journal.unsupported_format",
+  "outbox.limits.no_room_to_finish",
   "outbox.limits.queue_holds_more",
   "outbox.locked",
   "outbox.missing_capture",

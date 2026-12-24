@@ -983,6 +983,22 @@ pub fn used(conn: &JournalRead<'_>) -> Result<Space> {
     Ok(Space { captures, bytes: used_bytes(conn)? })
 }
 
+/// The captures that a diagnosis or its analysis still needs, and every record store's rows.
+pub fn held_for_diagnoses(conn: &JournalRead<'_>) -> Result<Space> {
+    let (captures, charged) = conn
+        .db()
+        .query_row(
+            "SELECT count(*),coalesce(sum(charged_bytes),0) FROM captures WHERE observation_id IN
+             (SELECT observation_id FROM diagnostic_pins
+              WHERE substr(owner,1,length(?1))=?1 OR substr(owner,1,length(?2))=?2)",
+            [super::records::diagnostics::INPUT_OWNER, super::records::queue::JOB_OWNER],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(failed_here!())?;
+    let bytes = bytes_from_sql(charged)?.checked_add(metadata_bytes(conn.db())?);
+    Ok(Space { captures, bytes: bytes.ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))? })
+}
+
 /// What the journal's limits count: every capture and every record store's rows.
 pub fn used_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     capture_bytes(conn.db())?

@@ -2,7 +2,7 @@
 
 use super::{
     Files, OutboxQuarantines, Reservation, UnsettledCapture, extensions, problem,
-    records::connection_control as record, room::Room,
+    records::connection_control as record, repository::JournalRead, room::Room,
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -240,7 +240,20 @@ impl Outbox {
     #[cfg(feature = "analytical-delivery")]
     pub(crate) async fn set_limits(&mut self, limits: &OutboxLimits) -> Result<()> {
         let limits = limits.clone();
-        self.files.run(|| move |files| files.journal.set_limits(&limits)).await
+        self.files
+            .run(|| {
+                move |files| {
+                    let now = files.journal.limits();
+                    if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
+                        let finishable = |conn: &JournalRead<'_>| {
+                            QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
+                        };
+                        files.journal.with_conn(finishable)?;
+                    }
+                    files.journal.set_limits(&limits)
+                }
+            })
+            .await
     }
 
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {

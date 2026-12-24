@@ -2606,7 +2606,8 @@ and any other read six slots and 191 MiB, plus 4 MiB for each connection with a 
 When less is free, check archive failures and pinned evidence. The collector doesn't start with limits that would
 refuse one of its scheduled reads even in an empty outbox.
 To change `limits`, edit the configuration and restart the collector. An existing outbox takes the new values. The
-collector refuses lower ones only while the outbox holds more than they allow, and names what it holds.
+collector refuses lower ones only while the outbox holds more than they allow, or while they leave no room to finish
+the diagnoses that its samples wait for. It names what the outbox holds or needs.
 A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
 reports the event `outbox-full` with the limit that ran out: `captures-full` or `bytes-full`. There is no third limit.
 Whatever the outbox keeps about its captures counts towards its bytes.

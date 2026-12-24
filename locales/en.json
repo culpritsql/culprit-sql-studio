@@ -6230,6 +6230,7 @@
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
   "outbox.invalid_limits": "Outbox limits must allow 1 MiB to 1 TiB and between 1 and 10,000 captures.",
   "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",
+  "outbox.limits.no_room_to_finish": "The configured limits leave too little room to finish the diagnoses that the telemetry outbox still owes. Captures needed: {captures}, size: {bytes}. Start the collector with higher limits, and lower them once those diagnoses are in the archive.",
   "outbox.limits.queue_holds_more": "The configured limits allow less than the telemetry outbox holds. Captures: {captures}, size: {bytes}. Start the collector with higher limits, and lower them once the archive has made room.",
   "outbox.locked": "Another process owns this telemetry outbox.",
   "outbox.missing_capture": "This capture is not present in the telemetry outbox.",

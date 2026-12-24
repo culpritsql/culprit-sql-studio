@@ -75,6 +75,9 @@ pub struct NewInput<'a> {
     pub investigation: Option<&'a str>,
 }
 
+/// Holds a sample until its diagnosis is written.
+pub const INPUT_OWNER: &str = "input:";
+
 /// Only local commit can retain the sealed connection proof. Recovery cannot assign a route.
 pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Option<&[u8]>) -> Result<()> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = input;
@@ -102,7 +105,7 @@ pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Opt
             ],
         )
         .map_err(failed_here!())?;
-    capture_journal::pin(tx, &format!("input:{observation_id}"), observation_id)
+    capture_journal::pin(tx, &format!("{INPUT_OWNER}{observation_id}"), observation_id)
 }
 pub struct PendingStep {
     pub input_id: String,
@@ -132,7 +135,7 @@ pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &
     if acknowledged != 1 {
         return Err(locate_error!(integrity()));
     }
-    capture_journal::unpin_owner(tx, &format!("input:{input_id}"))?;
+    capture_journal::unpin_owner(tx, &format!("{INPUT_OWNER}{input_id}"))?;
     let completed = tx
         .db()
         .execute(

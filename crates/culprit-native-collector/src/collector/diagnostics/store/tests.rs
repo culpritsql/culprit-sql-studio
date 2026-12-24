@@ -19,6 +19,8 @@ mod beside;
 mod canonical_rows;
 mod events;
 mod focus;
+#[cfg(feature = "analytical-delivery")]
+mod lower_limits;
 mod page_writers;
 mod refused;
 mod request_memory;

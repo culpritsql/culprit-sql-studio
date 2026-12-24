@@ -7,7 +7,7 @@ use super::{
     records::{connection_control, diagnostics, queue, registration::MAX_SYNTHESIS_PLAN_BYTES},
     repository::{self, JournalRead},
 };
-use culprit_model::Result;
+use culprit_model::{Result, error_detail::OutboxProblem, locate_error};
 use culprit_protocol::{
     CollectionBudget, MAX_DERIVED_OUTPUT_BYTES, OutboxLimits, SnapshotStreams, TelemetryCollection,
     connection_control::MAX_CONNECTION_CONTROL_BYTES,
@@ -134,7 +134,38 @@ impl QueueRoom {
         Self { used: Space::default(), records: 0, undiagnosed: 0, ..self.clone() }.fits(entrant, need).is_ok()
     }
 
+    /// Whether these limits still let the queue finish what it holds. Everything else leaves as soon as the archive has
+    /// it, but a sample stays until its diagnosis is written. Without room for that, nothing would ever leave.
+    pub fn require_finishable(conn: &JournalRead<'_>, limits: &OutboxLimits, controller: u32) -> Result<()> {
+        let least = Self::read(conn, limits, controller, None)?.to_finish(repository::held_for_diagnoses(conn)?);
+        if repository::require_room(limits, Some(least.captures), Some(least.bytes)).is_ok() {
+            return Ok(());
+        }
+        let error = OutboxProblem::InvalidLimits.error().with_message(culprit_model::t!(
+            "outbox.limits.no_room_to_finish",
+            captures = culprit_model::format::count(f64::from(least.captures)),
+            bytes = culprit_model::format::bytes(least.bytes as f64)
+        ));
+        Err(locate_error!(error, "outbox.limits.finish_the_queue"))
+    }
+
+    /// What is taken while the next of these is finished.
+    fn to_finish(&self, held: Space) -> Space {
+        let room = Self { used: held, records: 0, ..self.clone() };
+        match (self.undiagnosed, self.analyses && held.captures > 0) {
+            (0, false) => held,
+            (0, true) => room.total(Entrant::Analysis, ANALYSIS),
+            _ => room.total(Entrant::Diagnosis, DIAGNOSIS),
+        }
+    }
+
     fn fits(&self, entrant: Entrant, need: Space) -> Result<()> {
+        let total = self.total(entrant, need);
+        repository::require_room(&self.limits, Some(total.captures), Some(total.bytes))
+    }
+
+    /// What is taken once this is in and everything before it is done.
+    fn total(&self, entrant: Entrant, need: Space) -> Space {
         let mut total = self.used.and(need);
         if entrant > Entrant::Record {
             total = total.and_each(self.records, RECORD);
@@ -152,7 +183,7 @@ impl QueueRoom {
         if entrant == Entrant::Background {
             total = total.and(self.poll);
         }
-        repository::require_room(&self.limits, Some(total.captures), Some(total.bytes))
+        total
     }
 }
 

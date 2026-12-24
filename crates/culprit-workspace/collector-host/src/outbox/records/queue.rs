@@ -110,8 +110,10 @@ pub fn eligible(collection: TelemetryCollection<impl SnapshotStreams>) -> bool {
         && collection.streams().iter().any(|stream| stream.delivery_required())
 }
 
+/// Holds what the analysis of one diagnosis reads.
+pub const JOB_OWNER: &str = "synthesis:job:";
 fn pin_owner(id: &str) -> String {
-    format!("synthesis:job:{id}")
+    format!("{JOB_OWNER}{id}")
 }
 pub fn pin(tx: &CaptureTx<'_>, primary_id: &str, original_id: &str) -> Result<()> {
     capture_journal::pin(tx, &pin_owner(primary_id), original_id)

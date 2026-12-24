@@ -38,6 +38,22 @@ fn needs() -> [(Entrant, Space); 6] {
     ]
 }
 
+/// Six samples in six slots would wait for a seventh for good.
+#[test]
+fn a_queue_is_finished_with_room_for_one_diagnosis_and_its_analysis_beside_what_waits_for_them() {
+    let held = Space { captures: 6, bytes: 6_000_000 };
+    let needs = |undiagnosed, analyses, held| QueueRoom { undiagnosed, analyses, ..queue(held) }.to_finish(held);
+    let diagnosis = held.and(DIAGNOSIS);
+    assert_eq!(needs(3, true, held), diagnosis.and(ANALYSIS));
+    assert_eq!(needs(3, true, held).captures, 8);
+    assert_eq!(needs(3, false, held), diagnosis);
+    assert_eq!(needs(0, true, held), held.and(ANALYSIS));
+    let nothing = Space { captures: 0, bytes: 5_000 };
+    for (analyses, held) in [(false, held), (false, nothing), (true, nothing)] {
+        assert_eq!(needs(0, analyses, held), held, "nothing in it waits for anything");
+    }
+}
+
 #[test]
 fn each_limit_alone_refuses_whatever_would_take_the_room_of_work_before_it() {
     for (entrant, exact) in needs() {

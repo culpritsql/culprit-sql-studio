@@ -114,8 +114,8 @@ pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> R
 /// The diagnosis that a discarded capture owed is never made, and later ones no longer look back at it. A diagnosis
 /// that was itself damaged is made again.
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-    capture_journal::unpin_owner(tx, &format!("input:{id}"))?;
-    capture_journal::pins::unpin_from(tx, "input:", id)?;
+    capture_journal::unpin_owner(tx, &format!("{INPUT_OWNER}{id}"))?;
+    capture_journal::pins::unpin_from(tx, INPUT_OWNER, id)?;
     capture_journal::unpin_owner(tx, &format!("original-history:{id}"))?;
     for unfinished in [
         "DELETE FROM diagnostic_inputs WHERE observation_id=?1 AND acknowledged=0",
