@@ -15,7 +15,12 @@ export type Changes<Identity> = { connection: string, engine: Engine, source: Ti
 /**
  * `None` when either period measured no database time.
  */
-workload: WorkloadChange | null, baseline_coverage: number, min_executions: number, 
+workload: WorkloadChange | null, baseline_coverage: number, 
+/**
+ * The source recorded at least half of the recent period. Otherwise an empty total there doesn't mean that nothing
+ * ran.
+ */
+recent_recorded: boolean, min_executions: number, 
 /**
  * How much slower or faster (×) counts as a change.
  */

@@ -189,18 +189,23 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
             ))}
           </tbody>
         </table>
-        {state && visible.length === 0 && (
-          <div className="empty" style={{ height: 240 }}>
-            <h3>{t("ui.live.quiet")}</h3>
-            <p>{t("ui.live.quiet_detail")}</p>
-          </div>
-        )}
+        {state && visible.length === 0 && <NoSessions incomplete={state.blocking_incomplete} />}
       </div>
       {detail.selected && (
         <QueryProgressPanel key={sessionPresentationKey(detail.selected)} connection={connection} session={detail.selected.id} onClose={detail.close} />
       )}
         </>
       )}
+    </div>
+  );
+}
+
+/** An empty list says that the database is quiet only when the read could see every session. */
+export function NoSessions({ incomplete }: { incomplete: boolean }) {
+  return (
+    <div className="empty" style={{ height: 240 }}>
+      <h3>{incomplete ? t("ui.live.none_seen") : t("ui.live.quiet")}</h3>
+      <p>{incomplete ? t("ui.live.none_seen_detail") : t("ui.live.quiet_detail")}</p>
     </div>
   );
 }

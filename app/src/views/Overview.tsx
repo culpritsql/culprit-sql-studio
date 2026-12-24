@@ -96,8 +96,6 @@ export default function Overview({ report }: { report: Report }) {
   const contextCount = listed.filter((f) => !isActionable(f)).length;
   const counted = showContext ? listed : listed.filter((f) => isActionable(f) || f.id === selected);
   const current = report.findings.find((f) => f.id === selected) ?? visible[0] ?? null;
-  // A source that keeps running totals (pg_stat_statements) is dated by Culprit's scans: the first one bounds when a
-  // statement that hasn't run since last ran.
 
   const move = (delta: number) => {
     if (visible.length === 0) return;

@@ -154,11 +154,13 @@ fn scans_say_how_much_of_the_recent_period_they_saw() {
     let seen = |start: &str, end: &str| {
         let baseline = Period { start: SCANS[0].into(), end: start.into() };
         let data = from_scans(&history, &baseline, &Period { start: start.into(), end: end.into() });
-        (data.recent_coverage, data.recorded_until)
+        let (coverage, until) = (data.recent_coverage, data.recorded_until.clone());
+        let changes: Changes = compare_queries("shop", profile::engine(), None, data, &CompareOptions::default());
+        (coverage, until, changes.recent_recorded)
     };
-    assert_eq!(seen(SCANS[1], SCANS[2]), (Some(1.0), None));
-    assert_eq!(seen(SCANS[1], "2026-10-11T15:00:00Z"), (Some(0.25), Some(SCANS[2].into())));
-    assert_eq!(seen("2026-10-11T13:00:00Z", "2026-10-11T14:00:00Z"), (Some(0.0), Some(SCANS[2].into())));
+    assert_eq!(seen(SCANS[1], SCANS[2]), (Some(1.0), None, true));
+    assert_eq!(seen(SCANS[1], "2026-10-11T15:00:00Z"), (Some(0.25), Some(SCANS[2].into()), false));
+    assert_eq!(seen("2026-10-11T13:00:00Z", "2026-10-11T14:00:00Z"), (Some(0.0), Some(SCANS[2].into()), false));
 }
 
 /// A period can end between two scans. Then the later one holds the rest, so nothing is missing.

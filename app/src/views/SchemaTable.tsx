@@ -5,7 +5,7 @@ import { Sql } from "@culpritsql/plan-viewer";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { useHotkeys } from "../lib/hotkeys";
-import { relations, tableDdl, tableFindings } from "../lib/schema-model";
+import { foreignKeysRead, relations, tableDdl, tableFindings } from "../lib/schema-model";
 import { copyAndTell } from "../lib/clipboard";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { t } from "../lib/i18n";
@@ -35,6 +35,7 @@ export function SchemaTable({ report, table, onOpenTable }: { report: Report; ta
     [snapshot.columns, table],
   );
   const links = useMemo(() => relations(report, table), [report, table]);
+  const keysRead = foreignKeysRead(report);
   const findings = useMemo(() => tableFindings(report, table), [report, table]);
   const choose = (next: Tab) => {
     setTab(next);
@@ -54,7 +55,7 @@ export function SchemaTable({ report, table, onOpenTable }: { report: Report; ta
     {
       key: "relations",
       label: t("ui.schema_table.relations"),
-      n: links.outgoing.length + links.incoming.length,
+      n: links.outgoing.length + links.incoming.length || (keysRead ? 0 : undefined),
       hotkey: "R",
     },
     { key: "data", label: t("ui.schema_table.data"), hotkey: "P" },
@@ -92,7 +93,7 @@ export function SchemaTable({ report, table, onOpenTable }: { report: Report; ta
       <div id={`${tabId}-panel`} className={`td-body ${tab === "data" ? "fill" : tab === "columns" || tab === "indexes" ? "grid-tab" : ""}`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`}>
         {tab === "columns" && <Columns report={report} table={table} indexes={indexes} links={links} onOpenTable={onOpenTable} />}
         {tab === "indexes" && <Indexes report={report} table={table} indexes={indexes} />}
-        {tab === "relations" && <Relations links={links} tables={snapshot.tables} onOpenTable={onOpenTable} />}
+        {tab === "relations" && <Relations links={links} read={keysRead} tables={snapshot.tables} onOpenTable={onOpenTable} />}
         {tab === "data" && <SchemaData key={JSON.stringify([snapshot.connection, engine, table.schema, table.name])} report={report} table={table} />}
         {tab === "ddl" && <Ddl text={tableDdl(report, table)} original={table.definition != null} />}
       </div>

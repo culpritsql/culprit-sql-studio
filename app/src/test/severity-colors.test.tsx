@@ -90,7 +90,7 @@ test("a foreign key without an index warns only when a finding about that key ca
     const value = report(findings);
     value.snapshot.foreign_keys = [key("buyer"), key("payer")];
     value.summary = partial<Report["summary"]>({ foreign_key_indexes: ["buyer", "payer"].map((name) => ({ ...named, name, indexed: false })) });
-    const html = renderToStaticMarkup(<Relations links={relations(value, orders)} onOpenTable={() => {}} />);
+    const html = renderToStaticMarkup(<Relations read links={relations(value, orders)} onOpenTable={() => {}} />);
     return [...html.matchAll(/<span class="([^"]*)"[^>]*>not indexed</g)].map((match) => match[1]);
   };
   const facts = { refine_role: "unindexed-foreign-key" as const, catalog_refs: [{ kind: "foreign-key" as const, ...named, name: "buyer" }] };

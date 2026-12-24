@@ -2235,6 +2235,7 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
         recent_total: PeriodStats::measured(100.0, 8000.0),
         workload: None,
         baseline_coverage: 1.0,
+        recent_recorded: true,
         min_executions: 10.0,
         threshold: 1.5,
         summary: ReportText::display_only("CANARY_CHANGES_SUMMARY"),

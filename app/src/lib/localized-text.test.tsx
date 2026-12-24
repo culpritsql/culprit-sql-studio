@@ -117,7 +117,7 @@ test("schema columns and relations link only to uniquely present catalog tables"
   expect(colsHtml).not.toContain("undefined");
   expect(colsHtml).toContain('<span class="fk-link muted"');
 
-  const relsHtml = renderToStaticMarkup(<Relations links={links} tables={[orders, customers]} onOpenTable={() => {}} />);
+  const relsHtml = renderToStaticMarkup(<Relations read links={links} tables={[orders, customers]} onOpenTable={() => {}} />);
   expect(relsHtml).toContain('<button type="button" class="rel-target" title="main.Customers">');
   expect(relsHtml).toContain('<span class="mono rel-target muted" title="main.missing.parent">');
 });

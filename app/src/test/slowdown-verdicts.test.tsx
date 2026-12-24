@@ -72,6 +72,21 @@ test("the workload's factor and its colour are the server's", () => {
   expect(summary(null)).not.toContain("wc-ratio");
 });
 
+test("a recent period that nobody recorded shows no numbers, not a drop to zero", () => {
+  const ran = (recent_recorded: boolean, runs: number) => {
+    const html = renderToStaticMarkup(<ChangesSummary changes={partial<Changes>({
+      source: "native-intervals", baseline_coverage: 1, recent_recorded, queries: [], workload: null,
+      baseline: { start: "2026-11-21T06:00:00Z", end: "2026-11-21T07:00:00Z" },
+      recent: { start: "2026-11-21T07:00:00Z", end: "2026-11-21T08:00:00Z" },
+      baseline_total: { ...period(10), executions: 5 }, recent_total: { ...period(0), total_ms: 0, executions: runs },
+    })} />);
+    return [...html.matchAll(/<b>([^<]*)<\/b>/g)].slice(0, 2).map((match) => match[1]);
+  };
+  expect(ran(false, 0)).toEqual(["—", "—"]);
+  expect(ran(true, 0)).toEqual(["0 ms", "0"]);
+  expect(ran(false, 3)[1]).toBe("3");
+});
+
 test("the better plan is the one the server names", () => {
   const plan = fromRust<Plan>(samples[0]!.plan);
   const compared = (verdict: PlanDiff["verdict"]) => renderToStaticMarkup(

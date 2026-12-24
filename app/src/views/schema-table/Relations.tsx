@@ -8,14 +8,17 @@ type TableName = Pick<TableStat, "schema" | "name">;
 /** The foreign keys from this table, with whether an index backs each, and those that point to it. */
 export function Relations({
   links,
+  read,
   tables,
   onOpenTable,
 }: {
   links: TableRelations;
+  /** The scan read every foreign key. Otherwise a table without any may only look that way. */
+  read: boolean;
   tables?: readonly TableName[];
   onOpenTable: (key: string) => void;
 }) {
-  if (links.outgoing.length === 0 && links.incoming.length === 0) return <div className="notice">{t("ui.relations.none")}</div>;
+  if (links.outgoing.length === 0 && links.incoming.length === 0) return <div className="notice">{read ? t("ui.relations.none") : t("ui.relations.unread")}</div>;
   return (
     <div className="rel">
       <section>

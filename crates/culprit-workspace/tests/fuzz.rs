@@ -870,6 +870,7 @@ mod leak {
             recent_total: Default::default(),
             workload: None,
             baseline_coverage: 1.0,
+            recent_recorded: true,
             min_executions: 1.0,
             threshold: 1.5,
             summary: ReportText::display_only(format!("summary {VALUE}")),

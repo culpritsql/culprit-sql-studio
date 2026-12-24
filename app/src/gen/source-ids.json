@@ -3,6 +3,7 @@
   "CURRENT_REQUEST_MEMORY": "current request memory",
   "DATABASE_PROPERTIES": "database-properties",
   "FILE_CAPACITY": "file_capacity",
+  "FOREIGN_KEYS": "foreign_keys",
   "GRANTS": "memory grants per query",
   "INDEXES": "indexes",
   "INSTANCE_RESOURCES": "instance-resources",

@@ -300,6 +300,10 @@ pub struct Changes<Identity> {
     /// `None` when either period measured no database time.
     pub workload: Option<WorkloadChange>,
     pub baseline_coverage: f64,
+    /// The source recorded at least half of the recent period. Otherwise an empty total there doesn't mean that nothing
+    /// ran.
+    #[serde(default)]
+    pub recent_recorded: bool,
     pub min_executions: f64,
     /// How much slower or faster (×) counts as a change.
     pub threshold: f64,
@@ -401,6 +405,7 @@ pub fn compare_queries<Identity>(
         recent_total: data.recent_total,
         workload,
         baseline_coverage: data.baseline_coverage,
+        recent_recorded: covered.recent,
         min_executions: min,
         threshold: options.threshold,
         summary,

@@ -90,7 +90,7 @@ pub mod source_id {
 
     /// The names the app's own code reads, written to `app/src/gen/source-ids.json`.
     pub fn exported_catalog() -> BTreeMap<&'static str, &'static str> {
-        use culprit_model::coverage::sources::{INDEXES, TABLES};
+        use culprit_model::coverage::sources::{FOREIGN_KEYS, INDEXES, TABLES};
         use culprit_mssql::{
             catalog::database_properties, operations::cdc, operations::change_feed, plan_capture::cache,
             read_sources::agent_jobs, resources::numa_nodes,
@@ -101,6 +101,7 @@ pub mod source_id {
             ("CURRENT_REQUEST_MEMORY", CURRENT_REQUEST_MEMORY),
             ("DATABASE_PROPERTIES", database_properties::DATABASE_PROPERTIES_SOURCE),
             ("FILE_CAPACITY", FILE_CAPACITY),
+            ("FOREIGN_KEYS", FOREIGN_KEYS),
             ("GRANTS", GRANTS),
             ("INDEXES", INDEXES),
             ("INSTANCE_RESOURCES", INSTANCE_RESOURCES),
