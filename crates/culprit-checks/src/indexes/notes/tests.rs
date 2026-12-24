@@ -68,6 +68,21 @@ fn no_reads_say_little_until_every_reader_was_counted_for_a_week() {
     says(watched(Usage { scope: None, ..MONTH }), "usage coverage of every member");
 }
 
+/// The date of all counters isn't the age of an index.
+#[test]
+fn an_index_may_be_new_only_when_its_date_isnt_that_of_all_counters() {
+    const THREE_DAYS_AGO: &str = "2026-10-08T12:00:00Z";
+    let dated = |counters_since: Option<&str>, watched_days| {
+        let mut row = unread("ix_customer", &["customer_id"]);
+        row.created_at_latest = Some(THREE_DAYS_AGO.into());
+        row.counters_since = counters_since.map(Into::into);
+        notes(&[row], &[], Usage { watched_days: Some(watched_days), ..MONTH }).pop()
+    };
+    says(dated(Some(THREE_DAYS_AGO), 3.0), "a week of counting is needed");
+    says(dated(Some(THREE_DAYS_AGO), 30.0), "it may be new");
+    says(dated(None, 3.0), "it may be new");
+}
+
 /// Another server may read the index, so the note says where nobody did.
 #[test]
 fn reads_counted_on_some_servers_are_said_to_be_those() {

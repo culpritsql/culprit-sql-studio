@@ -14,3 +14,17 @@ fn a_file_is_read_when_it_can_hold_a_scan_of_the_period() {
     assert!(!window.includes(NOW));
     assert!(HistoryWindow::before("yesterday").is_none());
 }
+
+#[test]
+fn a_comparison_without_the_tables_or_the_indexes_leaves_a_gap_in_the_indexes() {
+    use culprit_model::coverage::sources::{COLUMNS, INDEXES, TABLES};
+    use culprit_model::events::{EventKind, EventSource};
+    let gap = |kind, object| {
+        let (source, at) = (EventSource::Scans, "2026-10-31T12:00:00Z");
+        ages::Evidence { kind, source, action: None, table: None, object, at, start: 0.0 }.is_index_gap()
+    };
+    for (object, expected) in [(Some(INDEXES), true), (Some(TABLES), true), (Some(COLUMNS), false), (None, false)] {
+        assert_eq!(gap(EventKind::NotCompared, object), expected, "{object:?}");
+        assert!(!gap(EventKind::Index, object));
+    }
+}

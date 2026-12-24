@@ -314,3 +314,23 @@ pub(super) type CatalogTables<'a> = BTreeMap<TableKey, &'a Table<'a>>;
 pub(super) fn keyed<'a>(tables: &'a [Table<'a>]) -> CatalogTables<'a> {
     tables.iter().map(|row| (key(row.schema, row.name), row)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::SourceId;
+
+    #[test]
+    fn every_index_was_read_only_when_the_tables_were_too() {
+        let read = |tables, indexes| {
+            let outcomes = [(sources::TABLES, tables), (sources::INDEXES, indexes)]
+                .map(|(name, state)| SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: None });
+            read_every_index(&outcomes)
+        };
+        assert!(read(SourceState::Collected, SourceState::Collected));
+        assert!(read(SourceState::Collected, SourceState::Empty));
+        assert!(!read(SourceState::Unavailable, SourceState::Collected));
+        assert!(!read(SourceState::Collected, SourceState::Partial));
+        assert!(!read_every_index(&[]));
+    }
+}
