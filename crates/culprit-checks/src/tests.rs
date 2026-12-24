@@ -103,7 +103,7 @@ fn only_a_low_improvement_stays_optional() {
         let mut found = workload::spill(1.0);
         found[0].severity = severity;
         found[0].actionability = Actionability::OptionalImprovement;
-        finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding);
+        finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding, |_| false);
         assert_eq!(found[0].actionability, kept, "{severity:?}");
     }
 }

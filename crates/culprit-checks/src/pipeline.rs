@@ -235,15 +235,19 @@ fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidenc
 
 /// Finalize post-refinement finding fields and rank findings into report order.
 ///
-/// Active findings rank first, then by severity, then by impact score.
+/// Active findings rank first, then by severity, then by impact score. `by_first_scan` says whether a last run is only
+/// the first scan of the workload.
 pub fn finalize_and_rank_findings<T, Facts: PortableFacts>(
     findings: &mut [T],
     mut portable_mut: impl FnMut(&mut T) -> &mut Finding<Facts>,
     portable: impl Fn(&T) -> &Finding<Facts>,
+    by_first_scan: impl Fn(&str) -> bool,
 ) {
     for item in findings.iter_mut() {
         let f = portable_mut(item);
         f.facts.portable_mut().plan_timeline = None;
+        f.facts.portable_mut().last_seen_by_first_scan =
+            f.inactive && f.last_seen.as_ref().is_some_and(|last| by_first_scan(last.as_str()));
         culprit_check_kit::recipes::drop_unused_recipes(f, |facts| &mut facts.portable_mut().messages);
         f.actionability = if f.inactive {
             Actionability::History

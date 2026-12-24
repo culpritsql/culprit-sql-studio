@@ -431,7 +431,11 @@ impl Pipeline {
             roster.admit_value(&(&findings, &decisions))?;
             refinement.extend(decisions);
         }
-        finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base);
+        let workload = snapshot.workload.as_ref();
+        let by_first_scan = |last: &str| {
+            workload.is_some_and(|workload| culprit_check_kit::evidence::last_ran_by_first_scan(workload, last))
+        };
+        finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base, by_first_scan);
         crate::analysis::pressure::grade_findings(&mut snapshot, &findings, engine);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
         crate::analysis::plan_advice::annotate_admitted_plans_with_policies(

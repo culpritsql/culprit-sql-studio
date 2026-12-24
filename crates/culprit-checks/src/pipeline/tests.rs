@@ -257,7 +257,7 @@ fn findings_are_settled_and_ranked() {
     let settled = |change: fn(&mut Finding)| {
         let mut found = vec![finding("one", "orders")];
         change(&mut found[0]);
-        finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding);
+        finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding, |_| false);
         found.remove(0).actionability
     };
     use Actionability::{History, NeedsAttention, OptionalImprovement};
@@ -274,7 +274,7 @@ fn findings_are_settled_and_ranked() {
     found[0].inactive = true;
     (found[0].severity, found[2].severity) = (Severity::High, Severity::High);
     (found[1].impact.score, found[3].impact.score) = (1.0, 2.0);
-    finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding);
+    finalize_and_rank_findings(&mut found, |finding| finding, |finding| finding, |_| false);
     let order: Vec<_> = found.iter().map(|finding| finding.subject.name.as_str()).collect();
     assert_eq!(order, ["app.high", "app.costly", "app.low", "app.past"]);
 }

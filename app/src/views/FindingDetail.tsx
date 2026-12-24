@@ -20,10 +20,11 @@ import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
 import type { Report } from "../gen/Report";
 import { api } from "../lib/api";
-import { ago, count, duration, findingMetric, percent, rowCount } from "../lib/format";
+import { count, duration, findingMetric, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { splitLead } from "../lib/finding-summary";
+import { stoppedRunning } from "../lib/last-run";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
 import { figures } from "../lib/rates";
 import { toast, useDismissals } from "../lib/store";
@@ -99,7 +100,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
           <div className="notice finding-detail-stopped">
             <History size={15} />
             <div>
-              <StoppedRunning report={report} lastSeen={finding.last_seen} /> {t("ui.finding_detail.check_current")}
+              <StoppedRunning finding={finding} /> {t("ui.finding_detail.check_current")}
             </div>
           </div>
         )}
@@ -349,24 +350,11 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
   );
 }
 
-/** When an inactive finding's statements last ran, the way the findings list says it (Overview's `lastRan`). Unchanged
- * since Culprit's first scan of a source that keeps no last run, that scan is only the latest they can have run: they may
- * have stopped long before it, and the deploy that changed them may be an earlier one (culprit_checks'
- * `last_ran_by_first_scan`). */
-function StoppedRunning({ report, lastSeen }: { report: Report; lastSeen: string | null }) {
-  const workload = report.snapshot.workload;
-  const firstScan = workload && !workload.windowed ? (workload.timeline?.starts[0] ?? null) : null;
-  const first = firstScan != null ? Date.parse(firstScan) : NaN;
-  if (lastSeen != null && Math.abs(first - Date.parse(lastSeen)) < 1000) {
-    return (
-      <>
-        <b>{t("ui.finding_detail.not_run_since_first_scan", { ago: ago(firstScan) })}</b> {t("ui.finding_detail.not_run_since_first_scan_detail")}
-      </>
-    );
-  }
+function StoppedRunning({ finding }: { finding: Finding }) {
+  const { when, meaning } = stoppedRunning(finding);
   return (
     <>
-      <b>{lastSeen ? t("ui.finding_detail.last_ran", { ago: ago(lastSeen) }) : t("ui.finding_detail.stopped")}</b> {t("ui.finding_detail.stopped_detail")}
+      <b>{when}</b> {meaning}
     </>
   );
 }

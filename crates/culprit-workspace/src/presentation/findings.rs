@@ -86,6 +86,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure) {
         index_advice,
         signal_slot,
         focuses_plan_view,
+        last_seen_by_first_scan,
         rule_id,
         messages,
     } = base;
@@ -116,6 +117,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure) {
         index_advice,
         signal_slot,
         focuses_plan_view,
+        last_seen_by_first_scan,
         messages,
         storage_files, // Core names each file as the shared snapshot does, or leaves it out.
     ));

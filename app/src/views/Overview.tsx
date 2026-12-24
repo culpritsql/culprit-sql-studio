@@ -9,7 +9,7 @@ import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
-import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
+import { byPeriod, bytes, count, duration, percent } from "../lib/format";
 import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
@@ -29,6 +29,7 @@ import { FindingDetail } from "./FindingDetail";
 import { actionability, actionLabel, isActionable } from "../lib/findings";
 import { can, capabilityLabel } from "../lib/engines";
 import { queryHistoryEmptyState } from "../lib/query-history";
+import { lastRan } from "../lib/last-run";
 import { remember, rememberedChoice } from "../lib/prefs";
 
 const CATEGORIES: Category[] = ["indexes", "queries", "maintenance", "configuration", "posture"];
@@ -96,7 +97,6 @@ export default function Overview({ report }: { report: Report }) {
   const current = report.findings.find((f) => f.id === selected) ?? visible[0] ?? null;
   // A source that keeps running totals (pg_stat_statements) is dated by Culprit's scans: the first one bounds when a
   // statement that hasn't run since last ran.
-  const firstScan = report.snapshot.workload && !report.snapshot.workload.windowed ? (report.snapshot.workload.timeline?.starts[0] ?? null) : null;
 
   const move = (delta: number) => {
     if (visible.length === 0) return;
@@ -155,7 +155,7 @@ export default function Overview({ report }: { report: Report }) {
                   {actionability(f) === "optional-improvement" ? t("ui.overview.optional_improvements") : actionLabel(f)}
                 </div>
               )}
-              <FindingRow finding={f} selected={f.id === current?.id} dismissed={dismissed.has(f.id)} firstScan={firstScan} />
+              <FindingRow finding={f} selected={f.id === current?.id} dismissed={dismissed.has(f.id)} />
             </div>
           ))}
           {visible.length === 0 && (
@@ -332,19 +332,11 @@ function headlineTail(report: Report): string {
   return t("ui.overview.headline.no_workload");
 }
 
-/** When an inactive finding's statements last ran. Unchanged since Culprit's first scan, that scan is only the latest
- * they can have run: they may have stopped long before, so it isn't "last ran". */
-function lastRan(lastSeen: string, firstScan: string | null): string {
-  const first = firstScan != null ? Date.parse(firstScan) : NaN;
-  if (Math.abs(first - Date.parse(lastSeen)) < 1000) return t("ui.overview.not_run_since_first_scan", { ago: ago(firstScan) });
-  return t("ui.overview.last_ran", { ago: ago(lastSeen) });
-}
-
 /** What a row adds to its title. The group heading says how much it matters, the filter chips its category, the bar
  * its share of database time; the row says when it stopped, what it is about, and its impact when there's no share. */
-function rowFacts(finding: Finding, firstScan: string | null): string[] {
+function rowFacts(finding: Finding): string[] {
   const facts: string[] = [];
-  if (finding.inactive && finding.last_seen) facts.push(lastRan(finding.last_seen, firstScan));
+  if (finding.inactive && finding.last_seen) facts.push(lastRan(finding));
   if (finding.impact.db_time_share == null && finding.impact.label) facts.push(finding.impact.label);
   if (finding.subject.kind !== "query") facts.push(finding.subject.name);
   return facts;
@@ -356,10 +348,10 @@ function rowTone(finding: Finding, dismissed: boolean): string {
   return isActionable(finding) ? "" : "context";
 }
 
-function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Finding; selected: boolean; dismissed: boolean; firstScan: string | null }) {
+function FindingRow({ finding, selected, dismissed }: { finding: Finding; selected: boolean; dismissed: boolean }) {
   const share = finding.impact.db_time_share;
   const fill = share != null ? Math.sqrt(share) : finding.impact.score / 100;
-  const facts = rowFacts(finding, firstScan);
+  const facts = rowFacts(finding);
   return (
     <button type="button"
       className={`frow ${selected ? "selected" : ""} ${rowTone(finding, dismissed)}`}

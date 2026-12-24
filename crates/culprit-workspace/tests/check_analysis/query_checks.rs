@@ -1676,6 +1676,7 @@ fn a_statement_quiet_since_the_first_scan_may_have_stopped_earlier() {
         f.caveats[0]
     );
     assert!(!f.caveats[0].contains("most likely"), "{}", f.caveats[0]);
+    assert!(f.facts.last_seen_by_first_scan, "the app says it from this fact");
     // Seen growing at a later scan: it ran until about then, and a deploy most likely changed it.
     query(&mut s, ORDERS_SORT).last_seen = Some("2026-10-10T09:00:00Z".into());
     let report = {
@@ -1686,6 +1687,7 @@ fn a_statement_quiet_since_the_first_scan_may_have_stopped_earlier() {
     };
     let f = find(&report.findings, &format!("temp-spill:{ORDERS_SORT}")).expect("the spill");
     assert!(f.caveats[0].starts_with("This query has not run since 2026-10-10 09:00"), "{}", f.caveats[0]);
+    assert!(f.inactive && !f.facts.last_seen_by_first_scan);
 }
 
 // ── temp-spill ───────────────────────────────────────────────────────────────────────────────────

@@ -108,6 +108,11 @@ pub struct FindingFacts {
     /// plan's working step when no explicit `plan_node` is pinned).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub focuses_plan_view: bool,
+    /// An inactive finding's last run is only Culprit's first scan of a source that keeps no last run: its statements
+    /// may have stopped long before it, so no reader says that they last ran then. Set by the pipeline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub last_seen_by_first_scan: bool,
     /// Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
     #[serde(default, skip_serializing_if = "FindingMessages::is_empty")]
     pub messages: FindingMessages,
