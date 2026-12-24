@@ -272,7 +272,7 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
             .find(|(_, other)| {
                 row.redundant_to(other) && (row.index.is_disabled || !row.same_keys(other) || row.preferred_drop(other))
             })
-            .filter(|(_, other)| !(usage.proves_unused(other.index, taken_at) && takes_over_reads(row)));
+            .filter(|(_, other)| !(usage.proves_unused(other.index, taken_at) && takes_over_reads(row, usage)));
         if let Some((b, _)) = keeper {
             pairs.push((a, b));
         }
@@ -323,9 +323,10 @@ fn overlapping(
     pairs
 }
 
-/// Whether the index that replaces this one gets its reads.
-fn takes_over_reads(replaced: &SearchIndex<'_>) -> bool {
-    !replaced.index.is_disabled && replaced.index.reads.is_some_and(|reads| reads > 0.0)
+/// Whether the index that replaces this one gets its reads. Another server may read what nobody read here.
+fn takes_over_reads(replaced: &SearchIndex<'_>, usage: Usage) -> bool {
+    !replaced.index.is_disabled
+        && (!usage.counts_every_reader() || replaced.index.reads.is_some_and(|reads| reads > 0.0))
 }
 
 fn unused(
@@ -342,7 +343,7 @@ fn unused(
                 && !redundant.iter().any(|(position, keeper)| {
                     let other = &rows[*position];
                     row.identity() == other.identity()
-                        || (row.identity() == rows[*keeper].identity() && takes_over_reads(other))
+                        || (row.identity() == rows[*keeper].identity() && takes_over_reads(other, usage))
                 })
                 && !required_by_constraint(*i)
         })

@@ -262,7 +262,8 @@ fn an_unread_index_that_takes_over_anothers_reads_isnt_called_unused() {
         reviewed(&KEEPS_INVALID, &[narrow, wide], usage, |review| (review.covered().len(), review.unused().len()))
     };
     assert_eq!(unused(&|index| index.reads = Some(1.0), MONTH_HERE), (1, 0));
-    assert_eq!(unused(&|index| index.reads = Some(0.0), MONTH_HERE), (1, 1));
+    assert_eq!(unused(&|index| index.reads = Some(0.0), MONTH_HERE), (1, 0), "another server may read the narrow one");
+    assert_eq!(unused(&|index| index.reads = Some(0.0), MONTH), (1, 1));
     assert_eq!(unused(&|index| index.is_disabled = true, MONTH_HERE), (1, 1), "nothing reads a disabled one");
     assert_eq!(unused(&|index| index.reads = Some(1.0), MONTH), (0, 1), "the wide one is surely the one to drop");
 }

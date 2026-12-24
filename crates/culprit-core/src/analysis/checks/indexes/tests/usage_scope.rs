@@ -290,10 +290,9 @@ fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     };
-    // Nobody read the one that stays either, here at least: that one has nothing to run.
+    // Another server may read the one that goes, so the one that stays is never listed as unread.
     let listed: Vec<_> = advice.cleanups.iter().map(|it| (it.kind, it.sql.is_some())).collect();
-    assert_eq!(listed.len(), 2);
-    assert!(listed.contains(&(CleanupKind::Duplicate, true)) && listed.contains(&(CleanupKind::Unused, false)));
+    assert_eq!(listed, [(CleanupKind::Duplicate, true)]);
 }
 
 #[test]
