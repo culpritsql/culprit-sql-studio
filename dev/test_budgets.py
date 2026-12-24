@@ -89,6 +89,27 @@ class BudgetHistory(unittest.TestCase):
             "    query_one(conn, SQL).await.ok().flatten(); }\n")
         self.assertRefused("swallowed-reads: 3 now, and the limit is 0.")
 
+    def test_every_way_to_drop_a_failed_read_counts(self):
+        source = self.root / "crates/engines/shop/knowledge/src"
+        source.mkdir(parents=True)
+        dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
+                   "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",
+                   "query(conn, SQL)\n    .await\n    .unwrap_or(false);", "query(conn, SQL).await.unwrap_or_else(|_| Vec::new());",
+                   "query(conn, SQL).await.map_or(0, |rows| rows.len());", "query(conn, SQL).await.map_or_else(|_| 0, count);",
+                   "query(conn, SQL).await.is_ok_and(|rows| rows.is_empty());", "query(conn, SQL).await.into_iter().flatten();")
+        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;",
+                "timeout(budget, work).await.unwrap_or_else(|_| Err(timed_out()));", "let Ok(number) = text.parse() else { return };",
+                "let Ok(number) = text.parse() else { return }; query(conn, SQL).await?;",
+                "// query(conn, SQL).await.ok()\n", "#[cfg(test)]\nmod tests { async fn t() { q().await.ok(); } }")
+        for texts, counted in ((dropped, 1), (kept, 0)):
+            for text in texts:
+                with self.subTest(text):
+                    (source / "reads.rs").write_text(text if text.startswith("#[") else f"async fn read() {{ {text} }}")
+                    self.assertEqual(budgets.swallowed_reads(self.root), counted)
+        (source / "reads.rs").write_text("")
+        (source / "test_support.rs").write_text(dropped[0])
+        self.assertEqual(budgets.swallowed_reads(self.root), 0)
+
     def test_a_check_that_cuts_its_own_list_counts(self):
         source = self.root / "crates/clock/src"
         (source / "check.rs").write_text(

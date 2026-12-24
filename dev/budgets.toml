@@ -64,9 +64,14 @@ one-engine-questions = 70
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
 one-engine-settings = 154
 # Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
-# that the report says what is missing. In the ones left, each value the read would have given stays unknown.
-swallowed-reads = 25
+# that the report says what is missing. A value that no required source stands for gets a source of its own. The ones left:
+# - Most leave their value unknown, but the report doesn't say that a read failed. Nearly all are MySQL's.
+# - Three in MySQL answer in place of the read, and need an unknown state first: a failed `innodb_read_only` counts as
+#   off (probe.rs), our own sessions as one (pressure.rs), and the statement consumers as on (workload.rs).
+# - Three name the gap themselves: digest_status.rs in MySQL, terminations.rs and workload.rs in YugabyteDB.
+# - Two aren't reads: the drivers of SQL Server and MySQL wait a limited time for a cancelled statement to end.
+swallowed-reads = 33
 
 [loosened]
-swallowed-reads = { to = 26, reason = "It now counts `.await.ok()` too, which drops an error just as `.await.unwrap_or_default()` does." }
+swallowed-reads = { to = 33, reason = "It now counts every spelling that drops the error of an `.await`, such as `if let Ok(rows) = read.await`. By the old spellings, 24 are left of 26." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

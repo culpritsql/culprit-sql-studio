@@ -19,8 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
 GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
-# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for.
-SWALLOWED_READ = re.compile(r"\.await\s*\.(?:unwrap_or_default|ok)\(\)")
+# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
+# of another isn't dropped.
+SWALLOWED_READ = re.compile(
+    r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
+    # `let Ok(..) = read.await`, also after `if` or `&&`.
+    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)")
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
@@ -72,7 +76,12 @@ def name_lookups(root):
 
 
 def swallowed_reads(root):
-    return sum(len(SWALLOWED_READ.findall(text)) for text in production(root, "crates/engines"))
+    names = [name for name in tracked(root, "crates/engines")
+             if name.endswith(".rs") and not FOR_TESTS.search(name.split("/src/", 1)[-1])
+             # A server that only tests talk to.
+             and "/scripted" not in name]
+    return sum(len(SWALLOWED_READ.findall(rust.production_source((root / name).read_text(encoding="utf-8"))))
+               for name in names)
 
 
 def cut_lists(root):
