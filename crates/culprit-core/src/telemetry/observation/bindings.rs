@@ -64,7 +64,7 @@ impl culprit_protocol::source_observation::CollectionSource for super::Collectio
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{AcquisitionPolicy, NativeDataset};
     use culprit_portable_roster::engine_ids;
 
     /// The others read their replication by other means, so such a receipt can't be theirs.
