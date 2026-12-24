@@ -285,6 +285,11 @@ impl PlanNode {
         }
     }
 
+    /// The same, or `None` where the plan states no estimate.
+    pub fn stated_rows_for_runs(&self) -> Option<f64> {
+        self.stated_rows().map(|_| self.est_rows_for_runs())
+    }
+
     /// The share of the rows this operator read that it kept, from actual counts when the plan has them, else from
     /// estimates: MySQL's and MariaDB's own share (`filtered`), or the rows estimated against the rows read. None when
     /// the plan doesn't say how many rows it read, or when the share is the optimizer's default guess.

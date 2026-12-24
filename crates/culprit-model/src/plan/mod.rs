@@ -25,8 +25,6 @@ mod parse_failure;
 mod portable;
 pub mod predicates;
 mod redact;
-#[cfg(test)]
-pub(crate) use redact::sanitize_deadlock_identifier;
 pub mod view;
 mod wire;
 
@@ -60,7 +58,8 @@ pub use redact::{
     is_valid_subplan_name, mask_invalid_name_parts, matches_plan_metric, redact_json_plan_for_policy,
     redact_json_plan_for_profile, redact_json_prop_for_profile, redact_operator_description,
     redact_plan_expression_for_grammar, redact_text_plan_for_policy, redact_text_plan_for_profile,
-    sanitize_plan_index_hint, sanitize_plan_relation_name, sanitize_scanner_identifier, sanitize_sql_type_name,
+    sanitize_deadlock_identifier, sanitize_plan_index_hint, sanitize_plan_relation_name, sanitize_scanner_identifier,
+    sanitize_sql_type_name,
 };
 pub use view::*;
 pub use wire::{PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape};

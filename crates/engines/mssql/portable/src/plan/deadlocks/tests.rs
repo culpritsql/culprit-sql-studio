@@ -41,6 +41,20 @@ fn a_shared_deadlock_shows_the_names_of_its_objects_and_procedures() {
     assert_eq!(graph.resources[1].object.as_deref(), Some("sales..orders"));
 }
 
+/// A graph prints names without their quotes.
+#[test]
+fn a_deadlock_names_a_table_that_sql_would_have_to_quote() {
+    for table in ["sales-eu.dbo.orders", "sales.dbo.Order Details", "bw.sap./BIC/FSALES"] {
+        let mut found = parse_deadlock_xml(&KEY_LOOKUP_XDL.replace("shop.shop.customers", table), "pasted").unwrap();
+        let graph = &mut found[0];
+        assert_eq!((graph.pattern, &graph.objects[..]), (DeadlockPattern::KeyLookup, &[table.to_owned()][..]));
+        redact(graph);
+        assert_eq!(graph.objects, [table]);
+    }
+    let sql = KEY_LOOKUP_XDL.replace("shop.shop.customers", "orders WHERE id = 7");
+    assert!(parse_deadlock_xml(&sql, "pasted").unwrap()[0].objects.is_empty());
+}
+
 #[test]
 fn a_saved_xdl_is_parsed_and_explained() {
     let found = parse_deadlock_xml(KEY_LOOKUP_XDL, "pasted").unwrap();

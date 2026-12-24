@@ -117,7 +117,7 @@ fn text_of(node: Node) -> Option<String> {
 
 /// SQL Server reports up to four components here. A dot inside brackets belongs to the name.
 fn object_of(name: &str) -> Option<String> {
-    culprit_model::plan::sanitize_scanner_identifier(name, crate::PLAN_POLICY.grammar(), 4, false)
+    culprit_model::plan::sanitize_deadlock_identifier(name, crate::PLAN_POLICY.grammar())
 }
 
 fn attr(node: Node, name: &str) -> Option<String> {

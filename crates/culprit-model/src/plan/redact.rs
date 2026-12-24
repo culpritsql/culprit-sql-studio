@@ -532,7 +532,7 @@ fn validated_identifier_parts(
 /// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`. A name that was
 /// shared before can lead with `….`, and one can leave out its schema. Returns `None` for empty, malformed,
 /// control/BiDi/line-separator or path-like inputs, for SQL, and when another component is empty.
-pub(crate) fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
+pub fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
     let name = text.strip_prefix("….").unwrap_or(text);
     let empty = |&(start, end): &(usize, usize)| {
         start < end && crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty()
