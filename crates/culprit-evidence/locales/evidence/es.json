@@ -191,7 +191,8 @@
       "evidence.tables_unmeasured": "6ced17c92f9d5ba0842a3a20bbee99230ae0b9756083f5f9d0c39cd1742695a7",
       "evidence.timeline_short": "79422ef802aaacc640521e70b33176b0455adebaf28311ad77c91096988ace9f",
       "evidence.undeclared": "9b940e9e824221b21e54037783be797eb5a880fbe4a581461cbff0e00009546f",
-      "evidence.unmeasured": "784d5db8f0b38c13aa08135a5cda26f2c4bff111d46c758271c1292b42aac21c"
+      "evidence.unmeasured": "784d5db8f0b38c13aa08135a5cda26f2c4bff111d46c758271c1292b42aac21c",
+      "evidence.warehouse.other_columns": "5f6c848c37b89910166f00ac78792e690b4a343b6d749a63cf12714cb03b8fd1"
     }
   },
   "artifact.cli.choice": "Detalle {index}: {title}. Lea con --detail {index} --full-payloads usando el mismo recurso, intervalo, as-of y página.",
@@ -384,5 +385,6 @@
   "evidence.tables_unmeasured": "A algunas tablas les faltan las mediciones que necesita esta comprobación.",
   "evidence.timeline_short": "Para evaluar regresiones hacen falta una línea base comparable y una carga de trabajo posterior.",
   "evidence.undeclared": "Esta comprobación no declara la evidencia necesaria para establecer un resultado negativo.",
-  "evidence.unmeasured": "Este escaneo no registró las mediciones que necesita esta comprobación."
+  "evidence.unmeasured": "Este escaneo no registró las mediciones que necesita esta comprobación.",
+  "evidence.warehouse.other_columns": "El almacén respondió sin estas columnas o con otros tipos: {columns}."
 }

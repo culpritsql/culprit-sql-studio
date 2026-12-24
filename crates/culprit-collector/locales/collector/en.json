@@ -36,6 +36,7 @@
   "collector.ready.archive_sign_in": "The collector can't sign in to the archive. Reads go on while the outbox has room. Reason: {reason}",
   "collector.ready.archive_sign_in_awaited": "The collector can't sign in to the archive, so it hasn't started. Only the archive can confirm that no other collector reads its databases. Reason: {reason}",
   "collector.ready.archive_silent": "The archive hasn't answered for {waited}. Reads go on while the outbox has room.",
+  "collector.ready.columns_differ": "{reason} Nothing is sent until the tables have the columns that `culprit collect schema` prints. Delivery goes on by itself then.",
   "collector.ready.columns_missing": "The warehouse lacks what delivery writes, so nothing is sent. Missing: {missing}. `culprit collect schema` prints every table with its columns. Delivery goes on by itself once they are there.",
   "collector.ready.delivery_behind": "{count} archived captures aren't in {store} yet, so check {store}. The archive keeps them and takes new ones.",
   "collector.ready.delivery_oldest": "The oldest has waited {waited}.",

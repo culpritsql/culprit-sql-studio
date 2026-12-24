@@ -1,0 +1,69 @@
+//! What an answer of the warehouse means once it could be read. Every store decides it here, so the same answer has the
+//! same effect.
+use culprit_model::{Error, Result, error_detail::DeliveryProblem, locate_error, message};
+use std::collections::BTreeSet;
+
+/// Enough to find the table.
+const MAX_NAMED_COLUMNS: usize = 10;
+
+/// Columns are pairs of a name and a type. More rows than asked for say nothing about the rows themselves, so the
+/// question is repeated.
+pub fn check_answer<'a>(
+    expected: impl Iterator<Item = (&'a str, &'a str)>,
+    answered: impl Iterator<Item = (&'a str, &'a str)>,
+    rows: usize,
+    row_limit: usize,
+) -> Result<()> {
+    let (expected, answered) = (expected.collect::<Vec<_>>(), answered.collect::<Vec<_>>());
+    if expected != answered {
+        let answered = answered.into_iter().collect::<BTreeSet<_>>();
+        let lacking = expected.iter().filter(|column| !answered.contains(column)).take(MAX_NAMED_COLUMNS);
+        return Err(other_columns(lacking.map(|(name, kind)| format!("{name} ({kind})")).collect()));
+    }
+    if rows > row_limit {
+        return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.warehouse.answer_rows"));
+    }
+    Ok(())
+}
+fn other_columns(lacking: Vec<String>) -> Error {
+    let mut error = DeliveryProblem::UnsupportedSchema.error();
+    if !lacking.is_empty() {
+        error = error.with_message(message!("evidence.warehouse.other_columns", columns = lacking.join(", ")));
+    }
+    locate_error!(error, "delivery.warehouse.answer_columns")
+}
+/// Somebody changed a table of the warehouse. That is no fault of the range that was asked for.
+pub fn has_other_columns(error: &Error) -> bool {
+    error.diagnostic().and_then(|diagnostic| diagnostic.locator()) == Some("delivery.warehouse.answer_columns")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_answer, has_other_columns};
+    use culprit_model::error_detail::DeliveryProblem;
+
+    const EXPECTED: [(&str, &str); 2] = [("Id", "string"), ("Count", "long")];
+
+    #[test]
+    fn other_columns_are_a_changed_table_and_too_many_rows_are_not() {
+        let answer = |columns: &[(&'static str, &'static str)], rows| {
+            check_answer(EXPECTED.into_iter(), columns.to_vec().into_iter(), rows, 2)
+        };
+        answer(&EXPECTED, 2).unwrap();
+        let error = answer(&EXPECTED, 3).unwrap_err();
+        assert_eq!(error.detail, DeliveryProblem::Capacity.error().detail);
+        assert!(!has_other_columns(&error));
+        for (columns, named) in [
+            (&[("Id", "string"), ("Count", "real")][..], "Count (long)"),
+            (&[("Count", "long")], "Id (string)"),
+            (&[], "Id (string), Count (long)"),
+            (&[("Count", "long"), ("Id", "string")], ""),
+            (&[("Id", "string"), ("Count", "long"), ("Private", "string")], ""),
+        ] {
+            let error = answer(columns, 3).unwrap_err();
+            assert_eq!(error.detail, DeliveryProblem::UnsupportedSchema.error().detail);
+            assert!(has_other_columns(&error) && error.message.contains(named), "{}", error.message);
+            assert!(!error.message.contains("Private"), "only our own names: {}", error.message);
+        }
+    }
+}

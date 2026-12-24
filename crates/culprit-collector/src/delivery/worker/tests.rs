@@ -252,6 +252,47 @@ async fn a_warehouse_that_does_not_say_which_columns_it_has_gets_its_ranges() {
     assert_eq!(worker.obstacles().columns(), None);
 }
 
+/// Every range would be given up in turn, or the process would end, although one table explains all of them.
+#[tokio::test(start_paused = true)]
+async fn an_answer_with_other_columns_pauses_sending_until_the_table_is_corrected() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=40);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.changed.store(true, Ordering::SeqCst);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let told = std::sync::Mutex::new(vec![]);
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        told.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    let script = async {
+        // The first ones are read back after a minute.
+        outbox.finish(ranges[..PLACES].to_vec());
+        sleep(secs(120)).await;
+        outbox.finish(ranges[PLACES..].to_vec());
+        for minute in 1..=10 {
+            sleep(secs(60)).await;
+            let text = obstacles.columns().unwrap_or_else(|| panic!("no reason in minute {minute}"));
+            assert!(text.contains("Count (long)") && text.contains("Nothing is sent"), "{text}");
+        }
+        assert!(outbox.is_empty(), "the archive goes on");
+        let told = std::mem::take(&mut *told.lock().unwrap());
+        assert!(!told.is_empty() && told.iter().all(|told| told.contains("Count (long)")), "{told:?}");
+        warehouse.changed.store(false, Ordering::SeqCst);
+        sleep(secs(900)).await;
+        assert_eq!(obstacles.columns(), None);
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1), "nothing was sent twice");
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "no range is given up");
+}
+
 /// A refused sign-in is no answer of the warehouse, and it is over with the next answer.
 #[tokio::test(start_paused = true)]
 async fn a_failed_sign_in_to_the_warehouse_ends_nothing_and_is_named_until_it_answers() {

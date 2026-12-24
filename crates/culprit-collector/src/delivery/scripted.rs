@@ -11,6 +11,7 @@ use super::{
 use async_trait::async_trait;
 use culprit_evidence::{
     analytical::{
+        answer::check_answer,
         catalog::PhysicalCatalog,
         test_support::{FixtureDomain, FixtureRecovery, JsonProjection},
     },
@@ -325,6 +326,8 @@ pub struct ScriptedWarehouse {
     pub refusals: AtomicUsize,
     /// Nobody can sign in to it, so it isn't asked anything.
     pub signed_out: AtomicBool,
+    /// Somebody changed the type of a column, which the question about its columns doesn't show.
+    pub changed: AtomicBool,
     /// What its tables lack. None means that it doesn't answer the question.
     pub missing: Mutex<Option<Vec<String>>>,
     started: Instant,
@@ -348,6 +351,7 @@ impl ScriptedWarehouse {
             busy: None,
             refusals: AtomicUsize::new(0),
             signed_out: AtomicBool::new(false),
+            changed: AtomicBool::new(false),
             missing: Mutex::new(Some(vec![])),
             started: Instant::now(),
             arrival_ms,
@@ -424,6 +428,8 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
     }
     async fn receipts(&self, range: &CommittedRange<FixtureDomain>, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
         self.answer(&range.manifest().range_id).await?;
+        let kind = if self.changed.load(Ordering::SeqCst) { "real" } else { "long" };
+        check_answer([("Count", "long")].into_iter(), [("Count", kind)].into_iter(), 0, 1)?;
         let first = self.sent(&range.manifest().range_id).first().copied();
         let rows = if self.arrived(first) { range.manifest().expected_receipts().cloned().collect() } else { vec![] };
         Ok(ReceiptPage { rows, next_cursor: None, complete: true })

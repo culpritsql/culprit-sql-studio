@@ -230,5 +230,6 @@
   "evidence.tables_unmeasured": "Some tables lack the measurements this check needs.",
   "evidence.timeline_short": "A comparable baseline and later workload are needed to assess regressions.",
   "evidence.undeclared": "This check does not declare the evidence needed to establish a negative result.",
-  "evidence.unmeasured": "This scan did not record the measurements this check needs."
+  "evidence.unmeasured": "This scan did not record the measurements this check needs.",
+  "evidence.warehouse.other_columns": "The warehouse answered without these columns, or with other types: {columns}."
 }

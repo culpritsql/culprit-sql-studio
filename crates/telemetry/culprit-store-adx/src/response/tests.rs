@@ -95,6 +95,7 @@ fn response_and_row_budgets_are_enforced_before_receipts_can_be_used() {
     assert!(parse(&vec![b' '; MAX_RESPONSE_BYTES + 1], &schema(), 1, MAX_RESPONSE_BYTES).is_err());
     let mut value = reply();
     value[1]["Rows"] = json!([["one", 1], ["two", 2]]);
-    assert!(parse(&serde_json::to_vec(&value).unwrap(), &schema(), 1, MAX_RESPONSE_BYTES).is_err());
+    let too_many = parse(&serde_json::to_vec(&value).unwrap(), &schema(), 1, MAX_RESPONSE_BYTES).err().unwrap();
+    assert_eq!(too_many.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(parse(&serde_json::to_vec(&reply()).unwrap(), &schema(), 0, MAX_RESPONSE_BYTES).is_err());
 }

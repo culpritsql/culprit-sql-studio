@@ -1,5 +1,6 @@
 //! Bounded, non-progressive Query V2 replies. HTTP 200 and primary rows alone never prove completion.
 //! https://learn.microsoft.com/kusto/api/rest/response-v2?view=azure-data-explorer
+use culprit_evidence::analytical::answer::check_answer;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::Deserialize;
 use serde_json::Value;
@@ -67,12 +68,7 @@ pub fn parse(bytes: &[u8], expected: &[Column], row_limit: usize, byte_limit: us
             if primary.is_some() {
                 return Err(unreadable());
             }
-            if columns != expected {
-                return Err(DeliveryProblem::UnsupportedSchema.error());
-            }
-            if rows.len() > row_limit {
-                return Err(DeliveryProblem::Capacity.error());
-            }
+            check_answer(named(expected), named(&columns), rows.len(), row_limit)?;
             primary = Some(QueryTable { columns, rows, response_bytes: bytes.len() });
         } else {
             auxiliary_rows += rows.len();
@@ -82,6 +78,9 @@ pub fn parse(bytes: &[u8], expected: &[Column], row_limit: usize, byte_limit: us
         }
     }
     primary.ok_or_else(unreadable)
+}
+fn named(columns: &[Column]) -> impl Iterator<Item = (&str, &str)> {
+    columns.iter().map(|column| (column.column_name.as_str(), column.column_type.as_str()))
 }
 fn validate_boundaries(frames: &[Frame]) -> Result<()> {
     match &frames[0] {

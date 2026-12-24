@@ -17,8 +17,11 @@ fn typed_complete_rows_are_required_even_with_http_success() {
     );
     let problem = |bytes: &[u8]| parse(bytes, &columns(), 1, MAX_RESPONSE_BYTES).err().unwrap().detail;
     let changed = json!({"meta":[{"name":"Exact","type":"Float64"}],"data":[[1]],"rows":1});
-    let integrity = Some(ErrorDetail::Delivery(DeliveryProblem::Integrity));
-    assert_eq!(problem(&serde_json::to_vec(&changed).unwrap()), integrity);
+    let changed_table = Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
+    assert_eq!(problem(&serde_json::to_vec(&changed).unwrap()), changed_table);
+    let more = json!({"meta":[{"name":"Exact","type":"String"}],"data":[["1"],["2"]],"rows":2});
+    let too_many = Some(ErrorDetail::Delivery(DeliveryProblem::Capacity));
+    assert_eq!(problem(&serde_json::to_vec(&more).unwrap()), too_many);
     // The answer says nothing about the rows that were asked for, so the request failed.
     let unreadable = Some(ErrorDetail::Delivery(DeliveryProblem::Transport));
     for bad in [

@@ -1,4 +1,5 @@
 //! A complete typed JSONCompact document is mandatory; HTTP 200 alone cannot prove query success.
+use culprit_evidence::analytical::answer::check_answer;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,10 +44,11 @@ pub fn parse(bytes: &[u8], columns: &[Column], row_limit: usize, byte_limit: usi
     if response.rows != response.data.len() || response.data.iter().any(|row| row.len() != response.meta.len()) {
         return Err(unreadable());
     }
-    if response.meta != columns || response.data.len() > row_limit {
-        return Err(DeliveryProblem::Integrity.error());
-    }
+    check_answer(named(columns), named(&response.meta), response.data.len(), row_limit)?;
     Ok(QueryTable { columns: response.meta, rows: response.data, response_bytes: bytes.len() })
+}
+fn named(columns: &[Column]) -> impl Iterator<Item = (&str, &str)> {
+    columns.iter().map(|column| (column.name.as_str(), column.kind.as_str()))
 }
 /// It says nothing about the range that was asked for. A gateway can answer like this during an outage, so the question
 /// is asked again as after any failed request.

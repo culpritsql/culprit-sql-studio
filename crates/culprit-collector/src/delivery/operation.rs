@@ -3,7 +3,7 @@ use super::{
     driver::DeliveryPolicy,
     journal::{DeliveryJournal, PendingRange},
 };
-use culprit_evidence::delivery::sign_in::SignIn;
+use culprit_evidence::{analytical::answer::has_other_columns, delivery::sign_in::SignIn};
 use culprit_model::{
     Error, ErrorDetail, Result,
     error::{FailureClass, HttpFailure},
@@ -65,17 +65,20 @@ pub async fn finish<D: RangeDomain>(
             Some(ErrorDetail::Delivery(problem)) => problem,
             _ => DeliveryProblem::Transport,
         };
-        let permanent = matches!(
-            problem,
-            DeliveryProblem::Integrity
-                | DeliveryProblem::InvalidContract
-                | DeliveryProblem::DestinationChanged
-                | DeliveryProblem::UnsupportedSchema
-        );
+        // Nothing is sent until somebody corrects the table, and that costs this range nothing.
+        let pauses = has_other_columns(&error);
+        let permanent = !pauses
+            && matches!(
+                problem,
+                DeliveryProblem::Integrity
+                    | DeliveryProblem::InvalidContract
+                    | DeliveryProblem::DestinationChanged
+                    | DeliveryProblem::UnsupportedSchema
+            );
         if entry.state.phase != DeliveryPhase::Quarantined {
             if permanent {
                 entry.state.phase = DeliveryPhase::Quarantined;
-            } else if !asked_to_wait(&error) {
+            } else if !pauses && !asked_to_wait(&error) {
                 entry.state.retry_failures = entry.state.retry_failures.saturating_add(1);
                 if entry.state.retry_failures >= policy.max_attempts {
                     entry.state.phase = DeliveryPhase::Quarantined;
@@ -95,9 +98,9 @@ pub async fn finish<D: RangeDomain>(
             entry.state.retry_at_ms = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
         }
         journal.save(&mut entry).await?;
-        // The sentence for a store that doesn't answer would hide that nobody asked it.
-        let signed_out = SignIn::of(&error).is_some();
-        return Err(if signed_out { error } else { problem.error().with_diagnostic_from(&error) });
+        // These say what somebody has to correct, and the sentence for the problem wouldn't.
+        let says_why = pauses || SignIn::of(&error).is_some();
+        return Err(if says_why { error } else { problem.error().with_diagnostic_from(&error) });
     }
     Ok(entry.status())
 }

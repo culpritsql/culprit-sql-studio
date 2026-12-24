@@ -1,11 +1,15 @@
-//! Nothing is sent to a warehouse that lacks a table or a column. It would take the rows without them, and rows that
-//! can't be read back as they were written are given up for good.
+//! Nothing is sent to a warehouse that lacks a table or a column, or that answers with other columns. It would take the
+//! rows without them, and rows that can't be read back as they were written are given up for good.
 use super::driver::DeliveryPolicy;
 use super::operation::retry_delay_ms;
 use super::sink::TelemetrySink;
 use super::worker::Report;
-use culprit_evidence::delivery::{range::RangeDomain, sign_in::SignIn};
-use culprit_model::{Error, Result, error::ErrorCode, error_detail::DeliveryProblem, locate_error};
+use culprit_evidence::{
+    analytical::answer::has_other_columns,
+    delivery::{range::RangeDomain, sign_in::SignIn},
+};
+use culprit_model::{Error, Result, error::ErrorCode, error_detail::DeliveryProblem, locate_error, t};
+use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -19,7 +23,7 @@ struct Known {
     sign_in: Option<String>,
 }
 impl Obstacles {
-    /// What the warehouse lacked when it last answered.
+    /// What the warehouse lacks, or which columns it answers without.
     pub fn columns(&self) -> Option<String> {
         self.known().columns.clone()
     }
@@ -34,17 +38,15 @@ impl Obstacles {
     fn known(&self) -> MutexGuard<'_, Known> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    pub(super) fn failed(&self, error: &Error) {
+    fn failed(&self, error: &Error) {
         if SignIn::of(error) == Some(SignIn::Warehouse) {
             self.known().sign_in = Some(error.message.clone());
         }
     }
-    pub(super) fn answered(&self) {
-        self.known().sign_in = None;
-    }
 }
 
-/// Asks until the warehouse has answered once that it lacks nothing. After a restart it asks again.
+/// Asks until the warehouse has answered once that it lacks nothing. After a restart it asks again, and also after an
+/// answer with other columns.
 #[derive(Default)]
 pub(super) struct ColumnCheck {
     asking: tokio::sync::Mutex<Asking>,
@@ -53,6 +55,10 @@ pub(super) struct ColumnCheck {
 #[derive(Default)]
 struct Asking {
     complete: bool,
+    /// Nothing is sent meanwhile.
+    lacking: bool,
+    /// Its columns have the right names, but an answer was different. Only the next good answer ends that.
+    differs: bool,
     failures: u32,
     not_before: Option<Instant>,
 }
@@ -77,8 +83,13 @@ impl ColumnCheck {
             let error = match tokio::time::timeout(limit, sink.missing_columns()).await {
                 Ok(Ok(missing)) => {
                     let error = (!missing.is_empty()).then(|| columns_missing(&missing));
-                    let columns = error.as_ref().map(|error| error.message.clone());
-                    *self.obstacles.known() = Known { columns, sign_in: None };
+                    asking.lacking = error.is_some();
+                    asking.differs &= !asking.lacking;
+                    let mut known = self.obstacles.known();
+                    known.sign_in = None;
+                    if !asking.differs {
+                        known.columns = error.as_ref().map(|error| error.message.clone());
+                    }
                     let Some(error) = error else {
                         asking.complete = true;
                         return Ok(true);
@@ -96,7 +107,40 @@ impl ColumnCheck {
             asking.not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
             report.emit(None, Err(error))?;
         }
-        Ok(self.obstacles.columns().is_none())
+        Ok(!asking.lacking)
+    }
+
+    /// What the step of a range has shown about the warehouse.
+    pub async fn heed(&self, result: &Result<DeliveryEntry>, policy: DeliveryPolicy) {
+        use DeliveryPhase::{AwaitingPublication, DispatchPending, PublicationPending, Published, Retired};
+        match result {
+            // The step before the first transfer asks nobody.
+            Ok(entry) if entry.phase == DispatchPending => {}
+            Ok(entry) => {
+                self.obstacles.known().sign_in = None;
+                // Only now have its rows been read back.
+                if matches!(entry.phase, PublicationPending | AwaitingPublication | Published | Retired) {
+                    let mut asking = self.asking.lock().await;
+                    if asking.complete && asking.differs {
+                        (asking.differs, asking.failures) = (false, 0);
+                        self.obstacles.known().columns = None;
+                    }
+                }
+            }
+            Err(error) if has_other_columns(error) => {
+                let mut asking = self.asking.lock().await;
+                // The steps that were open at the same time say the same.
+                if !asking.lacking {
+                    let failures = asking.failures.saturating_add(1);
+                    let delay = retry_delay_ms("columns", failures, policy.retry_delay_ms, error);
+                    let not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
+                    *asking = Asking { complete: false, lacking: true, differs: true, failures, not_before };
+                    let text = t!("collector.ready.columns_differ", reason = error.message.as_str());
+                    self.obstacles.known().columns = Some(text);
+                }
+            }
+            Err(error) => self.obstacles.failed(error),
+        }
     }
 }
 

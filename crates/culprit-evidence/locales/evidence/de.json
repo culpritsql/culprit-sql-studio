@@ -191,7 +191,8 @@
       "evidence.tables_unmeasured": "6ced17c92f9d5ba0842a3a20bbee99230ae0b9756083f5f9d0c39cd1742695a7",
       "evidence.timeline_short": "79422ef802aaacc640521e70b33176b0455adebaf28311ad77c91096988ace9f",
       "evidence.undeclared": "9b940e9e824221b21e54037783be797eb5a880fbe4a581461cbff0e00009546f",
-      "evidence.unmeasured": "784d5db8f0b38c13aa08135a5cda26f2c4bff111d46c758271c1292b42aac21c"
+      "evidence.unmeasured": "784d5db8f0b38c13aa08135a5cda26f2c4bff111d46c758271c1292b42aac21c",
+      "evidence.warehouse.other_columns": "5f6c848c37b89910166f00ac78792e690b4a343b6d749a63cf12714cb03b8fd1"
     }
   },
   "artifact.cli.choice": "Detail {index}: {title}. Mit --detail {index} --full-payloads für dieselbe Ressource, dasselbe Zeitfenster, as-of und dieselbe Seite lesen.",
@@ -384,5 +385,6 @@
   "evidence.tables_unmeasured": "Einigen Tabellen fehlen die Messungen, die diese Prüfung braucht.",
   "evidence.timeline_short": "Um Regressionen zu bewerten, sind eine vergleichbare Baseline und spätere Workload nötig.",
   "evidence.undeclared": "Diese Prüfung gibt nicht an, welche Belege ein negatives Ergebnis braucht.",
-  "evidence.unmeasured": "Dieser Scan hat die Messungen, die diese Prüfung braucht, nicht aufgezeichnet."
+  "evidence.unmeasured": "Dieser Scan hat die Messungen, die diese Prüfung braucht, nicht aufgezeichnet.",
+  "evidence.warehouse.other_columns": "Das Warehouse hat ohne diese Spalten oder mit anderen Typen geantwortet: {columns}."
 }

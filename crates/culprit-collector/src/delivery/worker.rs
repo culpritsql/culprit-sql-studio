@@ -11,6 +11,7 @@ use super::queue::{PLACES, Place, Queue};
 use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
+use culprit_evidence::analytical::answer::has_other_columns;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -18,7 +19,7 @@ use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
-use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
 use std::time::Duration;
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -265,12 +266,7 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
             .await;
         let ended = super::operation::after_elapsed(now, started);
         self.queue.lock().await.heed(&before.range_id, &result, ended, self.policy);
-        match &result {
-            // The step before the first transfer asks nobody.
-            Ok(entry) if entry.phase == DeliveryPhase::DispatchPending => {}
-            Ok(_) => self.columns.obstacles().answered(),
-            Err(error) => self.columns.obstacles().failed(error),
-        }
+        self.columns.heed(&result, self.policy).await;
         let error = result.as_ref().err().filter(|error| fatal(error)).cloned();
         report.emit(Some(before), result)?;
         error.map_or(Ok(()), Err)
@@ -308,6 +304,7 @@ async fn wait(cancellation: &CancellationToken, delay: Duration) {
 }
 pub(super) fn fatal(error: &culprit_model::Error) -> bool {
     !OutboxProblem::refused_for_room(error)
+        && !has_other_columns(error)
         && !matches!(
             error.detail,
             Some(culprit_model::ErrorDetail::Delivery(
