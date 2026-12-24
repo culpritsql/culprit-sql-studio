@@ -40,6 +40,7 @@ export function blockingEvidence(): LiveState {
     notes: [],
     waits: [],
     sessions: [head, middle, waiter],
+    blocking_incomplete: false,
     session_actions: ["cancel", "terminate"],
     session_actions_note: null,
     session_action_route: sessionActionRoute(),

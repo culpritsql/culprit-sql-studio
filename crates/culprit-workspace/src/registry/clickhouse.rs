@@ -156,7 +156,7 @@ impl Provider for ClickHouseBinding {
             })
             .collect();
         Ok(LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             taken_at: read.taken_at,
             sessions,
             notes: read.notes,

@@ -516,14 +516,14 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         notes,
         taken_at,
         sessions,
-        idle_in_transaction,
+        finished: culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete },
         waits,
         session_actions,
         session_actions_note,
         session_action_route,
         blocking,
     } = live;
-    public(waits);
+    public((waits, blocking_incomplete));
     *activity_census = None;
     *session_census = None;
     session_actions.clear();

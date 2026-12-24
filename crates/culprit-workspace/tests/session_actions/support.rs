@@ -51,7 +51,7 @@ pub(crate) fn live(engine: EngineId, id: &str) -> LiveState {
     }))
     .unwrap();
     LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: None,
         session_census: None,
         notes: vec![],

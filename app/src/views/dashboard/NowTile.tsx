@@ -5,7 +5,8 @@ import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
 import { api, errorMessage, type ApiError } from "../../lib/api";
 import { when } from "../../lib/format";
-import { svgPoint } from "../../lib/svg";
+import type { Sample } from "../../lib/live-census";
+import { svgLine, svgPoint } from "../../lib/svg";
 import { t } from "../../lib/i18n";
 import { pollResource } from "../../lib/use-resource";
 import { usePollClock } from "../../lib/use-poll-clock";
@@ -16,8 +17,6 @@ import { Detail, Frame, metricText, metricValue } from "./Tiles";
 const REFRESH_MS = 5000;
 /** Five minutes of reads for the activity line. */
 const HISTORY = Math.round((5 * 60 * 1000) / REFRESH_MS);
-
-export type Sample = { at: number; active: number; blocked: number | null };
 
 export type LiveNow = {
   dashboard: DashboardModel | null;
@@ -168,21 +167,7 @@ function Activity({ samples }: { samples: Sample[] }) {
   // The newest read sits at the right edge; history grows leftward as it fills.
   const offset = HISTORY - samples.length;
   const y = (v: number) => h - 2 - (v / peak) * (h - 4);
-  const line = (key: "active" | "blocked") => {
-    let connected = false;
-    return samples
-      .map((s, i) => {
-        const value = s[key];
-        if (value == null) {
-          connected = false;
-          return "";
-        }
-        const command = connected ? "L" : "M";
-        connected = true;
-        return `${command}${svgPoint(x(i + offset), y(value))}`;
-      })
-      .join("");
-  };
+  const line = (key: "active" | "blocked") => svgLine(samples.map((s) => s[key]), (i) => x(i + offset), y);
   const area = `${line("active")}L${svgPoint(x(HISTORY - 1), h)}L${svgPoint(x(offset), h)}Z`;
   const blocked = samples.some((s) => s.blocked != null && s.blocked > 0);
   const minutes = Math.max(1, Math.round((samples.length * REFRESH_MS) / 60000));

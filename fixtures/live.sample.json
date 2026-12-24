@@ -2,6 +2,7 @@
  "mssql": {
   "notes": [],
   "taken_at": "2026-10-11T14:19:02Z",
+  "blocking_incomplete": false,
   "sessions": [
    {
     "id": "71",
@@ -184,6 +185,7 @@
  "mysql": {
   "notes": [],
   "taken_at": "2026-10-11T14:19:02Z",
+  "blocking_incomplete": false,
   "sessions": [
    {
     "id": "656",
@@ -367,6 +369,7 @@
  "postgres": {
   "notes": [],
   "taken_at": "2026-10-11T14:19:02Z",
+  "blocking_incomplete": false,
   "sessions": [
    {
     "id": "3439",
@@ -556,6 +559,7 @@
  "timescale-demo": {
   "notes": [],
   "taken_at": "2026-10-23T21:37:28Z",
+  "blocking_incomplete": false,
   "sessions": [],
   "waits": [],
   "session_actions": [],

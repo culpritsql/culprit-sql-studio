@@ -6,9 +6,9 @@ import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { LiveCalm } from "../components/LiveCalm";
 import { SessionCensus } from "../components/SessionCensus";
-import { sessionPresentationKey } from "../lib/live-census";
+import { type Sample, sessionPresentationKey } from "../lib/live-census";
 import { savedConnectionRouteKey } from "../lib/saved-connection-route";
-import { LIVE_REFRESH_MS, type Sample, useLiveSessions } from "../lib/use-live-sessions";
+import { LIVE_REFRESH_MS, useLiveSessions } from "../lib/use-live-sessions";
 import { useSessionDetail, useSessionLocation } from "../lib/use-session-detail";
 import { EngineBoundary } from "../components/EngineBoundary";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
@@ -21,7 +21,7 @@ import { SessionActionControls } from "../components/SessionActionControls";
 import { api } from "../lib/api";
 import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
-import { svgPoint } from "../lib/svg";
+import { svgLine, svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
@@ -118,7 +118,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
             <button type="button" role="tab" aria-selected={activeTab === "sessions"} tabIndex={activeTab === "sessions" ? 0 : -1} className={activeTab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
               {t("ui.live.tab.sessions")}
-              {census.blocked > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: census.blocked, count: String(census.blocked) })}</span>}
+              {census.waiting > 0 && <span className="tab-count warn">{t(census.blocked === null ? "ui.live.waiting_at_least" : "ui.live.waiting", { n: census.waiting, count: String(census.waiting) })}</span>}
             </button>
             <button type="button" role="tab" aria-selected={activeTab === DEADLOCK_GRAPHS_TAB} tabIndex={activeTab === DEADLOCK_GRAPHS_TAB ? 0 : -1} className={activeTab === DEADLOCK_GRAPHS_TAB ? "on" : ""} onClick={() => chooseTab(DEADLOCK_GRAPHS_TAB)}>
               {t("ui.live.tab.deadlocks")}
@@ -217,10 +217,10 @@ function Sparkline({ samples }: { samples: Sample[] }) {
   // Spread what has been seen so far across the full width; the label says how long that is.
   const x = (i: number) => (i / (samples.length - 1)) * w;
   const y = (v: number) => h - 2 - (v / top) * (h - 4);
-  const line = (key: "active" | "blocked") => samples.map((s, i) => `${i ? "L" : "M"} ${svgPoint(x(i), y(s[key]))}`).join(" ");
-  const anyBlocked = samples.some((s) => s.blocked > 0);
+  const line = (key: "active" | "blocked") => svgLine(samples.map((s) => s[key]), x, y);
+  const blockedPeak = Math.max(0, ...samples.map((s) => s.blocked ?? 0));
+  const anyBlocked = blockedPeak > 0;
   const area = `${line("active")} L ${svgPoint(x(samples.length - 1), h)} L ${svgPoint(x(0), h)} Z`;
-  const blockedPeak = Math.max(...samples.map((s) => s.blocked));
   const sparkMinutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at + LIVE_REFRESH_MS) / 60000));
   return (
     <svg className="live-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={anyBlocked

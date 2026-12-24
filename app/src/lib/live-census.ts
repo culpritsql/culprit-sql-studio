@@ -10,6 +10,9 @@ export function sessionPresentationKey(session: Session): string {
   return session.activity_key ? activityPresentationKey(session.activity_key) : session.id;
 }
 
+/** What a chart of live reads keeps of one: nobody knows how many were blocked in an incomplete read. */
+export type Sample = { at: number; active: number; blocked: number | null };
+
 /** One linear projection joins display rows to original typed idle facts and keeps MARS requests separate. */
 export function liveSessionPresentation(state: LiveState | null) {
   const idleByKey = new Map(state?.activity_census?.observations.map((row) => [activityPresentationKey(row.key), row.idle]));
@@ -29,6 +32,8 @@ export function liveSessionPresentation(state: LiveState | null) {
   };
   const active = state?.session_census?.observed_active_sessions
     ?? new Set(state?.sessions.filter((row) => !isIdle(row)).map((row) => row.id)).size;
-  const blocked = state?.blocking?.waiting ?? 0;
-  return { isIdle, canInspect, inspectable, active, blocked };
+  const waiting = state?.blocking?.waiting ?? 0;
+  // Someone who waits may be missing from an incomplete read, so its count is a minimum and no measurement.
+  const blocked = state && !state.blocking_incomplete ? waiting : null;
+  return { isIdle, canInspect, inspectable, active, waiting, blocked };
 }

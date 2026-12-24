@@ -15,6 +15,7 @@ for (const example of cases) {
     await openConnection(page, example.connection);
     const live: LiveState = {
       taken_at: "2026-11-13T10:00:00Z", notes: [], waits: [], session_actions: [], session_actions_note: null, blocking: null,
+      blocking_incomplete: example.kind === "data-lock",
       sessions: [{
         id: "42", user: "app", application: "example-app", host: null, database: "example", state: "suspended", command: "SELECT",
         wait: example.wait, wait_ms: 40000, blocked_by: null, elapsed_ms: 100000, transaction_ms: null, cpu_ms: 20, reads: 100,

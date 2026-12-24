@@ -5,6 +5,7 @@ import { blockingEvidence } from "../test/blocking";
 import { sessionCensusLive } from "../test/session-census";
 import { partial } from "../test/fixtures";
 import { liveSessionPresentation, sessionPresentationKey } from "./live-census";
+import { svgLine } from "./svg";
 
 function singleCurrentState() {
   const state = sessionCensusLive("mars");
@@ -71,4 +72,12 @@ test("the number of waiting sessions is the one the backend counted", () => {
   expect(liveSessionPresentation(live).blocked).toBe(7);
   live.blocking = null;
   expect(liveSessionPresentation(live).blocked).toBe(0);
+});
+
+test("an incomplete read counts at least the sessions it found and leaves a gap in the chart", () => {
+  const live = { ...blockingEvidence(), blocking_incomplete: true };
+  expect(liveSessionPresentation(live)).toMatchObject({ waiting: live.blocking!.waiting, blocked: null });
+  expect(liveSessionPresentation(null).blocked).toBeNull();
+  const line = (values: (number | null)[]) => svgLine(values, (i) => i, (value) => value);
+  expect(line([1, 2, null, 0, 3])).toBe("M0.0,1.0L1.0,2.0M3.0,0.0L4.0,3.0");
 });

@@ -17,3 +17,9 @@ test("before the first read Live claims nothing about blocking", () => {
   expect(shown(quiet())).toEqual({ says: ["no_blocking"], green: true });
   expect(shown(quiet(), true)).toEqual({ says: ["no_blocking"], green: true });
 });
+
+test("whether an answer without chains is complete is the backend's decision", () => {
+  const waiting = blockingEvidence().sessions.slice(0, 1).map((session) => ({ ...session, waiting_on_lock: true }));
+  expect(shown({ ...quiet(), blocking_incomplete: true })).toEqual({ says: ["limited"], green: false });
+  expect(shown({ ...quiet(), blocking_incomplete: true, sessions: waiting })).toEqual({ says: ["lock_waits"], green: false });
+});

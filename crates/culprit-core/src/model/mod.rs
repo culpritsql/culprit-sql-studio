@@ -310,6 +310,19 @@ mod telemetry_model {
         }
     }
 
+    /// What only the finished read can say, so no engine says it. [`LiveState::finish_read`] fills it in.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+    pub struct FinishedRead {
+        /// The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
+        /// while running nothing. Nothing downstream infers it from the native `state` text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<String>>", optional)]
+        pub idle_in_transaction: Vec<String>,
+        /// Someone who waits for a lock may be missing from `blocking`, so no chains doesn't mean that nobody waits.
+        #[serde(default)]
+        pub blocking_incomplete: bool,
+    }
+
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
@@ -323,12 +336,8 @@ mod telemetry_model {
         pub notes: Vec<culprit_model::i18n::ReportText>,
         pub taken_at: String,
         pub sessions: Vec<Session>,
-        /// The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
-        /// while running nothing. Set when the read is bound to its engine (`classify_sessions`), so nothing
-        /// downstream infers it from the native `state` text.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        #[ts(as = "Option<Vec<String>>", optional)]
-        pub idle_in_transaction: Vec<String>,
+        #[serde(flatten)]
+        pub finished: FinishedRead,
         pub waits: Vec<WaitStat>,
         /// What Live may do to other sessions on this connection; empty on production connections.
         pub session_actions: Vec<SessionAction>,
@@ -343,9 +352,10 @@ mod telemetry_model {
     }
 
     impl LiveState {
-        /// Records which sessions `profile`, the engine's own classifier, calls idle in a transaction.
-        pub fn classify_sessions(&mut self, profile: &culprit_model::Profile) {
-            self.idle_in_transaction = self
+        /// Records what only the finished read can say: which sessions `profile`, the engine's own classifier, calls
+        /// idle in a transaction, and whether everyone who waits was found.
+        pub fn finish_read(&mut self, profile: &culprit_model::Profile) {
+            let idle_in_transaction = self
                 .sessions
                 .iter()
                 .filter(|session| {
@@ -353,6 +363,7 @@ mod telemetry_model {
                 })
                 .map(|session| session.id.clone())
                 .collect();
+            self.finished = FinishedRead { idle_in_transaction, blocking_incomplete: self.blocking_incomplete() };
         }
 
         /// How many sessions wait for another one. Every answer about live sessions gives this number.
@@ -360,9 +371,11 @@ mod telemetry_model {
             self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
         }
 
+        /// Whether someone who waits may be missing: the read has limitations, or a session waits for a lock and the
+        /// read names no other session that holds it.
         pub fn blocking_incomplete(&self) -> bool {
-            !self.notes.is_empty()
-                || self.sessions.iter().any(|s| s.blocked_by.is_none() && s.waiting_on_lock == Some(true))
+            let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
+            !self.notes.is_empty() || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
         }
 
         pub fn action_request_in(
@@ -404,5 +417,5 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    IndexStat, LiveState, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    FinishedRead, IndexStat, LiveState, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };

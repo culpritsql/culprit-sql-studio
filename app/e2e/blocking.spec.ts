@@ -69,6 +69,7 @@ test("A blocker that isn't a session, or that nobody could name, never reads as 
   await expect(page.locator(".tab-count.warn")).toHaveText("1 waiting");
 
   live.blocking = null;
+  live.blocking_incomplete = true;
   for (const session of live.sessions) session.blocked_by = null;
   expect(live.sessions.some((session) => session.waiting_on_lock)).toBe(true);
   await showLiveActions(page, live);

@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { LiveState } from "../gen/LiveState";
 import { api, errorMessage, operationError } from "./api";
-import { liveSessionPresentation } from "./live-census";
+import { liveSessionPresentation, type Sample } from "./live-census";
 import { shownConnection } from "./store";
 import { usePollClock } from "./use-poll-clock";
 import { pollResource } from "./use-resource";
@@ -10,7 +10,6 @@ export const LIVE_REFRESH_MS = 2500;
 const HISTORY_MS = 5 * 60 * 1000;
 const MAX_SAMPLES = Math.ceil(HISTORY_MS / LIVE_REFRESH_MS);
 
-export type Sample = { at: number; active: number; blocked: number };
 type LiveFailure = ReturnType<typeof operationError>;
 type LiveFrame = {
   state: LiveState | null;

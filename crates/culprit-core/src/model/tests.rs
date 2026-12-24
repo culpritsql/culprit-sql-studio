@@ -19,6 +19,28 @@ fn blocking_completeness_uses_the_native_wait_fact() {
     live.sessions[0].waiting_on_lock = Some(true);
     live.sessions[0].blocked_by = Some("8".into());
     assert!(!live.blocking_incomplete());
+    live.sessions[0].blocked_by = Some("7".into());
+    assert!(live.blocking_incomplete(), "a session that waits for itself has no chain");
+}
+
+#[test]
+fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
+    let profile = culprit_portable_roster::builtin_roster()
+        .require(&culprit_portable_roster::engine_ids::POSTGRES)
+        .unwrap()
+        .spec();
+    let mut live: LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-10-11T12:00:00Z", "notes": ["Locks weren't read"], "waits": [], "session_actions": [],
+        "session_actions_note": null, "blocking": null, "sessions": []
+    }))
+    .unwrap();
+    let mut published = || {
+        live.finish_read(profile);
+        let said = serde_json::to_value(&live).unwrap()["blocking_incomplete"].clone();
+        live.notes.clear();
+        said
+    };
+    assert_eq!([published(), published()], [true, false]);
 }
 
 #[test]
@@ -774,7 +796,7 @@ fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unq
     }))
     .unwrap();
     let original = LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: None,
         session_census: None,
         notes: vec![],

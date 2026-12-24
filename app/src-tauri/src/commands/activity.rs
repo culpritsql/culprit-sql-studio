@@ -156,7 +156,7 @@ mod tests {
         )))
         .unwrap();
         let live = LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             activity_census: Some(Box::new(census)),
             session_census: None,
             notes: vec![],

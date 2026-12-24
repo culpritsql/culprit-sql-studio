@@ -103,7 +103,7 @@ fn live(sessions: Vec<Session>, engine: EngineId) -> LiveState {
         culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
     };
     LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: None,
         session_census: None,
         session_action_route: None,

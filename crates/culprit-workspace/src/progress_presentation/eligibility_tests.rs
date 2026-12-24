@@ -33,7 +33,7 @@ fn current_live(lifecycle: SessionLifecycle) -> LiveState {
     .unwrap();
     read.frame().unwrap();
     LiveState {
-        idle_in_transaction: Vec::new(),
+        finished: Default::default(),
         activity_census: Some(Box::new(read)),
         session_census: None,
         notes: vec![],

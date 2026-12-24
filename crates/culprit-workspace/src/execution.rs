@@ -858,7 +858,7 @@ impl Execution<'_> {
         })
         .await;
         observed.finish(result).await.map(|mut live| {
-            live.classify_sessions(engine.spec());
+            live.finish_read(engine.spec());
             PreparedLive { engine, live }
         })
     }
@@ -1402,7 +1402,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/session-census.native.json");
         let mssql_census = serde_json::from_slice(&std::fs::read(census_path).unwrap()).unwrap();
         let live = culprit_core::LiveState {
-            idle_in_transaction: Vec::new(),
+            finished: Default::default(),
             activity_census: Some(Box::new(mssql_census)),
             session_census: None,
             notes: vec![],

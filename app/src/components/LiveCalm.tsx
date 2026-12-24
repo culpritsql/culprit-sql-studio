@@ -11,12 +11,13 @@ export function LiveCalm({ state, active, stopped }: { state: LiveState | null; 
       </div>
     );
   }
-  // Someone waits for a lock, and the read couldn't say who holds it: not the same as nobody waiting.
-  const unnamedBlocker = state.sessions.some((session) => session.waiting_on_lock);
+  // Without chains, an incomplete read either saw someone wait for a lock nobody was named for, or couldn't look.
+  const incomplete = state.blocking_incomplete;
+  const seenWaiting = incomplete && state.sessions.some((session) => session.waiting_on_lock);
   return (
-    <div className={`live-calm ${unnamedBlocker ? "" : "good"}`}>
-      <span className={unnamedBlocker ? "sev medium" : "pulse"} aria-hidden />{" "}
-      {unnamedBlocker ? t("ui.live.lock_waits") : state.notes.length > 0 ? t("ui.live.limited") : t("ui.live.no_blocking")}
+    <div className={`live-calm ${incomplete ? "" : "good"}`}>
+      <span className={seenWaiting ? "sev medium" : incomplete ? "sev unknown" : "pulse"} aria-hidden />{" "}
+      {seenWaiting ? t("ui.live.lock_waits") : incomplete ? t("ui.live.limited") : t("ui.live.no_blocking")}
       {` · ${t("ui.live.active_sessions", { n: active, count: String(active) })}`}
       {state.session_actions_note && (
         <span className="muted live-note" title={t("ui.live.actions_note")}>

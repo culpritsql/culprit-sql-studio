@@ -65,7 +65,7 @@ export function currentWorkReport(): CurrentRequestWorkReport {
 
 export function progressLiveState(): LiveState {
   return {
-    taken_at: "2026-11-16T10:00:00Z", notes: [], waits: [], session_actions: [], session_actions_note: null, blocking: null,
+    taken_at: "2026-11-16T10:00:00Z", notes: [], blocking_incomplete: false, waits: [], session_actions: [], session_actions_note: null, blocking: null,
     sessions: [{
       id: "42", user: "app", application: "native-client", host: null, database: "app", state: "active", command: "SELECT",
       wait: null, wait_ms: null, blocked_by: null, elapsed_ms: 1500, transaction_ms: null, cpu_ms: null, reads: null,
