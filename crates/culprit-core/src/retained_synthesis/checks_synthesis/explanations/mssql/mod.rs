@@ -1,10 +1,7 @@
 use super::{Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid, operational_point};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::operational_reports::SingleSource;
-use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::{ActivityObservation, TaskSpaceObservation};
+use crate::retained_synthesis::{operational_reports::SingleSource, remap_integrity};
+use crate::telemetry::{ActivityObservation, NativeDataset, NativeDiagnosticReport, TaskSpaceObservation};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
@@ -12,7 +9,7 @@ use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::participant::RequestParticipant;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
-use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+use culprit_mssql::synthesis::agent_steps::FailedSteps;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
@@ -123,11 +120,9 @@ pub(crate) enum IncidentSample<'a> {
     NoExplanation,
 }
 
-struct MssqlAgentJobContext<'a>(culprit_mssql::synthesis::agent_steps::FailedSteps<'a>);
-
-impl<'a> crate::RetainedJobContext<'a> for MssqlAgentJobContext<'a> {
+impl<'a> crate::RetainedJobContext<'a> for FailedSteps<'a> {
     fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()> {
-        self.0.annotate(position, answer, |index| original.reference(index))
+        self.annotate(position, answer, |index| original.reference(index))
     }
 }
 
@@ -140,7 +135,7 @@ pub(crate) fn retained_job_context<'a>(
         .enumerate()
         .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
     let steps = original.source().agent_original()?.failed_steps(original.is_read_complete(), rows)?;
-    Some(Box::new(MssqlAgentJobContext(steps)))
+    Some(Box::new(steps))
 }
 
 pub(crate) fn incident_sample(
@@ -165,18 +160,8 @@ pub(crate) fn incident_sample(
     }
 }
 
-pub(crate) fn explain_incident_dataset(
-    dataset: NativeDataset,
-    original: &NativeProjection<'_>,
-    position: usize,
-    access: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    let point = original.records().get(position).and_then(|row| row.row().record.operational());
-    incident_sample(dataset, point)?.explain(original, position, access)
-}
-
 impl IncidentSample<'_> {
-    pub(super) fn explain(
+    pub(crate) fn explain(
         self,
         original: &NativeProjection<'_>,
         position: usize,
@@ -184,7 +169,7 @@ impl IncidentSample<'_> {
     ) -> Result<Explanation> {
         match self {
             Self::TaskSpace(task) => {
-                let report = task_space_report(original, access)?;
+                let report = SingleSource::original(original, access.owner(), access.roster())?.task_space()?;
                 let incident = task.retained_incident(report)?;
                 bind_participants(incident, original, position)
             }
@@ -196,13 +181,6 @@ impl IncidentSample<'_> {
             Self::NoExplanation => Ok(Explanation::default()),
         }
     }
-}
-
-pub(super) fn task_space_report(
-    original: &NativeProjection<'_>,
-    access: RetainedAccess<'_>,
-) -> Result<TaskSpaceReport> {
-    SingleSource::original(original, access.owner(), access.roster())?.task_space()
 }
 
 impl super::SelectedReport<'_, '_> {

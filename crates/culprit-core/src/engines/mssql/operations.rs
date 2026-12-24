@@ -2,6 +2,8 @@
 
 use super::Mssql;
 use crate::engines::{NativeIncidentReports, NativeOperationalReports, NativeRequests};
+use crate::retained_synthesis::{checks_synthesis::explanations, collected_evidence};
+use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
 impl NativeRequests for Mssql {
     fn explain_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
@@ -28,7 +30,7 @@ impl NativeRequests for Mssql {
 
 impl NativeOperationalReports for Mssql {
     fn supports_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
-        crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset).is_some()
+        collected_evidence::mssql::operational_projection(dataset).is_some()
     }
 
     fn populate_dataset(
@@ -38,10 +40,8 @@ impl NativeOperationalReports for Mssql {
         snapshot: &mut crate::SnapshotDraft,
         measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
     ) -> culprit_model::Result<()> {
-        let project = crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset)
-            .ok_or_else(|| {
-                culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
-            })?;
+        let project = collected_evidence::mssql::operational_projection(dataset)
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         project(original, snapshot, measured)
     }
 
@@ -52,9 +52,7 @@ impl NativeOperationalReports for Mssql {
         snapshot: &mut crate::SnapshotDraft,
         measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
     ) -> culprit_model::Result<()> {
-        crate::retained_synthesis::collected_evidence::mssql::apply_operational_population(
-            snapshot, original, header, measured,
-        )
+        collected_evidence::mssql::apply_operational_population(snapshot, original, header, measured)
     }
 
     fn explain_local_report(
@@ -65,7 +63,7 @@ impl NativeOperationalReports for Mssql {
         access: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::Result<crate::LocalSnapshotReport> {
         let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind else {
-            return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         kind.explain_retained_read(read, context, access)
     }
@@ -77,7 +75,7 @@ impl NativeIncidentReports for Mssql {
         dataset: crate::telemetry::NativeDataset,
         point: Option<&crate::Observation>,
     ) -> culprit_model::Result<()> {
-        crate::retained_synthesis::checks_synthesis::explanations::mssql::incident_sample(dataset, point).map(|_| ())
+        explanations::mssql::incident_sample(dataset, point).map(drop)
     }
 
     fn explain_dataset(
@@ -86,17 +84,16 @@ impl NativeIncidentReports for Mssql {
         original: &crate::evidence::NativeProjection<'_>,
         position: usize,
         engine: crate::retained_synthesis::RetainedAccess<'_>,
-    ) -> culprit_model::Result<crate::retained_synthesis::checks_synthesis::explanations::Explanation> {
-        crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
-            dataset, original, position, engine,
-        )
+    ) -> culprit_model::Result<explanations::Explanation> {
+        let point = original.records().get(position).and_then(|row| row.row().record.operational());
+        explanations::mssql::incident_sample(dataset, point)?.explain(original, position, engine)
     }
 
     fn job_context<'a>(
         &self,
         original: &'a crate::evidence::NativeProjection<'a>,
     ) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
-        crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original)
+        explanations::mssql::retained_job_context(original)
     }
 
     fn focused_lock_guidance(
