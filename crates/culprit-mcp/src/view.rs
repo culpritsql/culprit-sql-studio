@@ -1,7 +1,7 @@
 //! Compact, agent-shaped JSON for reports, plans, sessions and result sets. Long database text is clipped so a single
 //! tool result never floods the agent's context.
 
-use culprit_model::without_secrets;
+use culprit_model::{check_evidence::unlisted_findings, without_secrets};
 use std::collections::BTreeMap;
 
 use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
@@ -60,6 +60,7 @@ pub fn findings(
         "scan": records::scan(&published)?,
         "workload": records::workload(&published),
         "total": matching.len(),
+        "unlisted": unlisted_findings(&published.assessments),
         "findings": shown.collect::<Result<Vec<_>>>()?,
         "locked": locked.collect::<Vec<_>>(),
     }))
@@ -543,6 +544,27 @@ fn table_for(report: &Report, wanted: &str, access: AgentAccess) -> Result<Value
 #[cfg(test)]
 mod tests {
     use culprit_portable_roster::BuiltinPlan as Plan;
+
+    /// An agent that gets a total has to know that the report has room for the worst cases only.
+    #[test]
+    fn findings_say_how_many_more_there_may_be() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = test_policy(roster.require(&report.snapshot.server.engine).unwrap(), AgentAccess::Query);
+        let unlisted = |report: &Report| {
+            let admitted = culprit_workspace::resolve_report(report, &roster).unwrap();
+            findings(&admitted, None, Severity::Low, 30, policy).unwrap()["unlisted"].clone()
+        };
+        for assessment in &mut report.assessments {
+            assessment.unlisted.clear();
+        }
+        assert_eq!(unlisted(&report), Value::Null);
+        report.assessments[0].unlisted =
+            ["fixture:a", "fixture:b"].map(|id| culprit_model::FindingId::parse(id).unwrap()).to_vec();
+        let said = unlisted(&report);
+        assert!(said.as_str().is_some_and(|said| said.contains("up to 2 more findings")), "{said}");
+    }
 
     use super::*;
 

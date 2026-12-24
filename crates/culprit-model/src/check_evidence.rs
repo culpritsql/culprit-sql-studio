@@ -79,7 +79,8 @@ pub fn assessment_counts(assessments: &[CheckAssessment]) -> AssessmentCounts {
     counts
 }
 
-/// How many findings the checks left off their lists of the worst cases.
+/// How many findings the checks left off their lists of the worst cases, at most: related findings on a list are joined
+/// afterwards, and these can't be any more.
 pub fn unlisted_findings(assessments: &[CheckAssessment]) -> Option<String> {
     let more: usize = assessments.iter().map(|assessment| assessment.unlisted.len()).sum();
     (more > 0).then(|| crate::t!("model.findings.unlisted", n = more, count = more.to_string()))

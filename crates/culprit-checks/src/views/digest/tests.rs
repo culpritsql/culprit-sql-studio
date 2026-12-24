@@ -91,6 +91,36 @@ fn a_finding_that_climbs_onto_the_list_is_worse_and_not_new() {
 }
 
 #[test]
+fn a_digest_says_when_it_does_not_have_every_finding() {
+    let fixture = ScanFixture::healthy().admit();
+    let note = |unlisted: &[&str]| {
+        let assessment = CheckAssessment {
+            check: culprit_model::CheckId::parse("test").unwrap(),
+            title: String::new(),
+            status: CheckStatus::Findings,
+            reason: None,
+            assessed_queries: Vec::new(),
+            unlisted: unlisted.iter().map(|subject| evidence(subject).id).collect(),
+        };
+        let input = DigestComposeInput::<()> {
+            base: fixture.base(),
+            findings: &[],
+            assessments: &[assessment],
+            headline: "",
+            measurement: None,
+            baseline: None,
+            top_queries: Vec::new(),
+            index_advice: Default::default(),
+            deadlocks: Default::default(),
+            top: 3,
+        };
+        compose(input, |_| false, |_, _, _| None).unlisted_note
+    };
+    assert_eq!(note(&[]), None);
+    assert!(note(&["a", "b"]).is_some_and(|note| note.contains("up to 2 more findings")));
+}
+
+#[test]
 fn ambiguous_or_imported_event_evidence_cannot_authorize_growth() {
     let repeated = [evidence("same"), evidence("same")];
     let reference = ScanReference::dated("2026-01-01T00:05:00Z");

@@ -521,7 +521,7 @@ fn a_report_says_how_many_findings_it_does_not_list() {
         let (admitted, options) = (crate::fixture_admission::admit_report(report), ExportOptions::default());
         [report_markdown_in(&admitted, &options).unwrap(), report_html_in(&admitted, &options).unwrap()]
     };
-    let more = "2 more findings aren";
+    let more = "up to 2 more findings";
     assert!(exports(&report).iter().all(|text| !text.contains(more)));
     let id = |key: &str| culprit_model::FindingId::parse(key).unwrap();
     report.assessments[0].unlisted = vec![id("fixture:dbo.A"), id("fixture:dbo.B")];

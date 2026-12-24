@@ -42,6 +42,9 @@ pub struct Digest {
     /// The IDs of the findings that the report left out of a full list. They are neither new nor fixed next time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlisted: Vec<crate::FindingId>,
+    /// Says that `findings` isn't all of them; `None` when no list was full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlisted_note: Option<String>,
     /// The queries that used the most database time over the window, most first (`--top-queries`, 5 by default).
     pub top_queries: Vec<DigestTopQuery>,
     /// What the index advisor suggests creating and dropping, Azure SQL's own recommendations included.

@@ -61,6 +61,10 @@ findings: Array<DigestFinding>,
  */
 unlisted?: Array<FindingId>, 
 /**
+ * Says that `findings` isn't all of them; `None` when no list was full.
+ */
+unlisted_note?: string | null, 
+/**
  * The queries that used the most database time over the window, most first (`--top-queries`, 5 by default).
  */
 top_queries: Array<DigestTopQuery>, 

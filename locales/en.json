@@ -5918,7 +5918,7 @@
   "model.comparison.invalid_time": "The measurements do not establish a valid earlier and later time.",
   "model.comparison.reset": "The measurement counters started over between these scans.",
   "model.comparison.unknown_identity": "One scan does not record enough database identity to establish a comparison.",
-  "model.findings.unlisted": "{n, plural, one {{count} more finding isn't listed.} other {{count} more findings aren't listed.}} A check lists only its worst cases.",
+  "model.findings.unlisted": "{n, plural, one {There may be {count} more finding that isn't listed.} other {There may be up to {count} more findings that aren't listed.}} A check lists only its worst cases.",
   "model.limits.result_bytes": "results limited to 8 MiB",
   "model.limits.result_rows": "stopped at {rows}",
   "model.limits.timeout": "The database operation was cancelled or reached its execution deadline",

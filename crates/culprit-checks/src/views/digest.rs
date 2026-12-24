@@ -14,6 +14,7 @@ use culprit_model::reports::digest::{
 };
 use culprit_model::{
     CheckAssessment, Environment, FindingId, Severity, SnapshotBase, UtcInstant,
+    check_evidence::unlisted_findings,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
     finding::{Finding, SubjectKind, VerificationBasis},
@@ -234,6 +235,7 @@ pub fn compose<Facts>(
         top: grouped(&active, input.top),
         findings: input.findings.iter().filter(|f| !f.evidence.inactive).map(|f| finding_item(f, None)).collect(),
         unlisted: unlisted(input.assessments),
+        unlisted_note: unlisted_findings(input.assessments),
         top_queries: input.top_queries,
         index_advice: Some(input.index_advice),
         deadlocks: Some(input.deadlocks),

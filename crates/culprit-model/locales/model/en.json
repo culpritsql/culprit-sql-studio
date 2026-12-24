@@ -120,7 +120,7 @@
   "delivery.transport": "The telemetry transport failed; its outcome may be unknown.",
   "delivery.unsupported_schema": "The destination schema does not match the export contract.",
   "engine.connection.unknown_engine": "Can't tell which database engine this is",
-  "model.findings.unlisted": "{n, plural, one {{count} more finding isn't listed.} other {{count} more findings aren't listed.}} A check lists only its worst cases.",
+  "model.findings.unlisted": "{n, plural, one {There may be {count} more finding that isn't listed.} other {There may be up to {count} more findings that aren't listed.}} A check lists only its worst cases.",
   "model.limits.result_bytes": "results limited to 8 MiB",
   "model.limits.result_rows": "stopped at {rows}",
   "model.limits.timeout": "The database operation was cancelled or reached its execution deadline",
