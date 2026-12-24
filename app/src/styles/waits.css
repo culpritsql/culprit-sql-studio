@@ -962,6 +962,7 @@ button.health-pill:hover {
 
 .resource-canvas .line {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--focus);
   stroke-width: 1.5;
 }

@@ -773,6 +773,7 @@
 
 .dash-activity .line {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--accent);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
@@ -780,6 +781,7 @@
 
 .dash-activity .blocked {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--high);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;

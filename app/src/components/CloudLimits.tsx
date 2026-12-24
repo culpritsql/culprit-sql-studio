@@ -5,7 +5,7 @@ import type { CloudSeries } from "../gen/CloudSeries";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { ThrottleEpisode } from "../gen/ThrottleEpisode";
 import { bytes, count, dateFormat, decimal, duration, percentValue } from "../lib/format";
-import { svgSeries } from "../lib/svg";
+import { svgSeries, usualStep } from "../lib/svg";
 import { stamp, useCloud } from "../lib/events";
 import { t } from "../lib/i18n";
 import { TimeChart, VH, type Bucket, type ChartEvent } from "./TimeChart";
@@ -153,9 +153,10 @@ export function CloudChart({ series, signals }: { series: CloudSeries; signals: 
         readout={(i) => <b>{values[i] != null ? cloudValue(series, values[i]!) : "—"}</b>}
       >
         {({ x, y }) => {
-          // The provider leaves out a period that it has no measurement for.
+          // The provider leaves out a period that it has no measurement for. Some metrics have one only every few periods.
+          const longest = 1.5 * Math.max(step, usualStep(buckets.map((bucket) => bucket.start)));
           const points = series.points.map((p, i) => ({ at: buckets[i]!.start + step / 2, value: p.value }));
-          const { line, area } = svgSeries(points, { x, y, floor: VH, longest: step * 1.5 });
+          const { line, area } = svgSeries(points, { x, y, floor: VH, longest });
           return (
             <>
               <path className="cloud-area" d={area} />

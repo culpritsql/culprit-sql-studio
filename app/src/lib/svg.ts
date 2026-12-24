@@ -3,6 +3,12 @@ export function svgPoint(x: number, y: number): string {
   return `${x.toFixed(1)},${y.toFixed(1)}`;
 }
 
+/** The usual time between two measurements: a source can answer less often than it was asked. */
+export function usualStep(times: readonly number[]): number {
+  const steps = times.slice(1).map((at, i) => at - times[i]!).sort((a, b) => a - b);
+  return steps[Math.floor(steps.length / 2)] ?? 0;
+}
+
 type SeriesScale = {
   x: (at: number) => number;
   y: (value: number) => number;
@@ -13,7 +19,8 @@ type SeriesScale = {
 };
 
 /** The line and the filled area of a series over time. Where a value is missing, or nothing was measured for longer
- * than `longest`, both leave a gap: nobody knows what happened there. A point alone between two gaps stays visible. */
+ * than `longest`, both leave a gap: nobody knows what happened there. A point alone between two gaps is a line of no
+ * length: the line's style needs a round cap to show it. */
 export function svgSeries(points: readonly { at: number; value: number | null }[], { x, y, floor, longest = Infinity }: SeriesScale): { line: string; area: string } {
   const runs: { at: number; value: number }[][] = [];
   let previous: number | null = null;

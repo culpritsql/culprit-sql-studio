@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { svgSeries } from "./svg";
+import { svgSeries, usualStep } from "./svg";
 
 const draw = (points: [number, number | null][], longest?: number) =>
   svgSeries(points.map(([at, value]) => ({ at, value })), { x: (at) => at, y: (value) => value, floor: 9, longest });
@@ -16,4 +16,10 @@ test("a point alone between two gaps stays visible, and the area ends with its l
     line: "M1.0,2.0h0M3.0,0.0L4.0,3.0",
     area: "M1.0,2.0L1.0,9.0L1.0,9.0ZM3.0,0.0L4.0,3.0L4.0,9.0L3.0,9.0Z",
   });
+});
+
+test("the usual step ignores a gap, and a source that answers less often sets it", () => {
+  expect(usualStep([0, 60, 120, 480, 540])).toBe(60);
+  expect(usualStep([0, 300, 600, 900])).toBe(300);
+  expect(usualStep([0])).toBe(0);
 });

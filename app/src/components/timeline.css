@@ -545,6 +545,7 @@
 
 .cloud-line {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--focus);
   stroke-width: 1.4;
   vector-effect: non-scaling-stroke;

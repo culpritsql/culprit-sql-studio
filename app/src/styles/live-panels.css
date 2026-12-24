@@ -85,12 +85,14 @@
 
 .live-spark .spark-line {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--low);
   stroke-width: 1.4;
 }
 
 .live-spark .spark-blocked {
   fill: none;
+  stroke-linecap: round;
   stroke: var(--medium);
   stroke-width: 1.6;
 }
