@@ -4,7 +4,7 @@ use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{
     EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy, StatisticsMaintenance,
 };
-use culprit_check_kit::evidence::requirements::EvidencePolicy;
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, PlanCacheTotals};
 use culprit_mssql_portable as portable;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
@@ -83,5 +83,8 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     operational_sources: &[],
     per_node_index_usage_source: None,
     counts_cancelled_runs: true,
-    plan_cache_source: Some(crate::read_sources::query_store::PLAN_CACHE_USE.id),
+    plan_cache: Some(PlanCacheTotals {
+        source: crate::read_sources::query_store::PLAN_CACHE_USE.id,
+        subject: crate::plan_cache::FINDING_SUBJECT,
+    }),
 };

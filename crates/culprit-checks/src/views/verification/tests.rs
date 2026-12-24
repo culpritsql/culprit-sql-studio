@@ -186,6 +186,7 @@ fn a_finding_that_a_full_list_left_out_is_still_there() {
             title: String::new(),
             status: CheckStatus::Findings,
             reason: None,
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: vec![known.id.clone()],
         }]
@@ -223,6 +224,7 @@ fn assessed(check: &str, status: CheckStatus, reason: Option<&str>, queries: &[&
         title: String::new(),
         status,
         reason: reason.map(LocalizedText::engine),
+        reason_about: Vec::new(),
         assessed_queries: queries.iter().map(|query| (*query).to_owned()).collect(),
         unlisted: Vec::new(),
     }

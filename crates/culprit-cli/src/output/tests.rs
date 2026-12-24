@@ -1606,6 +1606,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         title: "Unused index".into(),
         status: CheckStatus::InsufficientEvidence,
         reason: Some(culprit_model::LocalizedText::engine("CANARY_ASSESSMENT_REASON")),
+        reason_about: Vec::new(),
         assessed_queries: vec![],
         unlisted: Vec::new(),
     }];

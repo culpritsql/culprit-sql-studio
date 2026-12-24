@@ -182,8 +182,8 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
             statement.cost = workload.cost_of(query);
         }
     }
-    for CheckAssessment { check, title, status, reason, assessed_queries, unlisted } in assessments {
-        public((check, title, status, assessed_queries, unlisted));
+    for CheckAssessment { check, title, status, reason, reason_about, assessed_queries, unlisted } in assessments {
+        public((check, title, status, reason_about, assessed_queries, unlisted));
         if let Some(reason) = reason.as_mut().filter(|_| !policy.allows_original()) {
             reason.share(policy.grammar());
         }

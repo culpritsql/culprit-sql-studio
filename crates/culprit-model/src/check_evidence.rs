@@ -18,6 +18,11 @@ pub enum CheckEvidence {
         assessed: Vec<String>,
         reason: Option<LocalizedText>,
     },
+    /// Only these findings lack evidence. Every other one was judged in full.
+    AllBut {
+        findings: Vec<crate::FindingId>,
+        reason: LocalizedText,
+    },
     NotApplicable(LocalizedText),
 }
 
@@ -52,6 +57,10 @@ pub struct CheckAssessment {
     pub status: CheckStatus,
     /// Our sentence, with an engine's message inside it when a read failed.
     pub reason: Option<LocalizedText>,
+    /// The findings that the reason is about. Empty: all of this check's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::FindingId>>", optional)]
+    pub reason_about: Vec<crate::FindingId>,
     // Statements with complete evidence when the check's overall coverage is incomplete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -68,6 +77,11 @@ impl CheckAssessment {
         let mut matches = assessments.iter().filter(|assessment| assessment.check == id);
         let assessment = matches.next()?;
         matches.next().is_none().then_some(assessment)
+    }
+
+    /// Whether the reason leaves open if this finding is there.
+    pub fn doubts(&self, finding: &str) -> bool {
+        self.reason_about.is_empty() || self.reason_about.iter().any(|id| id.as_str() == finding)
     }
 }
 
@@ -110,6 +124,7 @@ mod tests {
             title: id.into(),
             status,
             reason: reason.map(LocalizedText::engine),
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
         };

@@ -81,8 +81,10 @@ impl Coverage<'_> {
             }
             .or_else(|| self.refinement_absence_problem(finding));
         }
+        // A reason about other findings says nothing against this one, which the check judged in full.
+        let doubted = CheckAssessment::unique(self.assessments, check).is_none_or(|it| it.doubts(finding));
         self.unlisted_problem(finding)
-            .or_else(|| self.query_coverage_problem(check, queries))
+            .or_else(|| self.query_coverage_problem(check, queries).filter(|_| doubted))
             .or_else(|| self.refinement_absence_problem(finding))
     }
 

@@ -77,6 +77,7 @@ fn a_finding_that_climbs_onto_the_list_is_worse_and_not_new() {
         title: String::new(),
         status: CheckStatus::Findings,
         reason: None,
+        reason_about: Vec::new(),
         assessed_queries: Vec::new(),
         unlisted: vec![back.id.clone()],
     };

@@ -19,6 +19,7 @@ use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
     check_evidence::{CheckAssessment, CheckStatus},
     refinement::{RefinementDecision, RefinementOutcome},
+    reports::verification::VerifyStatus,
 };
 use serde_json::{Value, json};
 
@@ -397,12 +398,50 @@ fn a_value_with_a_source_of_its_own_is_missed_by_nobody_else() {
     }
 }
 
+/// The totals of a plan cache with too many plans aren't read. That leaves only the finding about the whole cache open.
+#[test]
+fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_up() {
+    const FAMILY: &str = "query-family:0x0123456789ABCDEF";
+    const PLAN_CACHE: &str = "query-family:plan-cache";
+    let (_, scan) = fixtures::all().into_iter().find(|(name, _)| *name == "mssql-query-store").unwrap();
+    let mut scan = serde_json::to_value(scan).unwrap();
+    // Only scans that say which database they read are compared.
+    let (engine, database) = (scan["server"]["engine"].clone(), scan["server"]["database"].clone());
+    let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
+    scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
+    let demo = Demo::of("mssql-query-store", scan);
+    let mut scan = demo.without(&Loss::Source(crate::source_id::PLAN_CACHE_USE.into()));
+    scan["id"] = json!("20301224T120000.000Z");
+    scan["taken_at"] = json!("2030-12-24T12:00:00Z");
+    scan["query_families"] = json!([]);
+    let after = analyze(scan).unwrap();
+    let ids = [FAMILY, PLAN_CACHE].map(str::to_owned);
+    for id in &ids {
+        assert!(demo.report.findings.iter().any(|finding| finding.id == id.as_str()), "{id}");
+    }
+    let assessment = CheckAssessment::unique(&after.assessments, "query-family").unwrap();
+    assert_eq!(assessment.status, CheckStatus::InsufficientEvidence);
+    assert_eq!(assessment.reason_about, [PLAN_CACHE]);
+
+    let verified = crate::compare_reports(&demo.report, &after, &ids);
+    let states: Vec<_> = verified.findings.iter().map(|finding| (finding.id.as_str(), finding.status)).collect();
+    assert_eq!(states, [(FAMILY, VerifyStatus::Fixed), (PLAN_CACHE, VerifyStatus::Unknown)]);
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let resolve = |report| crate::ResolvedReport::resolve(report, &roster).unwrap();
+    let digest = crate::analysis::digest_in(&resolve(&after), Some(&resolve(&demo.report)), 50, 5).unwrap();
+    let fixed = digest.since.unwrap().fixed;
+    let fixed = fixed.iter().map(|finding| finding.id.as_str()).filter(|id| id.starts_with("query-family:"));
+    assert_eq!(fixed.collect::<Vec<_>>(), [FAMILY]);
+}
+
 #[test]
 fn less_evidence_never_makes_a_report_say_more() {
     let demos = Demo::all();
     let cases: Vec<_> = demos.iter().flat_map(|demo| demo.losses().into_iter().map(move |loss| (demo, loss))).collect();
     let (next, analyzed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let (problems, used) = (Mutex::new(BTreeMap::<String, BTreeSet<&str>>::new()), Mutex::new(BTreeSet::new()));
+    let doubted = Mutex::new(BTreeSet::new());
     std::thread::scope(|scope| {
         for _ in 0..THREADS {
             scope.spawn(|| {
@@ -412,6 +451,7 @@ fn less_evidence_never_makes_a_report_say_more() {
                         continue;
                     };
                     analyzed.fetch_add(1, Ordering::Relaxed);
+                    doubted.lock().unwrap().extend(report.assessments.iter().flat_map(|a| a.reason_about.clone()));
                     let mut exceptions = BTreeSet::new();
                     let found = unfounded(&demo.report, &report, loss, &mut exceptions);
                     let listed = NOT_A_MEASUREMENT.iter().find(|(engine, path, _)| {
@@ -445,6 +485,13 @@ fn less_evidence_never_makes_a_report_say_more() {
         LEAVES_IT_TO.iter().map(|(check, ..)| *check).chain(NOT_A_MEASUREMENT.iter().map(|(_, path, _)| *path));
     let listed = listed.chain(JOINS_FAILED_INSERTS);
     assert_eq!(listed.collect::<BTreeSet<_>>(), used.into_inner().unwrap(), "exceptions listed, and used");
+
+    let doubted = doubted.into_inner().unwrap();
+    assert!(!doubted.is_empty());
+    for id in doubted {
+        let known = demos.iter().any(|demo| demo.report.findings.iter().any(|finding| finding.id == id));
+        assert!(known, "a reason is about {id}, which no check reports");
+    }
 }
 
 #[test]

@@ -8,7 +8,11 @@ export type CheckAssessment = { check: CheckId, title: string, status: CheckStat
 /**
  * Our sentence, with an engine's message inside it when a read failed.
  */
-reason: LocalizedText | null, assessed_queries?: Array<string>, 
+reason: LocalizedText | null, 
+/**
+ * The findings that the reason is about. Empty: all of this check's.
+ */
+reason_about?: Array<FindingId>, assessed_queries?: Array<string>, 
 /**
  * Findings of this check that the report doesn't list, because it has room for the worst only. They are not gone.
  */

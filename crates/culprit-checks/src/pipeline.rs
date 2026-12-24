@@ -166,6 +166,7 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             title: info.title,
             status: CheckStatus::Assessed,
             reason: None,
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
         };
@@ -202,6 +203,7 @@ fn missing_capabilities_assessment(
         title: info.title.clone(),
         status: CheckStatus::Unavailable,
         reason: Some(Message::paragraph(reason).into()),
+        reason_about: Vec::new(),
         assessed_queries: Vec::new(),
         unlisted: Vec::new(),
     };
@@ -226,6 +228,11 @@ fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidenc
             }
             assessment.reason = reason;
             assessment.assessed_queries = assessed;
+        }
+        CheckEvidence::AllBut { findings, reason } => {
+            assessment.status = CheckStatus::InsufficientEvidence;
+            assessment.reason = Some(reason);
+            assessment.reason_about = findings;
         }
         CheckEvidence::NotApplicable(reason) => {
             assessment.status = CheckStatus::NotApplicable;

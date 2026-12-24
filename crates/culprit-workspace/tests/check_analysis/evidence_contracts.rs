@@ -79,7 +79,9 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         };
         let actual = match result {
             CheckEvidence::Available => "available",
-            CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } => "insufficient",
+            CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. } => {
+                "insufficient"
+            }
             CheckEvidence::Unavailable(_) => "unavailable",
             CheckEvidence::NotApplicable(_) => "inapplicable",
         };

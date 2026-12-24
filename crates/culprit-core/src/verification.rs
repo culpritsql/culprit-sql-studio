@@ -177,6 +177,7 @@ mod counter_verification_tests {
             title: String::new(),
             status: culprit_model::check_evidence::CheckStatus::NotApplicable,
             reason: Some(culprit_model::LocalizedText::engine("The complete catalog contains no such objects.")),
+            reason_about: Vec::new(),
             assessed_queries: Vec::new(),
             unlisted: Vec::new(),
         });

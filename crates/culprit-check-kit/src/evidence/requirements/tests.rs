@@ -18,9 +18,9 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
-    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_with,
-    timeline_problem,
+    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, PlanCacheTotals, QueryMeasure,
+    Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with,
+    index_catalog_with, timeline_problem,
 };
 use crate::test_support::profile;
 
@@ -773,13 +773,15 @@ fn log_volume_needs_its_period_its_share_and_its_rows() {
     assert!(measured(Some(240.0), 0.0, None, None), "a statement that wrote no log has nothing else to know");
 }
 
-/// The plan cache's totals are a read of their own. Without them nobody knows how full of single-use plans it is.
+/// The plan cache's totals are a read of their own. Without them nobody knows how full of single-use plans it is, but
+/// the statements were judged.
 #[test]
 fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
     struct Engine(Option<&'static str>);
     impl EvidenceContribution<SnapshotBase> for Engine {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { plan_cache_source: self.0, ..Default::default() }
+            let plan_cache = self.0.map(|source| PlanCacheTotals { source, subject: "whole-cache" });
+            EvidencePolicy { plan_cache, ..Default::default() }
         }
     }
     let judged = |source, state: Option<SourceState>| {
@@ -789,10 +791,14 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
         f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
         let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
         let access = EngineAccess::admitted(profile::engine());
-        !matches!(
-            assess_with(&requirement, &assemble(f), access, &Engine(source), None),
-            CheckEvidence::Insufficient(_) | CheckEvidence::Unavailable(_)
-        )
+        match assess_with(&requirement, &assemble(f), access, &Engine(source), None) {
+            CheckEvidence::Queries { reason: None, .. } => true,
+            CheckEvidence::AllBut { findings, .. } => {
+                assert_eq!(findings, ["query-family:whole-cache"]);
+                false
+            }
+            other => panic!("{other:?}"),
+        }
     };
     let cache = Some("cache totals");
     assert!(judged(cache, Some(SourceState::NotApplicable)));

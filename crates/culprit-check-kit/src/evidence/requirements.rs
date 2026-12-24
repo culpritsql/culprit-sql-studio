@@ -17,7 +17,10 @@ use culprit_model::workload::{
 };
 use culprit_model::{LocalizedText, Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceState, format, message};
 
-use crate::storage::{StorageCoverage, timing_coverage};
+use crate::{
+    ListedCheck, SharedCheck,
+    storage::{StorageCoverage, timing_coverage},
+};
 
 /// What an engine declares about its own evidence for the portable rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,8 +35,16 @@ pub struct EvidencePolicy {
     /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
     /// alone, and the other doesn't say that every run finished.
     pub counts_cancelled_runs: bool,
-    /// The source of the plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
-    pub plan_cache_source: Option<&'static str>,
+    /// On an engine that also judges the whole plan cache for `QueryMeasure::FamiliesOrPlanCache`.
+    pub plan_cache: Option<PlanCacheTotals>,
+}
+
+/// The plan cache is judged by its totals, which are a read of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanCacheTotals {
+    pub source: &'static str,
+    /// The subject of the finding that nobody can judge without them.
+    pub subject: &'static str,
 }
 
 /// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
@@ -497,11 +508,20 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
         match requirement.assess(s, engine, contribution, additional_observation) {
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
-            evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Available) => {
+            evidence @ CheckEvidence::Insufficient(_)
+                if matches!(
+                    result,
+                    CheckEvidence::Available | CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. }
+                ) =>
+            {
                 result = evidence
             }
-            evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Queries { .. }) => {
-                result = evidence
+            evidence @ CheckEvidence::AllBut { .. } if matches!(result, CheckEvidence::Available) => result = evidence,
+            // Two gaps of different kinds leave everything open.
+            CheckEvidence::AllBut { reason, .. }
+                if matches!(result, CheckEvidence::Queries { .. } | CheckEvidence::AllBut { .. }) =>
+            {
+                result = CheckEvidence::Insufficient(reason)
             }
             CheckEvidence::Queries { assessed, reason } => match &mut result {
                 CheckEvidence::Available => result = CheckEvidence::Queries { assessed, reason },
@@ -511,6 +531,7 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
                         *previous_reason = reason;
                     }
                 }
+                CheckEvidence::AllBut { reason, .. } => result = CheckEvidence::Insufficient(reason.clone()),
                 _ => {}
             },
             _ => {}
@@ -828,12 +849,18 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return Insufficient(reason);
     }
     if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
-        && let Some(source) = contribution.policy().plan_cache_source
+        && let Some(PlanCacheTotals { source, subject }) = contribution.policy().plan_cache
     {
-        match recorded_source(s, source) {
-            Unavailable(reason) | Insufficient(reason) => return Insufficient(reason),
-            Available if !s.has_plan_cache() => return insufficient(message!("evidence.unmeasured")),
-            _ => {}
+        let unread = match recorded_source(s, source) {
+            Unavailable(reason) | Insufficient(reason) => Some(reason),
+            Available if !s.has_plan_cache() => Some(message!("evidence.unmeasured").into()),
+            _ => None,
+        };
+        if let Some(reason) = unread {
+            return match culprit_model::FindingId::new(&SharedCheck::QueryFamily.id(), subject) {
+                Ok(finding) => AllBut { findings: vec![finding], reason },
+                Err(_) => Insufficient(reason),
+            };
         }
     }
     let detail_sources: &[&str] = match measure {
