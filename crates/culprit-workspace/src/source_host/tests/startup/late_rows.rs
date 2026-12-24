@@ -1,7 +1,7 @@
 //! The warehouse shows the rows or the marker of one database minutes late, with a batching window of 30 seconds, and the
 //! collector restarts while they are on their way.
 
-use super::shard::{self, Archive, Held, Reads, Samples, Sent, Warehouse, schedule};
+use super::shard::{self, Archive, Held, Reads, Samples, Warehouse, schedule};
 use super::*;
 use culprit_collector::clock;
 use culprit_protocol::{CollectionTarget, DeliveryPhase};
@@ -110,19 +110,10 @@ async fn collector_with_late(held: Held) {
     };
     let sent = warehouse.sent();
     let markers = sent.iter().filter(|sent| sent.batch.is_none()).collect::<Vec<_>>();
-    // Everything arrived once.
-    let times = |range: &str, batch: Option<&str>| {
-        let same = |sent: &&Sent| sent.range_id == range && sent.batch.as_ref().map(|(_, id)| id.as_str()) == batch;
-        sent.iter().filter(same).count()
-    };
-    for range in &archived {
-        assert_eq!(times(&range.range_id, None), 1, "one marker for {}", range.range_id);
-        for batch in range.batches.iter().filter(|batch| batch.delivery_required && !batch.rows.is_empty()) {
-            assert_eq!(times(&range.range_id, Some(&batch.batch_id)), 1, "one transfer of {}", batch.batch_id);
-        }
-    }
+    warehouse.assert_everything_arrived_once(&archived);
     let queue = Outbox::inspect(&config.state.join("outbox"), 1, None).await.unwrap();
-    assert_eq!((markers.len(), queue.captures), (archived.len(), 0));
+    assert_eq!((markers.len(), queue.unarchived), (archived.len(), 0));
+    assert!(queue.captures <= 2 * DATABASES.len() as u32, "only what open incidents began with: {queue:?}");
     // The restart came in the middle of it.
     let late = waiting.keys().filter(|range| of_late(range)).collect::<BTreeSet<_>>();
     assert!(late.len() >= 2, "{waiting:#?}");

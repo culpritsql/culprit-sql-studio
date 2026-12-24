@@ -5,6 +5,8 @@ mod basic;
 pub(super) mod boxed;
 #[cfg(feature = "collector")]
 mod closed_interval;
+#[cfg(feature = "collector")]
+pub(crate) mod closing_hour;
 mod family;
 mod page_server;
 

@@ -34,11 +34,11 @@ fn closing(edition: i64, partitioned: bool) -> Replies {
     closing
 }
 
-fn query_definition() -> NativeRow {
+pub(super) fn query_definition() -> NativeRow {
     definition_row("SELECT retained_value FROM dbo.owned_table")
 }
 
-fn plan_definition() -> NativeRow {
+pub(super) fn plan_definition() -> NativeRow {
     let mut fields = summary_identity_fields();
     fields.extend([
         ("id", Val::Int(4)),

@@ -62,7 +62,7 @@ async fn export_replies(replies: Replies) -> Export {
     Export { manifest: artifact.manifest, diagnostic: artifact.diagnostic, records }
 }
 
-fn runtime(executions: i64, rows: (f64, i64, i64, i64, f64), last: &str) -> NativeRow {
+pub(super) fn runtime(executions: i64, rows: (f64, i64, i64, i64, f64), last: &str) -> NativeRow {
     let (average, last_rows, minimum, maximum, deviation) = rows;
     replace(
         &identified_runtime(1, 1_000),
@@ -80,7 +80,7 @@ fn runtime(executions: i64, rows: (f64, i64, i64, i64, f64), last: &str) -> Nati
     )
 }
 
-fn wait(total: i64, average: f64, deviation: f64) -> NativeRow {
+pub(super) fn wait(total: i64, average: f64, deviation: f64) -> NativeRow {
     replace(
         &identified_wait(1, total),
         &[

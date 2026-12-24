@@ -5,6 +5,7 @@
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use crate::ProviderConstructionPolicy;
+use crate::registry::mssql::telemetry_routes::query_history::closing_hour::ClosingHour;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
 use culprit_core::evidence::NativeRange;
@@ -16,7 +17,7 @@ use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets};
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{RecipePurpose, TelemetryStream};
+use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
@@ -32,7 +33,7 @@ const NAMED: i64 = 55;
 const FIRST: i64 = 101;
 /// A request that already waited this long still waits when a follow-up asks for it. The others have ended.
 const LASTING_MS: i64 = 5_000;
-const PAGES: [&str; 2] = ["7:1:4144", "7:1:5152"];
+pub(super) const PAGES: [&str; 2] = ["7:1:4144", "7:1:5152"];
 /// SQL that a customer wrote. Nobody asked the server for it.
 const CUSTOMER_TEXT: &str = "UPDATE orders SET card = '4111-1111'";
 
@@ -54,7 +55,7 @@ fn with(row: &NativeRow, extra: &[(&str, Val)]) -> NativeRow {
 
 /// What the server says about the session that a request waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Owner {
+pub(super) enum Owner {
     Login,
     Nobody,
     LoginUnknown,
@@ -63,14 +64,14 @@ enum Owner {
 }
 
 #[derive(Clone)]
-struct Wait {
-    session: i64,
-    kind: &'static str,
-    page: &'static str,
+pub(super) struct Wait {
+    pub(super) session: i64,
+    pub(super) kind: &'static str,
+    pub(super) page: &'static str,
     /// How long it had waited at the first poll. A later request has a negative number.
-    ms: i64,
-    has_statement: bool,
-    owner: Owner,
+    pub(super) ms: i64,
+    pub(super) has_statement: bool,
+    pub(super) owner: Owner,
 }
 
 /// Twelve requests want to change the first page and one wants to read it. For the second page it is six and two.
@@ -90,23 +91,34 @@ fn short_waits() -> Vec<Wait> {
 }
 
 /// What the scripted server answers, and what it was asked.
-struct Server {
+pub(super) struct Server {
     database: String,
     since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
     waits: Vec<Vec<Wait>>,
     first_census: Option<DateTime<Utc>>,
-    censuses: usize,
+    pub(super) censuses: usize,
+    /// With it, every census finds requests that have only just begun to wait.
+    pub(super) hour: Option<ClosingHour>,
     /// The rest of what a follow-up reads about a request that still waits.
     followup: VecDeque<Vec<NativeRow>>,
     statements: Vec<(String, usize)>,
 }
 
 impl Server {
-    fn new(database: &str, waits: Vec<Vec<Wait>>) -> Self {
+    pub(super) fn new(database: &str, waits: Vec<Vec<Wait>>) -> Self {
         let since = clock::now() - TimeDelta::hours(1);
         let (followup, statements) = (VecDeque::new(), vec![]);
-        Self { database: database.into(), since, waits, first_census: None, censuses: 0, followup, statements }
+        Self {
+            database: database.into(),
+            since,
+            waits,
+            first_census: None,
+            censuses: 0,
+            hour: None,
+            followup,
+            statements,
+        }
     }
 
     fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
@@ -173,6 +185,9 @@ impl Server {
         if let Some(rows) = self.followup.pop_front() {
             return rows.iter().map(|row| self.row(row, now)).collect();
         }
+        if let Some(rows) = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now)) {
+            return rows;
+        }
         let context = self.row(&scripted::database_context(5), now);
         match parameters.len() {
             0 => vec![self.row(&scripted::azure_metadata(), now)],
@@ -185,6 +200,9 @@ impl Server {
                 ],
             )],
             2 => {
+                if self.hour.is_some() {
+                    self.first_census = None;
+                }
                 self.first_census.get_or_insert(now);
                 let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
                 let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
@@ -210,17 +228,28 @@ impl Server {
         }
     }
 
-    fn asked(&self, parameters: usize) -> usize {
+    /// How often somebody asked for the counters of the hour.
+    pub(super) fn reads_of_the_hour(&self) -> usize {
+        self.statements.iter().filter(|(sql, _)| ClosingHour::is_counted_by(sql)).count()
+    }
+
+    pub(super) fn asked(&self, parameters: usize) -> usize {
         self.statements.iter().filter(|(_, count)| *count == parameters).count()
     }
 }
 
 type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 
-/// The installed SQL Server reader with its own recipes and safety rules. Of the baseline it has the activity poll only.
+/// The installed SQL Server reader with its own recipes and safety rules. Of the baseline it has the activity poll, and
+/// Query Store if a server has an hour of it.
 fn installed(servers: &Servers) -> ProviderRegistration {
+    let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some());
     use crate::registry::mssql::{builtin_safety, recipes};
-    let polled = |selector: &RecipeSelector| *selector == RecipeSelector::Collection(TelemetryCollection::Activity);
+    let polled = move |selector: &RecipeSelector| match selector {
+        RecipeSelector::Collection(TelemetryCollection::Activity) => true,
+        RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
+        _ => false,
+    };
     let mut declared = recipes::declarations();
     declared.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
     let servers = servers.clone();
@@ -241,39 +270,51 @@ fn installed(servers: &Servers) -> ProviderRegistration {
 }
 
 /// A row as the warehouse gets it, by the names of its columns.
-type Row = Map<String, Value>;
+pub(super) type Row = Map<String, Value>;
 
-fn string<'a>(row: &'a Row, column: &str) -> &'a str {
+pub(super) fn string<'a>(row: &'a Row, column: &str) -> &'a str {
     row[column].as_str().unwrap()
 }
 
 /// The warehouse keeps lists and objects as text.
-fn parsed(row: &Row, column: &str) -> Value {
+pub(super) fn parsed(row: &Row, column: &str) -> Value {
     serde_json::from_str(string(row, column)).unwrap()
 }
 
-struct Collector {
-    config: CollectorConfig,
-    runtime: CollectorRuntime,
-    local: OpenAdapters<Workspace>,
-    servers: Servers,
-    warehouse: Warehouse,
+pub(super) struct Collector {
+    pub(super) config: CollectorConfig,
+    pub(super) runtime: CollectorRuntime,
+    pub(super) local: OpenAdapters<Workspace>,
+    pub(super) servers: Servers,
+    pub(super) warehouse: Warehouse,
     log: Samples,
     _root: tempfile::TempDir,
 }
 
 impl Collector {
     async fn new(servers: Vec<Server>) -> Self {
+        Self::with(servers.into_iter().map(|server| (server, "west")).collect(), None).await
+    }
+
+    /// Each server with its pool. The warehouse can batch, for the first time and be done after the second.
+    pub(super) async fn with(servers: Vec<(Server, &str)>, batching: Option<(Duration, Duration)>) -> Self {
         let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
-        let databases = servers.iter().map(|server| (server.database.as_str(), "west")).collect::<Vec<_>>();
+        let databases = servers.iter().map(|(server, pool)| (server.database.as_str(), *pool)).collect::<Vec<_>>();
         let placeholder = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
         let mut config = shard::config(root.path(), &databases, &[placeholder]);
         // The policy that a new collector has, not a schedule of this test.
         config.inventory.targets.iter_mut().for_each(|target| target.schedules.clear());
         config.monitoring = MonitoringPolicy::default();
         culprit_admission::durable_fs::skip_the_disk();
-        let servers = servers.into_iter().map(|server| (server.database.clone(), server)).collect();
-        let (servers, warehouse) = (Arc::new(Mutex::new(servers)), Warehouse::at(root.path()));
+        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let (servers, mut warehouse) = (Arc::new(Mutex::new(servers)), Warehouse::at(root.path()));
+        if let Some((window, ingestion)) = batching {
+            let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+                panic!("the fixture delivers to ADX")
+            };
+            delivery.batching_window_seconds = Some(window.as_secs().try_into().unwrap());
+            warehouse = warehouse.with_windows(window, ingestion);
+        }
         let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
             .with_recovery_provider(Arc::new(ExternalRecovery::new(archive)))
             .unwrap()
@@ -311,7 +352,7 @@ impl Collector {
     }
 
     /// The captures that are still on the collector's own disk.
-    async fn local_copies(&self) -> BTreeSet<String> {
+    pub(super) async fn local_copies(&self) -> BTreeSet<String> {
         let state = self.config.state.join("outbox");
         let kept = Outbox::inspect(&state, 100, None).await.unwrap();
         assert_eq!(kept.next_cursor, None);
@@ -319,17 +360,20 @@ impl Collector {
     }
 
     /// What the warehouse gets, read back from the archive.
-    async fn delivered(&self) -> Delivered {
+    pub(super) async fn delivered(&self) -> Delivered {
         let catalog = LogicalCatalog::new().unwrap();
-        let mut delivered = Delivered { activity: vec![], incidents: vec![] };
+        let mut delivered = Delivered::default();
         for range in self.local.recovery.committed_ranges().await.unwrap() {
             let range = reopen::<NativeRange>(&*self.local.recovery, &range.range_id).await.unwrap();
             for batch in &range.manifest().batches {
                 let rows = match batch.stream {
                     TelemetryStream::ActivityObservations => &mut delivered.activity,
                     TelemetryStream::DerivedIncidents => &mut delivered.incidents,
+                    TelemetryStream::QueryRuntime => &mut delivered.runtime,
+                    TelemetryStream::QueryWaits => &mut delivered.waited,
                     _ => continue,
                 };
+                let CollectionTarget::Database(database) = &range.manifest().source.target else { panic!() };
                 let (schema, mut ordinal) = (catalog.get(batch.stream).unwrap(), 0);
                 let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
                 let archive = &*self.local.recovery;
@@ -337,7 +381,10 @@ impl Collector {
                 while let Some(record) = records.next().await.unwrap() {
                     ordinal += 1;
                     let row = schema.project(&envelope.input(ordinal, &record).unwrap()).unwrap();
-                    rows.push(serde_json::from_slice(&schema.encode(&row).unwrap()).unwrap());
+                    let mut row: Row = serde_json::from_slice(&schema.encode(&row).unwrap()).unwrap();
+                    // The warehouse has the name in the list of ranges.
+                    row.insert("Database".into(), database.database.clone().into());
+                    rows.push(row);
                 }
             }
         }
@@ -345,9 +392,12 @@ impl Collector {
     }
 }
 
-struct Delivered {
+#[derive(Default)]
+pub(super) struct Delivered {
     activity: Vec<Row>,
     incidents: Vec<Row>,
+    pub(super) runtime: Vec<Row>,
+    pub(super) waited: Vec<Row>,
 }
 
 impl Delivered {
@@ -365,7 +415,7 @@ impl Delivered {
     }
 
     /// Every revision of every page wait, in order. A request that lasts gets other incidents too.
-    fn incidents(&self, database: &str) -> BTreeMap<&str, Vec<&Row>> {
+    pub(super) fn incidents(&self, database: &str) -> BTreeMap<&str, Vec<&Row>> {
         let mut incidents = BTreeMap::<_, Vec<_>>::new();
         for row in self.incidents.iter().filter(|row| string(row, "ConnectionAlias") == database) {
             if string(row, "Title").starts_with("Page-wait") {
@@ -411,8 +461,8 @@ impl Delivered {
 }
 
 /// What a delivered row says about a wait.
-struct Recorded {
-    session: String,
+pub(super) struct Recorded {
+    pub(super) session: String,
     kind: String,
     page: String,
     named: Option<(String, Option<String>)>,
@@ -420,7 +470,7 @@ struct Recorded {
 }
 
 impl Recorded {
-    fn of(row: &Row) -> Self {
+    pub(super) fn of(row: &Row) -> Self {
         let (pages, named) = (parsed(row, "WaitResources"), parsed(row, "WaitOwners"));
         let [page] = pages.as_array().unwrap().as_slice() else { panic!("{pages}") };
         assert_eq!(page["kind"], "memory-page");
@@ -440,7 +490,7 @@ impl Recorded {
 }
 
 /// One unbroken chain that ended, with the affected request behind every revision and nobody to blame.
-fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a Row {
+pub(super) fn settled<'a>(delivered: &'a Delivered, revisions: &[&Row]) -> &'a Row {
     let mut previous = Value::Null;
     let mut waited = None;
     for (index, revision) in revisions.iter().enumerate() {
@@ -567,7 +617,10 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
                 "There is no known cause to fix. If requests wait for this page again, compare what they run at that time."
             );
             let reasons = &parsed(last, "Details")["entry"]["reasons"];
-            assert_eq!(reasons[0], "What this follow-up asks about had already ended.");
+            assert_eq!(
+                reasons[0],
+                "What this follow-up asks about was no longer there: it had ended, or the server had dropped its record."
+            );
         }
     }
     let groups = after.waits(SHOP).into_iter().fold(BTreeMap::<_, usize>::new(), |mut groups, row| {

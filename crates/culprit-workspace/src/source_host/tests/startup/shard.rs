@@ -212,6 +212,21 @@ impl Warehouse {
     pub(super) fn sent(&self) -> Vec<Sent> {
         self.sent.lock().unwrap().clone()
     }
+    /// One marker for each range and one transfer for each of its batches.
+    pub(super) fn assert_everything_arrived_once(&self, archived: &[RangeManifest]) {
+        let sent = self.sent();
+        let times = |range: &str, batch: Option<&str>| {
+            let same = |sent: &&Sent| sent.range_id == range && sent.batch.as_ref().map(|(_, id)| id.as_str()) == batch;
+            sent.iter().filter(same).count()
+        };
+        for range in archived {
+            assert_eq!(times(&range.range_id, None), 1, "one marker for {}", range.range_id);
+            for batch in range.batches.iter().filter(|batch| batch.delivery_required && !batch.rows.is_empty()) {
+                assert_eq!(times(&range.range_id, Some(&batch.batch_id)), 1, "one transfer of {}", batch.batch_id);
+            }
+        }
+        assert_eq!(sent.iter().filter(|sent| sent.batch.is_none()).count(), archived.len());
+    }
     fn holds(&self, held: Held, range: &CommittedRange<NativeRange>) -> bool {
         let CollectionTarget::Database(target) = &range.manifest().source.target else { return false };
         self.held.lock().unwrap().as_ref().is_some_and(|known| *known == (held, target.database.clone()))
@@ -691,7 +706,8 @@ impl Samples {
         let times = taken[database].iter().map(|(at, _)| *at).filter(|at| during.contains(at));
         let times = [during.start].into_iter().chain(times).chain([during.end]).collect::<Vec<_>>();
         let longest = times.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
-        assert!(longest <= Self::LONGEST_GAP, "{database} had no sample for {longest:?}");
+        let after = times.iter().map(|at| (*at - during.start).as_secs()).collect::<Vec<_>>();
+        assert!(longest <= Self::LONGEST_GAP, "{database} had no sample for {longest:?}, only after {after:?} seconds");
     }
 }
 
