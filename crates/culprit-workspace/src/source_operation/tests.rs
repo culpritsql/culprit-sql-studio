@@ -1017,7 +1017,8 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::SourceUnavailable);
     assert_eq!(failure.error.message, CollectionStop::CancellationUnconfirmed.error().message);
-    assert_eq!(failure.source_work, None);
+    // This one, that is. The record still names the older read, and its server is held for that.
+    assert_eq!(failure.source_work, Some(culprit_protocol::SourceWorkState::NotStarted));
     let debt = workspace.collection_admission_status().await.unwrap();
     assert!(debt.source_quiescence_required);
     assert_eq!(debt.observation_id.as_deref(), Some(original.observation_id.as_str()));

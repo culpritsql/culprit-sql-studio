@@ -23,6 +23,7 @@ const WITHHELD: &[(&str, &str)] = &[
 const ADDED: &[(&str, &str)] = &[
     ("snapshot.indexes[].filter_facts", "read from the filter before its values are hidden"),
     ("snapshot.workload.queries[].plan.facts.statement_hints", "read from the statement before its text is masked"),
+    ("snapshot.workload.queries[].plan.facts.constants_redacted", "says that the values of the plan are hidden"),
     (
         "snapshot.observations[].body.data.fact.data.read.origin.positions[].payload_sha256",
         "covers the row of the copy",
