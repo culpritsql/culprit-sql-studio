@@ -6,7 +6,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 mod undelivered;
-use crate::service::{DatabaseChange, GroupWait, SourceNotice, WaitReason};
+use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -57,11 +57,14 @@ struct State {
     outbox_limit: Option<String>,
     room_refused: Option<Instant>,
     archive_silent_since: Option<Instant>,
+    /// Why nobody could sign in to the archive.
+    archive_sign_in: Option<String>,
     stale_input: Option<StaleInput>,
     refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
     missing_columns: Option<String>,
+    warehouse_sign_in: Option<String>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
@@ -249,10 +252,12 @@ impl CollectorHealth {
                 outbox_limit: None,
                 room_refused: None,
                 archive_silent_since: None,
+                archive_sign_in: None,
                 stale_input: None,
                 refused_diagnoses: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
+                warehouse_sign_in: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
@@ -407,8 +412,11 @@ impl CollectorHealth {
             }
         })
     }
-    pub fn archive(&self, silent_for: Option<Duration>) -> Result<()> {
-        self.with(|state| state.archive_silent_since = silent_for.and_then(|since| Instant::now().checked_sub(since)))
+    pub fn archive(&self, outage: Option<&ArchiveOutage>) -> Result<()> {
+        self.with(|state| {
+            state.archive_silent_since = outage.and_then(|outage| Instant::now().checked_sub(outage.lasted));
+            state.archive_sign_in = outage.and_then(|outage| outage.sign_in.clone());
+        })
     }
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
@@ -425,6 +433,11 @@ impl CollectorHealth {
     }
     pub fn missing_columns(&self, text: Option<String>) -> Result<()> {
         self.with(|state| state.missing_columns = text)
+    }
+    pub fn warehouse_sign_in(&self, store: &str, reason: Option<String>) -> Result<()> {
+        let text =
+            reason.map(|reason| culprit_model::t!("collector.ready.warehouse_sign_in", store = store, reason = reason));
+        self.with(|state| state.warehouse_sign_in = text)
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.archive_backlog = Some(backlog))

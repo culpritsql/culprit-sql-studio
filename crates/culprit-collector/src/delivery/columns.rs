@@ -4,25 +4,43 @@ use super::driver::DeliveryPolicy;
 use super::operation::retry_delay_ms;
 use super::sink::TelemetrySink;
 use super::worker::Report;
-use culprit_evidence::delivery::range::RangeDomain;
+use culprit_evidence::delivery::{range::RangeDomain, sign_in::SignIn};
 use culprit_model::{Error, Result, error::ErrorCode, error_detail::DeliveryProblem, locate_error};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// What the warehouse lacked when it last answered, in words.
+/// Why nothing reaches the warehouse, in words.
 #[derive(Clone, Default)]
-pub struct MissingColumns(Arc<Mutex<Option<String>>>);
-impl MissingColumns {
-    pub fn text(&self) -> Option<String> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+pub struct Obstacles(Arc<Mutex<Known>>);
+#[derive(Default)]
+struct Known {
+    columns: Option<String>,
+    sign_in: Option<String>,
+}
+impl Obstacles {
+    /// What the warehouse lacked when it last answered.
+    pub fn columns(&self) -> Option<String> {
+        self.known().columns.clone()
+    }
+    /// Why the last sign-in to the warehouse failed, until the warehouse answers.
+    pub fn sign_in(&self) -> Option<String> {
+        self.known().sign_in.clone()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn known(text: &str) -> Self {
-        Self(Arc::new(Mutex::new(Some(text.into()))))
+    pub fn missing(columns: &str) -> Self {
+        Self(Arc::new(Mutex::new(Known { columns: Some(columns.into()), sign_in: None })))
     }
-    fn set(&self, text: Option<String>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = text;
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub(super) fn failed(&self, error: &Error) {
+        if SignIn::of(error) == Some(SignIn::Warehouse) {
+            self.known().sign_in = Some(error.message.clone());
+        }
+    }
+    pub(super) fn answered(&self) {
+        self.known().sign_in = None;
     }
 }
 
@@ -30,7 +48,7 @@ impl MissingColumns {
 #[derive(Default)]
 pub(super) struct ColumnCheck {
     asking: tokio::sync::Mutex<Asking>,
-    missing: MissingColumns,
+    obstacles: Obstacles,
 }
 #[derive(Default)]
 struct Asking {
@@ -39,8 +57,8 @@ struct Asking {
     not_before: Option<Instant>,
 }
 impl ColumnCheck {
-    pub fn missing(&self) -> MissingColumns {
-        self.missing.clone()
+    pub fn obstacles(&self) -> &Obstacles {
+        &self.obstacles
     }
 
     /// A question without an answer says nothing about the columns, so it changes nothing.
@@ -57,17 +75,20 @@ impl ColumnCheck {
         if asking.not_before.is_none_or(|at| at <= Instant::now()) {
             let limit = Duration::from_millis(policy.request_timeout_ms.into());
             let error = match tokio::time::timeout(limit, sink.missing_columns()).await {
-                Ok(Ok(missing)) if missing.is_empty() => {
-                    asking.complete = true;
-                    self.missing.set(None);
-                    return Ok(true);
-                }
                 Ok(Ok(missing)) => {
-                    let error = columns_missing(&missing);
-                    self.missing.set(Some(error.message.clone()));
+                    let error = (!missing.is_empty()).then(|| columns_missing(&missing));
+                    let columns = error.as_ref().map(|error| error.message.clone());
+                    *self.obstacles.known() = Known { columns, sign_in: None };
+                    let Some(error) = error else {
+                        asking.complete = true;
+                        return Ok(true);
+                    };
                     error
                 }
-                Ok(Err(error)) => error,
+                Ok(Err(error)) => {
+                    self.obstacles.failed(&error);
+                    error
+                }
                 Err(_) => locate_error!(DeliveryProblem::Transport.error(), "delivery.warehouse.columns_deadline"),
             };
             asking.failures = asking.failures.saturating_add(1);
@@ -75,7 +96,7 @@ impl ColumnCheck {
             asking.not_before = Some(Instant::now() + Duration::from_millis(delay.unsigned_abs()));
             report.emit(None, Err(error))?;
         }
-        Ok(self.missing.text().is_none())
+        Ok(self.obstacles.columns().is_none())
     }
 }
 

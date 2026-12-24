@@ -13,12 +13,14 @@ use culprit_evidence::delivery::{
     contract::Contract,
     receipts::ReceiptPage,
     recovery::{CommittedRange, RecoveryOrder},
+    sign_in::SignIn,
 };
-use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
+use culprit_model::{Error, ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_native_collector::collector::delivery::sink::{Publication, Submission, TelemetrySink, VerifiedRange};
+use culprit_native_collector::collector::service::ArchiveOutage;
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
@@ -62,6 +64,7 @@ pub(super) struct Archive {
     commits: Arc<AtomicU64>,
     blobs: Arc<MemoryBlobs>,
     silent: Arc<AtomicBool>,
+    signed_out: Arc<AtomicBool>,
     without_container: Arc<AtomicBool>,
     /// What it answers for an object that it lost, or that is damaged.
     lost: Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>,
@@ -71,6 +74,10 @@ pub(super) struct Archive {
 impl Archive {
     pub(super) fn answers(&self, answers: bool) {
         self.silent.store(!answers, Ordering::SeqCst);
+    }
+    /// Without a credential nobody asks it anything.
+    pub(super) fn signs_in(&self, works: bool) {
+        self.signed_out.store(!works, Ordering::SeqCst);
     }
     /// It answers that it knows no object, and it takes none.
     pub(super) fn has_container(&self, exists: bool) {
@@ -90,6 +97,10 @@ impl Archive {
     }
     async fn answer(&self) -> Result<()> {
         let _request = self.requests.0.acquire().await.unwrap();
+        if self.signed_out.load(Ordering::SeqCst) {
+            tokio::time::sleep(ROUND_TRIP).await;
+            return Err(SignIn::Archive.failed(Error::new(ErrorCode::AuthFailed, "no token")));
+        }
         if self.silent.load(Ordering::SeqCst) {
             tokio::time::sleep(GIVEN_UP).await;
             return Err(DeliveryProblem::Transport.error());
@@ -352,7 +363,7 @@ impl Reads {
                     }
                 }
             }
-            _ => return Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "refused by the fixture")),
+            _ => return Err(Error::new(ErrorCode::PermissionDenied, "refused by the fixture")),
         }
         Ok(Box::new(Read { source, rows, queries: 0 }))
     }
@@ -512,6 +523,8 @@ pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
     pub(super) quarantined: Mutex<Vec<(String, String)>>,
+    /// Every message about the archive.
+    pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
 }
 
 impl ServiceReporter for Samples {
@@ -530,6 +543,10 @@ impl ServiceReporter for Samples {
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
         self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().as_str().into()));
+        Ok(())
+    }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        self.outages.lock().unwrap().push(outage);
         Ok(())
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {

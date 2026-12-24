@@ -4,7 +4,8 @@ use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 use culprit_evidence::delivery::object_store::transport::{
     ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_evidence::delivery::sign_in::SignIn;
+use culprit_model::{Error, ErrorCode, Result, error_detail::DeliveryProblem};
 use std::{sync::Arc, time::Duration};
 use tokio::io::AsyncReadExt;
 
@@ -34,6 +35,23 @@ impl AccessKeyProvider for Keys {
             session_token: None,
             expires_at: None,
         })
+    }
+}
+struct SignedOut;
+#[async_trait]
+impl AccessKeyProvider for SignedOut {
+    async fn access_keys(&self) -> Result<AccessKeyCredential> {
+        Err(Error::new(ErrorCode::AuthFailed, "no token"))
+    }
+}
+#[tokio::test]
+async fn a_failed_sign_in_is_an_outage_that_names_its_reason_for_reads_and_writes() {
+    let transport = S3Transport::new(config(None), Arc::new(SignedOut)).unwrap();
+    let read = transport.get("state.json").await.err().unwrap();
+    let written = transport.put("state.json", b"{}".to_vec(), WriteCondition::Absent).await.err().unwrap();
+    for error in [read, written] {
+        assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Archive), "no token"));
+        assert_eq!(error.detail, DeliveryProblem::Transport.error().detail);
     }
 }
 fn config(endpoint: Option<String>) -> S3Config {

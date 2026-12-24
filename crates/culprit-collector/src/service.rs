@@ -19,11 +19,13 @@ pub enum DeliveryJournalRole {
 }
 
 /// No capture leaves the queue meanwhile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveOutage {
     pub lasted: Duration,
     /// Databases are read as before. Without an archive at the start, none is.
     pub collecting: bool,
+    /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
+    pub sign_in: Option<String>,
 }
 
 pub trait ServiceReporter: Sync {

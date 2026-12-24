@@ -20,6 +20,7 @@ use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::{ObjectRead, WriteCondition};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite};
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::{
     sync::{Arc, OnceLock},
@@ -56,7 +57,8 @@ struct BearerAuthorization(Arc<dyn BearerTokenProvider>);
 #[async_trait]
 impl BlobAuthorization for BearerAuthorization {
     async fn authorize(&self) -> Result<Box<dyn RequestSigner>> {
-        Ok(Box::new(BearerRequestSigner(self.0.bearer_token(STORAGE_AUDIENCE).await?)))
+        let token = self.0.bearer_token(STORAGE_AUDIENCE).await.map_err(|cause| SignIn::Archive.failed(cause))?;
+        Ok(Box::new(BearerRequestSigner(token)))
     }
 }
 

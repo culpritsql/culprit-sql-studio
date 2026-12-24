@@ -11,9 +11,7 @@ mod tests;
 use async_trait::async_trait;
 use config::Endpoint;
 pub use config::S3Config;
-#[cfg(feature = "write")]
-use culprit_auth::AccessKeyCredential;
-use culprit_auth::AccessKeyProvider;
+use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
@@ -25,6 +23,7 @@ use culprit_evidence::delivery::object_store::provider::RecoveryTarget;
 use culprit_evidence::delivery::object_store::transport::ObjectRead;
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
 use std::{
@@ -51,10 +50,13 @@ impl S3Transport {
             requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
         })
     }
+    async fn access_keys(&self) -> Result<AccessKeyCredential> {
+        self.credentials.access_keys().await.map_err(|cause| SignIn::Archive.failed(cause))
+    }
     #[cfg(feature = "write")]
     async fn upload(&self, key: &str, body: Upload, condition: OwnedCondition) -> Result<ObjectWrite> {
         let path = self.endpoint.path(key)?;
-        let credentials = self.credentials.access_keys().await?;
+        let credentials = self.access_keys().await?;
         let endpoint = self.endpoint.clone();
         let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport())?;
         tokio::task::spawn_blocking(move || {
@@ -90,7 +92,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
-        let credentials = self.credentials.access_keys().await?;
+        let credentials = self.access_keys().await?;
         let endpoint = self.endpoint.clone();
         bridge::download(self.requests.clone(), move || {
             let headers =

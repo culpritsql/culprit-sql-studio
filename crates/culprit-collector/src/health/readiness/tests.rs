@@ -1,5 +1,5 @@
 use super::*;
-use crate::health::tests::{Inventory, event, status, wait};
+use crate::health::tests::{Inventory, event, outage, status, wait};
 use culprit_model::error_detail::OutboxProblem;
 
 /// Whether the collector is ready, and the word of each line.
@@ -336,12 +336,36 @@ fn a_collector_that_only_delivers_has_no_late_reads_and_names_a_read_that_may_st
 fn a_collector_that_starts_says_only_that() {
     let health = CollectorHealth::new(&Inventory(&[("poll", "pool")]), "alpha").unwrap();
     is(&health, false, &["starting"], "nobody has read the outbox yet, which is no fault");
-    health.archive(Some(Duration::from_secs(90))).unwrap();
+    health.archive(Some(&outage(None))).unwrap();
     is(&health, false, &["archive-awaited"], "only the archive can confirm that nobody else owns the databases");
     health.initialized().unwrap();
     is(&health, false, &["outbox-unread", "archive-silent"], "now the outbox should be read");
     health.outbox(&status(0)).unwrap();
     is(&health, true, &["archive-silent"], "a running collector goes on without the archive");
     health.archive(None).unwrap();
+    is(&health, true, &[], "it answered");
+}
+
+/// The archive is fine, so an operator who looks there finds nothing.
+#[test]
+fn a_failed_sign_in_is_named_with_its_reason_and_not_as_a_silent_store() {
+    let health = CollectorHealth::new(&Inventory(&[("poll", "pool")]), "alpha").unwrap();
+    let says = |word: &str, what: &str| {
+        let (_, lines) = health.readiness().unwrap();
+        let line = lines.iter().find(|line| line.starts_with(word)).unwrap_or_else(|| panic!("no {word}: {lines:?}"));
+        assert!(line.contains(what) && line.ends_with("no token\n") && !line.contains("answer"), "{line}");
+    };
+    health.archive(Some(&outage(Some("no token")))).unwrap();
+    is(&health, false, &["archive-awaited"], "another collector could own the databases");
+    says("archive-awaited: ", "can't sign in to the archive");
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    is(&health, true, &["archive-silent"], "reads go on");
+    says("archive-silent: ", "can't sign in to the archive");
+    health.archive(None).unwrap();
+    health.warehouse_sign_in("ADX", Some("no token".into())).unwrap();
+    is(&health, true, &["warehouse-sign-in"], "the archive takes everything");
+    says("warehouse-sign-in: ", "can't sign in to ADX");
+    health.warehouse_sign_in("ADX", None).unwrap();
     is(&health, true, &[], "it answered");
 }

@@ -19,7 +19,7 @@ pub trait StreamCheckpointRead: Send + Sync {
     async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
 }
 
-/// The archive didn't answer. Whoever needs it tries again later. Its answer, good or bad, is another error.
+/// The archive didn't answer, or nobody could sign in to it. Whoever needs it tries again later. Its answer, good or bad, is another error.
 pub fn unreachable(error: &culprit_model::Error) -> bool {
     error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
 }
@@ -41,10 +41,12 @@ pub fn is_unusable(error: &culprit_model::Error) -> bool {
 }
 
 /// Every request since then failed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ArchiveSilence {
     pub since: tokio::time::Instant,
     pub last_asked: tokio::time::Instant,
+    /// Why nobody could sign in to the archive. None when the archive itself doesn't answer.
+    pub sign_in: Option<String>,
 }
 
 #[async_trait]

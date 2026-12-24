@@ -3,6 +3,7 @@ use crate::outbox_cmd::{
 };
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_native_collector::collector::service::{
@@ -428,17 +429,20 @@ impl ServiceReporter for Reporter<'_> {
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
         if self.out.format() == Format::Json {
             return self.out.event(match outage {
-                Some(ArchiveOutage { lasted, collecting }) => {
-                    serde_json::json!({"kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":collecting})
+                Some(ArchiveOutage { lasted, collecting, sign_in }) => {
+                    let mut event = serde_json::json!({
+                        "kind":"archive-unreachable","seconds":lasted.as_secs(),"collecting":collecting
+                    });
+                    if let Some(reason) = sign_in {
+                        event["sign_in"] = reason.into();
+                    }
+                    event
                 }
                 None => serde_json::json!({"kind":"archive-reachable"}),
             });
         }
         match outage {
-            Some(ArchiveOutage { collecting: true, .. }) => {
-                self.out.warning(&culprit_model::t!("outbox.archive_unreachable"))
-            }
-            Some(_) => self.out.warning(&culprit_model::t!("outbox.archive_awaited")),
+            Some(outage) => self.out.warning(&archive_outage(&outage)),
             None => self.out.done(&culprit_model::t!("outbox.archive_answers")),
         }
         Ok(())
@@ -561,11 +565,21 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
     }
 }
 
+fn archive_outage(outage: &ArchiveOutage) -> String {
+    match (&outage.sign_in, outage.collecting) {
+        (Some(reason), true) => culprit_model::t!("collector.ready.archive_sign_in", reason = reason.as_str()),
+        (Some(reason), false) => culprit_model::t!("collector.ready.archive_sign_in_awaited", reason = reason.as_str()),
+        (None, true) => culprit_model::t!("outbox.archive_unreachable"),
+        (None, false) => culprit_model::t!("outbox.archive_awaited"),
+    }
+}
+
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
     let mut fields =
         serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail});
-    if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)) {
-        // Only the text names the tables and columns that somebody has to add.
+    let names_columns = error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
+    if names_columns || SignIn::of(error).is_some() {
+        // Only the text names the tables and columns that somebody has to add, or why nobody could sign in.
         fields["message"] = serde_json::json!(error.message);
     }
     error_fields(fields, error)
@@ -721,6 +735,12 @@ mod tests {
         let lacks = DeliveryProblem::UnsupportedSchema.error();
         assert_eq!(delivery_error(None, &lacks)["message"], lacks.message);
         assert!(delivery_error(None, &DeliveryProblem::Transport.error()).get("message").is_none());
+        let signed_out = SignIn::Warehouse.failed(Error::new(culprit_model::error::ErrorCode::AuthFailed, "no token"));
+        let record = delivery_error(None, &signed_out);
+        assert_eq!(
+            (&record["message"], &record["locator"]),
+            (&"no token".into(), &"delivery.warehouse.sign_in".into())
+        );
     }
 
     #[tokio::test]
@@ -749,10 +769,15 @@ mod tests {
         reporter.outbox_full(&full, HeldCaptures { unconfirmed: 2, quarantined: 3 }).unwrap();
         reporter.outbox_unconfirmed(2).unwrap();
         let lasted = std::time::Duration::from_secs(600);
-        reporter.archive(Some(ArchiveOutage { lasted, collecting: true })).unwrap();
+        reporter.archive(Some(ArchiveOutage { lasted, collecting: true, sign_in: None })).unwrap();
         reporter.archive(None).unwrap();
+        let signed_out = ArchiveOutage { lasted, collecting: false, sign_in: Some("no token".into()) };
+        reporter.archive(Some(signed_out.clone())).unwrap();
         let records = read_events(output);
-        assert_eq!(records.len(), 4);
+        assert_eq!(records.len(), 5);
+        assert_eq!((&records[4]["collecting"], &records[4]["sign_in"]), (&false.into(), &"no token".into()));
+        assert!(archive_outage(&signed_out).contains("can't sign in to the archive"));
+        assert!(archive_outage(&signed_out).ends_with("no token"));
         assert_eq!(records[2], serde_json::json!({"kind":"archive-unreachable","seconds":600,"collecting":true}));
         assert_eq!(records[3], serde_json::json!({"kind":"archive-reachable"}));
         assert_eq!(records[0]["kind"], "outbox-full");

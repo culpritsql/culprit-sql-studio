@@ -46,7 +46,7 @@ use crate::collector::{
 use config::*;
 use culprit_core::{evidence::NativeRange, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
-use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
+use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport, sign_in::SignIn};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::FleetSummary;
 use observed::{ArchiveNotice, HealthSources, ObservedReporter};
@@ -219,8 +219,12 @@ async fn start_when_archive_answers<H: SourceHost>(
         match start(runtime, adapters, run).await {
             // Finite work reports its error instead of becoming a service.
             Err(error) if run.max_work.is_none() && unreachable(&error) => {
+                let sign_in = (SignIn::of(&error) == Some(SignIn::Archive)).then(|| error.message.clone());
                 run.observed.delivery(None, Err(error))?;
-                notice.update(&run.observed, Some(ArchiveOutage { lasted: asked.elapsed(), collecting: false }))?;
+                notice.update(
+                    &run.observed,
+                    Some(ArchiveOutage { lasted: asked.elapsed(), collecting: false, sign_in }),
+                )?;
             }
             started => {
                 notice.update(&run.observed, None)?;
@@ -259,7 +263,7 @@ async fn run_configured<H: SourceHost>(
     let outbox = &mut recovered.outbox;
     let backlogs = journals.backlogs();
     let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
-    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), backlogs, delivery.missing_columns(), store);
+    let readers = HealthSources::new(outbox.delivery(), recovery.clone(), backlogs, delivery.obstacles(), store);
     let health = run.observed.health;
     health.initialized()?;
     let background = with_background(

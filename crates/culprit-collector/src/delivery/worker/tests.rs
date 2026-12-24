@@ -5,7 +5,7 @@ use culprit_evidence::{
     delivery::{object_store::state::order_key, recovery::RecoveryOrder},
 };
 use culprit_protocol::DeliveryPhase;
-use std::sync::atomic::Ordering;
+use std::{collections::BTreeSet, sync::atomic::Ordering};
 use tokio::time::{sleep, sleep_until};
 
 const fn secs(seconds: u64) -> Duration {
@@ -206,7 +206,7 @@ async fn nothing_is_sent_until_the_warehouse_has_every_column_and_no_restart_is_
     lacks(&["Findings", "Published.Purpose"]);
     let mut machine = Machine::new(root.path());
     let mut worker = machine.worker(&outbox, &store, &warehouse);
-    let missing = worker.missing_columns();
+    let obstacles = worker.obstacles();
     let reported = std::sync::Mutex::new(vec![]);
     let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
         reported.lock().unwrap().extend(result.err().map(|error| error.message));
@@ -218,19 +218,19 @@ async fn nothing_is_sent_until_the_warehouse_has_every_column_and_no_restart_is_
         sleep(secs(600)).await;
         assert_eq!(sent(), [0, 0, 0]);
         assert!(outbox.is_empty(), "the archive goes on");
-        let text = missing.text().expect("the reason");
+        let text = obstacles.columns().expect("the reason");
         assert!(text.contains("Findings, Published.Purpose"), "{text}");
         let told = std::mem::take(&mut *reported.lock().unwrap());
         assert!((2..=10).contains(&told.len()) && told.iter().all(|told| *told == text), "{told:?}");
         // No answer isn't a new one, so what was missing still is.
         *warehouse.missing.lock().unwrap() = None;
         sleep(secs(300)).await;
-        assert_eq!((sent(), missing.text()), (vec![0, 0, 0], Some(text)));
+        assert_eq!((sent(), obstacles.columns()), (vec![0, 0, 0], Some(text)));
         lacks(&[]);
         sleep(secs(600)).await;
     };
     run_reporting(&mut worker, &report, script).await.0.unwrap();
-    assert_eq!((sent(), missing.text()), (vec![1, 1, 1], None));
+    assert_eq!((sent(), obstacles.columns()), (vec![1, 1, 1], None));
     drop(worker);
     let backlog = machine.analytical.health_reader().backlog().await.unwrap();
     assert_eq!((backlog.pending, backlog.quarantined), (0, 0), "the wait costs no attempts");
@@ -249,7 +249,44 @@ async fn a_warehouse_that_does_not_say_which_columns_it_has_gets_its_ranges() {
     outbox.finish(ranges.clone());
     run(&mut worker, sleep(secs(200))).await.0.unwrap();
     assert!(ranges.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
-    assert_eq!(worker.missing_columns().text(), None);
+    assert_eq!(worker.obstacles().columns(), None);
+}
+
+/// A refused sign-in is no answer of the warehouse, and it is over with the next answer.
+#[tokio::test(start_paused = true)]
+async fn a_failed_sign_in_to_the_warehouse_ends_nothing_and_is_named_until_it_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=6);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let obstacles = worker.obstacles();
+    let told = std::sync::Mutex::new(BTreeSet::new());
+    let report = |_: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        told.lock().unwrap().extend(result.err().map(|error| error.message));
+        Ok(())
+    };
+    let script = async {
+        // At the start nobody can even ask for the columns. Later it happens in the middle of the work.
+        for (step, ranges) in ranges.chunks(3).enumerate() {
+            warehouse.signed_out.store(true, Ordering::SeqCst);
+            outbox.finish(ranges.to_vec());
+            sleep(secs(600)).await;
+            assert_eq!(obstacles.sign_in().as_deref(), Some("no token"), "step {step}");
+            assert!(outbox.is_empty(), "the archive goes on");
+            warehouse.signed_out.store(false, Ordering::SeqCst);
+            sleep(secs(600)).await;
+            assert_eq!((obstacles.sign_in(), obstacles.columns()), (None, None), "step {step}");
+        }
+    };
+    run_reporting(&mut worker, &report, script).await.0.unwrap();
+    assert!(ranges.iter().all(|range| !warehouse.sent(&range.range_id).is_empty()));
+    assert_eq!(*told.lock().unwrap(), BTreeSet::from(["no token".to_owned()]), "the log says why");
+    drop(worker);
+    let backlog = machine.analytical.health_reader().backlog().await.unwrap();
+    assert_eq!((backlog.pending, backlog.quarantined), (0, 0));
 }
 
 /// Without a pause such a range would be due again at once, and the test's clock would never move on.

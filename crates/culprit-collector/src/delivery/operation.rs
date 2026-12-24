@@ -3,6 +3,7 @@ use super::{
     driver::DeliveryPolicy,
     journal::{DeliveryJournal, PendingRange},
 };
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{
     Error, ErrorDetail, Result,
     error::{FailureClass, HttpFailure},
@@ -94,7 +95,9 @@ pub async fn finish<D: RangeDomain>(
             entry.state.retry_at_ms = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
         }
         journal.save(&mut entry).await?;
-        return Err(problem.error().with_diagnostic_from(&error));
+        // The sentence for a store that doesn't answer would hide that nobody asked it.
+        let signed_out = SignIn::of(&error).is_some();
+        return Err(if signed_out { error } else { problem.error().with_diagnostic_from(&error) });
     }
     Ok(entry.status())
 }

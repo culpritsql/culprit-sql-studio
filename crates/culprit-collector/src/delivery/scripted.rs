@@ -23,10 +23,11 @@ use culprit_evidence::{
         pending::PendingRanges,
         receipts::ReceiptPage,
         recovery::*,
+        sign_in::SignIn,
     },
 };
 use culprit_model::{
-    CaptureIdentity, Result,
+    CaptureIdentity, Error, ErrorCode, Result,
     error::{FailureClass, HttpFailure, NamedRule},
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
@@ -322,6 +323,8 @@ pub struct ScriptedWarehouse {
     /// When it refuses every call as one too many, and how many seconds it asks the caller to wait.
     pub busy: Option<(std::ops::Range<Duration>, Option<u32>)>,
     pub refusals: AtomicUsize,
+    /// Nobody can sign in to it, so it isn't asked anything.
+    pub signed_out: AtomicBool,
     /// What its tables lack. None means that it doesn't answer the question.
     pub missing: Mutex<Option<Vec<String>>>,
     started: Instant,
@@ -344,6 +347,7 @@ impl ScriptedWarehouse {
             refused: BTreeSet::new(),
             busy: None,
             refusals: AtomicUsize::new(0),
+            signed_out: AtomicBool::new(false),
             missing: Mutex::new(Some(vec![])),
             started: Instant::now(),
             arrival_ms,
@@ -365,7 +369,12 @@ impl ScriptedWarehouse {
     fn arrived(&self, sent_at: Option<i64>) -> bool {
         sent_at.is_some_and(|at| at + self.arrival_ms <= self.clock())
     }
+    fn sign_in(&self) -> Result<()> {
+        let refused = || SignIn::Warehouse.failed(Error::new(ErrorCode::AuthFailed, "no token"));
+        if self.signed_out.load(Ordering::SeqCst) { Err(refused()) } else { Ok(()) }
+    }
     async fn answer(&self, range_id: &str) -> Result<()> {
+        self.sign_in()?;
         let _open = Call::open(&self.calls, range_id);
         pause(self.slow.get(range_id).copied().unwrap_or(self.call_takes)).await;
         if let Some((_, retry_after_seconds)) =
@@ -399,6 +408,7 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         Ok(())
     }
     async fn missing_columns(&self) -> Result<Vec<String>> {
+        self.sign_in()?;
         self.missing.lock().unwrap().clone().ok_or_else(|| DeliveryProblem::Transport.error())
     }
     async fn dispatch(

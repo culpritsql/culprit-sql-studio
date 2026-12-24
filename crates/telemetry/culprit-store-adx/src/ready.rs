@@ -2,7 +2,8 @@
 use crate::ingestion::{IngestionBatch, IngestionTransport, Payload};
 use async_trait::async_trait;
 use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_evidence::delivery::sign_in::SignIn;
+use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -26,10 +27,10 @@ impl IngestionTransport for ReadyDispatcher {
         // The batch lease survives caller cancellation until the upload has settled.
         tokio::spawn(async move {
             let written = match batch.payload() {
-                Payload::Encoded(encoded) => ready.put_file(batch.key(), encoded.path(), batch.bytes()).await?,
-                Payload::Publication(bytes) => ready.put(batch.key(), bytes.to_vec(), WriteCondition::Absent).await?,
+                Payload::Encoded(encoded) => ready.put_file(batch.key(), encoded.path(), batch.bytes()).await,
+                Payload::Publication(bytes) => ready.put(batch.key(), bytes.to_vec(), WriteCondition::Absent).await,
             };
-            if matches!(written, ObjectWrite::ConditionNotMet) {
+            if matches!(written.map_err(staging)?, ObjectWrite::ConditionNotMet) {
                 verify_existing(ready.as_ref(), batch.key(), batch.bytes(), batch.sha256()).await?;
             }
             Ok(())
@@ -44,7 +45,7 @@ async fn verify_existing(
     expected_bytes: u64,
     expected_sha: &str,
 ) -> Result<()> {
-    let mut object = transport.get(key).await?.ok_or_else(invalid)?;
+    let mut object = transport.get(key).await.map_err(staging)?.ok_or_else(invalid)?;
     if object.bytes != expected_bytes {
         return Err(invalid());
     }
@@ -65,6 +66,22 @@ async fn verify_existing(
     }
     Ok(())
 }
-fn invalid() -> culprit_model::Error {
+/// These files are on their way to the warehouse, so a failed sign-in says nothing about the archive.
+fn staging(error: Error) -> Error {
+    if SignIn::of(&error).is_some() { SignIn::Warehouse.failed(error) } else { error }
+}
+fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeliveryProblem, Error, SignIn, staging};
+
+    #[test]
+    fn a_failed_sign_in_for_a_file_on_its_way_to_the_warehouse_is_not_one_to_the_archive() {
+        let error = staging(SignIn::Archive.failed(Error::internal("no token")));
+        assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Warehouse), "no token"));
+        assert_eq!(SignIn::of(&staging(DeliveryProblem::Transport.error())), None);
+    }
 }

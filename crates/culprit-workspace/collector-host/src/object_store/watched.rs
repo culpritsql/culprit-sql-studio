@@ -1,6 +1,7 @@
 //! The archive's transport, and since when it hasn't answered.
 use super::*;
 use culprit_collector::delivery::recovery::{ArchiveSilence, unreachable};
+use culprit_evidence::delivery::sign_in::SignIn;
 use std::sync::{Mutex, PoisonError};
 use tokio::time::{Duration, Instant};
 
@@ -22,7 +23,8 @@ enum Answer {
     /// The caller dropped the request before its end.
     Dropped,
     Archive,
-    NoArchive,
+    /// With the reason when nobody could sign in to it.
+    NoArchive(Option<String>),
     /// The object isn't there, and the same would be said without an archive.
     NoObject,
 }
@@ -40,19 +42,18 @@ impl Drop for Request<'_> {
         // neither does a slow request while the archive answers another one.
         let waited_since = heard.last_answer.map_or(self.asked, |answer| answer.max(self.asked));
         let gave_up = || now.duration_since(waited_since) >= LONG_WAIT;
-        let silent = match self.answer {
+        let known = heard.silence.as_ref();
+        let since = known.map_or(now, |silence| silence.since);
+        let sign_in = match &self.answer {
             Answer::Archive => {
                 *heard = Heard { last_answer: Some(now), silence: None };
-                false
+                return;
             }
-            Answer::NoArchive => true,
-            Answer::Dropped => gave_up(),
-            Answer::NoObject => false,
+            Answer::NoArchive(sign_in) => sign_in.clone(),
+            Answer::Dropped if gave_up() => known.and_then(|silence| silence.sign_in.clone()),
+            Answer::Dropped | Answer::NoObject => return,
         };
-        if silent {
-            let since = heard.silence.map_or(now, |silence| silence.since);
-            heard.silence = Some(ArchiveSilence { since, last_asked: now });
-        }
+        heard.silence = Some(ArchiveSilence { since, last_asked: now, sign_in });
     }
 }
 
@@ -61,14 +62,14 @@ impl Watched {
         Self { transport, heard: Mutex::default() }
     }
     pub fn silence(&self) -> Option<ArchiveSilence> {
-        self.heard.lock().unwrap_or_else(PoisonError::into_inner).silence
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner).silence.clone()
     }
     async fn ask<T>(&self, answer: impl Future<Output = Result<T>>, meaning: impl Fn(&T) -> Answer) -> Result<T> {
         let mut request = Request { heard: &self.heard, asked: Instant::now(), answer: Answer::Dropped };
         let answer = answer.await;
         request.answer = match &answer {
             Ok(object) => meaning(object),
-            Err(error) if unreachable(error) => Answer::NoArchive,
+            Err(error) if unreachable(error) => Answer::NoArchive(SignIn::of(error).map(|_| error.message.clone())),
             Err(_) => Answer::Archive,
         };
         answer
@@ -83,7 +84,7 @@ impl ObjectReadTransport for Watched {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let meaning = |object: &Option<ObjectRead>| match object {
             Some(_) => Answer::Archive,
-            None if key == ROOT_KEY => Answer::NoArchive,
+            None if key == ROOT_KEY => Answer::NoArchive(None),
             None => Answer::NoObject,
         };
         self.ask(self.transport.get(key), meaning).await
@@ -103,6 +104,7 @@ impl ObjectTransport for Watched {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::{Error, ErrorCode};
     use std::sync::atomic::{AtomicU8, Ordering};
 
     /// Answers with an object or without one, with an error, or never.
@@ -112,6 +114,7 @@ mod tests {
     const REFUSES: u8 = 1;
     const HANGS: u8 = 2;
     const DAMAGED: u8 = 3;
+    const SIGNED_OUT: u8 = 5;
 
     #[async_trait]
     impl ObjectReadTransport for Archive {
@@ -121,6 +124,7 @@ mod tests {
                 MISSES => Ok(None),
                 REFUSES => Err(transport_error()),
                 HANGS => std::future::pending().await,
+                SIGNED_OUT => Err(SignIn::Archive.failed(Error::new(ErrorCode::AuthFailed, "no token"))),
                 _ => Err(integrity()),
             }
         }
@@ -166,6 +170,30 @@ mod tests {
         assert!(watched.silence().is_some(), "without its root there is no archive");
         watched.get("key").await.unwrap();
         assert!(watched.silence().is_some(), "without an archive this object is missing as well");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_sign_in_is_no_answer_and_names_its_reason_until_something_else_is_known() {
+        let archive = Arc::new(Archive(AtomicU8::new(ANSWERS)));
+        let watched = Watched::new(archive.clone());
+        let set = |state| archive.0.store(state, Ordering::SeqCst);
+        let reason = || watched.silence().map(|silence| silence.sign_in);
+        watched.get("key").await.unwrap();
+
+        set(SIGNED_OUT);
+        watched.put("key", vec![], WriteCondition::Absent).await.err().unwrap();
+        assert_eq!(reason(), Some(Some("no token".into())), "the archive wasn't asked at all");
+        set(HANGS);
+        tokio::time::timeout(Duration::from_secs(30), watched.get("key")).await.err().unwrap();
+        assert_eq!(reason(), Some(Some("no token".into())), "nothing new is known");
+        set(REFUSES);
+        watched.get("key").await.err().unwrap();
+        assert_eq!(reason(), Some(None), "now it is the archive that doesn't answer");
+        set(SIGNED_OUT);
+        watched.get("key").await.err().unwrap();
+        set(ANSWERS);
+        watched.get("key").await.unwrap();
+        assert_eq!(reason(), None);
     }
 
     #[tokio::test(start_paused = true)]

@@ -2,7 +2,7 @@
 
 use super::restore::Backlogs;
 use crate::collector::{
-    delivery::{columns::MissingColumns, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
+    delivery::{columns::Obstacles, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
     health::CollectorHealth,
     outbox::{OutboxDelivery, RefusedDiagnoses},
     service::{ArchiveOutage, ServiceReporter},
@@ -27,7 +27,7 @@ pub(super) struct ArchiveNotice {
 }
 impl ArchiveNotice {
     pub fn update(&mut self, observed: &ObservedReporter<'_>, outage: Option<ArchiveOutage>) -> Result<()> {
-        observed.health.archive(outage.map(|outage| outage.lasted))?;
+        observed.health.archive(outage.as_ref())?;
         let known = match self.told {
             Some(at) => outage.is_some() && at.elapsed() < REMINDER,
             None => outage.is_none(),
@@ -35,7 +35,7 @@ impl ArchiveNotice {
         if known {
             return Ok(());
         }
-        self.told = outage.map(|_| tokio::time::Instant::now());
+        self.told = outage.is_some().then(tokio::time::Instant::now);
         observed.delegate.archive(outage)
     }
 }
@@ -103,7 +103,7 @@ pub(super) struct HealthSources {
     outbox: OutboxDelivery,
     recovery: Arc<ObjectRecoveryStore>,
     backlogs: Backlogs,
-    columns: MissingColumns,
+    obstacles: Obstacles,
     store: &'static str,
 }
 
@@ -112,10 +112,10 @@ impl HealthSources {
         outbox: OutboxDelivery,
         recovery: Arc<ObjectRecoveryStore>,
         backlogs: Backlogs,
-        columns: MissingColumns,
+        obstacles: Obstacles,
         store: &'static str,
     ) -> Self {
-        Self { outbox, recovery, backlogs, columns, store }
+        Self { outbox, recovery, backlogs, obstacles, store }
     }
 
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
@@ -124,7 +124,11 @@ impl HealthSources {
         let (mut archive, mut refusals) = (ArchiveNotice::default(), RefusalNotice::default());
         while !cancellation.is_cancelled() {
             let silence = self.recovery.silence();
-            let outage = silence.map(|silence| ArchiveOutage { lasted: silence.since.elapsed(), collecting: true });
+            let outage = silence.map(|silence| ArchiveOutage {
+                lasted: silence.since.elapsed(),
+                collecting: true,
+                sign_in: silence.sign_in,
+            });
             archive.update(observed, outage)?;
             let status = self.outbox.status(1, None).await?;
             if status.unconfirmed_sources > 0 && status.unconfirmed_sources != unconfirmed {
@@ -148,7 +152,8 @@ impl HealthSources {
                 observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
             }
             health.archive_backlog(self.backlogs.archive.backlog().await?)?;
-            health.missing_columns(self.columns.text())?;
+            health.missing_columns(self.obstacles.columns())?;
+            health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;
             health.backlog(self.store, self.backlogs.analytical.backlog().await?, self.recovery.undelivered())?;
             tokio::select! {
                 biased;

@@ -127,3 +127,30 @@ async fn a_missing_container_delays_the_diagnoses_and_ends_none_of_them() {
         .await;
     shard.assert_diagnosed(until, &[]).await;
 }
+
+/// The identity service is away, and the archive isn't.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_to_the_archive_that_fails_for_ten_minutes_stops_no_read_and_loses_nothing() {
+    let shard = shard().await;
+    let until = shard
+        .during(async {
+            shard.goes_on().await;
+            shard.archive.signs_in(false);
+            for _ in 0..3 {
+                shard.goes_on().await;
+            }
+            let outage = shard.log.outages.lock().unwrap().last().cloned().flatten().expect("it counts as silent");
+            assert_eq!((outage.collecting, outage.sign_in.as_deref()), (true, Some("no token")));
+            shard.archive.signs_in(true);
+            let until = Instant::now();
+            for _ in 0..3 {
+                shard.goes_on().await;
+            }
+            until
+        })
+        .await;
+    assert_eq!(shard.log.outages.lock().unwrap().last(), Some(&None), "it answers again");
+    let left = Outbox::inspect(&shard.config.state.join("outbox"), 1, None).await.unwrap().captures;
+    assert!(left < 10, "{left} captures are left in the queue");
+    shard.assert_diagnosed(until, &[]).await;
+}

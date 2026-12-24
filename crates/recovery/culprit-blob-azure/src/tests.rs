@@ -3,6 +3,7 @@ use culprit_evidence::delivery::object_store::{
     bridge::DOWNLOAD_CHUNK_BYTES,
     transport::{ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition},
 };
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error_detail::DeliveryProblem;
 use std::{
     io::{Read, Write},
@@ -52,6 +53,26 @@ fn production_endpoint_cannot_redirect_credentials_to_an_arbitrary_host_or_path(
         let mut value = config.clone();
         value.container = container.into();
         assert!(value.endpoint().is_err());
+    }
+}
+
+struct SignedOut;
+#[async_trait::async_trait]
+impl culprit_auth::BearerTokenProvider for SignedOut {
+    async fn bearer_token(&self, _: &str) -> culprit_model::Result<culprit_model::Secret> {
+        Err(culprit_model::Error::new(culprit_model::ErrorCode::AuthFailed, "no token"))
+    }
+}
+#[tokio::test]
+async fn a_failed_sign_in_is_an_outage_that_names_its_reason_for_reads_and_writes() {
+    let config =
+        AzureBlobConfig { account: "myaccount".into(), container: "private-recovery".into(), prefix: "one".into() };
+    let transport = super::AzureBlobTransport::new(config, Arc::new(SignedOut)).unwrap();
+    let read = transport.get("state.json").await.err().unwrap();
+    let written = transport.put("state.json", b"{}".to_vec(), WriteCondition::Absent).await.err().unwrap();
+    for error in [read, written] {
+        assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Archive), "no token"));
+        assert_eq!(typed(error), DeliveryProblem::Transport);
     }
 }
 

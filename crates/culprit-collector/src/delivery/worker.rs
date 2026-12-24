@@ -1,6 +1,6 @@
 //! Native archiving and analytical delivery own separate progress journals and independent I/O futures.
 use super::archive_worker::ArchiveWorker;
-use super::columns::{ColumnCheck, MissingColumns};
+use super::columns::{ColumnCheck, Obstacles};
 use super::committed_cache::CommittedRangeCache;
 use super::driver::DeliveryDriver;
 use super::driver::DeliveryPolicy;
@@ -18,7 +18,7 @@ use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
-use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -96,8 +96,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         })
     }
     /// For whoever reports why nothing is sent.
-    pub fn missing_columns(&self) -> MissingColumns {
-        self.analytical.columns.missing()
+    pub fn obstacles(&self) -> Obstacles {
+        self.analytical.columns.obstacles().clone()
     }
     pub async fn run(&mut self, cancellation: &CancellationToken, report: &ReportDelivery<'_>) -> Result<()> {
         self.run_by(&|| crate::clock::now().timestamp_millis(), cancellation, report).await
@@ -265,6 +265,12 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
             .await;
         let ended = super::operation::after_elapsed(now, started);
         self.queue.lock().await.heed(&before.range_id, &result, ended, self.policy);
+        match &result {
+            // The step before the first transfer asks nobody.
+            Ok(entry) if entry.phase == DeliveryPhase::DispatchPending => {}
+            Ok(_) => self.columns.obstacles().answered(),
+            Err(error) => self.columns.obstacles().failed(error),
+        }
         let error = result.as_ref().err().filter(|error| fatal(error)).cloned();
         report.emit(Some(before), result)?;
         error.map_or(Ok(()), Err)

@@ -55,7 +55,7 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         outbox: outbox.delivery(),
         recovery: Arc::new(ObjectRecoveryStore::create(archive, contract()).await.unwrap()),
         backlogs: Backlogs { archive: journal("archive"), analytical: journal("analytical") },
-        columns: MissingColumns::known("Published.Purpose"),
+        obstacles: Obstacles::missing("Published.Purpose"),
         store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();

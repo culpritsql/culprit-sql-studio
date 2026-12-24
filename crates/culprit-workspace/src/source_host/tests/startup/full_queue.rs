@@ -6,7 +6,8 @@ use culprit_admission::SourceGate;
 use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
-use culprit_model::ErrorCode;
+use culprit_evidence::delivery::sign_in::SignIn;
+use culprit_model::{Error, ErrorCode};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::capture::{self, SourceFactory};
 use culprit_native_collector::collector::{
@@ -28,11 +29,15 @@ struct HeldUploads {
     blobs: Arc<MemoryBlobs>,
     released: Arc<AtomicBool>,
     silent: Arc<AtomicBool>,
+    signed_out: Arc<AtomicBool>,
     refused: Arc<tokio::sync::Notify>,
 }
 
 impl HeldUploads {
     fn answer(&self) -> Result<()> {
+        if self.signed_out.load(Ordering::SeqCst) {
+            return Err(SignIn::Archive.failed(Error::new(ErrorCode::AuthFailed, "no token")));
+        }
         if self.silent.load(Ordering::SeqCst) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
     }
 }
@@ -68,6 +73,7 @@ struct Progress {
     unconfirmed: std::sync::Mutex<Vec<u32>>,
     /// Every change: whether databases are read without the archive, or none when it answers.
     archive: std::sync::Mutex<Vec<Option<bool>>>,
+    sign_in: std::sync::Mutex<Option<String>>,
 }
 
 impl ServiceReporter for Progress {
@@ -88,7 +94,10 @@ impl ServiceReporter for Progress {
         Ok(())
     }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
-        self.archive.lock().unwrap().push(outage.map(|outage| outage.collecting));
+        self.archive.lock().unwrap().push(outage.as_ref().map(|outage| outage.collecting));
+        if let Some(reason) = outage.and_then(|outage| outage.sign_in) {
+            *self.sign_in.lock().unwrap() = Some(reason);
+        }
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
@@ -321,6 +330,16 @@ async fn a_queue_full_of_undiagnosed_samples_starts_no_read_and_empties_itself()
 /// come back later after every try.
 #[tokio::test]
 async fn a_start_without_an_archive_reads_nothing_and_goes_on_when_it_answers() {
+    start_without_archive(|archive| &archive.silent, None).await;
+}
+
+/// The archive is there, but the identity service gives nobody a token for it.
+#[tokio::test]
+async fn a_start_without_a_sign_in_reads_nothing_and_goes_on_when_it_works() {
+    start_without_archive(|archive| &archive.signed_out, Some("no token")).await;
+}
+
+async fn start_without_archive(fault: impl Fn(&HeldUploads) -> &AtomicBool, sign_in: Option<&str>) {
     let root = tempfile::tempdir().unwrap();
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
@@ -334,7 +353,7 @@ async fn a_start_without_an_archive_reads_nothing_and_goes_on_when_it_answers() 
         .with_credentials(Arc::new(LocalProfiles::default()))
         .unwrap();
     runtime.initialize(&config).await.unwrap();
-    archive.silent.store(true, Ordering::SeqCst);
+    fault(&archive).store(true, Ordering::SeqCst);
 
     let (progress, cancellation) = (Progress::default(), CancellationToken::new());
     let finite = runtime.run(&config, SourceMode::Collect, &cancellation, Some(1), &progress).await;
@@ -345,7 +364,8 @@ async fn a_start_without_an_archive_reads_nothing_and_goes_on_when_it_answers() 
     let collected = async {
         until(|| async { *progress.archive.lock().unwrap() == [Some(false)] }).await;
         assert_eq!(service.fixture.opens(), 0);
-        archive.silent.store(false, Ordering::SeqCst);
+        assert_eq!(progress.sign_in.lock().unwrap().as_deref(), sign_in);
+        fault(&archive).store(false, Ordering::SeqCst);
         until(|| async { progress.collected.load(Ordering::SeqCst) > 0 }).await;
         cancellation.cancel();
     };

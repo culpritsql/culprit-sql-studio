@@ -1,9 +1,11 @@
 use super::{MAX_PARALLEL_DELIVERIES, QueuedDispatcher, Resources, http, ingestion_endpoint};
 use crate::{authentication::TokenProvider, client::AdxConfig};
 use async_trait::async_trait;
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{
-    Result,
+    Error, ErrorCode, Result,
     error::{FailureClass, HttpFailure},
+    error_detail::DeliveryProblem,
 };
 use serde_json::{Value, json};
 use std::{
@@ -20,6 +22,21 @@ impl TokenProvider for Tokens {
         self.0.lock().unwrap().push(resource.into());
         Ok("synthetic-bearer-canary".into())
     }
+}
+struct SignedOut;
+#[async_trait]
+impl TokenProvider for SignedOut {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
+        Err(Error::new(ErrorCode::AuthFailed, "no token"))
+    }
+}
+#[tokio::test]
+async fn a_failed_sign_in_is_an_outage_of_the_warehouse_that_names_its_reason() {
+    // Nothing listens there, and nothing is sent.
+    let service = http::Service::fixture("http://127.0.0.1:1".into(), Arc::new(SignedOut));
+    let error = service.execute(|_, _, _| Ok(())).await.unwrap_err();
+    assert_eq!((SignIn::of(&error), error.message.as_str()), (Some(SignIn::Warehouse), "no token"));
+    assert_eq!(error.detail, DeliveryProblem::Transport.error().detail);
 }
 fn query() -> AdxConfig {
     AdxConfig { endpoint: "https://cluster.westeurope.kusto.windows.net".into(), database: "db".into() }

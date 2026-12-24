@@ -53,6 +53,7 @@ reason_codes! {
     ReadsLate, "reads-late", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
+    WarehouseSignIn, "warehouse-sign-in", false;
     ColumnsMissing, "columns-missing", false;
     DeliveryBehind, "delivery-behind", false;
     DeliverySetAside, "delivery-set-aside", false;
@@ -104,15 +105,25 @@ impl State {
         match self.archive_silent_since {
             Some(since) if self.initialized => {
                 let waited = format::duration(now.saturating_duration_since(since).as_millis() as f64);
-                let text = t!("collector.ready.archive_silent", waited = waited);
+                let text = match &self.archive_sign_in {
+                    Some(reason) => t!("collector.ready.archive_sign_in", reason = reason.as_str()),
+                    None => t!("collector.ready.archive_silent", waited = waited),
+                };
                 reasons.push(Reason::new(ReasonCode::ArchiveSilent, text));
             }
             // Without the archive's lease another collector could be reading the same databases.
-            Some(_) => reasons.push(Reason::new(ReasonCode::ArchiveAwaited, t!("collector.ready.archive_awaited"))),
+            Some(_) => {
+                let text = match &self.archive_sign_in {
+                    Some(reason) => t!("collector.ready.archive_sign_in_awaited", reason = reason.as_str()),
+                    None => t!("collector.ready.archive_awaited"),
+                };
+                reasons.push(Reason::new(ReasonCode::ArchiveAwaited, text));
+            }
             None if self.initialized => {}
             None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
         }
         reasons.extend(self.outbox_reasons(now));
+        reasons.extend(self.warehouse_sign_in.clone().map(|text| Reason::new(ReasonCode::WarehouseSignIn, text)));
         reasons.extend(self.missing_columns.clone().map(|text| Reason::new(ReasonCode::ColumnsMissing, text)));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));

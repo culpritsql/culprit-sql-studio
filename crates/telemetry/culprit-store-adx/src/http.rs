@@ -5,6 +5,7 @@ use crate::authentication::kusto_origin;
 use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
+use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
 use ring::rand::SecureRandom;
@@ -82,7 +83,9 @@ impl Service {
     ) -> Result<T> {
         let permit =
             Arc::new(self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?);
-        let token = self.credential.bearer_token(self.audience(&permit).await?.resource()).await?;
+        let audience = self.audience(&permit).await?;
+        let token = self.credential.bearer_token(audience.resource()).await;
+        let token = token.map_err(|cause| SignIn::Warehouse.failed(cause))?;
         let origin = self.origin.clone();
         let https_only = self.https_only;
         tokio::task::spawn_blocking(move || {

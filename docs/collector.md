@@ -2551,7 +2551,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | Reason | `/ready` | Meaning |
 |---|---|---|
 | `starting` | 503 | The collector checks its saved state and its configuration. |
-| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. Only the archive can confirm that no other collector owns these databases. |
+| `archive-awaited` | 503 | The collector is starting, and the archive doesn't answer. Only the archive can confirm that no other collector owns these databases. The text says so when the collector can't sign in to the archive, and why. |
 | `outbox-unread` | 503 | The outbox couldn't be read for 30 seconds. |
 | `read-unconfirmed` | 503 | The collector only delivers, and a capture's read may still run on its server. Nobody asks that server, so an operator has to. |
 | `group-needs-operator` | 503 | An earlier read of this group may still run, and the collector can't find out. |
@@ -2565,7 +2565,8 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
-| `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
+| `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
+| `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
 | `columns-missing` | 200 | The warehouse lacks a table or a column that delivery writes, or the ClickHouse user has no right on that table, so nothing is sent. The text names them. Reads and the archive go on. Delivery asks again after at most five minutes, so add them or grant the right, and leave the collector running. |
 | `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
 | `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
@@ -2616,6 +2617,11 @@ seconds so far, again every ten minutes, and `archive-reachable` at the next ans
 reads no database, because only the archive can confirm that no other collector owns them. It stays up, tries again
 every five seconds, reports the event with `collecting` set to `false`, and `/ready` gives
 the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
+
+A failed sign-in to the archive or to the warehouse has the same effect as a store that doesn't answer: nothing ends,
+and the collector tries again. The log and `/ready` name the reason, and the event `archive-unreachable` has it as
+`sign_in`. An outage of the identity service ends by itself. Something that is wrong for good, for example a missing
+token file, stays there until somebody corrects it.
 
 A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
 in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at

@@ -145,7 +145,7 @@ mod tests {
         let worker = tokio::spawn(async move { server.run(&ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
-        health.archive(Some(Duration::from_secs(90))).unwrap();
+        health.archive(Some(&crate::health::tests::outage(None))).unwrap();
         assert!(get(address, "/ready").await.contains("\r\n\r\nnot ready\narchive-awaited: "));
         assert!(get(address, "/metrics").await.contains("culprit_collector_archive_silent_seconds 90\n"));
         health.initialized().unwrap();
