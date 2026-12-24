@@ -20,7 +20,7 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         })
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
-        <dyn crate::NativeReplication>::for_engine(engine).owns_database_source()
+        <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()
     }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,

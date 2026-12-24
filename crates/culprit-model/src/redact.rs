@@ -1,8 +1,6 @@
 //! What a shared copy of a model value says. A name is shown without a password in it, by [`without_secrets`]. A value
 //! from a query or a table is left out, or has a label from [`HiddenValues`].
 
-use std::collections::BTreeMap;
-
 use crate::Result;
 use crate::error_detail::CollectionStop;
 use crate::identity::{
@@ -110,15 +108,19 @@ pub fn redact_resource_counters(
     }
     for sample in &mut samples {
         redact_counter_set(sample)?;
-        for (name, value) in &mut sample.properties {
-            if known_property(name) {
-                hide_secrets([value]);
-            } else {
-                *value = REDACTED_PLACEHOLDER.into();
-            }
-        }
+        hide_unknown_properties(sample, &known_property);
     }
     samples.iter().all(NativeCounterSet::is_valid).then_some(samples).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+fn hide_unknown_properties(sample: &mut NativeCounterSet, known_property: impl Fn(&str) -> bool) {
+    for (name, value) in &mut sample.properties {
+        if known_property(name) {
+            hide_secrets([value]);
+        } else {
+            *value = REDACTED_PLACEHOLDER.into();
+        }
+    }
 }
 
 /// Takes the passwords out of every name of a counter set. The caller decides about the values of its properties.
@@ -152,19 +154,16 @@ pub fn redact_counter_set(sample: &mut NativeCounterSet) -> Result<()> {
     Ok(())
 }
 
-pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample) -> Result<()> {
+/// Shows a replica as its engine reported it. Only a property that the engine's readers write shows its value.
+pub fn redact_native_replication_sample(
+    sample: &mut NativeReplicationSample,
+    known_property: impl Fn(&str) -> bool,
+) -> Result<()> {
     if !sample.is_valid() {
         return Err(CollectionStop::InvalidPage.error());
     }
     redact_counter_set(&mut sample.measurements)?;
-    for (name, value) in &mut sample.measurements.properties {
-        let public = value.is_empty() || public_replication_property(name, value) == Some(true);
-        if public || named_replication_property(name) {
-            hide_secrets([value]);
-        } else {
-            *value = REDACTED_PLACEHOLDER.into();
-        }
-    }
+    hide_unknown_properties(&mut sample.measurements, known_property);
     if let Some(session) = &mut sample.session {
         hide_secrets([&mut session.id, &mut session.generation]);
     }
@@ -174,162 +173,6 @@ pub fn redact_native_replication_sample(sample: &mut NativeReplicationSample) ->
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(())
-}
-
-/// Names, addresses, files and states of the replicas themselves, which the engine reports as text.
-fn named_replication_property(name: &str) -> bool {
-    matches!(
-        name,
-        "name"
-            | "slot_name"
-            | "active_pid"
-            | "database"
-            | "database_oid"
-            | "read_database_oid"
-            | "plugin"
-            | "channel"
-            | "source_host"
-            | "source_uuid"
-            | "source_log_file"
-            | "relay_source_log_file"
-            | "relay_log_file"
-            | "until_log_file"
-            | "replicate_do_db"
-            | "replicate_ignore_db"
-            | "replicate_do_table"
-            | "replicate_ignore_table"
-            | "replicate_wild_do_table"
-            | "replicate_wild_ignore_table"
-            | "replicate_ignore_server_ids"
-            | "replicate_rewrite_db"
-            | "replicate_do_domain_ids"
-            | "replicate_ignore_domain_ids"
-            | "io_state"
-            | "sql_running_state"
-            | "sql_state"
-    )
-}
-
-fn public_replication_property(name: &str, value: &str) -> Option<bool> {
-    Some(match name {
-        "kind" => matches!(value, "sender" | "standby" | "slot"),
-        "slot_type" => matches!(value, "logical" | "physical"),
-        "state" => matches!(value, "startup" | "catchup" | "streaming" | "backup" | "stopping"),
-        "sync_state" => matches!(value, "async" | "potential" | "sync" | "quorum"),
-        "wal_status" => matches!(value, "reserved" | "extended" | "unreserved" | "lost"),
-        "invalidation_reason" => {
-            matches!(value, "wal_removed" | "rows_removed" | "wal_level_insufficient" | "idle_timeout")
-        }
-        "receiver" => matches!(value, "startup" | "streaming" | "waiting" | "restarting" | "stopping" | "stopped"),
-        "replay_pause_state" => matches!(value, "not paused" | "pause requested" | "paused"),
-        "io_running" | "sql_running" => matches!(value, "Yes" | "No" | "Connecting"),
-        "until_condition" => matches!(
-            value,
-            "None" | "Source" | "Master" | "Relay" | "SQL_BEFORE_GTIDS" | "SQL_AFTER_GTIDS" | "SQL_AFTER_MTS_GAPS"
-        ),
-        "using_gtid" => matches!(value, "No" | "Current_Pos" | "Slave_Pos"),
-        "parallel_mode" => matches!(value, "none" | "minimal" | "conservative" | "optimistic" | "aggressive"),
-        "active"
-        | "logical"
-        | "failover"
-        | "synced"
-        | "temporary"
-        | "two_phase"
-        | "conflicting"
-        | "streaming_configured"
-        | "replay_paused"
-        | "replay_pause_requested"
-        | "read_standby"
-        | "full_visibility" => {
-            matches!(value, "true" | "false")
-        }
-        "xmin" | "catalog_xmin" | "backend_xmin" | "sync_priority" | "receive_start_tli" | "received_tli"
-        | "server_version_num" => !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()),
-        "restart_lsn"
-        | "confirmed_flush_lsn"
-        | "sent_lsn"
-        | "write_lsn"
-        | "flush_lsn"
-        | "replay_lsn"
-        | "receive_lsn"
-        | "current_lsn"
-        | "two_phase_at"
-        | "receive_start_lsn"
-        | "receiver_received_lsn"
-        | "written_lsn"
-        | "flushed_lsn"
-        | "latest_end_lsn" => wal_lsn_position(value),
-        "backend_start"
-        | "reply_time"
-        | "inactive_since"
-        | "last_replay_commit_at"
-        | "last_msg_send_time"
-        | "last_msg_receipt_time"
-        | "latest_end_time"
-        | "observed_at" => crate::parse_utc_instant(value).is_ok(),
-        "io_error_at_without_offset"
-        | "sql_error_at_without_offset"
-        | "source_last_event_at_without_offset"
-        | "applied_last_event_at_without_offset" => local_clock(value),
-        "write_lag" | "flush_lag" | "replay_lag" => interval(value),
-        "behind_native"
-        | "kept_native"
-        | "safe_wal_size_native"
-        | "lag_s_native"
-        | "write_lag_s_native"
-        | "flush_lag_s_native"
-        | "inactive_s_native"
-        | "since_replay_native"
-        | "delay_s_native" => value.parse::<f64>().is_ok_and(f64::is_finite),
-        "column_availability" => visibility(value, COLUMN_AVAILABILITY),
-        "replay_pause_access" => visibility(value, &["paused", "requested", "state"]),
-        "withheld_fields" => value.split(',').all(named_replication_property),
-        _ => return None,
-    })
-}
-
-const COLUMN_AVAILABILITY: &[&str] = &[
-    "reply_time",
-    "wal_status",
-    "safe_wal_size",
-    "two_phase",
-    "two_phase_at",
-    "conflicting",
-    "inactive_since",
-    "invalidation_reason",
-    "failover",
-    "synced",
-    "receiver_received_lsn",
-    "written_lsn",
-    "flushed_lsn",
-    "replay_pause_state",
-];
-
-fn visibility(value: &str, fields: &[&str]) -> bool {
-    serde_json::from_str::<BTreeMap<String, serde_json::Value>>(value).is_ok_and(|values| {
-        values.iter().all(|(name, value)| fields.contains(&name.as_str()) && (value.is_boolean() || value.is_null()))
-    })
-}
-
-fn wal_lsn_position(value: &str) -> bool {
-    value.split_once('/').is_some_and(|(high, low)| {
-        [high, low]
-            .into_iter()
-            .all(|part| (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    })
-}
-
-fn local_clock(value: &str) -> bool {
-    matches!(crate::time::parse_clock(value), Some(crate::time::Clock::Local(_)))
-        // MySQL dates a replication error as `YYMMDD`.
-        || chrono::NaiveDateTime::parse_from_str(value, "%y%m%d %H:%M:%S").is_ok()
-        || matches!(value, "000000 00:00:00" | "0000-00-00 00:00:00")
-}
-
-fn interval(value: &str) -> bool {
-    let scalar = value.replace(" days ", " ").replace(" day ", " ");
-    scalar.contains(':')
-        && scalar.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b':' | b'.' | b' ' | b'-' | b'+'))
 }
 
 pub type MeasuredResourceSample<Role> =
@@ -455,6 +298,8 @@ pub fn redact_table_storage_partitions(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::i18n::MessageValue;
     use crate::identity::{BaselinePurpose, NativeActivityIdentity};
@@ -556,7 +401,7 @@ mod tests {
         repl.session = Some(NativeActivityIdentity { id: "9001".into(), generation: "2026-01-01T00:00:00Z".into() });
         repl.slot_name = Some("private_slot".into());
 
-        redact_native_replication_sample(&mut repl).unwrap();
+        redact_native_replication_sample(&mut repl, |name| name != "unvouched").unwrap();
         assert_eq!(repl.measurements.properties.get("state").map(String::as_str), Some("streaming"));
         assert_eq!(repl.measurements.properties.get("sent_lsn").map(String::as_str), Some("0/16B3748"));
         assert_eq!(repl.measurements.properties.get("active_pid").map(String::as_str), Some("9001"));

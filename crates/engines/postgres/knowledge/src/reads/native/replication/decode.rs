@@ -1,5 +1,6 @@
 //! Retain source-native positions and clocks exactly; measurements never create a consumer or source owner.
 use super::*;
+use crate::replication::{PROPERTIES, native_property};
 
 pub fn decode(row: &Row) -> Result<ReplicationPoint> {
     let source = text(row, "native_source")?;
@@ -7,69 +8,7 @@ pub fn decode(row: &Row) -> Result<ReplicationPoint> {
     validate_source(&source, &values)?;
     let mut identity = NativeIdentity::new(&source).qualified("native_id", text(row, "native_id")?);
     let mut properties = BTreeMap::new();
-    for name in [
-        "kind",
-        "name",
-        "slot_type",
-        "active",
-        "database",
-        "database_oid",
-        "xmin",
-        "catalog_xmin",
-        "restart_lsn",
-        "confirmed_flush_lsn",
-        "wal_status",
-        "invalidation_reason",
-        "failover",
-        "synced",
-        "backend_start",
-        "active_pid",
-        "slot_name",
-        "backend_xmin",
-        "state",
-        "sync_state",
-        "logical",
-        "sent_lsn",
-        "write_lsn",
-        "flush_lsn",
-        "replay_lsn",
-        "receive_lsn",
-        "receiver",
-        "streaming_configured",
-        "current_lsn",
-        "sync_priority",
-        "reply_time",
-        "write_lag",
-        "flush_lag",
-        "replay_lag",
-        "plugin",
-        "temporary",
-        "two_phase",
-        "two_phase_at",
-        "conflicting",
-        "inactive_since",
-        "last_replay_commit_at",
-        "receive_start_lsn",
-        "receive_start_tli",
-        "receiver_received_lsn",
-        "written_lsn",
-        "flushed_lsn",
-        "received_tli",
-        "last_msg_send_time",
-        "last_msg_receipt_time",
-        "latest_end_lsn",
-        "latest_end_time",
-        "replay_paused",
-        "replay_pause_requested",
-        "replay_pause_state",
-        "replay_pause_access",
-        "column_availability",
-        "server_version_num",
-        "read_database_oid",
-        "read_standby",
-        "observed_at",
-        "full_visibility",
-    ] {
+    for &name in PROPERTIES {
         let Some(value) = values.get(name).filter(|value| !value.is_null()) else { continue };
         let value = match value {
             Value::String(value) => value.clone(),
@@ -104,7 +43,7 @@ pub fn decode(row: &Row) -> Result<ReplicationPoint> {
             if !valid {
                 return Err(invalid());
             }
-            properties.insert(format!("{name}_native"), value.clone());
+            properties.insert(native_property(name), value.clone());
             continue;
         }
         let value = if integer {

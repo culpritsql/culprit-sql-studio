@@ -29,6 +29,7 @@ struct SnapshotShare<'a> {
     original: &'a Snapshot,
     profile: &'static culprit_model::Profile,
     redaction: &'a dyn NativeSnapshotRedaction,
+    replication_property: Option<fn(&str) -> bool>,
     wait_rules: &'static culprit_protocol::wait_semantics::WaitRules,
     partition: Option<PartitionPolicy>,
     /// The database, schemas, tables, columns and indexes of the scan.
@@ -52,6 +53,7 @@ impl<'a> SnapshotShare<'a> {
             original,
             profile,
             redaction: native.snapshot_redaction(),
+            replication_property: native.replication().known_property(),
             wait_rules: native.wait_rules(),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
             names: names(original),

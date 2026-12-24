@@ -8,7 +8,10 @@ use culprit_model::hide_secrets;
 use culprit_model::redact::{public, redact_native_replication_sample};
 use culprit_protocol::ObservationReadContext;
 
-pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<ReplicationSnapshot>> {
+pub(super) fn redact(
+    mut read: Box<ReplicationSnapshot>,
+    known_property: impl Fn(&str) -> bool,
+) -> Result<Box<ReplicationSnapshot>> {
     if !read.is_valid_read(false) {
         return Err(CollectionStop::InvalidPage.error());
     }
@@ -31,7 +34,7 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
         hide_secrets([&mut row.source]);
         match &mut row.fact {
             ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,
-            ReplicationFact::Native(sample) => redact_native_replication_sample(sample)?,
+            ReplicationFact::Native(sample) => redact_native_replication_sample(sample, &known_property)?,
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())

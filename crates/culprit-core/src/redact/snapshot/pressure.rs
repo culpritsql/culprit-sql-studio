@@ -124,7 +124,7 @@ impl SnapshotShare<'_> {
             |native| &mut native.replication,
             crate::source_id::REPLICATION,
             culprit_model::message!("view.replication.invalid"),
-            replication::redact,
+            |read| replication::redact(read, |name| self.replication_property.is_some_and(|known| known(name))),
         );
     }
 }

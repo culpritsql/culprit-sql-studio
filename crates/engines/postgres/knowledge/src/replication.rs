@@ -37,6 +37,81 @@ pub const COUNTERS: &[(&str, CounterUnit, bool)] = &[
     ("delay_s", CounterUnit::Seconds, false),
 ];
 
+/// What a row says about its sender, slot or standby beside the counters.
+pub const PROPERTIES: &[&str] = &[
+    "kind",
+    "name",
+    "slot_type",
+    "active",
+    "database",
+    "database_oid",
+    "xmin",
+    "catalog_xmin",
+    "restart_lsn",
+    "confirmed_flush_lsn",
+    "wal_status",
+    "invalidation_reason",
+    "failover",
+    "synced",
+    "backend_start",
+    "active_pid",
+    "slot_name",
+    "backend_xmin",
+    "state",
+    "sync_state",
+    "logical",
+    "sent_lsn",
+    "write_lsn",
+    "flush_lsn",
+    "replay_lsn",
+    "receive_lsn",
+    "receiver",
+    "streaming_configured",
+    "current_lsn",
+    "sync_priority",
+    "reply_time",
+    "write_lag",
+    "flush_lag",
+    "replay_lag",
+    "plugin",
+    "temporary",
+    "two_phase",
+    "two_phase_at",
+    "conflicting",
+    "inactive_since",
+    "last_replay_commit_at",
+    "receive_start_lsn",
+    "receive_start_tli",
+    "receiver_received_lsn",
+    "written_lsn",
+    "flushed_lsn",
+    "received_tli",
+    "last_msg_send_time",
+    "last_msg_receipt_time",
+    "latest_end_lsn",
+    "latest_end_time",
+    "replay_paused",
+    "replay_pause_requested",
+    "replay_pause_state",
+    "replay_pause_access",
+    "column_availability",
+    "server_version_num",
+    "read_database_oid",
+    "read_standby",
+    "observed_at",
+    "full_visibility",
+];
+
+/// A counter that the server reports below zero is kept under this name, exactly as reported.
+pub(crate) fn native_property(counter: &str) -> String {
+    format!("{counter}_native")
+}
+
+/// Whether `decode` writes a property with this name. A shared copy hides the value of any other.
+pub fn known_property(name: &str) -> bool {
+    PROPERTIES.contains(&name) || COUNTERS.iter().any(|(counter, ..)| native_property(counter) == name)
+}
+
 pub struct ReplicationScanContext {
     pub version: u32,
     pub standby: bool,

@@ -2,9 +2,11 @@ use super::{Flavor, Rec, channel, query, read};
 use crate::incidents::MysqlPurgedGtids;
 use crate::reads::session::Value;
 use crate::reads::testing::Read;
+use crate::replication_trends::CHANNEL_SOURCE;
 use culprit_model::{
     measurement::{CounterUnit, MeasurementScope},
     native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
 };
 use culprit_protocol::CollectionStop;
 
@@ -236,6 +238,41 @@ fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_without_
         assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
         assert_eq!(reader.queries.len(), 1);
     });
+}
+
+/// A shared copy says everything that a channel reported, so it explains the same failure.
+#[test]
+fn a_shared_channel_keeps_every_property_that_can_be_read() {
+    use crate::replication::{CLOCKS, FILTER_FIELDS, OPTIONAL_PROPERTIES, REQUIRED_PROPERTIES, known_property};
+    let mut columns = Vec::new();
+    for (name, native) in REQUIRED_PROPERTIES.iter().chain(OPTIONAL_PROPERTIES) {
+        columns.push((native[0], Value::from(if *name == "io_running" { "No" } else { "a word of a later version" })));
+    }
+    for &(_, native, compact) in CLOCKS {
+        columns.push((native, if compact { "261115 01:02:03" } else { "2026-11-15 01:02:03" }.into()));
+    }
+    let (long, filters) = FILTER_FIELDS.split_first().unwrap();
+    columns.extend(filters.iter().map(|&native| (native, Value::from("shop.orders"))));
+    columns.push((long, Value::from("shop,".repeat(500))));
+    columns.extend([
+        ("auto_position", Value::UInt(1)),
+        ("last_io_errno", Value::UInt(13114)),
+        (
+            "last_io_error",
+            "Got fatal error 1236 from source when reading data from binary log: 'Cannot replicate because the source \
+             purged required binary logs. Replicate the missing transactions from elsewhere,"
+                .into(),
+        ),
+    ]);
+    let original = NativeReplicationSample::new(channel(&Rec::from_values(columns), Flavor::Mysql).unwrap()).unwrap();
+    let mut shared = original.clone();
+    culprit_model::redact::redact_native_replication_sample(&mut shared, known_property).unwrap();
+    assert_eq!(shared, original);
+    let properties = &shared.measurements.properties;
+    let named = REQUIRED_PROPERTIES.len() + OPTIONAL_PROPERTIES.len() + CLOCKS.len() + filters.len();
+    assert_eq!(properties.len(), named + 2, "with the filter that is too long and the reason of the refusal");
+    assert!(properties.keys().all(|name| known_property(name)));
+    assert!(MysqlPurgedGtids::from_replication_sample(CHANNEL_SOURCE, &shared).is_some());
 }
 
 #[test]

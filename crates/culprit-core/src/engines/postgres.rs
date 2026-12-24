@@ -372,8 +372,8 @@ impl super::NativeReplication for Postgres {
         culprit_postgres_knowledge::replication::view_owner(source).is_some()
     }
 
-    fn owns_database_source(&self) -> bool {
-        true
+    fn known_property(&self) -> Option<fn(&str) -> bool> {
+        Some(culprit_postgres_knowledge::replication::known_property)
     }
 
     fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {

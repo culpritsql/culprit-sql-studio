@@ -115,14 +115,14 @@ pub enum CounterUnit {
 
 use CounterUnit::{Bytes, Count, Seconds};
 
-const REQUIRED_PROPERTIES: &[(&str, &[&str])] = &[
+pub(crate) const REQUIRED_PROPERTIES: &[(&str, &[&str])] = &[
     ("channel", &["channel_name", "connection_name"]),
     ("source_host", &["source_host", "master_host"]),
     ("io_running", &["replica_io_running", "slave_io_running"]),
     ("sql_running", &["replica_sql_running", "slave_sql_running"]),
 ];
 
-const OPTIONAL_PROPERTIES: &[(&str, &[&str])] = &[
+pub(crate) const OPTIONAL_PROPERTIES: &[(&str, &[&str])] = &[
     ("io_state", &["replica_io_state", "slave_io_state"]),
     ("sql_running_state", &["replica_sql_running_state", "slave_sql_running_state"]),
     ("sql_state", &["slave_sql_state"]),
@@ -136,7 +136,7 @@ const OPTIONAL_PROPERTIES: &[(&str, &[&str])] = &[
     ("parallel_mode", &["parallel_mode"]),
 ];
 
-const CLOCKS: &[(&str, &str, bool)] = &[
+pub(crate) const CLOCKS: &[(&str, &str, bool)] = &[
     ("io_error_at_without_offset", "last_io_error_timestamp", true),
     ("sql_error_at_without_offset", "last_sql_error_timestamp", true),
     ("source_last_event_at_without_offset", "master_last_event_time", false),
@@ -172,15 +172,17 @@ const TOTALS: &[(&str, &str)] = &[
     ("received-heartbeats", "slave_received_heartbeats"),
 ];
 
-fn known_property(name: &str) -> bool {
+/// Whether a channel's row can have this property. A shared copy hides the value of any other.
+pub fn known_property(name: &str) -> bool {
     REQUIRED_PROPERTIES.iter().chain(OPTIONAL_PROPERTIES).any(|(key, _)| *key == name)
         || CLOCKS.iter().any(|(key, _, _)| *key == name)
         || FILTER_FIELDS.contains(&name)
-        || name == "withheld_fields"
+        || [WITHHELD_FIELDS, IO_SOURCE_ERROR_PROPERTY].contains(&name)
 }
 
 const MAX_PROPERTY_BYTES: usize = 2_048;
-const FILTER_FIELDS: &[&str] = &[
+const WITHHELD_FIELDS: &str = "withheld_fields";
+pub(crate) const FILTER_FIELDS: &[&str] = &[
     "replicate_do_db",
     "replicate_ignore_db",
     "replicate_do_table",
@@ -239,7 +241,7 @@ fn properties(row: &impl StatusColumns) -> Result<BTreeMap<String, String>> {
         }
     }
     if !withheld.is_empty() {
-        properties.insert("withheld_fields".into(), withheld.join(","));
+        properties.insert(WITHHELD_FIELDS.into(), withheld.join(","));
     }
     Ok(properties)
 }

@@ -350,7 +350,7 @@ fn a_shared_replication_read_names_its_sessions_slots_and_databases() {
         &[
             ("kind", "standby"),
             ("active_pid", "REPLICATION-PRIVATE-unresolved"),
-            ("receiver", "stopped"),
+            ("receiver", "starting"),
             ("replay_pause_state", "paused"),
             ("streaming_configured", "false"),
             ("replay_pause_access", "{\"paused\":true,\"state\":null}"),
@@ -399,6 +399,7 @@ fn a_shared_mysql_channel_names_its_source_and_hides_a_password_in_its_state() {
             ("io_error_at_without_offset", "261116 10:00:00"),
             ("source_last_event_at_without_offset", "2026-11-16 10:00:00"),
             ("withheld_fields", "replicate_wild_do_table,replicate_wild_ignore_table"),
+            ("last_io_source_error", "ER_SOURCE_HAS_PURGED_REQUIRED_GTIDS"),
         ],
     );
     let sample = native_sample_mut(&mut row);
@@ -451,7 +452,7 @@ fn a_shared_mysql_channel_names_its_source_and_hides_a_password_in_its_state() {
 }
 
 #[test]
-fn a_property_with_an_unknown_value_is_hidden() {
+fn a_property_that_the_engine_does_not_read_is_hidden() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut row = native_row(
         "pg_replication_slots",
@@ -461,7 +462,7 @@ fn a_property_with_an_unknown_value_is_hidden() {
             ("invalidation_reason", "REPLICATION-PRIVATE-future-reason"),
             ("replay_pause_state", "tcp://REPLICATION-PRIVATE-user:REPLICATION-PRIVATE-password@host"),
             ("column_availability", "{\"REPLICATION-PRIVATE-column\":true}"),
-            ("observed_at", "tcp://REPLICATION-PRIVATE-user@host"),
+            ("source_host", "REPLICATION-PRIVATE-property-of-another-engine"),
             ("REPLICATION-PRIVATE-property", "REPLICATION-PRIVATE-value"),
         ],
     );
@@ -478,9 +479,12 @@ fn a_property_with_an_unknown_value_is_hidden() {
     let read = shared_read(&shared);
     assert!(read.is_valid());
     let sample = native_sample(&read.observations[0]);
-    for (name, value) in &sample.measurements.properties {
-        assert_eq!(value == culprit_model::REDACTED_PLACEHOLDER, name != "kind", "{name}: {value}");
-    }
+    let properties = &sample.measurements.properties;
+    assert_eq!(properties["source_host"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(properties["REPLICATION-PRIVATE-property"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(properties["invalidation_reason"], "REPLICATION-PRIVATE-future-reason", "a word of a later version");
+    let state = &properties["replay_pause_state"];
+    assert!(state.contains("host") && !state.contains("REPLICATION-PRIVATE-password"), "{state}");
     let counter = &sample.measurements.counters[0];
     assert_eq!(counter.value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(counter.unit, CounterUnit::Bytes);
@@ -741,7 +745,7 @@ fn a_dangling_replication_ratio_reference_is_refused_before_rekeying() {
     sample.measurements.ratios[0].base = Some(culprit_model::REDACTED_PLACEHOLDER.into());
     assert!(!sample.is_valid());
     let original = sample.clone();
-    let result = culprit_model::redact::redact_native_replication_sample(sample);
+    let result = culprit_model::redact::redact_native_replication_sample(sample, |_| true);
     assert_eq!(result.unwrap_err().detail, CollectionStop::InvalidPage.error().detail);
     assert_eq!(sample, &original);
 }
