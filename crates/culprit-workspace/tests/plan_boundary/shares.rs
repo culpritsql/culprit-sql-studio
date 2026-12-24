@@ -96,7 +96,9 @@ fn a_plan_keeps_its_numbers_when_its_values_are_hidden() {
     for plan in samples.chain(files) {
         engines.insert(plan.engine_id().to_string());
         let original = numbers(&plan);
-        let differ = original.iter().zip(numbers(&masked(&plan))).filter(|(original, masked)| *original != masked);
+        let masked = masked(&plan);
+        assert!(masked.facts().constants_redacted, "a reader has to know that values are hidden");
+        let differ = original.iter().zip(numbers(&masked)).filter(|(original, masked)| *original != masked);
         wrong.extend(differ.map(|(original, masked)| format!("{}: {original}\n  masked: {masked}", plan.engine_id())));
     }
     assert_eq!(engines.len(), 6, "{engines:?}");
