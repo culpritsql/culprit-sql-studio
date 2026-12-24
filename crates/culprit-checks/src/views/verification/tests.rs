@@ -269,6 +269,14 @@ fn a_check_that_couldnt_run_proves_nothing() {
     assert!(problem(&[], &another, &[], &["q1"], false).unwrap().contains("was not run"));
 }
 
+/// A check that found something still missed part of its evidence when it gives a reason.
+#[test]
+fn findings_with_a_reason_dont_prove_that_another_is_gone() {
+    let told = |reason| problem(&[], &[assessed(CHECK, CheckStatus::Findings, reason, &[])], &[], &["q1"], false);
+    assert_eq!(told(None), None);
+    assert_eq!(told(Some("Only a part.")).as_deref(), Some("Only a part."));
+}
+
 /// A check with part of its evidence still speaks for the statements that it did measure.
 #[test]
 fn a_partial_check_speaks_for_the_statements_it_measured() {

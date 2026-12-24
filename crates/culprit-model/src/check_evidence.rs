@@ -139,6 +139,23 @@ mod tests {
         assert_eq!(assessment_counts(&list), AssessmentCounts { assessed: 1, limited: 3 });
     }
 
+    /// A reason that names findings leaves only those open. One that names none is about them all.
+    #[test]
+    fn a_reason_leaves_open_only_the_findings_it_is_about() {
+        let about = |ids: &[&str]| CheckAssessment {
+            check: CheckId::parse("a").unwrap(),
+            title: "a".into(),
+            status: CheckStatus::Findings,
+            reason: Some(LocalizedText::engine("missing")),
+            reason_about: ids.iter().map(|id| crate::FindingId::parse(id).unwrap()).collect(),
+            assessed_queries: Vec::new(),
+            unlisted: Vec::new(),
+        };
+        assert!(about(&[]).doubts("a:1"));
+        assert!(about(&["a:1", "a:2"]).doubts("a:2"));
+        assert!(!about(&["a:1", "a:2"]).doubts("a:3"));
+    }
+
     #[test]
     fn findings_left_off_a_list_are_counted_over_all_checks() {
         let unlisted = |ids: &[&str]| CheckAssessment {
