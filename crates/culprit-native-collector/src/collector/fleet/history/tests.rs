@@ -23,7 +23,7 @@ fn scan(until: &str, end: &str, length: TimeDelta) -> Scan {
             limit: DISCOVERY_PAGE_ROWS,
             budget: CollectionBudget::default(),
         },
-        is_late: false,
+        aim: Aim::Window,
         began: at(until),
         page: Some(IntervalDiscoveryPage {
             database: DatabaseIdentity::server(engine, "db", "original.invalid", 1433, None),
@@ -73,7 +73,7 @@ fn intervals_that_close_faster_than_they_are_read_keep_their_order() {
 fn missed_hours_make_way_for_a_new_one_and_for_short_intervals_every_half_hour() {
     // Asked at 20:10 for what closed until 18:10.
     let missed =
-        |length| Scan { is_late: true, began: at("20:10:00"), next: 0, ..scan("18:10:00", "18:00:00", length) };
+        |length| Scan { aim: Aim::Missed, began: at("20:10:00"), next: 0, ..scan("18:10:00", "18:00:00", length) };
     let hours = missed(TimeDelta::hours(1));
     assert!(!hours.is_outdated(at("20:59:59")).unwrap());
     assert!(hours.is_outdated(at("21:00:00")).unwrap());

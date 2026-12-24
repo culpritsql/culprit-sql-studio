@@ -2,12 +2,12 @@
 use super::{
     AdmittedBackend, Checkpoint, FleetJournal, Job, NextBatch, Outcome, Policy, Stage, WorkResult, advance,
     definitions::{Pending, Queue},
-    metadata_result, parse_time, state_failed, work,
+    give_up, metadata_result, parse_time, state_failed, work,
 };
 use crate::collector::fleet::storage::CaptureStorage;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, NativeRange};
-use culprit_model::{Result, TelemetryInterval, locate_error};
+use culprit_model::{ErrorCode, Result, TelemetryInterval, locate_error};
 use culprit_protocol::{
     CapturedRange, CollectionStatus, CollectionStop, CollectionSubject, FleetWork, SourcePartition,
     collector_fleet::IntervalDiscoveryPage, query_definitions::hydration::MissingBody,
@@ -90,14 +90,16 @@ impl Interval {
         cancellation: &CancellationToken,
         checkpoint: &mut Checkpoint,
     ) -> Result<WorkResult> {
-        let result = self.read(backend, journal, storage, job, cancellation, checkpoint).await?;
+        let mut result = self.read(backend, journal, storage, job, cancellation, checkpoint).await?;
         if !was_tried_in_vain(&result) {
             return Ok(result);
         }
-        if checkpoint.failing.failed(&self.interval, self.now) {
+        if checkpoint.failing.failed(&self.interval, &self.range.scope_id, self.now) {
             advance(checkpoint, job.lane, self.now)?;
             // Its definitions aren't read either.
             journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
+            let lost = give_up(journal, storage, job, checkpoint, None, self.now).await?;
+            result.event.gap = result.event.gap.or(lost);
         } else {
             journal.save(&job.key, checkpoint).await?;
         }
@@ -114,7 +116,9 @@ impl Interval {
         checkpoint: &mut Checkpoint,
     ) -> Result<WorkResult> {
         let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
+        // One that was set aside may have its counters in the archive already. What failed is its last capture.
         if matches!(scan.stage, Stage::Ready)
+            && !checkpoint.failing.is_set_aside(&self.interval)
             && (parse_time(&self.interval.until)? < self.cutoff
                 || checkpoint.recent.is_settled(&self.range, self.discovered_at)?)
         {
@@ -227,18 +231,22 @@ impl Interval {
 }
 
 /// A read that never began says nothing about its interval, and neither does one that ended because the server was busy or
-/// the collector stopped.
+/// the collector stopped. The same goes for a refused login, a missing right and a server that can't be reached: they
+/// concern every interval, and all of them are read once that is over.
 fn was_tried_in_vain(result: &WorkResult) -> bool {
-    result.event.work == FleetWork::Capture
+    let event = &result.event;
+    let never_connected = event.capture.is_none() && event.error_code == Some(ErrorCode::ConnectionFailed);
+    event.work == FleetWork::Capture
         && result.changed.is_none()
-        && result.event.status != CollectionStatus::Incomplete(CollectionStop::Cancelled)
-        && matches!(result.outcome, Outcome::Failed | Outcome::ReadUnavailable | Outcome::NotReady)
+        && event.status != CollectionStatus::Incomplete(CollectionStop::Cancelled)
+        && matches!(result.outcome, Outcome::Failed | Outcome::NotReady)
+        && !never_connected
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{Error, ErrorCode};
+    use culprit_model::{CaptureIdentity, Error};
     use culprit_protocol::SourceWorkState::{NotStarted, Quiescent};
 
     #[test]
@@ -262,7 +270,14 @@ mod tests {
         ] {
             assert!(tried(stop.error(), Quiescent), "{stop:?}");
         }
-        assert!(tried(Error::new(ErrorCode::PermissionDenied, "denied"), Quiescent));
+        for code in [ErrorCode::PermissionDenied, ErrorCode::AuthFailed, ErrorCode::ConnectionFailed] {
+            assert!(!tried(Error::new(code, "every other hour fails like this too"), Quiescent), "{code:?}");
+        }
+        // The server closed the connection in the middle of this read, and that may be because of the read.
+        let mut lost = work::capture_failure(&job, Error::new(ErrorCode::ConnectionFailed, "gone"), None, Quiescent);
+        let capture = CaptureIdentity { observation_id: "observation".into(), revision: None };
+        lost.as_mut().unwrap().event.capture = Some(capture);
+        assert!(was_tried_in_vain(&lost.unwrap()));
         for (stop, source_work) in [
             (CollectionStop::Pressure, Quiescent),
             (CollectionStop::Cancelled, Quiescent),

@@ -3,6 +3,7 @@
 use super::parse_time;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{Result, TelemetryInterval};
+use culprit_protocol::{CapturedRange, TelemetryRange};
 use serde::{Deserialize, Serialize};
 
 /// So often an interval is tried before the others go on without it.
@@ -25,24 +26,60 @@ pub(crate) struct Failing {
 #[serde(deny_unknown_fields)]
 struct Failure {
     interval: TelemetryInterval,
+    /// With it, the archive can say what it has of this interval.
+    scope_id: String,
     tries: u32,
     /// When it's tried again. Absent while the others still wait for it.
     again_at: Option<DateTime<Utc>>,
 }
 
+impl Failure {
+    /// Returns whether the others go on without this interval.
+    fn failed(&mut self, now: DateTime<Utc>) -> bool {
+        self.tries = self.tries.saturating_add(1);
+        let Some(pauses) = self.tries.checked_sub(TRIES) else { return false };
+        self.again_at = Some(now + (SHORTEST_PAUSE * (1 << pauses.min(4))).min(LONGEST_PAUSE));
+        true
+    }
+
+    fn range(&self) -> Result<CapturedRange> {
+        let range = TelemetryRange::NativeInterval { interval: self.interval.clone() }.canonical()?;
+        Ok(CapturedRange { scope_id: self.scope_id.clone(), range })
+    }
+
+    fn is(&self, range: &CapturedRange) -> bool {
+        self.range().is_ok_and(|own| own.range == range.range)
+    }
+}
+
 impl Failing {
     /// Returns whether the others go on without this interval.
-    pub(super) fn failed(&mut self, interval: &TelemetryInterval, now: DateTime<Utc>) -> bool {
+    pub(super) fn failed(&mut self, interval: &TelemetryInterval, scope_id: &str, now: DateTime<Utc>) -> bool {
+        self.entry(interval, scope_id).failed(now)
+    }
+
+    /// The source changed between two reads of this interval. That is no failed try, but it has to be read again.
+    pub(super) fn interrupted(&mut self, interval: &TelemetryInterval, scope_id: &str, now: DateTime<Utc>) {
+        self.entry(interval, scope_id).again_at.get_or_insert(now);
+    }
+
+    fn entry(&mut self, interval: &TelemetryInterval, scope_id: &str) -> &mut Failure {
         let known = self.intervals.iter().position(|failure| failure.interval == *interval);
         let index = known.unwrap_or_else(|| {
-            self.intervals.push(Failure { interval: interval.clone(), tries: 0, again_at: None });
+            let (interval, scope_id) = (interval.clone(), String::new());
+            self.intervals.push(Failure { interval, scope_id, tries: 0, again_at: None });
             self.intervals.len() - 1
         });
         let failure = &mut self.intervals[index];
-        failure.tries = failure.tries.saturating_add(1);
-        let Some(pauses) = failure.tries.checked_sub(TRIES) else { return false };
-        failure.again_at = Some(now + (SHORTEST_PAUSE * (1 << pauses.min(4))).min(LONGEST_PAUSE));
-        true
+        failure.scope_id = scope_id.into();
+        failure
+    }
+
+    /// One more try that led to nothing.
+    pub(super) fn put_off(&mut self, range: &CapturedRange, now: DateTime<Utc>) {
+        if let Some(failure) = self.intervals.iter_mut().find(|failure| failure.is(range)) {
+            failure.failed(now);
+        }
     }
 
     pub(super) fn was_read(&mut self, interval: &TelemetryInterval) {
@@ -89,38 +126,42 @@ impl Failing {
         Ok(Some(bounds))
     }
 
-    /// The source no longer has the interval with these bounds.
-    pub(super) fn has_vanished(
-        &mut self,
-        (from, until): (DateTime<Utc>, DateTime<Utc>),
-    ) -> Result<Option<TelemetryInterval>> {
-        for (index, Failure { interval, .. }) in self.intervals.iter().enumerate() {
-            if parse_time(&interval.from)? == from && parse_time(&interval.until)? == until {
-                return Ok(Some(self.intervals.remove(index).interval));
+    /// The interval with these bounds.
+    pub(super) fn between(&self, (from, until): (DateTime<Utc>, DateTime<Utc>)) -> Result<Option<CapturedRange>> {
+        for failure in &self.intervals {
+            if parse_time(&failure.interval.from)? == from && parse_time(&failure.interval.until)? == until {
+                return failure.range().map(Some);
             }
         }
         Ok(None)
     }
 
-    /// Drops what closed by `oldest`. Returns the first interval that nobody tries any more, so ask until there is none.
-    pub(super) fn give_up(&mut self, oldest: DateTime<Utc>) -> Result<Option<TelemetryInterval>> {
-        while let Some((index, until)) = self.oldest()? {
-            if until > oldest && self.intervals.len() <= MAX_INTERVALS {
-                break;
-            }
-            let failure = self.intervals.remove(index);
-            // Another scan still owes the first tries of one that isn't set aside.
-            if failure.again_at.is_some() {
-                return Ok(Some(failure.interval));
+    /// The oldest interval that nobody tries any more: it closed by `oldest`, or there are too many. Forget it before
+    /// asking for the next one.
+    pub(super) fn expired(&mut self, oldest: Option<DateTime<Utc>>) -> Result<Option<CapturedRange>> {
+        let mut first: Option<(DateTime<Utc>, usize)> = None;
+        let mut unfinished = vec![];
+        for (index, failure) in self.intervals.iter().enumerate() {
+            let until = parse_time(&failure.interval.until)?;
+            let is_behind = oldest.is_some_and(|oldest| until <= oldest);
+            if failure.again_at.is_none() {
+                // Another scan still owes it its first tries.
+                unfinished.extend(is_behind.then(|| failure.interval.clone()));
+            } else if (is_behind || self.is_over_limit()) && first.is_none_or(|(earliest, _)| until < earliest) {
+                first = Some((until, index));
             }
         }
-        Ok(None)
+        let first = first.map(|(_, index)| self.intervals[index].range()).transpose()?;
+        self.intervals.retain(|failure| !unfinished.contains(&failure.interval));
+        Ok(first)
     }
 
-    fn oldest(&self) -> Result<Option<(usize, DateTime<Utc>)>> {
-        let ends = self.intervals.iter().map(|failure| parse_time(&failure.interval.until));
-        let ends = ends.collect::<Result<Vec<_>>>()?;
-        Ok(ends.into_iter().enumerate().min_by_key(|(_, until)| *until))
+    pub(super) fn is_over_limit(&self) -> bool {
+        self.intervals.len() > MAX_INTERVALS
+    }
+
+    pub(super) fn forget(&mut self, range: &CapturedRange) {
+        self.intervals.retain(|failure| !failure.is(range));
     }
 }
 
@@ -140,10 +181,14 @@ mod tests {
         }
     }
 
+    fn range(interval: &TelemetryInterval) -> TelemetryRange {
+        TelemetryRange::NativeInterval { interval: interval.clone() }.canonical().unwrap()
+    }
+
     fn set_aside(hours: &[u32], now: DateTime<Utc>) -> Failing {
         let mut failing = Failing::default();
         for number in hours {
-            assert!((0..TRIES).map(|_| failing.failed(&hour(*number), now)).eq([false, false, true]));
+            assert!((0..TRIES).map(|_| failing.failed(&hour(*number), "scope", now)).eq([false, false, true]));
         }
         failing
     }
@@ -158,27 +203,27 @@ mod tests {
         {
             assert!(failing.waits(&hour(9), again - TimeDelta::seconds(1)), "{again}");
             assert!(!failing.waits(&hour(9), again) && failing.is_set_aside(&hour(9)));
-            assert!(failing.failed(&hour(9), again), "one more failure is enough");
+            assert!(failing.failed(&hour(9), "scope", again), "one more failure is enough");
             assert!(!failing.waits(&hour(9), tried) && failing.waits(&hour(9), tried - TimeDelta::seconds(1)));
         }
         assert!(!failing.is_set_aside(&hour(10)));
         failing.was_read(&hour(9));
         assert!(!failing.is_set_aside(&hour(9)));
-        assert!(!failing.failed(&hour(9), at("14:00:00")), "it starts over");
+        assert!(!failing.failed(&hour(9), "scope", at("14:00:00")), "it starts over");
     }
 
     #[test]
     fn an_interval_behind_the_window_has_one_turn_each_time_that_the_window_was_read() {
         let mut failing = set_aside(&[8, 7, 11], at("10:10:00"));
-        failing.failed(&hour(7), at("10:15:00"));
-        let mut due = |failing: &mut Failing, now| failing.take_due(at(now), at("10:00:00")).unwrap();
+        failing.failed(&hour(7), "scope", at("10:15:00"));
+        let due = |failing: &mut Failing, now| failing.take_due(at(now), at("10:00:00")).unwrap();
         assert_eq!(due(&mut failing, "12:00:00"), None, "the window comes first");
         failing.may_go_on();
         assert_eq!(due(&mut failing, "10:14:59"), None);
         assert_eq!(due(&mut failing, "12:00:00"), Some((at("08:00:00"), at("09:00:00"))));
         assert_eq!(due(&mut failing, "12:00:00"), None);
         failing.may_go_on();
-        failing.failed(&hour(8), at("12:00:00"));
+        failing.failed(&hour(8), "scope", at("12:00:00"));
         assert_eq!(due(&mut failing, "12:00:00"), Some((at("07:00:00"), at("08:00:00"))));
         failing.was_read(&hour(7));
         failing.was_read(&hour(8));
@@ -189,14 +234,23 @@ mod tests {
     #[test]
     fn what_nobody_tries_any_more_is_named_once_and_what_is_still_in_turn_is_not() {
         let mut failing = set_aside(&[9, 7, 12], at("13:00:00"));
-        failing.failed(&hour(8), at("13:00:00"));
-        assert_eq!(failing.give_up(at("07:59:59")).unwrap(), None);
-        assert_eq!(failing.give_up(at("10:00:00")).unwrap(), Some(hour(7)));
-        assert_eq!(failing.give_up(at("10:00:00")).unwrap(), Some(hour(9)), "8 was tried once and isn't given up");
-        assert_eq!(failing.give_up(at("10:00:00")).unwrap(), None);
+        failing.failed(&hour(8), "scope", at("13:00:00"));
+        let expired = |failing: &mut Failing, oldest| {
+            let expired = failing.expired(Some(at(oldest))).unwrap();
+            expired.inspect(|range| failing.forget(range)).map(|expired| expired.range)
+        };
+        assert_eq!(expired(&mut failing, "07:59:59"), None);
+        assert_eq!(expired(&mut failing, "10:00:00"), Some(range(&hour(7))));
+        assert_eq!(expired(&mut failing, "10:00:00"), Some(range(&hour(9))), "8 was tried once and isn't given up");
+        assert_eq!(expired(&mut failing, "10:00:00"), None);
         assert_eq!(failing.intervals.len(), 1);
-        assert_eq!(failing.has_vanished((at("11:00:00"), at("13:00:00"))).unwrap(), None);
-        assert_eq!(failing.has_vanished((at("12:00:00"), at("13:00:00"))).unwrap(), Some(hour(12)));
+        assert!(failing.between((at("11:00:00"), at("13:00:00"))).unwrap().is_none());
+        let deleted = failing.between((at("12:00:00"), at("13:00:00"))).unwrap().unwrap();
+        assert_eq!((deleted.scope_id.as_str(), &deleted.range), ("scope", &range(&hour(12))));
+        // The archive didn't say whether it has this one.
+        failing.put_off(&deleted, at("13:30:00"));
+        assert!(failing.waits(&hour(12), at("13:39:59")) && !failing.waits(&hour(12), at("13:40:00")));
+        failing.forget(&deleted);
         assert!(failing.intervals.is_empty());
     }
 
@@ -210,10 +264,12 @@ mod tests {
         };
         let mut failing = Failing::default();
         for index in 0..=MAX_INTERVALS as i64 {
-            (0..TRIES).for_each(|_| _ = failing.failed(&minute(index), at("12:00:00")));
+            (0..TRIES).for_each(|_| _ = failing.failed(&minute(index), &"a".repeat(64), at("12:00:00")));
         }
-        assert_eq!(failing.give_up(begins).unwrap(), Some(minute(0)));
-        assert_eq!(failing.give_up(begins).unwrap(), None);
-        assert!(serde_json::to_vec(&failing).unwrap().len() < 64 * 1024);
+        let first = failing.expired(None).unwrap().unwrap();
+        assert_eq!(first.range, range(&minute(0)));
+        failing.forget(&first);
+        assert!(failing.expired(None).unwrap().is_none());
+        assert!(serde_json::to_vec(&failing).unwrap().len() < 80 * 1024);
     }
 }

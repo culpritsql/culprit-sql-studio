@@ -41,12 +41,23 @@ const FOUND_IS_READ_AFTER: TimeDelta = TimeDelta::minutes(30);
 #[serde(deny_unknown_fields)]
 pub(super) struct Scan {
     request: IntervalDiscoveryRequest,
-    /// Reads what the collector missed earlier, and not the current window.
-    is_late: bool,
+    aim: Aim,
     began: DateTime<Utc>,
     page: Option<IntervalDiscoveryPage>,
     next: usize,
     stage: Stage,
+}
+
+/// Which intervals a scan looks for.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+enum Aim {
+    /// The ones of the schedule.
+    Window,
+    /// The ones that closed while nothing was read. Only this scan says how far the catch-up is.
+    Missed,
+    /// One that failed and has left the window.
+    Failed,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -78,8 +89,12 @@ impl Scan {
         Self::over(job, policy, policy.ago(policy.lookback_seconds), policy.ago(policy.until_age_seconds))
     }
 
-    fn late(job: &Job, policy: &Policy, (from, until): (DateTime<Utc>, DateTime<Utc>)) -> Self {
-        Self { is_late: true, ..Self::over(job, policy, from, until) }
+    fn late(job: &Job, policy: &Policy, aim: Aim, (from, until): (DateTime<Utc>, DateTime<Utc>)) -> Self {
+        Self { aim, ..Self::over(job, policy, from, until) }
+    }
+
+    fn is_late(&self) -> bool {
+        self.aim != Aim::Window
     }
 
     fn over(job: &Job, policy: &Policy, from: DateTime<Utc>, until: DateTime<Utc>) -> Self {
@@ -91,7 +106,7 @@ impl Scan {
                 limit: DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows),
                 budget: job.schedule.budget.clone(),
             },
-            is_late: false,
+            aim: Aim::Window,
             began: policy.now,
             page: None,
             next: 0,
@@ -103,7 +118,7 @@ impl Scan {
         self.request.validate()?;
         let (from, until) = self.request.bounds()?;
         let window = TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds));
-        let fits = if self.is_late { until - from <= missed::LONGEST_CATCH_UP } else { until - from == window };
+        let fits = if self.is_late() { until - from <= missed::LONGEST_CATCH_UP } else { until - from == window };
         if self.request.budget != job.schedule.budget
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
             || !fits
@@ -142,12 +157,12 @@ impl Scan {
             return Ok(self.page.is_none() && now - self.began >= FOUND_IS_READ_AFTER);
         };
         // A missed hour has twelve minutes. Leaving it earlier would keep its counters and never come back for the rest.
-        if self.is_late && matches!(self.stage, Stage::Definitions(_)) {
+        if self.is_late() && matches!(self.stage, Stage::Definitions(_)) {
             return Ok(false);
         }
         // The newest interval's own turn ends before the next one closes, and only its last capture may be left. One that
         // keeps failing is set aside, which ends its turn too.
-        if !self.is_late
+        if !self.is_late()
             && self.request.cursor.is_none()
             && self.next == 0
             && (matches!(self.stage, Stage::Definitions(_)) || now - self.began >= FOUND_IS_READ_AFTER)
@@ -157,7 +172,7 @@ impl Scan {
         let end = parse_time(&newest.until)?;
         let length = end - parse_time(&newest.from)?;
         // What was missed makes way for short intervals too, but not for each of them.
-        if length < SHORTEST_NEWEST_FIRST && (!self.is_late || now - self.began < FOUND_IS_READ_AFTER) {
+        if length < SHORTEST_NEWEST_FIRST && (!self.is_late() || now - self.began < FOUND_IS_READ_AFTER) {
             return Ok(false);
         }
         let closed_by = |at: DateTime<Utc>| (at - end).num_seconds().div_euclid(length.num_seconds());
@@ -174,7 +189,7 @@ impl Scan {
     /// aside comes back by itself.
     fn is_read(&self, recent: &Reconciliations, failing: &Failing) -> Result<bool> {
         let Some(page) = self.page.as_ref().filter(|page| page.next_cursor.is_none()) else { return Ok(false) };
-        if self.is_late || self.request.cursor.is_some() {
+        if self.is_late() || self.request.cursor.is_some() {
             return Ok(false);
         }
         for interval in &page.intervals {
@@ -190,7 +205,7 @@ impl Scan {
     /// backfill and missed hours advance oldest first.
     fn position(&self, lane: HistoryLane) -> Option<usize> {
         let after = self.page.as_ref()?.intervals.len().checked_sub(self.next + 1)?;
-        Some(if lane == HistoryLane::Current && !self.is_late { after } else { self.next })
+        Some(if lane == HistoryLane::Current && !self.is_late() { after } else { self.next })
     }
 
     fn next_discovery(&self) -> Option<IntervalDiscoveryRequest> {
@@ -226,9 +241,9 @@ pub(super) async fn step(
     let mut gap = None;
     if checkpoint.history.is_none() {
         checkpoint.history = Some(match checkpoint.take_late(job, &policy)? {
-            Some(missed) => Scan::late(job, &policy, missed),
+            Some(late) => late,
             None => {
-                gap = look_back(journal, job, checkpoint, &policy).await?;
+                gap = look_back(journal, storage, job, checkpoint, &policy).await?;
                 Scan::new(job, &policy)
             }
         });
@@ -241,7 +256,7 @@ pub(super) async fn step(
             let until = scan.looked_until()?;
             checkpoint.covers(until);
         }
-        gap = look_back(journal, job, checkpoint, &policy).await?;
+        gap = look_back(journal, storage, job, checkpoint, &policy).await?;
         // Definitions that were read stay in the cache, and an interval that is not finished gets another turn.
         checkpoint.history = Some(Scan::new(job, &policy));
         journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
@@ -255,7 +270,7 @@ pub(super) async fn step(
                 FleetMetadataFailure::not_started(CollectionStop::Cancelled.error()),
             )?
         } else {
-            discover(backend, journal, job, checkpoint, &policy, request).await?
+            discover(backend, journal, storage, job, checkpoint, &policy, request).await?
         };
         result.event.gap = gap.or(result.event.gap);
         return Ok(result);
@@ -273,10 +288,11 @@ pub(super) async fn step(
                 FleetMetadataFailure::not_started(CollectionStop::Cancelled.error()),
             );
         }
-        return definitions::step(backend, journal, job, checkpoint, interval.clone()).await;
+        let scope = page.partition.captured_interval(&page.database, &page.source, interval)?.scope_id;
+        return definitions::step(backend, journal, job, checkpoint, interval.clone(), &scope, policy.now).await;
     }
     // What this scan reads after this interval. One that keeps failing has had its turn.
-    let older = if job.lane == HistoryLane::Current && !scan.is_late { &page.intervals[..position] } else { &[] };
+    let older = if job.lane == HistoryLane::Current && !scan.is_late() { &page.intervals[..position] } else { &[] };
     let older = older.iter().filter(|older| !checkpoint.failing.waits(older, policy.now));
     let current = capture::Interval::new(page, interval, older, &policy)?;
     current.collect(backend, journal, storage, job, cancellation, checkpoint).await
@@ -285,6 +301,7 @@ pub(super) async fn step(
 /// Whatever closed before the current window and wasn't read is late from now on. What is too old for that is recorded.
 async fn look_back(
     journal: &FleetJournal,
+    storage: &CaptureStorage<'_, NativeRange>,
     job: &Job,
     checkpoint: &mut Checkpoint,
     policy: &Policy,
@@ -294,7 +311,8 @@ async fn look_back(
     let oldest = match job.lane {
         HistoryLane::Backfill => window,
         HistoryLane::Current if goes_back(job) => {
-            let oldest = policy.now - missed::LONGEST_CATCH_UP;
+            // A window can reach further back than the catch-up. What is in it still has its turns there.
+            let oldest = window.min(policy.now - missed::LONGEST_CATCH_UP);
             if let Some(lost) = checkpoint.reach.extend(window, oldest) {
                 let gap = work::record_gap(job, &lost, FleetGapReason::BackfillLimit, None, policy.now)?;
                 journal.save_progress(&job.key, checkpoint, [gap]).await?;
@@ -304,17 +322,42 @@ async fn look_back(
         }
         // The other lane reads what has left this window.
         HistoryLane::Current => {
-            while checkpoint.failing.give_up(window)?.is_some() {}
+            while let Some(range) = checkpoint.failing.expired(Some(window))? {
+                checkpoint.failing.forget(&range);
+            }
             return Ok(None);
         }
     };
-    while let Some(interval) = checkpoint.failing.give_up(oldest)? {
-        let lost = TelemetryRange::NativeInterval { interval };
-        let gap = work::record_gap(job, &lost, FleetGapReason::ReadFailed, None, policy.now)?;
-        journal.save_progress(&job.key, checkpoint, [gap]).await?;
-        given_up.get_or_insert(lost);
+    let failed = give_up(journal, storage, job, checkpoint, Some(oldest), policy.now).await?;
+    Ok(given_up.or(failed))
+}
+
+/// Ends the tries of every interval that closed by `oldest`, and of the oldest ones when there are too many. Records
+/// those that were never read, and returns the first of them.
+async fn give_up(
+    journal: &FleetJournal,
+    storage: &CaptureStorage<'_, NativeRange>,
+    job: &Job,
+    checkpoint: &mut Checkpoint,
+    oldest: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Option<TelemetryRange>> {
+    let mut first = None;
+    while let Some(expired) = checkpoint.failing.expired(oldest)? {
+        // With counters in the archive it's no gap, although its last capture failed.
+        let was_read = match storage.captured(&expired).await {
+            Ok(was_read) => was_read,
+            // The next look back asks again. Only a full list can't wait for that.
+            Err(_) if !checkpoint.failing.is_over_limit() => break,
+            Err(_) => false,
+        };
+        checkpoint.failing.forget(&expired);
+        let lost = (!was_read).then_some(expired.range);
+        let gap = lost.as_ref().map(|lost| work::record_gap(job, lost, FleetGapReason::ReadFailed, None, now));
+        journal.save_progress(&job.key, checkpoint, gap.transpose()?).await?;
+        first = first.or(lost);
     }
-    Ok(given_up)
+    Ok(first)
 }
 
 /// Whether the current lane also reads what has left its window. A schedule that looks back further has a second lane
@@ -328,6 +371,7 @@ fn goes_back(job: &Job) -> bool {
 async fn discover(
     backend: &AdmittedBackend<'_>,
     journal: &FleetJournal,
+    storage: &CaptureStorage<'_, NativeRange>,
     job: &Job,
     checkpoint: &mut Checkpoint,
     policy: &Policy,
@@ -335,45 +379,77 @@ async fn discover(
 ) -> Result<WorkResult> {
     let page = match backend.discover(&job.connection, &request).await {
         Ok(page) => page,
-        Err(failure) => return metadata_failure(job, FleetWork::DiscoverIntervals, failure),
+        Err(failure) => {
+            let failed = metadata_failure(job, FleetWork::DiscoverIntervals, failure)?;
+            return end_refused_list(journal, job, checkpoint, &request, failed).await;
+        }
     };
     let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     if !scan.accepts(&page, &request) {
-        return work::failure(
-            job,
-            FleetWork::DiscoverIntervals,
-            locate_error!(CollectionStop::InvalidPage.error()),
-            None,
-        );
+        let error = locate_error!(CollectionStop::InvalidPage.error());
+        let failed = work::failure(job, FleetWork::DiscoverIntervals, error, None)?;
+        return end_refused_list(journal, job, checkpoint, &request, failed).await;
     }
-    let (is_late, began) = (scan.is_late, scan.began);
+    let (aim, began) = (scan.aim, scan.began);
     match checkpoint.pin_target(&CollectionTarget::Database(page.database.clone())) {
         Ok(None) => {}
         Ok(Some(other)) => return work::changed(job, FleetWork::DiscoverIntervals, other, None, None),
         Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, None),
     }
     let is_empty = request.cursor.is_none() && page.intervals.is_empty();
-    let vanished = if is_late && is_empty { checkpoint.failing.has_vanished(request.bounds()?)? } else { None };
-    checkpoint.history = Some(Scan { request, is_late, began, page: Some(page), next: 0, stage: Stage::Ready });
+    let mut vanished = None;
+    if aim == Aim::Failed
+        && is_empty
+        && let Some(deleted) = checkpoint.failing.between(request.bounds()?)?
+    {
+        match storage.captured(&deleted).await {
+            Ok(was_read) => {
+                checkpoint.failing.forget(&deleted);
+                vanished = (!was_read).then_some(deleted.range);
+            }
+            // Whether it's a gap is open until the archive answers, so this was one more try.
+            Err(_) => checkpoint.failing.put_off(&deleted, policy.now),
+        }
+    }
+    checkpoint.history = Some(Scan { request, aim, began, page: Some(page), next: 0, stage: Stage::Ready });
     let more = pass_waiting(checkpoint, job.lane, policy.now)?;
     let mut result = metadata_result(job, FleetWork::DiscoverIntervals, more);
-    result.event.gap = vanished.map(|interval| TelemetryRange::NativeInterval { interval });
-    let gap = result.event.gap.as_ref();
-    let gap = gap.map(|lost| work::record_gap(job, lost, FleetGapReason::NativeRetention, None, policy.now));
+    let gap =
+        vanished.as_ref().map(|lost| work::record_gap(job, lost, FleetGapReason::NativeRetention, None, policy.now));
     journal.save_progress(&job.key, checkpoint, gap.transpose()?).await?;
+    result.event.gap = vanished;
     Ok(result)
+}
+
+/// A source that no longer knows its place in a list, for example after a failover, refuses it each time. So the scan
+/// ends, and the next one asks from the start.
+async fn end_refused_list(
+    journal: &FleetJournal,
+    job: &Job,
+    checkpoint: &mut Checkpoint,
+    request: &IntervalDiscoveryRequest,
+    failed: WorkResult,
+) -> Result<WorkResult> {
+    let refused = CollectionStatus::Incomplete(CollectionStop::SourceChanged);
+    let unusable = CollectionStatus::Incomplete(CollectionStop::InvalidPage);
+    if request.cursor.is_some() && (failed.event.status == refused || failed.event.status == unusable) {
+        checkpoint.history = None;
+        journal.save(&job.key, checkpoint).await?;
+    }
+    Ok(failed)
 }
 
 impl Checkpoint {
     /// What closed before the current window and has its turn now.
-    fn take_late(&mut self, job: &Job, policy: &Policy) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>> {
+    fn take_late(&mut self, job: &Job, policy: &Policy) -> Result<Option<Scan>> {
         if !goes_back(job) {
             return Ok(None);
         }
-        match self.reach.take_due() {
-            Some(missed) => Ok(Some(missed)),
-            None => self.failing.take_due(policy.now, policy.ago(policy.lookback_seconds)),
+        if let Some(missed) = self.reach.take_due() {
+            return Ok(Some(Scan::late(job, policy, Aim::Missed, missed)));
         }
+        let failed = self.failing.take_due(policy.now, policy.ago(policy.lookback_seconds))?;
+        Ok(failed.map(|bounds| Scan::late(job, policy, Aim::Failed, bounds)))
     }
 
     /// The current window was read as it was at this time. Returns whether earlier intervals wait.
@@ -384,11 +460,12 @@ impl Checkpoint {
 
     /// Returns whether there is something else to read.
     fn finish(&mut self, scan: &Scan) -> Result<bool> {
-        if scan.is_late {
-            self.reach.has_caught_up();
-            return Ok(false);
+        match scan.aim {
+            Aim::Window => return Ok(self.covers(scan.looked_until()?)),
+            Aim::Missed => self.reach.has_caught_up(),
+            Aim::Failed => {}
         }
-        Ok(self.covers(scan.looked_until()?))
+        Ok(false)
     }
 }
 
@@ -402,7 +479,7 @@ fn leave(checkpoint: &mut Checkpoint) -> Result<()> {
     let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
     let page = scan.page.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     let left = page.intervals.get(scan.next).ok_or_else(|| locate_error!(state_failed()))?;
-    if scan.is_late {
+    if scan.aim == Aim::Missed {
         checkpoint.reach.caught_up(&left.until)?;
     }
     scan.next += 1;

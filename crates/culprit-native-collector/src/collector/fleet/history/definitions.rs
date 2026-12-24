@@ -158,6 +158,8 @@ pub(super) async fn step(
     job: &Job,
     checkpoint: &mut Checkpoint,
     interval: TelemetryInterval,
+    scope_id: &str,
+    now: DateTime<Utc>,
 ) -> Result<WorkResult> {
     let pending = checkpoint
         .history
@@ -187,6 +189,8 @@ pub(super) async fn step(
             }
             match failure.event.status {
                 culprit_protocol::CollectionStatus::Incomplete(CollectionStop::SourceChanged) => {
+                    // The archive has its counters already, and that must not end it without its definitions.
+                    checkpoint.failing.interrupted(&request.interval, scope_id, now);
                     checkpoint.history = None;
                     journal.queue_definitions(&job.key, checkpoint, Vec::new()).await?;
                 }
