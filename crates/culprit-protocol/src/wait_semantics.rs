@@ -66,6 +66,7 @@ impl WaitCounterObservation {
 pub enum WaitCaptureState {
     Enabled,
     Disabled,
+    /// The source has no waits to read, or the rows of this interval can't be used.
     Unavailable,
 }
 

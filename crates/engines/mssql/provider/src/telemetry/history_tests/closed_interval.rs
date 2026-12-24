@@ -177,3 +177,42 @@ async fn a_read_that_is_cancelled_between_two_pages_keeps_nothing() {
     assert!(reader.read_page(TelemetryStream::QueryRuntime, Some(&cursor)).await.is_err());
     assert!(reader.recheck().await.is_err());
 }
+
+#[tokio::test]
+async fn waits_that_do_not_fit_one_page_leave_the_runtime_rows_usable_and_name_the_gap() {
+    let runtime = in_parts(3, 3, 30, executions);
+    // The third plan has more rows than a page holds.
+    let mut waits = in_parts(2, 2, 20, identified_wait);
+    waits.extend((0..4).map(|_| of_plan(3, &identified_wait(GROUP, 5))));
+    for setting in ["ON", "OFF"] {
+        let mut replies = pages(&runtime, 3);
+        replies.extend([Ok(vec![pressure()]), Ok(waits[..4].to_vec())]);
+        replies.extend([Ok(vec![pressure()]), Ok(waits[2..].to_vec())]);
+        replies.push(Ok(vec![pressure()]));
+        let mut closing = closing_rows(0);
+        let Ok(options) = &mut closing[0] else { unreachable!() };
+        options[0] = replace(&options[0], &[("wait_stats_capture_mode_desc", Val::Text(setting.into()))]);
+        replies.extend(closing);
+        let mut reader = reader(replies, 3);
+        let before = reader.observe().await.unwrap();
+        assert_eq!(before.settings.wait_capture, WaitCaptureState::Enabled);
+        assert_eq!(drain(&mut reader, TelemetryStream::QueryRuntime).await.values().sum::<u64>(), 30);
+        drain(&mut reader, TelemetryStream::QueryWaits).await;
+        let reads = reader.query_count();
+        assert!(reader.read_page(TelemetryStream::QueryWaits, None).await.is_err(), "the waits have ended");
+        assert_eq!(reader.query_count(), reads);
+        let after = reader.recheck().await.unwrap().metadata.settings.wait_capture;
+        // A setting that changed during the read is reported as it is, and stops the capture.
+        let expected = if setting == "ON" { WaitCaptureState::Unavailable } else { WaitCaptureState::Disabled };
+        assert_eq!(after, expected);
+    }
+}
+
+#[tokio::test]
+async fn runtime_rows_that_do_not_fit_one_page_still_stop_the_read() {
+    let rows = (0..4).map(|_| of_plan(1, &executions(GROUP, 1))).collect::<Vec<_>>();
+    let mut reader = reader(vec![Ok(vec![pressure()]), Ok(rows)], 3);
+    reader.observe().await.unwrap();
+    let error = reader.read_page(TelemetryStream::QueryRuntime, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+}

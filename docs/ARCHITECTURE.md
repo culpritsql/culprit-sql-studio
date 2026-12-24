@@ -501,7 +501,8 @@ and for waits also for each category. For some minutes after an interval closes,
 several parts and later combines them under one of their row numbers. `query_store::fragment` therefore knows a row by
 what it counts, never by its number, and adds up the parts before export. A page ends only between two plans, so its
 row limit bounds what the reader holds. Counts and totals add up, averages weigh by executions, and the deviation is
-the exact one of all executions; a statistic that the parts can't give is unavailable. Native
+the exact one of all executions; a statistic that the parts can't give is unavailable. When wait rows can't be added
+up, the capture keeps its runtime rows and ends with `waits.capture` set to `unavailable`. Native
 layout detection handles optional statistics without treating timeouts as schema fallback. Both consumers keep
 native unknowns, units and fractional timestamps. SQL text stays private for interactive use and is redacted for export.
 An interactive scan freezes a bounded native interval population before reading runtime statistics. Waits, timelines,

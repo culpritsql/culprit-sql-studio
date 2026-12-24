@@ -1517,7 +1517,8 @@ costliest queries and at the regular period for the rest, and doubles with each 
 start preserves the batch size and the next pending definition.
 
 1. Read the runtime and wait rows of the interval, and add up the parts in which SQL Server still keeps a row
-   that it hasn't combined yet. Verify each referenced query and plan in batches of at most
+   that it hasn't combined yet. Waits that can't be added up are left out: the capture says that they are
+   `unavailable` and keeps its runtime counters. Verify each referenced query and plan in batches of at most
    250 IDs. The first capture can publish counters and definition identities while marking a missing body
    `not-collected`. The next step can resume after a restart.
 2. Queue the union of the top 20 queries by total CPU, duration and logical reads, including every plan

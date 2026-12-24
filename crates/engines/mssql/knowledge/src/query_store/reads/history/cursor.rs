@@ -128,6 +128,10 @@ impl Cursor {
         Ok(Some(token))
     }
 
+    pub(super) fn drain(&mut self) {
+        self.position = Position::Drained;
+    }
+
     pub(super) fn drained_groups(&self) -> Option<&BTreeSet<i64>> {
         matches!(self.position, Position::Drained).then_some(&self.groups)
     }

@@ -260,6 +260,32 @@ fn observed_membership_cannot_change_original_interval_waits_properties_or_nativ
     assert!(finish(&known, changed).is_err(), "known native catalog facts are immutable");
 }
 #[test]
+fn a_completed_read_can_only_take_the_waits_back() {
+    let waits = |capture, name: &str| {
+        let meaning = NativeWaitMeaning { native_name: name.into(), disposition: WaitDisposition::Unknown };
+        let categories = [("3".into(), meaning)].into();
+        Some(QueryWaitSemantics { capture, coverage: WaitCaptureCoverage::Unverified, categories })
+    };
+    use WaitCaptureState::{Disabled, Enabled, Unavailable};
+    for (before, after, accepted) in [
+        (waits(Enabled, "Lock"), waits(Unavailable, "Lock"), true),
+        (waits(Disabled, "Lock"), waits(Unavailable, "Lock"), true),
+        (waits(Enabled, "Lock"), waits(Disabled, "Lock"), false),
+        (waits(Unavailable, "Lock"), waits(Enabled, "Lock"), false),
+        (waits(Enabled, "Lock"), waits(Unavailable, "Latch"), false),
+        (waits(Enabled, "Lock"), None, false),
+        (None, waits(Unavailable, "Lock"), false),
+    ] {
+        let mut source = source();
+        let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
+        history.waits = before.clone();
+        let mut completed = completed(&source);
+        completed.waits = after.clone();
+        assert_eq!(finish(&source, completed).is_ok(), accepted, "{before:?} {after:?}");
+    }
+}
+
+#[test]
 fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_header_completion() {
     let roster = culprit_portable_roster::builtin_roster();
     let before = source();

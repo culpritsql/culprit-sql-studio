@@ -4,8 +4,9 @@ use super::boxed::complete_replies;
 use super::*;
 use culprit_admission::SourceGate;
 use culprit_model::{Result, error::ErrorDiagnostic};
+use culprit_mssql::query_store::waits::semantics as wait_semantics;
 use culprit_native_collector::collector::capture::{CaptureAdmission, SourceFactory, collect_diagnosed};
-use culprit_protocol::CollectionStatus;
+use culprit_protocol::{CollectionStatus, wait_semantics::WaitCaptureState};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -128,4 +129,16 @@ async fn an_interval_that_is_still_in_parts_is_exported_at_the_first_try_and_rep
     .await;
     assert_eq!(second.manifest.status, CollectionStatus::Complete, "{:?}", second.diagnostic);
     assert_eq!(warehouse([&first, &second]), (5, 5_102), "the later read replaces the earlier one");
+}
+
+#[tokio::test]
+async fn waits_that_cannot_be_added_up_leave_a_complete_capture_that_names_the_gap() {
+    let rows = vec![runtime(5, (4.0, 6, 1, 9, 3.0), "2020-01-01T06:29:18.0630000Z")];
+    let too_much = (0..3).map(|_| wait(i64::MAX, 1.0, 0.0)).collect();
+    let export = export(rows, too_much).await;
+    assert_eq!(export.manifest.status, CollectionStatus::Complete, "{:?}", export.diagnostic);
+    assert_eq!(warehouse([&export]), (5, 0));
+    let history = export.manifest.description.as_ref().unwrap().query_history().unwrap();
+    assert_eq!(history.waits, Some(wait_semantics(WaitCaptureState::Unavailable)));
+    assert_eq!(history.native_properties["waits_view_available"], "true");
 }
