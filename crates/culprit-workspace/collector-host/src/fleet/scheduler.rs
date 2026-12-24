@@ -631,7 +631,9 @@ impl<N: Clone + Eq> Scheduler<N> {
                     ScheduleClass::poll_gap()
                 }
                 // The reads behind it wait for what it cost, and the polls no longer than after a good read.
-                OutcomeKind::LocalFailure if resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
+                OutcomeKind::LocalFailure | OutcomeKind::NotReady if resource.pressure_failures == 0 => {
+                    ScheduleClass::poll_gap()
+                }
                 OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
                 OutcomeKind::Stopped => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
                 // It doesn't prove that a full pool has room again.

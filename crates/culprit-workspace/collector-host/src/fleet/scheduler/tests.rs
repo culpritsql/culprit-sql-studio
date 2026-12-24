@@ -89,12 +89,14 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
         scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
-        assert_eq!(scheduler.jobs[0].failures, 1, "{stop:?}");
+        let is_late = stop == Stop::SourceNotReady && source_work == Some(SourceWorkState::Quiescent);
+        assert_eq!(scheduler.jobs[0].failures, if is_late { 0 } else { 1 }, "{stop:?}");
         scheduler.wait(Duration::ZERO)
     };
     let failed = Some(ErrorCode::QueryFailed);
     let settled = Some(SourceWorkState::Quiescent);
-    for stop in own {
+    // Samples that the server hasn't written yet are no failure at all.
+    for stop in own.into_iter().chain([Stop::SourceNotReady]) {
         assert_eq!(waits(stop, failed, settled), seconds(2), "{stop:?}");
     }
     for stop in shared {
