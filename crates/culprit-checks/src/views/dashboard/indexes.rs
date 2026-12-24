@@ -27,12 +27,12 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
         (0, 0) if !has_workload && advice.unjudged(AdviceList::Cleanups).is_none() => {
             t!("view.dashboard.indexes.none_no_history")
         }
+        (0, 0) if !advice.unjudged.is_empty() => t!("view.dashboard.indexes.none_unjudged"),
+        (0, 0) => t!("view.dashboard.indexes.nothing"),
         (0, n) if !has_workload => match &size {
             Some(size) => t!("view.dashboard.indexes.cleanup_no_history_sized", n = n, count = &c, size = size),
             None => t!("view.dashboard.indexes.cleanup_no_history", n = n, count = &c),
         },
-        (0, 0) if !advice.unjudged.is_empty() => t!("view.dashboard.indexes.none_unjudged"),
-        (0, 0) => t!("view.dashboard.indexes.nothing"),
         (0, n) if advice.unjudged(AdviceList::Candidates).is_some() => {
             t!("view.dashboard.indexes.cleanup_unjudged", n = n, count = &c)
         }
@@ -302,6 +302,11 @@ mod tests {
         assert_eq!(nothing.detail.as_deref(), Some("Too little to go on."));
         let no_history = tile(AdviceList::Candidates, AdviceGap::NoQueryHistory, vec![]);
         assert_eq!(no_history.takeaway, t!("view.dashboard.indexes.none_no_history"));
+        let gaps =
+            [(AdviceList::Candidates, AdviceGap::NoQueryHistory), (AdviceList::Cleanups, AdviceGap::OtherServers)];
+        let advice = IndexAdvice { unjudged: gaps.map(|(list, gap)| unjudged(list, gap)).into(), ..Default::default() };
+        let neither = indexes(&advice, false).takeaway;
+        assert_eq!(neither, t!("view.dashboard.indexes.none_unjudged"), "nobody judged what can be cleaned up");
         let one = tile(AdviceList::Candidates, AdviceGap::NoPlans, vec![cleanup(None)]);
         assert_eq!(one.takeaway, t!("view.dashboard.indexes.cleanup_unjudged", n = 1, count = "1"));
     }

@@ -82,18 +82,26 @@ struct Case<'a> {
     optimizer: Vec<IndexCandidate>,
     scans: Vec<ScanGroup<'a>>,
     days: f64,
+    all_read_members: bool,
 }
 
 impl<'a> Case<'a> {
     fn of(fixture: &'a FixtureScan) -> Self {
-        Self { fixture, findings: Vec::new(), optimizer: Vec::new(), scans: Vec::new(), days: 10.0 }
+        Self {
+            fixture,
+            findings: Vec::new(),
+            optimizer: Vec::new(),
+            scans: Vec::new(),
+            days: 10.0,
+            all_read_members: true,
+        }
     }
 
     fn advice(self) -> IndexAdvice {
         let fields = self.fixture.base().fields();
         let engine = self.fixture.engine();
         let rows = fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)).collect();
-        let usage = Usage { all_read_members: true, watched_days: Some(self.days) };
+        let usage = Usage { all_read_members: self.all_read_members, watched_days: Some(self.days) };
         let taken_at = fields.taken_at.as_str();
         let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
         let sources = CandidateSources {
@@ -189,7 +197,17 @@ fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
     let neither = [(Cleanups, NoUsageCounters), (Tables, NoUsageCounters)];
     assert_eq!(gaps(without(uncounted(), Capability::IndexUsage), 10.0), neither);
     assert_eq!(gaps(uncounted(), 10.0), [], "an engine may count full scans nowhere but in plans");
+    for (scans, inserts) in [(Some(1.0), None), (None, Some(1.0))] {
+        let one = read().with(|fields| {
+            fields.tables.iter_mut().for_each(|table| (table.seq_scans, table.inserts) = (scans, inserts));
+        });
+        let judged = gaps(without(one, Capability::IndexUsage), 10.0);
+        assert_eq!(judged, [(Cleanups, NoUsageCounters)], "either counter tells of the table");
+    }
     assert_eq!(gaps(read(), 2.0), [(Cleanups, YoungUsageCounters)]);
+    let one_server = read().admit();
+    let unjudged = Case { all_read_members: false, ..Case::of(&one_server) }.advice().unjudged;
+    assert_eq!(unjudged.iter().map(|it| (it.list, it.gap)).collect::<Vec<_>>(), [(Cleanups, AdviceGap::OtherServers)]);
     let started = read().with(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(0.5));
     let half_an_hour = [(Cleanups, YoungUsageCounters), (Tables, YoungUsageCounters)];
     assert_eq!(gaps(started, 0.02), half_an_hour, "no rate comes from less than an hour");

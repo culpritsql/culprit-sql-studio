@@ -237,6 +237,7 @@
   "view.advisor.unjudged.no_query_history": "New indexes can't be judged without query history.",
   "view.advisor.unjudged.no_table_usage": "Table activity can't be judged: the usage counters aren't readable.",
   "view.advisor.unjudged.no_usage": "Unused indexes can't be judged: the usage counters aren't readable.",
+  "view.advisor.unjudged.other_servers": "Unused indexes can't be judged: the usage counters may miss reads on other servers.",
   "view.advisor.unjudged.young_table_usage": "Table activity can't be judged yet: the usage counters don't show a full hour.",
   "view.advisor.unjudged.young_usage": "Unused indexes can't be judged yet: the usage counters don't show a full week.",
   "view.blocking.investigation": "Start with the head’s transaction age and captured lock resource. Inspect the matching native transaction and its boundaries; separate a blocking maintenance session from one waiting behind another owner. Do not assume the displayed statement acquired the lock.",

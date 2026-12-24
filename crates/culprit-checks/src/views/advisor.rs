@@ -251,6 +251,8 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         };
         let clean_up = if !has(Capability::IndexUsage) {
             Some((AdviceGap::NoUsageCounters, message!("view.advisor.unjudged.no_usage")))
+        } else if !self.catalog.usage.all_read_members {
+            Some((AdviceGap::OtherServers, message!("view.advisor.unjudged.other_servers")))
         } else if !self.catalog.usage.covers_week() {
             Some((AdviceGap::YoungUsageCounters, message!("view.advisor.unjudged.young_usage")))
         } else {

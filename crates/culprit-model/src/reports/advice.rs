@@ -64,6 +64,8 @@ pub enum AdviceGap {
     NoUsageCounters,
     /// The counters don't show a full week, so an index they never saw used may still be needed.
     YoungUsageCounters,
+    /// The counters may miss what other servers read, so an index they never saw used may still be needed.
+    OtherServers,
 }
 
 impl IndexAdvice {
@@ -318,6 +320,18 @@ mod tests {
         assert_eq!(ids, ["a", "b", "c"]);
         assert_eq!(needed.totals().needed_share, Some(0.75));
         assert_eq!(advice(vec![candidate(CandidateSource::PlanScan, &[("b", None)])]).totals().needed_share, None);
+    }
+
+    #[test]
+    fn a_list_is_unjudged_only_for_its_own_gap() {
+        let gap = |list, gap| UnjudgedAdvice { list, gap, why: "why".to_owned().into() };
+        let advice = |unjudged| IndexAdvice { unjudged, ..Default::default() };
+        let young = advice(vec![gap(AdviceList::Cleanups, AdviceGap::YoungUsageCounters)]);
+        assert_eq!(young.unjudged(AdviceList::Cleanups).unwrap().gap, AdviceGap::YoungUsageCounters);
+        assert_eq!(young.unjudged(AdviceList::Candidates), None);
+        assert!(!young.definitions_unread());
+        assert!(advice(vec![gap(AdviceList::Cleanups, AdviceGap::Definitions)]).definitions_unread());
+        assert!(!advice(Vec::new()).definitions_unread());
     }
 
     #[test]
