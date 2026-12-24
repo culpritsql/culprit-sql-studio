@@ -7,7 +7,7 @@ Each release's notes are its section below: the release workflow publishes them 
 ### Collector
 
 - **One database no longer holds up the others.** A refused login, a lock timeout, a rejected statement, a full pool or a database that moved stops only the read it concerns. The collector reports each and tries again.
-- **Outages.** When the archive or the warehouse can't be reached, the collector keeps its queue and goes on when they are back. A full queue no longer stops it or prevents its start. Query Store hours missed in an outage follow up to 24 hours back, and `culprit collect gaps` lists what is lost for good.
+- **Outages.** When the archive or the warehouse can't be reached, the collector keeps its queue and goes on when they are back. A full queue no longer stops it or prevents its start. Limits that leave no room to finish the queue are refused with the least that is needed. Query Store hours missed in an outage follow up to 24 hours back, and `culprit collect gaps` lists what is lost for good.
 - **Expensive queries first.** Each Query Store hour starts with the SQL and plans of its costliest queries. Settings, waits and other slower reads get their turn as often as their schedule says. An hour that can't be read makes way for the others and is tried again for a day.
 - **Large catalogs.** Tables and indexes arrive in parts of up to 10,000 rows instead of running into a time limit.
 - **Incidents.** A follow-up starts while the wait is still there, and also for a session without a running statement. A result names the exact evidence that is missing.
