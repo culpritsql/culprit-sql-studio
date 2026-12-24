@@ -1,7 +1,7 @@
 //! What every index check asks of the catalog it was given.
 use super::*;
 use crate::tests::{
-    admitted_catalog,
+    admitted_catalog, catalog_counted_on,
     writing::{BUILDS_CONCURRENTLY, WRITES_INDEXES},
 };
 use culprit_check_kit::{
@@ -9,7 +9,7 @@ use culprit_check_kit::{
     index_remedy::{IndexCatalog, IndexShape},
     test_support::{ScanFixture, findings_prepared, profile::PROFILE, run},
 };
-use culprit_model::{AdviceSql, Profile};
+use culprit_model::{AdviceSql, Profile, catalog::IndexUsageScope};
 
 /// Only the scan that the catalog came from can be checked with it, and only as the engine that reviewed it.
 #[test]
@@ -50,8 +50,10 @@ fn an_index_that_can_go_is_unread_or_covered() {
         .index("orders", "ix_part", &["b"], |_| {})
         .index("orders", "ix_whole", &["b", "c"], |_| {})
         .admit();
-    let catalog = admitted_catalog(&fixture, 10.0);
-    assert_eq!([0, 1, 2, 3].map(|at| catalog.covered_drop(at)), [Some(true), Some(true), Some(false), None]);
+    for scope in [IndexUsageScope::AllReadMembers, IndexUsageScope::ConnectedMember] {
+        let catalog = catalog_counted_on(&fixture, scope, 10.0);
+        assert_eq!([0, 1, 2, 3].map(|at| catalog.covered_drop(at)), [Some(true), Some(true), Some(false), None]);
+    }
 }
 
 /// A table that is missing from the catalog was dropped only if its statements are all history too.

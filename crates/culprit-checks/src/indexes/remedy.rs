@@ -54,9 +54,9 @@ impl<'a> IndexCatalog<'a> for AdmittedCatalog<'a> {
 
     fn covered_drop(&self, position: usize) -> Option<bool> {
         let catalog = &self.review;
-        let row = catalog.rows.get(position)?;
+        catalog.rows.get(position)?;
         Some(
-            catalog.usage.proves_unused(row.index, catalog.taken_at)
+            catalog.unused().contains(&position)
                 || catalog.covered().iter().any(|&(redundant, _)| redundant == position),
         )
     }
