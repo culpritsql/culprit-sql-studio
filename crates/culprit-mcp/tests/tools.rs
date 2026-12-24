@@ -498,6 +498,7 @@ async fn verify_and_export(f: Fixture) {
     assert!(!err, "{body}");
     let md = body["markdown"].as_str().unwrap();
     assert!(md.starts_with("## ") && md.contains("How to verify") || md.contains("**Fix.**"), "{md}");
+    assert!(md.contains(" confidence") && md.contains("culprit verify <connection>"), "every export says it all: {md}");
     assert!(!md.contains("replay-demo") && !md.contains("localhost"), "no connection names or hosts in exports");
     assert_eq!(body["redacted"], true);
 
