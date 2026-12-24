@@ -185,7 +185,7 @@ fn a_stop_return_code_requires_original_guards_and_is_not_an_idle_witness() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn native_runtime_observations_and_waits_do_not_extend_the_two_second_deadline() {
+async fn native_runtime_observations_and_waits_do_not_extend_the_deadline() {
     let mut budget = SettlementBudget::new();
     assert_eq!(budget.next_observation().unwrap(), RUNTIME_SETTLEMENT_TIMEOUT);
     tokio::time::advance(RUNTIME_SETTLEMENT_TIMEOUT - Duration::from_millis(1)).await;

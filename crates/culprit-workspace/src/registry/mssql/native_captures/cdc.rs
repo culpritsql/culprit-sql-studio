@@ -231,16 +231,11 @@ async fn run_owned() {
     });
     receipt.extend(outcome.as_object().unwrap().clone());
     save_cost_receipt(&receipt_directory(), "cdc-owned-failure-progress", &Value::Object(receipt)).unwrap();
-    match result {
-        Err(panic) => std::panic::resume_unwind(panic),
-        Ok(result) => {
-            result.unwrap();
-        }
-    }
-    match cleanup {
-        Err(panic) => std::panic::resume_unwind(panic),
-        Ok(result) => {
-            result.unwrap();
+    let steps = fixture.accounting()["fixture_control_stages"].clone();
+    for outcome in [result.map(|result| result.map(drop)), cleanup] {
+        match outcome {
+            Err(panic) => std::panic::resume_unwind(panic),
+            Ok(result) => result.unwrap_or_else(|error| panic!("{error:?} after the steps {steps}")),
         }
     }
     assert!(!expired, "original native work must settle inside its owned case bound");
