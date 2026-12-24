@@ -1142,7 +1142,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.1"
+      "version": "0.7.2"
     },
     "baselines": [],
     "collection": null,
@@ -1268,7 +1268,7 @@
     "previous_analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.7.0"
+      "version": "0.7.1"
     }
   },
   "refinement": [
