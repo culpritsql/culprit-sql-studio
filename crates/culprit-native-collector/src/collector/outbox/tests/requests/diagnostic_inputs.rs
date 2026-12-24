@@ -134,6 +134,7 @@ async fn a_long_focus_keeps_its_exact_base_charge_after_eviction_and_adds_restor
     fixture.files.cache_diagnostic_evidence(restored.clone()).unwrap();
     assert_eq!(metadata_charge(&fixture.files, &capture), (base_charge + rows_bytes, base_bytes));
     fixture.files.cache_diagnostic_evidence(restored).unwrap();
+    fixture.files.release_evidence().unwrap();
     assert_eq!(metadata_charge(&fixture.files, &capture), (base_charge + rows_bytes, base_bytes));
     let connection: String = fixture
         .files
@@ -274,6 +275,7 @@ async fn interrupted_retirement_keeps_every_long_metadata_byte_and_retry_release
     let expected = restored_charge(&input);
     let mut cold = fixture.cold("cold", OutboxLimits::default().max_bytes);
     cold.cache_diagnostic_evidence(input).unwrap();
+    cold.release_evidence().unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, expected);
     let generation = cold.journal.with_conn(retirement::generation).unwrap();
     cold.journal.test_conn().execute_batch("CREATE TRIGGER stop_retirement BEFORE DELETE ON diagnostic_inputs BEGIN SELECT RAISE(ABORT,'test-stop'); END").unwrap();

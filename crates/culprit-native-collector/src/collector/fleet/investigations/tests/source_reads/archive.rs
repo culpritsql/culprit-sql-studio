@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::collector::delivery::{
-    object_store::{ObjectRecoveryStore, files::FileObjects},
+    object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     recovery::{RecoveryStore as _, stage_and_commit},
 };
 use crate::collector::outbox::Outbox;
@@ -13,7 +13,7 @@ use culprit_protocol::DiagnosticLifecycle;
 use std::collections::BTreeMap;
 
 pub(super) struct Archive {
-    _directory: tempfile::TempDir,
+    pub blobs: std::sync::Arc<MemoryBlobs>,
     contract: Contract,
     pub store: ObjectRecoveryStore,
     pub owner: Fence,
@@ -21,14 +21,12 @@ pub(super) struct Archive {
 
 impl Archive {
     pub async fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        let blobs = std::sync::Arc::new(MemoryBlobs::default());
         let contract =
             Contract::new("pipeline".into(), "one".into(), "file:archive".into(), digest(b"archive-contract")).unwrap();
-        let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
-            .await
-            .unwrap();
+        let store = ObjectRecoveryStore::create(blobs.clone(), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
-        Self { _directory: directory, contract, store, owner }
+        Self { blobs, contract, store, owner }
     }
 
     /// The archive has this one sample, and nothing that was made of it.
@@ -68,6 +66,7 @@ impl Archive {
         runtime.finish(result.outcome).await;
         assert_eq!(self.analyze(runtime).await, 1);
         runtime.reconcile().await;
+        assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
     }
 
     /// A new process with the same queue and the same archive.
@@ -84,6 +83,12 @@ impl Archive {
 
 pub(super) async fn has_left(runtime: &Runtime, observation: &str) -> bool {
     runtime.fixture.outbox.delivery().eviction_candidate(observation).await.unwrap().is_none()
+}
+
+/// How many steps still hold what they read. None does once it is over.
+pub(super) async fn still_read(outbox: &Outbox) -> u32 {
+    use crate::collector::outbox::repository::pins;
+    outbox.files.run(|| |files| files.journal.with_conn(|conn| pins::count_owners(conn, "reader"))).await.unwrap()
 }
 
 /// The open incidents, in the order in which they began.

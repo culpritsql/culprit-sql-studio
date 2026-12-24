@@ -4,8 +4,8 @@ use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
-    error_detail::{CollectionStop, DeliveryProblem},
+    CaptureIdentity, CaptureRevision, ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
@@ -16,6 +16,10 @@ use culprit_protocol::{
 mod rows;
 pub(super) use rows::RowSelection;
 use rows::referenced_rows;
+
+/// Holds what one step of the analysis or of the questions reads. There is only one reader, so a new process releases what
+/// an interrupted one left behind.
+const READER: &str = "reader";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputInstallation {
@@ -495,7 +499,11 @@ impl CaptureStore {
         &mut self,
         identity: &CaptureIdentity,
     ) -> Result<Option<(DiagnosticEvidenceRef, CollectionDescription, ExportedRecord)>> {
-        let (validated, rows) = self.validated_rows(&identity.observation_id, RowSelection::SharedOwner)?;
+        let (validated, rows) = match self.validated_rows(&identity.observation_id, RowSelection::SharedOwner) {
+            // The archive may have taken over a capture that nothing here waits for. The next one names the owner again.
+            Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => return Ok(None),
+            validated => validated?,
+        };
         if validated.manifest.capture != *identity {
             return Err(locate_error!(integrity()));
         }
@@ -541,13 +549,50 @@ impl CaptureStore {
     ) -> Result<HistoryStep<()>> {
         self.install_diagnostic_input(input, InputInstallation::Pending { generation }, None)
     }
+    /// The evidence, which now stays until `release_evidence`. The archive works beside whoever reads it, and may take a
+    /// capture over between any two steps.
+    pub(in crate::collector::diagnostics) fn hold_evidence(
+        &mut self,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<(CollectionDescription, ExportedRecord)> {
+        let evidence = self.diagnostic_reference(reference)?;
+        self.hold_capture(&reference.capture)?;
+        Ok(evidence)
+    }
+    pub(in crate::collector::diagnostics) fn hold_diagnostic_input(
+        &mut self,
+        reference: &DiagnosticCaptureRef,
+        controller_version: u32,
+    ) -> Result<Option<Box<DiagnosticInput>>> {
+        if self.diagnostic_input_state(reference, controller_version)? == DiagnosticInputState::Missing {
+            return Ok(None);
+        }
+        let input = match self.diagnostic_input(&reference.capture.observation_id, controller_version) {
+            // The record of a diagnosed input can outlive its rows.
+            Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => return Ok(None),
+            input => input?,
+        };
+        self.hold_capture(&reference.capture)?;
+        Ok(Some(Box::new(input)))
+    }
+    fn hold_capture(&mut self, capture: &CaptureIdentity) -> Result<()> {
+        if self.journal.with_conn(|conn| capture_journal::pins::owns_pin(conn, READER, &capture.observation_id))? {
+            return Ok(());
+        }
+        self.journal.with_tx(|tx| capture_journal::pin(tx, READER, &capture.observation_id))
+    }
+    pub(crate) fn release_evidence(&mut self) -> Result<()> {
+        self.journal.with_tx(|tx| capture_journal::unpin_owner(tx, READER))
+    }
+    /// Held like evidence that was here already.
     pub(crate) fn cache_diagnostic_evidence(&mut self, input: RestoredInput) -> Result<()> {
-        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, None)?.saved()
+        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, Some(READER))?.saved()
     }
     /// Every archived capture clears what nobody holds. Without this, a queue that is being cleared could take the
     /// evidence away again while the rest of the same history is still on its way.
     pub(crate) fn hold_original_history(&mut self, evidence: RestoredInput, holder: &str) -> Result<()> {
-        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))?.saved()
+        let owner = stored::history_owner(holder);
+        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(&owner))?.saved()
     }
     pub(crate) fn release_original_histories(&mut self) -> Result<()> {
         self.journal.with_tx(|tx| {
@@ -636,7 +681,7 @@ impl CaptureStore {
                 admit_restored(&room, Space { captures: 0, bytes: added })?;
             }
             if let Some(holder) = holder {
-                super::original_history::hold(tx, holder, &input.parent.capture.observation_id)?;
+                capture_journal::pin(tx, holder, &input.parent.capture.observation_id)?;
             }
             pin_restored_input(tx, &input, installation)?;
             Ok(HistoryStep::Saved(()))

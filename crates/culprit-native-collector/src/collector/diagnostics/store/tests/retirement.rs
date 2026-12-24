@@ -107,6 +107,7 @@ impl Fixture {
     async fn cache(&mut self, committed: &CommittedRange) {
         let recovered = self.recovered(committed).await;
         self.files.cache_diagnostic_evidence(recovered).unwrap();
+        self.files.release_evidence().unwrap();
     }
 }
 
@@ -378,6 +379,9 @@ async fn acknowledged_evidence_cache_reclaims_its_charge_once_without_becoming_p
     assert!(cold.status(1, None).unwrap().charged_bytes > 0);
     assert!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
+    assert!(cold.diagnostic_reference(&original).is_ok(), "whoever cached it hasn't read it yet");
+    cold.release_evidence().unwrap();
+    cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
     assert_eq!(cold.status(1, None).unwrap().charged_bytes, 0);
     let generation = cold.journal.with_conn(super::super::retirement::generation).unwrap();
     cold.journal.with_accounted_tx(super::super::retirement::compact).unwrap();
@@ -473,6 +477,7 @@ async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retri
             rows,
         })
         .unwrap();
+    fixture.files.release_evidence().unwrap();
     let before = fixture.files.status(1, None).unwrap().charged_bytes;
     let retired_charge = fixture.metadata_charge(&first.parent.capture.observation_id).unwrap();
     let retained_charge = fixture.metadata_charge(&next.parent.capture.observation_id).unwrap();

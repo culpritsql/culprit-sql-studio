@@ -34,6 +34,7 @@ pub(super) struct Memory {
     pub(super) objects: BTreeMap<String, Object>,
     sequence: u64,
     fault: Option<Fault>,
+    silent: bool,
     pub(super) reads: BTreeMap<String, usize>,
 }
 #[derive(Default)]
@@ -54,6 +55,30 @@ impl MemoryBlobs {
     pub fn fail(&self, key: &str, after_write: bool) {
         let kind = if after_write { FaultKind::AnswerLost } else { FaultKind::NotWritten };
         self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind });
+    }
+    /// Whether it answers no read at all.
+    pub fn set_silent(&self, silent: bool) {
+        self.0.lock().unwrap().silent = silent;
+    }
+    pub fn lose_payloads(&self) {
+        self.0.lock().unwrap().objects.retain(|key, _| !key.starts_with("payloads/"));
+    }
+    /// The size stays, so only the digest tells.
+    pub fn damage_payloads(&self) {
+        let mut state = self.0.lock().unwrap();
+        for (_, object) in state.objects.iter_mut().filter(|(key, _)| key.starts_with("payloads/")) {
+            object.bytes.reverse();
+        }
+    }
+    pub fn payload_reads(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .reads
+            .iter()
+            .filter(|(key, _)| key.starts_with("payloads/"))
+            .map(|(_, count)| count)
+            .sum()
     }
     pub fn repeat_write(&self, key: &str) {
         self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind: FaultKind::Repeated });
@@ -107,6 +132,9 @@ impl ObjectReadTransport for MemoryBlobs {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let mut state = self.0.lock().unwrap();
         *state.reads.entry(key.into()).or_default() += 1;
+        if state.silent {
+            return Err(transport_error());
+        }
         Ok(state.objects.get(key).cloned().map(|object| ObjectRead {
             etag: object.etag,
             bytes: object.bytes.len() as u64,

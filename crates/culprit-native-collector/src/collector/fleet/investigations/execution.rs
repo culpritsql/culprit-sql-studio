@@ -1,6 +1,6 @@
 //! Revalidate one admitted question before delegating to the shared native capture lifecycle.
 
-use super::evidence::resolve_optional_evidence;
+use super::evidence::{resolve_optional_evidence, resolve_question};
 use super::refusals::LACKS_PERMISSION;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
@@ -45,6 +45,19 @@ impl Investigations {
         job: &FocusedJob,
         cancellation: &CancellationToken,
     ) -> Result<WorkResult> {
+        let asked = Box::pin(self.ask(backend, admitted, journal, storage, job, cancellation)).await;
+        storage.outbox.finish_step(asked).await
+    }
+
+    async fn ask(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        admitted: &AdmittedBackend<'_>,
+        journal: &FleetJournal,
+        storage: &mut CaptureStorage<'_, NativeRange>,
+        job: &FocusedJob,
+        cancellation: &CancellationToken,
+    ) -> Result<WorkResult> {
         let intent =
             journal.focused_intent(&job.key).await?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if !crate::collector::fleet::schedule::matches_intent(job, &intent) {
@@ -53,16 +66,10 @@ impl Investigations {
         let ready = match self.revalidate(backend, storage, job, &intent, cancellation).await? {
             Revalidation::Ready(ready) => ready,
             Revalidation::Withheld(issue) => {
-                match resolve_optional_evidence(
-                    storage.outbox,
-                    &job.connection,
-                    intent.focus.parent(),
-                    storage.recovery,
-                    cancellation,
-                )
-                .await
-                {
-                    Ok(Some(_)) => {
+                let question =
+                    resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation);
+                match question.await? {
+                    Some(_) => {
                         record_attempt(
                             storage,
                             cancellation,
@@ -73,7 +80,7 @@ impl Investigations {
                         )
                         .await?
                     }
-                    Ok(None) if cancellation.is_cancelled() => {
+                    None if cancellation.is_cancelled() => {
                         return failed(
                             job,
                             locate_error!(CollectionStop::Cancelled.error()),
@@ -81,8 +88,7 @@ impl Investigations {
                             SourceWorkState::NotStarted,
                         );
                     }
-                    Ok(None) => {}
-                    Err(error) => return Err(error),
+                    None => {}
                 }
                 return withheld(job, &issue);
             }
@@ -272,14 +278,8 @@ impl Investigations {
         let Some(component) = component else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::CostUnqualified));
         };
-        let Some((source, original)) = resolve_optional_evidence(
-            storage.outbox,
-            &job.connection,
-            intent.focus.parent(),
-            storage.recovery,
-            cancellation,
-        )
-        .await?
+        let Some((source, original)) =
+            resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation).await?
         else {
             return Ok(missing_evidence(cancellation));
         };

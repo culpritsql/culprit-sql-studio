@@ -40,6 +40,8 @@ pub struct Outbox {
     /// What the analysis can't settle for now, oldest first. A slow turn makes way for the reads that are due, and the
     /// next one goes on behind these.
     pub(crate) set_aside: Vec<(SelectedInput, Error)>,
+    /// Evidence is held for the current step. A new process may find some of the last one.
+    pub(crate) holds_evidence: bool,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -136,6 +138,7 @@ impl Outbox {
             refused_diagnoses: Default::default(),
             quarantined: Default::default(),
             set_aside: vec![],
+            holds_evidence: true,
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.

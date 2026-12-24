@@ -12,13 +12,12 @@ pub(crate) async fn resolve_original_activity(
     reference: &DiagnosticCaptureRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<Option<DiagnosticInput>> {
+) -> Result<Option<Box<DiagnosticInput>>> {
     if cancellation.is_cancelled() {
         return Ok(None);
     }
-    if outbox.diagnostic_input_state(reference, DIAGNOSTIC_CONTROLLER_VERSION).await?
-        == crate::collector::outbox::DiagnosticInputState::Missing
-    {
+    let mut held = outbox.hold_diagnostic_input(reference, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    if held.is_none() {
         let Some(recovery) = recovery else {
             return Err(locate_error!(Error::new(
                 culprit_model::ErrorCode::NotFound,
@@ -45,8 +44,9 @@ pub(crate) async fn resolve_original_activity(
         };
         let Some(recovered) = read_recovery(read, cancellation).await? else { return Ok(None) };
         outbox.cache_diagnostic_evidence(connection, recovered).await?;
+        held = outbox.hold_diagnostic_input(reference, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     }
-    let original = outbox.diagnostic_input(&reference.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let original = held.ok_or_else(|| locate_error!(OutboxProblem::MissingCapture.error()))?;
     if original.parent != *reference
         || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
     {

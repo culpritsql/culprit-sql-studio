@@ -191,7 +191,8 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.release_original_histories().await?;
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
-        match Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await {
+        let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
+        match self.outbox.finish_step(turn).await {
             // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
             Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
                 self.outbox.release_original_histories().await?;
@@ -256,7 +257,11 @@ async fn analyze_input(
     let analyzed = match Box::pin(analyze_known(outbox, &input, policies, recovery, cancellation)).await {
         Ok(Some(analyzed)) => analyzed,
         Ok(None) => return Ok(DiagnosticTurn::Waiting),
-        Err(error) if recovery.is_some() && is_unusable(&error) => {
+        // What isn't here is asked of the archive first. A queue without one has lost it.
+        Err(error)
+            if recovery.is_some() && is_unusable(&error)
+                || error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
+        {
             Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
         }
         Err(error) => return Err(error),
@@ -413,6 +418,7 @@ async fn verify_focus_parent(
 
 /// Authenticate exact local evidence first. Only a genuinely absent capture permits bounded archive recovery.
 /// Activity parents are cached as evidence only, so a later native reservation can pin the same original row.
+/// What was here or is cached now stays until the caller's step is over, see `Outbox::finish_step`.
 /// Other artifacts remain transient. Neither path installs or acknowledges native work.
 pub(crate) async fn resolve_evidence(
     outbox: &mut Outbox,
@@ -424,7 +430,7 @@ pub(crate) async fn resolve_evidence(
     if cancellation.is_cancelled() {
         return Ok(None);
     }
-    let evidence = match outbox.diagnostic_evidence(reference).await {
+    let evidence = match outbox.hold_evidence(reference).await {
         Ok(evidence) => evidence,
         Err(error) if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
             let Some(recovery) = recovery else {
