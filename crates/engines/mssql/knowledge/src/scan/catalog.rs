@@ -30,7 +30,8 @@ pub async fn collect_index_usage_lifetime(
         Ok(since) => since,
         Err(_) => {
             outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
-            None
+            // The server's start would claim days that may not have been counted.
+            Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
         }
     };
     indexes.iter_mut().for_each(|index| index.row.counters_since = since.clone());

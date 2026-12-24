@@ -259,7 +259,9 @@ mod tests {
             let reads = index.row.reads;
             let writes = index.row.writes;
             super::collect_index_usage_lifetime(&mut native, &probe, std::slice::from_mut(index), &mut coverage).await;
-            assert_eq!((index.row.reads, index.row.writes, index.row.counters_since.as_ref()), (reads, writes, None));
+            assert_eq!((index.row.reads, index.row.writes), (reads, writes));
+            // Without a known start, the counters prove nothing about the time before this scan.
+            assert_eq!(index.row.counters_since.is_some(), unknown);
             assert_eq!(coverage.outcomes()[0].state, culprit_model::SourceState::Collected);
             let notes = coverage.finish().2;
             assert_eq!(notes.len(), usize::from(unknown));
