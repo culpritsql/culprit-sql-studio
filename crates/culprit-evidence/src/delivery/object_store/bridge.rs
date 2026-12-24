@@ -8,12 +8,11 @@ use std::{
     io,
     path::Path,
     pin::Pin,
-    sync::Arc,
     task::{Context, Poll},
 };
 use tokio::{
     io::{AsyncRead, ReadBuf},
-    sync::{Semaphore, mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, mpsc, oneshot},
 };
 
 pub const DOWNLOAD_CHUNK_BYTES: usize = 64 * 1024;
@@ -24,10 +23,9 @@ pub struct Download {
     pub body: Box<dyn io::Read + Send>,
 }
 pub async fn download(
-    requests: Arc<Semaphore>,
+    permit: OwnedSemaphorePermit,
     read: impl FnOnce() -> Result<Option<Download>> + Send + 'static,
 ) -> Result<Option<ObjectRead>> {
-    let permit = requests.acquire_owned().await.map_err(|_| locate_error!(transport()))?;
     let (metadata, reply) = oneshot::channel();
     let (chunks, receiver) = mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
@@ -142,11 +140,13 @@ pub fn open_upload(path: &Path, bytes: u64) -> Result<std::fs::File> {
 mod tests {
     use super::*;
     use culprit_model::ErrorDetail;
-    use tokio::io::AsyncReadExt;
+    use std::sync::Arc;
+    use tokio::{io::AsyncReadExt, sync::Semaphore};
 
     #[tokio::test]
     async fn a_short_object_download_is_a_transport_failure_without_a_filesystem_class() {
-        let object = download(Arc::new(Semaphore::new(1)), || {
+        let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+        let object = download(permit, || {
             Ok(Some(Download { etag: "one".into(), bytes: 2, body: Box::new(io::Cursor::new([0])) }))
         })
         .await
@@ -219,7 +219,7 @@ mod tests {
     async fn dropping_a_download_keeps_native_admission_owned_until_the_worker_finishes() {
         let gate = Arc::new(Semaphore::new(1));
         let (release, blocked) = std::sync::mpsc::channel();
-        let object = download(gate.clone(), move || {
+        let object = download(gate.clone().try_acquire_owned().unwrap(), move || {
             Ok(Some(Download { etag: "one".into(), bytes: 0, body: Box::new(Blocked(blocked)) }))
         })
         .await

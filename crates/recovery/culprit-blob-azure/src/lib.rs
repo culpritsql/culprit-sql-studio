@@ -130,8 +130,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
+        // The wait for a free slot can outlast the token, so it comes first.
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport_error())?;
         let request = http::BlobRequest::new(self.endpoint.clone(), path, self.authorization().await?);
-        reader::download(self.requests.clone(), move || {
+        reader::download(permit, move || {
             request.download().map(|download| {
                 download.map(|(response, etag, bytes)| reader::Download {
                     etag,

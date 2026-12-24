@@ -56,9 +56,10 @@ impl S3Transport {
     #[cfg(feature = "write")]
     async fn upload(&self, key: &str, body: Upload, condition: OwnedCondition) -> Result<ObjectWrite> {
         let path = self.endpoint.path(key)?;
+        // The wait for a free slot can outlast the credential, so it comes first.
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport())?;
         let credentials = self.access_keys().await?;
         let endpoint = self.endpoint.clone();
-        let permit = self.requests.clone().acquire_owned().await.map_err(|_| transport())?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             write(&endpoint, &path, body, condition, credentials)
@@ -92,9 +93,10 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
     }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
+        let permit = self.requests.clone().acquire_owned().await.map_err(|_| locate_error!(transport()))?;
         let credentials = self.access_keys().await?;
         let endpoint = self.endpoint.clone();
-        bridge::download(self.requests.clone(), move || {
+        bridge::download(permit, move || {
             let headers =
                 signing::sign("GET", &path, &endpoint, &credentials, &signing::sha256(b""), None, chrono::Utc::now())?;
             let request = headers.apply(
