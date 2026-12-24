@@ -1,10 +1,27 @@
 //! Keep the admitted finding order and mask fields before a client formats them.
 
+use std::collections::BTreeMap;
+
 use culprit_core::{Finding, FindingFacts, Report, ResolvedReport};
+use culprit_model::FindingId;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::hide_secrets;
 use culprit_model::redact::public;
 use culprit_model::{Severity, finding::Category};
+
+/// Numbers the findings of one lint run. The producer names the rule and each rule counts on its own, so a finding keeps
+/// its ID when another rule finds something. No name from the caller's SQL is in it.
+#[derive(Default)]
+pub struct LintIds(BTreeMap<String, usize>);
+
+impl LintIds {
+    pub fn next(&mut self, finding: &Finding) -> culprit_model::error::Result<FindingId> {
+        let rule = finding.rule_id();
+        let ordinal = self.0.entry(rule.to_owned()).or_default();
+        *ordinal += 1;
+        FindingId::parse(&format!("lint:{rule}:{ordinal}"))
+    }
+}
 
 pub fn select(report: &Report, category: Option<Category>, min: Severity) -> impl Iterator<Item = &Finding> {
     report

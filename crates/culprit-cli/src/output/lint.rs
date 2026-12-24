@@ -2,11 +2,11 @@
 //! coordinates may reach a formatter. File rewrites stay with the command.
 use super::{BLUE, BOLD, DIM, Format, Out, sarif};
 use culprit_core::{Finding, Report, ResolvedSnapshot};
-use culprit_model::{AdvicePresentation, FindingId};
+use culprit_model::AdvicePresentation;
 use culprit_model::{Engine, error::Result, t};
+use culprit_workspace::presentation::findings::LintIds;
 use serde::Serialize;
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 const INLINE_NAME: &str = "migration.sql";
@@ -14,7 +14,7 @@ const INLINE_NAME: &str = "migration.sql";
 #[derive(Default)]
 pub(crate) struct LintPublication {
     entries: Vec<(Finding, Annotation)>,
-    ordinals: BTreeMap<String, usize>,
+    ids: LintIds,
 }
 
 /// Offsets in the original document are diagnostics only. A published range
@@ -40,11 +40,7 @@ impl LintPublication {
         for finding in findings {
             let annotation = Annotation::verified(&finding, &source, &uri)?;
             let mut shown = culprit_core::redact::redact_finding_in(&finding, snapshot)?;
-            // The producer names the rule. An unrelated diagnostic must not change its
-            // fingerprint, and no part of the caller's subject is signed or echoed.
-            let ordinal = self.ordinals.entry(annotation.rule_id.clone()).or_default();
-            *ordinal += 1;
-            shown.id = FindingId::parse(&format!("lint:{}:{ordinal}", annotation.rule_id))?;
+            shown.id = self.ids.next(&finding)?;
             self.entries.push((shown, annotation));
         }
         Ok(())

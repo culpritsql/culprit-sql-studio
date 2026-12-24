@@ -68,18 +68,16 @@ pub fn findings(
 
 pub fn lint_sql(admitted: &ResolvedReport<'_>, findings: &[Finding], policy: SqlDisclosure) -> Result<Value> {
     let report = admitted.wire();
+    let mut ids = findings::LintIds::default();
     let shown: Vec<Value> = findings
         .iter()
-        .enumerate()
-        .map(|(index, finding)| {
+        .map(|finding| {
             let f = findings::shown(admitted, finding, policy)?;
-            // Never sign caller-supplied SQL identifiers with the workspace masking key.
-            let id =
-                if policy.allows_original() { f.id.to_string() } else { format!("lint:{}:{}", f.check, index + 1) };
             let fix_sql = f.fix.as_ref().and_then(|fix| fix.sql.as_ref());
             let fix_sql = fix_sql.map(|sql| policy.present_suggested(sql)).transpose()?;
             Ok(json!({
-                "id": id,
+                "id": ids.next(finding)?,
+                "line": finding.facts.statement.as_ref().map(|statement| statement.line),
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,

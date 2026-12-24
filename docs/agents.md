@@ -35,7 +35,7 @@ Culprit's CLI is designed to be driven by agents: JSON output, stable ids, no pr
 | `cloud_metrics` | CloudWatch (`aws`) or Azure Monitor (`az`) CPU, credits, IOPS and latency for the server |
 | `mark` | Record a moment (e.g. a deploy) on a connection's timeline |
 | `explain` | Estimated plan for a statement the agent provides (never executes); supports virtual index verification (`with_indexes` on PostgreSQL via HypoPG) |
-| `lint_sql` | Lint migration or DDL SQL offline against the latest saved snapshot: blocking locks, unindexed/mismatched FKs, table rewrites, and broken live queries |
+| `lint_sql` | Lint migration or DDL SQL offline against the latest saved snapshot: blocking locks, unindexed/mismatched FKs, table rewrites, and broken live queries. A finding has the same `id` and `line` as in `culprit lint-sql` |
 | `live` | Sessions, waits and blocking right now |
 | `blocking` | Who blocks whom right now, as chains under each head blocker |
 | `deadlocks` | Recent deadlocks explained, with the pattern and fix |
@@ -271,7 +271,7 @@ Exports show the names of databases, tables, logins, applications and hosts, so 
 readers who may know those names. They never include credentials. HTML exports include the CSS and SVG they need and use no scripts,
 external fonts or network requests. Editor CSV and JSON exports keep the loaded query values.
 
-MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`connection`, `finding_id`, `redact` default true) do the same for agents. `plan diff` results also carry `scenarios`: the conditions that differ (estimator version, parameter values, row estimates with stale statistics from the latest scan when the plans came from a connection, indexes, type conversions, parallelism, memory), each with a plain-language title and detail.
+MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`connection`, `finding_id`, `redact` default true) do the same for agents. Give `export_finding` the same `window` or `report_id` as `findings`, so that it reads the same scan; `index_advice` takes them too. `plan diff` results also carry `scenarios`: the conditions that differ (estimator version, parameter values, row estimates with stale statistics from the latest scan when the plans came from a connection, indexes, type conversions, parallelism, memory), each with a plain-language title and detail.
 
 ## Blocking and deadlocks
 

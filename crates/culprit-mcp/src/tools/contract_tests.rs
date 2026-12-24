@@ -2569,7 +2569,7 @@ async fn lint_sql_preserves_decisions_and_names_the_column_when_query_access_is_
         }
         assert_eq!(original["fix"].is_object(), projected["fix"].is_object());
         assert_eq!(original["verify"].as_array().unwrap().len(), projected["verify"].as_array().unwrap().len());
-        assert_eq!(projected["id"], format!("lint:sql-lint:{}", index + 1));
+        assert_eq!(projected["id"], original["id"]);
         assert!(projected["fix"]["sql"].is_null());
         for field in ["title", "summary"] {
             if original[field].as_str().is_some_and(|text| !text.is_empty()) {

@@ -362,7 +362,8 @@ async fn lint_keeps_the_names_and_drops_a_comment_on_stats() {
     let expected = sql.replacen("CREATE INDEX", "CREATE INDEX CONCURRENTLY", 1);
     assert_eq!(full["total"], 1);
     let finding = &mut full["findings"][0];
-    assert_eq!(finding["id"], "sql-lint:blocking-index:public.orders");
+    // The command line gives the same ID and line.
+    assert_eq!((&finding["id"], &finding["line"]), (&json!("lint:sql-lint:blocking-index:1"), &json!(1)));
     assert_eq!(finding["fix"]["sql"], expected);
     finding["fix"]["sql"] = json!(expected.replace("fixture_literal", "…"));
     assert!(finding["summary"].as_str().unwrap().contains("CREATE INDEX idx_review ON public.orders (id)"));
@@ -370,8 +371,6 @@ async fn lint_keeps_the_names_and_drops_a_comment_on_stats() {
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
     assert!(!stats.to_string().contains("fixture_literal"), "{stats}");
-    assert_eq!(stats["findings"][0]["id"], "lint:sql-lint:1");
-    full["findings"][0]["id"] = json!("lint:sql-lint:1");
     assert_eq!(stats, full);
 }
 
@@ -2808,7 +2807,11 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
         .unwrap()
         .iter()
         .map(|f| {
-            let check = f["id"].as_str().and_then(|id| id.split_once(':')).map(|(check, _)| check.to_owned());
+            let check = f["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("lint:"))
+                .and_then(|rest| rest.rsplit_once(':'))
+                .map(|(check, _)| check.to_owned());
             (check, f["category"].clone(), f["severity"].clone(), f["confidence"].clone())
         })
         .collect();

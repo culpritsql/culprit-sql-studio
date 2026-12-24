@@ -230,6 +230,7 @@ connection_argument!(
     MarkArgs,
     VerifyArgs,
     ExportFindingArgs,
+    IndexAdviceArgs,
     ScanArgs,
     FindingsArgs,
     FindingArgs,

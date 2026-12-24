@@ -525,6 +525,29 @@ async fn finding_rejects_an_export_selector() {
 }
 
 #[tokio::test]
+async fn a_finding_of_an_older_scan_can_be_exported() {
+    let f = fixture("export-older-scan");
+    let older = report();
+    reports::save_for_connection(&f.ws, "replay-demo", &older).unwrap();
+    let mut latest = older.clone();
+    latest.snapshot.id = "a-later-scan".into();
+    latest.snapshot.taken_at = "2099-01-01T00:00:00Z".into();
+    // A saved scan is analysed again when it's opened, so a scan without the workload doesn't have the finding.
+    latest.snapshot.workload = None;
+    latest.summary.workload_assessment = None;
+    latest.snapshot.server.capabilities.retain(|capability| !capability.is_workload_source());
+    reports::save_for_connection(&f.ws, "replay-demo", &latest).unwrap();
+    let s = server(&f, Options::default());
+    let id = &older.findings.iter().find(|finding| finding.check.as_str() == "heavy-query").unwrap().id;
+    let latest = json!({"connection": "replay-demo", "finding_id": id});
+    assert!(call(&s, "export_finding", latest.clone()).await.0, "the latest scan doesn't have it");
+    let mut selected = latest;
+    selected["report_id"] = json!(older.snapshot.id);
+    let (failed, export) = call(&s, "export_finding", selected).await;
+    assert!(!failed && export["markdown"].as_str().is_some_and(|text| !text.is_empty()), "{export}");
+}
+
+#[tokio::test]
 async fn malformed_values_are_not_returned_or_audited() {
     const PRIVATE: &str = "private-argument-value-7419";
     let f = fixture("invalid-values");

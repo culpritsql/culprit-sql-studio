@@ -106,7 +106,7 @@ tools! {
         Query => "query", Saved, false, QueryArgs;
         Mark => "mark", Saved, true, MarkArgs;
         Schema => "schema", Saved, false, SchemaArgs;
-        IndexAdvice => "index_advice", Saved, false, ConnectionArgs;
+        IndexAdvice => "index_advice", Saved, false, IndexAdviceArgs;
         ExportFinding => "export_finding", Saved, false, ExportFindingArgs;
         LintSql => "lint_sql", Saved, false, SqlArgs;
         Drift => "drift", Saved, false, DriftArgs;

@@ -171,6 +171,7 @@ pub struct VerifyArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = exclusive_windows)]
 pub struct ExportFindingArgs {
     /// A connection name from list_connections.
     pub connection: String,
@@ -178,6 +179,26 @@ pub struct ExportFindingArgs {
     pub finding_id: String,
     /// Replace literal values in query text and predicates with `?` (default true). Keep it on for anything posted.
     pub redact: Option<bool>,
+    /// The window that `findings` was asked with ("6h", "2d"), to export the finding of that scan.
+    pub window: Option<String>,
+    /// The same window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = exclusive_windows)]
+pub struct IndexAdviceArgs {
+    /// A connection name from list_connections.
+    pub connection: String,
+    /// Optional workload window ("6h", "2d") to select a saved scan for that window.
+    pub window: Option<String>,
+    /// Optional workload window in days (1 to 90).
+    pub window_days: Option<u32>,
+    /// Optional exact saved report id.
+    pub report_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -673,10 +694,11 @@ fn native_definitions(roster: &culprit_model::Roster) -> Vec<Tool> {
             ToolId::IndexAdvice,
             "Index advisor",
             format!(
-                "The consolidated index plan from the latest scan: indexes to add (ordered by the database time of the \
-                 queries that need them, with those queries, the merged optimizer requests, copy-only CREATE INDEX and \
-                 the write cost), indexes to clean up (duplicate, covered, overlapping, unused) and tables read in full \
-                 or carrying too many indexes. Culprit never runs the SQL.{DATA_NOTE}"
+                "The consolidated index plan from the latest scan, or from the scan that a window or a report id \
+                 selects: indexes to add (ordered by the database time of the queries that need them, with those \
+                 queries, the merged optimizer requests, copy-only CREATE INDEX and the write cost), indexes to clean \
+                 up (duplicate, covered, overlapping, unused) and tables read in full or carrying too many indexes. \
+                 Culprit never runs the SQL.{DATA_NOTE}"
             ),
         ),
         tool(
@@ -1078,9 +1100,9 @@ impl CulpritMcp {
                 })?)
             }
             Saved::IndexAdvice => {
-                let a: ConnectionArgs = input.decode()?;
+                let (a, window) = input.checked(with_window!(IndexAdviceArgs))?;
                 let source = self.start_agent_read(connections, &a.connection)?;
-                let report = source.report(None, None)?;
+                let report = source.report(window, a.report_id.as_deref())?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let mut advice = culprit_workspace::index_advice_in(&admitted);
                 Ok(source.disclose_scan(&admitted, |policy| {
@@ -1089,14 +1111,15 @@ impl CulpritMcp {
                 })?)
             }
             Saved::ExportFinding => {
-                let a: ExportFindingArgs = input.decode()?;
+                let (a, window) = input.checked(with_window!(ExportFindingArgs))?;
                 let source = self.start_agent_read(connections, &a.connection)?;
                 let redact = a.redact.unwrap_or(true);
                 if !redact {
                     require_query_grant(&a.connection, source.current()?.agent_access)?;
                 }
                 let missing = missing_finding(&source.read, source.name, &a.finding_id);
-                let selected = source.read.select_report_finding(None, None, &a.finding_id, missing);
+                let selected =
+                    source.read.select_report_finding(window, a.report_id.as_deref(), &a.finding_id, missing);
                 let current = source.current()?;
                 if !redact {
                     require_query_grant(&a.connection, current.agent_access)?;
@@ -1456,6 +1479,8 @@ mod tests {
         check_window!(TopArgs, json!({}));
         check_window!(QueryArgs, json!({"query_id":"42"}));
         check_window!(SchemaArgs, json!({}));
+        check_window!(IndexAdviceArgs, json!({}));
+        check_window!(ExportFindingArgs, json!({"finding_id":"issue"}));
         check_window!(WaitsArgs, json!({}));
     }
 
