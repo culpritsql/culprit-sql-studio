@@ -129,6 +129,37 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
     );
 }
 
+#[test]
+fn a_shared_report_leaves_out_what_only_the_collector_saves() {
+    use culprit_protocol::redact::FactShareDisposition;
+    let (_, request, _) = crate::telemetry::blocking_fixture(true);
+    let locks = crate::telemetry::MetadataLockContextDescription { request, cohort: vec![] };
+    for mut fact in [
+        EngineFact::Mssql(crate::facts::MssqlFact::ReadableSecondaryRecoveryScope),
+        EngineFact::Mysql(MysqlFact::MetadataLockContextScope(Box::new(locks))),
+        EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope),
+    ] {
+        let shared = fact.withdraw_for_sharing(&mut Default::default());
+        assert!(matches!(shared, FactShareDisposition::OutsideSnapshot), "{:?}", fact.engine());
+    }
+}
+
+#[test]
+fn a_shared_report_cuts_a_password_from_the_scan_a_file_is_compared_with() {
+    let mut health = file_health();
+    let EngineFact::Sqlite(fact) = &mut health else { unreachable!() };
+    let before = fact.file_health_mut().before.as_mut().unwrap();
+    before.reference.as_mut().unwrap().id = Some("password=hunter2".into());
+    let database = culprit_model::DatabaseIdentity::file(engine_ids::SQLITE, "app", "/data/app.db".into());
+    health.redact_for_sharing(
+        culprit_sqlite_portable::PROFILE.grammar,
+        &database,
+        &mut "health".into(),
+        &mut crate::redact::SourceLabels::for_test(&engine_ids::SQLITE),
+    );
+    assert!(!serde_json::to_string(&health).unwrap().contains("hunter2"));
+}
+
 /// A log file, its catalog entry and the log-rate component of a Hyperscale database.
 fn log_facts() -> [EngineFact; 3] {
     let mut io: Value =

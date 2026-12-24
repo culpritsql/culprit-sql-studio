@@ -35,7 +35,7 @@ impl SourceLabels {
     }
 
     #[cfg(test)]
-    pub(super) fn for_test(owner: &EngineId) -> Self {
+    pub(crate) fn for_test(owner: &EngineId) -> Self {
         let roster = culprit_portable_roster::builtin_roster();
         let profile = roster.engines().find(|engine| engine.id() == *owner).unwrap().spec();
         let native = crate::engines::native_spec_for_id(owner);

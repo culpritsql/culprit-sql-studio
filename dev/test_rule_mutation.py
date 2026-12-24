@@ -271,6 +271,13 @@ class Answers(unittest.TestCase):
         self.assertIn('if crate::silenced(self.engine(), "redact") {\n            return ();', edited)
         self.assertEqual(edited.count("crate::silenced"), 4)
 
+    def test_a_list_of_facts_with_nothing_to_hide_is_no_answer(self):
+        quiet = "        match self {\n            // Names.\n            Self::A(_) | Self::B { .. } => {}\n            Self::C(_) => {}\n        }\n"
+        self.assertTrue(mutation.says_nothing(quiet))
+        self.assertTrue(mutation.says_nothing("        // Counts.\n        let OnlyFact::Health(_) = self;\n"))
+        self.assertFalse(mutation.says_nothing(quiet.replace("Self::C(_) => {}", "Self::C(point) => point.redact(),")))
+        self.assertFalse(mutation.says_nothing("        self.redact_sample();\n"))
+
     def test_nothing_fits_the_type_of_the_answer(self):
         for answer, empty in (("bool", "false"), ("Option<&'a str>", "None"), ("Result<()>", "Ok(())"),
                               ("culprit_model::error::Result<Option<bool>>", "Ok(None)"), ("Result<bool>", None)):

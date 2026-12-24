@@ -50,6 +50,18 @@ fn failed_insert() -> ClickHouseFailure {
         .unwrap()
 }
 
+#[test]
+fn a_shared_report_names_a_row_that_it_cannot_check_instead_of_showing_it() {
+    use culprit_protocol::redact::FactShareDisposition;
+    let share = |failure: ClickHouseFailure| {
+        crate::EngineFact::from(ClickhouseFact::Observation(Box::new(ClickHouseObservation::Failure(failure))))
+            .withdraw_for_sharing(&mut Default::default())
+    };
+    assert!(matches!(share(failed_insert()), FactShareDisposition::Keep));
+    let without_code = ClickHouseFailure { exception_code: 0, ..failed_insert() };
+    assert!(matches!(share(without_code), FactShareDisposition::DropAndRecordUnavailable { .. }));
+}
+
 /// The request that failed and the capture that looked for the parts of the table it named.
 fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, CollectionDescription) {
     let mut target = culprit_model::identity::DatabaseIdentity::server(

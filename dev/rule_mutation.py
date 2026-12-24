@@ -253,6 +253,14 @@ def nothing(answer):
     return {"()": "()", "bool": "false", "culprit_model::EngineId": None, **NOTHING}[answer]
 
 
+def says_nothing(body):
+    """Whether an answer does nothing, even if it lists every kind of fact so that a new kind doesn't compile."""
+    body = re.sub(r"//.*", "", body)
+    body = re.sub(r"\blet [\w:]+\(_\) = self;", "", body)
+    body = re.sub(r"\bmatch self \{(?:[^=]*=> \{\},?)+\s*\}", "", body)
+    return body.strip() in SAYS_NOTHING
+
+
 def answered_by(sources):
     """The engines in each group of questions, and the engines that have something to say to each required one."""
     named = {}
@@ -260,7 +268,7 @@ def answered_by(sources):
         named.update((group, engines.split()) for group, engines in GROUP.findall(source))
         for engine, answers in REQUIRED.findall(source):
             for question, _, body in METHOD.findall(answers):
-                if body.strip() not in SAYS_NOTHING:
+                if not says_nothing(body):
                     named.setdefault(f"required {question}", []).append(engine)
     return named
 
