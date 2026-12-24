@@ -2692,6 +2692,27 @@ others go on. Both lines are absent when analysis isn't stuck in this way.
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
+Each schedule also tells what its last attempt brought:
+
+| What happened | `…_schedule_failed` | `…_schedule_stopped{…,reason}` | `…_schedule_native_coverage{…,state}` | `…_schedule_last_native_observation_age_seconds` |
+|---|---|---|---|---|
+| Nothing was observed since the start | 0, or 1 after a failure | absent, or the reason | absent, or `partial` | absent |
+| The source was read and had nothing | 0 | absent | `empty` | since that read |
+| Only a part could be read | 0 | absent | `partial` | since that read |
+| The read failed | 1 | for example `invalid-page` or `timed-out` | absent, or `partial` | since the last complete read, so it grows |
+| The source couldn't be read | 1 | `source-unavailable` | absent | since the last complete read, so it grows |
+| The server or its pool was busy | 1 | `pressure`, or `pressure-unavailable` when its load is unknown | absent | since the last complete read, so it grows |
+
+`…` stands for `culprit_collector`. Not every source says how much it covers: activity polls, query history and
+available deadlock reads have no coverage line. A complete read of a source that wasn't available has
+`state="unavailable"`. That is no observation, and neither is a failed read. The event of a failed read in the log has
+its cause and, for a busy server, the measured value and its limit.
+
+A busy pool rests as a whole. Until one of its reads is complete again, every schedule in its admission group has the
+reason `pressure`, also one that hasn't had its turn. So `culprit_collector_schedule_overdue` without any reason means
+that a read was missed: nothing tried it, and nothing held it back on purpose. After a restart during such a rest the
+reason is back with the next attempt.
+
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
 `connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation

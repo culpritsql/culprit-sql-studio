@@ -206,10 +206,13 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             template.last_attempt = Some(observed);
             template.last_complete = Some(observed);
             template.last_native_observation = Some(observed);
-            template.native_coverage = Some(SourceState::Unavailable);
+            template.native_coverage = Some(SourceState::NotApplicable);
+            template.untracked_sessions = Some(MissingIdentity::Member);
+            template.stopped = Some(CollectionStop::CancellationUnconfirmed);
             template.attempts = u64::MAX;
             template.complete = u64::MAX;
             template.incomplete = u64::MAX;
+            state.busy.insert(template.group.clone(), CollectionStop::PressureUnavailable);
             state.schedules.clear();
             for ordinal in 0..schedules {
                 let mut schedule = template.clone();
@@ -223,6 +226,89 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(reply.metrics.len() < MAX_METRICS_BYTES);
     let metrics = String::from_utf8(reply.metrics).unwrap();
     assert_eq!(metrics.matches("culprit_collector_schedule_native_coverage{").count(), schedules);
+    assert_eq!(metrics.matches("culprit_collector_schedule_").count(), 13 * schedules);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_schedule_shows_whether_it_never_observed_found_nothing_saw_a_part_failed_or_met_a_full_pool() {
+    let health = health();
+    let shown = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let value = |name: &str| {
+            let line =
+                metrics.lines().find(|line| line.starts_with(&format!("culprit_collector_schedule_{name}{{")))?;
+            Some(line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap())
+        };
+        let label = |name: &str| {
+            let line =
+                metrics.lines().find(|line| line.starts_with(&format!("culprit_collector_schedule_{name}{{")))?;
+            Some(line.rsplit('"').nth(1).unwrap().to_owned())
+        };
+        let age = value("last_native_observation_age_seconds");
+        (value("failed").unwrap(), label("stopped"), label("native_coverage"), age)
+    };
+    let read = async |stopped: Option<CollectionStop>, native_coverage| {
+        let status = stopped.map_or(CollectionStatus::Complete, CollectionStatus::Incomplete);
+        health.collection(&FleetCollectionEvent { native_coverage, ..event(status) }).unwrap();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        shown()
+    };
+    let named = |word: &str| Some(word.to_owned());
+    let (broken, partly) = (Some(CollectionStop::InvalidPage), Some(SourceState::Partial));
+    assert_eq!(shown(), (0, None, None, None), "nothing was read yet");
+    // A failed read is no observation, however much it had read.
+    assert_eq!(read(broken, partly).await, (1, named("invalid-page"), named("partial"), None));
+    assert_eq!(read(None, Some(SourceState::Unavailable)).await, (0, None, named("unavailable"), None));
+    assert_eq!(read(None, Some(SourceState::Empty)).await, (0, None, named("empty"), Some(60)));
+    assert_eq!(read(None, partly).await, (0, None, named("partial"), Some(60)));
+    assert_eq!(read(broken, partly).await, (1, named("invalid-page"), named("partial"), Some(120)));
+    assert_eq!(read(Some(CollectionStop::Pressure), None).await, (1, named("pressure"), None, Some(180)));
+    let unmeasured = Some(CollectionStop::PressureUnavailable);
+    assert_eq!(read(unmeasured, None).await, (1, named("pressure-unavailable"), None, Some(240)));
+    // An activity poll doesn't say how much it covers, and a complete one is still an observation.
+    assert_eq!(read(None, None).await, (0, None, None, Some(60)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missed_poll_a_source_that_refuses_and_a_busy_pool_look_different() {
+    const FOUR: Inventory =
+        Inventory(&[("missed", "north"), ("refused", "north"), ("busy", "west"), ("waits", "west")]);
+    let health = CollectorHealth::new(&FOUR, "alpha").unwrap();
+    let report = |database: &str, status| {
+        let (target, connection) = (database.into(), database.into());
+        health.collection(&FleetCollectionEvent { target, connection, ..event(status) }).unwrap();
+    };
+    // Whether each database is overdue, and the reasons that it names.
+    let shown = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        ["missed", "refused", "busy", "waits"].map(|database| {
+            let of = |name: &str| {
+                let start = format!("culprit_collector_schedule_{name}{{connection=\"{database}\"");
+                metrics.lines().filter(|line| line.starts_with(&start)).map(str::to_owned).collect::<Vec<_>>()
+            };
+            let reasons = of("stopped").into_iter().map(|line| line.rsplit('"').nth(1).unwrap().to_owned());
+            (of("overdue")[0].ends_with(" 1"), reasons.collect::<Vec<_>>().join(" "))
+        })
+    };
+    let is = |overdue, reasons: &str| (overdue, reasons.to_owned());
+    for database in ["missed", "refused", "busy", "waits"] {
+        report(database, CollectionStatus::Complete);
+    }
+    assert_eq!(shown(), [is(false, ""), is(false, ""), is(false, ""), is(false, "")]);
+
+    tokio::time::advance(Duration::from_secs(600)).await;
+    report("refused", CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+    report("busy", CollectionStatus::Incomplete(CollectionStop::Pressure));
+    // Only the first one can't say why it is late.
+    assert_eq!(shown(), [is(true, ""), is(true, "source-unavailable"), is(true, "pressure"), is(true, "pressure")]);
+
+    // Another failure keeps its own reason, and doesn't show that the pool has room again.
+    report("waits", CollectionStatus::Incomplete(CollectionStop::InvalidPage));
+    let [.., waits] = shown();
+    assert_eq!(waits, is(true, "invalid-page pressure"));
+    report("busy", CollectionStatus::Complete);
+    let [.., busy, waits] = shown();
+    assert_eq!((busy, waits), (is(false, ""), is(true, "invalid-page")));
 }
 
 #[test]

@@ -30,7 +30,7 @@ use std::{
 use tokio::time::Instant;
 use undelivered::Undelivered;
 
-// The maximum inventory has 32,768 schedules, and each can have eleven lines with its names in them.
+// The maximum inventory has 32,768 schedules, and each can have thirteen lines with its names in them.
 const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -71,6 +71,8 @@ struct State {
     waits: BTreeMap<String, ReportedWait>,
     /// By target.
     changed: BTreeMap<String, DatabaseChange>,
+    /// The groups that were too busy for a read, until one is complete there again. The fleet counts in the same way.
+    busy: BTreeMap<String, CollectionStop>,
     /// Of any work of the fleet, also a follow-up.
     last_attempt: Option<Instant>,
     /// The end of the wait that the fleet last decided on.
@@ -96,6 +98,8 @@ struct Schedule {
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
+    /// Why the last attempt ended early. None once an attempt is complete.
+    stopped: Option<CollectionStop>,
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
     failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
@@ -122,9 +126,10 @@ impl Schedule {
             // A poll that didn't finish doesn't show that sessions can be followed again.
             if event.status == CollectionStatus::Complete {
                 self.untracked_sessions = event.untracked_sessions;
-            }
-            if event.native_coverage.is_some() {
-                self.last_native_observation = Some(now);
+                // Not every source says how much it covers. One that was unavailable has shown nothing.
+                if event.native_coverage != Some(SourceState::Unavailable) {
+                    self.last_native_observation = Some(now);
+                }
             }
         }
         match &event.status {
@@ -132,9 +137,11 @@ impl Schedule {
                 self.complete = self.complete.saturating_add(1);
                 self.last_complete = Some(now);
                 self.last_failed = false;
+                self.stopped = None;
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
+                self.stopped = Some(*stopped);
                 // An expired window is a loss, not a failure. The schedule has moved past it.
                 let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
                 if *stopped != CollectionStop::SourceNotReady && !expired {
@@ -226,6 +233,7 @@ impl CollectorHealth {
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
+                    stopped: None,
                     failed_at: None,
                     native_coverage: None,
                     untracked_sessions: None,
@@ -263,6 +271,7 @@ impl CollectorHealth {
                 archive_backlog: None,
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
+                busy: BTreeMap::new(),
                 last_attempt: None,
                 rests_until: None,
                 source_enabled: true,
@@ -369,11 +378,23 @@ impl CollectorHealth {
             }
             let now = Instant::now();
             state.last_attempt = Some(now);
-            if let CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable) =
-                event.status
+            let pressure = match event.status {
+                CollectionStatus::Incomplete(
+                    stopped @ (CollectionStop::Pressure | CollectionStop::PressureUnavailable),
+                ) => Some(stopped),
+                _ => None,
+            };
+            // What the archive already has says nothing about the source.
+            let has_room = event.status == CollectionStatus::Complete && event.work != FleetWork::SkipCommitted;
+            if (pressure.is_some() || has_room && !state.busy.is_empty())
                 && let Some(group) = state.group(&event.target, &event.connection)
             {
-                state.rest(&group, rest_after(event, now));
+                if let Some(stopped) = pressure {
+                    state.rest(&group, rest_after(event, now));
+                    state.busy.insert(group, stopped);
+                } else {
+                    state.busy.remove(&group);
+                }
             }
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
                 return;
@@ -501,9 +522,15 @@ impl CollectorHealth {
                 writeln!(body, "culprit_collector_schedule_native_coverage{{{},state=\"{state}\"}} 1", schedule.labels)
                     .map_err(|_| locate_error!(metric_error()))?;
             }
+            // A read that waits for its busy group has not been missed.
+            let waits = state.busy.get(&schedule.group).copied();
+            for stopped in schedule.stopped.into_iter().chain(waits.filter(|_| schedule.stopped != waits)) {
+                let reason = word(stopped)?;
+                writeln!(body, "culprit_collector_schedule_stopped{{{},reason=\"{reason}\"}} 1", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
             if let Some(part) = schedule.untracked_sessions {
-                let part = serde_json::to_value(part).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-                let part = part.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+                let part = word(part)?;
                 writeln!(
                     body,
                     "culprit_collector_schedule_untracked_sessions{{{},missing=\"{part}\"}} 1",
@@ -672,6 +699,13 @@ impl State {
             };
             *count = count.saturating_add(1);
         }
+    }
+}
+/// How a value without fields is written in an event, which is also its label here.
+fn word(value: impl serde::Serialize) -> Result<String> {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(word)) => Ok(word),
+        _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
     }
 }
 /// A database and its pool can use one connection and have a schedule of the same name, so the target tells them apart.
