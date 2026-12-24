@@ -126,8 +126,10 @@ fn effective_native_policy_and_capacity_must_precede_every_registered_actor_rout
 #[test]
 fn larger_scalar_queue_pool_keeps_exact_native_policy_and_the_two_gib_capacity_ceiling() {
     use super::super::Case;
-    assert_eq!(Case::OriginalScalarGrant.pool_memory(), SCALAR_QUEUE_POOL_MEMORY);
-    for case in [Case::Reservations, Case::DrainOutput, Case::OriginalScalarSourcePhases] {
+    for case in [Case::OriginalScalarGrant, Case::OriginalScalarSourcePhases] {
+        assert_eq!(case.pool_memory(), SCALAR_QUEUE_POOL_MEMORY);
+    }
+    for case in [Case::Reservations, Case::DrainOutput] {
         assert_eq!(case.pool_memory(), STANDARD_POOL_MEMORY);
     }
     let mut profile = ResourceProfile::new(

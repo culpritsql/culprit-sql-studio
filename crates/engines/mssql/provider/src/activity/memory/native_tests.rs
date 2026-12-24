@@ -44,9 +44,12 @@ enum Case {
 impl Case {
     fn pool_memory(self) -> profile::PoolMemory {
         match self {
+            // Both look for a plan that has to stay in the cache while another query holds its grant.
             Self::OriginalScalarGrant => profile::SCALAR_QUEUE_POOL_MEMORY,
             #[cfg(test)]
-            _ => profile::STANDARD_POOL_MEMORY,
+            Self::OriginalScalarSourcePhases => profile::SCALAR_QUEUE_POOL_MEMORY,
+            #[cfg(test)]
+            Self::Reservations | Self::DrainOutput => profile::STANDARD_POOL_MEMORY,
         }
     }
 

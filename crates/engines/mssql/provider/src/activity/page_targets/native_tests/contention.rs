@@ -16,6 +16,8 @@ use std::{
     time::Duration,
 };
 
+const ACTOR_WINDOW: Duration = Duration::from_secs(4);
+
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn local_concurrent_insert_patterns_map_real_targets_without_blaming_an_unrelated_select() {
@@ -156,7 +158,7 @@ async fn local_controlled_write_routing_changes_target_contention_under_comparab
 
 async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result<RoundMeasurement> {
     fixture.reset().await?;
-    fixture.begin_index_measurement().await?;
+    fixture.begin_index_measurement(ACTOR_WINDOW).await?;
     let started = fixture.start_abba_workload(separated).await?;
     let completed = fixture.finish_workload().await?;
     let elapsed = started.elapsed();

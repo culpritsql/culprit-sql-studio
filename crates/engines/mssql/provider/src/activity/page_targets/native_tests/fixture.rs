@@ -303,14 +303,14 @@ impl Fixture {
             result
         }
     }
-    pub async fn begin_index_measurement(&mut self) -> Result<()> {
+    pub async fn begin_index_measurement(&mut self, work: Duration) -> Result<()> {
         if !self.owned_host || self.index_measurement.is_some() || self.has_workers() {
             return Err(invalid("an owned index measurement requires an idle fixture"));
         }
         let pool = self.pool.as_ref().ok_or_else(|| invalid("owned index measurement has no source pool"))?.clone();
         // Retain the reader before acquisition, so cancellation of any phase still leaves cleanup its owner.
         self.index_measurement = Some(index_measurement::IndexMeasurement::new(
-            ReadSession::new(pool, index_measurement::budget()),
+            ReadSession::new(pool, index_measurement::budget(work)),
             self.port,
             self.name.clone(),
         ));

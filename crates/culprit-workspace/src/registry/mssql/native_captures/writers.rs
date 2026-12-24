@@ -32,7 +32,11 @@ fn invalid(reason: &str) -> Error {
     Error::invalid(reason)
 }
 
-const QUALIFICATION_DEADLINE: Duration = Duration::from_secs(20);
+/// The writers wait for their page only now and then, and three reads in a row have to meet the same wait. A busy machine
+/// needs many attempts for that. The first one that meets it ends the search, so more time doesn't weaken the proof.
+const QUALIFICATION_DEADLINE: Duration = Duration::from_secs(60);
+/// The last attempt and the last wave of writers may still run when the search is over.
+const LAST_ATTEMPT: Duration = Duration::from_secs(15);
 const NO_WAITER_BACKOFF: Duration = Duration::from_millis(25);
 
 fn accumulate_counts(total_actors: &mut usize, total: &mut CompletionCounts, actors: usize, wave: CompletionCounts) {
@@ -52,7 +56,7 @@ async fn local_native_writer_plans_keep_targeted_writes_separate_from_readers_an
 async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
     fixture.prepare_writer_pages().await?;
     fixture.start_other_target_gate().await?;
-    fixture.begin_index_measurement().await?;
+    fixture.begin_index_measurement(QUALIFICATION_DEADLINE + LAST_ATTEMPT).await?;
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     let mut started = fixture.start_writer_workload().await?;
     let deadline = started + QUALIFICATION_DEADLINE;

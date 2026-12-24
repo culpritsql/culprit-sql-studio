@@ -1,6 +1,6 @@
 //! How long the archive can be away, at the load of a real shard: five databases in three pools, 115 schedules.
 
-use super::shard::{Accepted, Reads, Shard, schedule};
+use super::shard::{Accepted, Reads, Shard, found_no_slot, schedule};
 use super::*;
 use culprit_core::evidence::settled_diagnostic_parent;
 use culprit_protocol::{CollectionStatus, OutboxCaptureState};
@@ -66,10 +66,10 @@ impl Log {
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
-        if rule.is_some_and(|rule| rule.as_str() == "outbox.room.captures") {
-            // Another writer took the last slot, so this read hasn't started and stays due.
-        } else if event.status != CollectionStatus::Complete {
+        if found_no_slot(event) {
+            return Ok(());
+        }
+        if event.status != CollectionStatus::Complete {
             let what = format!("{}: {:?} {:?} {:?}", event.schedule, event.status, event.error_code, event.diagnostic);
             self.unexpected.lock().unwrap().insert(what);
         } else if event.schedule == "activity" {

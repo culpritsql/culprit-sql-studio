@@ -9,20 +9,21 @@ use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
 use culprit_mssql_knowledge::catalog::reads::index_operations::{self, Layout};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 const MAX_OWNED_DATABASE_INDEX_ROWS: usize = 256;
 const MEASURED_OBJECTS: [&str; 3] = ["page_fixture_hot", "page_fixture_split", "page_fixture_select"];
 const ROUND_QUERIES: u32 = 9;
-// This owner spans the unchanged four-second actor window plus bounded endpoint/cleanup work. No native
-// statement gets a longer timeout, and no production collection recipe receives this fixture-only envelope.
-const ROUND_WINDOW_MS: u32 = 20_000;
+// The reads before and after the measured work. No native statement gets a longer timeout, and no production
+// collection recipe receives this fixture-only envelope.
+const ENDPOINT_READS: Duration = Duration::from_secs(16);
 
-pub(super) fn budget() -> CollectionBudget {
+/// The same reader stays open while the work runs, so its time covers the work too.
+pub(super) fn budget(work: Duration) -> CollectionBudget {
     CollectionBudget {
         max_queries: ROUND_QUERIES,
         statement_timeout_ms: 1_000,
-        total_timeout_ms: ROUND_WINDOW_MS,
+        total_timeout_ms: (work + ENDPOINT_READS).as_millis() as u32,
         ..Default::default()
     }
 }

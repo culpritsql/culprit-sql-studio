@@ -30,8 +30,9 @@ impl PageFixture<'_> {
         self.0.start_other_target_gate().await
     }
 
-    pub async fn begin_index_measurement(&mut self) -> Result<()> {
-        self.0.begin_index_measurement().await
+    /// Count what the indexes do for at most as long as `work` may take.
+    pub async fn begin_index_measurement(&mut self, work: std::time::Duration) -> Result<()> {
+        self.0.begin_index_measurement(work).await
     }
 
     pub async fn finish_index_measurement(&mut self) -> Result<super::fixture::IndexWindow> {
