@@ -303,6 +303,22 @@ fn an_index_read_a_hundredth_as_often_as_one_that_holds_its_keys_overlaps_it() {
     assert!(overlaps(&pair, Usage { scope: None, ..MONTH }).is_empty());
 }
 
+/// Dropping the one because of the other, and that one because of a third, would leave no index with both keys first.
+#[test]
+fn an_index_that_takes_over_anothers_reads_isnt_barely_read() {
+    let listed = |narrow_reads: f64, usage| {
+        let narrow = with("narrow", &["customer_id", "note"], |index| index.reads = Some(narrow_reads));
+        let keeper = with("keeper", &["customer_id", "note", "total"], |index| index.reads = Some(3.0));
+        let popular = with("popular", &["customer_id", "total", "note"], |index| index.reads = Some(500_000.0));
+        reviewed(&PROFILE, &[narrow, keeper, popular], usage, |review| {
+            (review.covered().to_vec(), review.overlapping())
+        })
+    };
+    assert_eq!(listed(50_000.0, MONTH), (vec![(0, 1)], vec![]));
+    assert_eq!(listed(0.0, MONTH_HERE), (vec![(0, 1)], vec![]), "another server may read the narrow one");
+    assert_eq!(listed(0.0, MONTH), (vec![(0, 1)], vec![(1, 2)]));
+}
+
 #[test]
 fn an_index_with_a_job_of_its_own_overlaps_nothing() {
     let new = iso_from_epoch(parse_epoch_seconds(TAKEN_AT).unwrap() - 86_400.0);

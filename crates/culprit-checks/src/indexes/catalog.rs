@@ -294,7 +294,11 @@ fn overlapping(
     let mut pairs = Vec::new();
     let mut reported = std::collections::HashSet::new();
     for (a, row) in rows.iter().enumerate() {
-        let redundant = redundant.iter().any(|(i, _)| rows[*i].identity() == row.identity());
+        let redundant = redundant.iter().any(|(position, keeper)| {
+            let other = &rows[*position];
+            row.identity() == other.identity()
+                || (row.identity() == rows[*keeper].identity() && takes_over_reads(other, usage))
+        });
         if !justified_by_reads(row.index)
             || row.index.filter.is_some()
             || redundant
