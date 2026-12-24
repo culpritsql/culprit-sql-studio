@@ -1,5 +1,7 @@
 //! Bounded processing of sealed diagnostic inputs. The host owns selection and atomic commit.
 use culprit_model::{Error, Result, error_detail::CollectionStop, locate_error};
+use std::time::Duration;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// Minimum native observation gap before focused diagnostic continuation work is admitted again.
@@ -7,6 +9,9 @@ pub const FOCUSED_COOLDOWN_SECONDS: u32 = 60;
 
 /// Fresh reads of one input whose history keeps moving. It then stays pending until the host's next turn.
 const STALE_RELOADS: u32 = 3;
+
+/// A diagnosis usually takes far less. After one that waited this long for the archive, the reads that are due come first.
+const SLOW_TURN: Duration = Duration::from_secs(5);
 
 /// What one turn did with its input.
 pub enum DiagnosticTurn {
@@ -38,15 +43,26 @@ pub trait DiagnosticQueue: Send {
     fn turn_ended(&mut self);
 }
 
-/// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
+/// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits, and so does
+/// a slow turn, because the host's reads wait meanwhile.
 pub async fn analyze_pending_in<Q: DiagnosticQueue>(
     queue: &mut Q,
     cancellation: &CancellationToken,
     limit: u32,
 ) -> Result<u32> {
+    process_up_to(queue, cancellation, limit, SLOW_TURN).await
+}
+
+async fn process_up_to<Q: DiagnosticQueue>(
+    queue: &mut Q,
+    cancellation: &CancellationToken,
+    limit: u32,
+    slow_after: Duration,
+) -> Result<u32> {
     if limit == 0 || limit > Q::MAX_INPUTS {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
+    let started = Instant::now();
     let mut processed = 0;
     let mut set_aside = 0;
     let mut stale = 0;
@@ -59,7 +75,13 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
             break;
         }
         match queue.process(input).await.inspect_err(|_| queue.turn_ended())? {
-            DiagnosticTurn::Committed => (processed, stale) = (processed + 1, 0),
+            DiagnosticTurn::Committed => {
+                (processed, stale) = (processed + 1, 0);
+                // Only after progress. The next turn begins with the same input again when this one was set aside.
+                if started.elapsed() >= slow_after {
+                    break;
+                }
+            }
             // Selecting again reads the same input with its current history.
             DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
             DiagnosticTurn::Stale(error) | DiagnosticTurn::Blocked(error) => {
@@ -79,7 +101,7 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
 /// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.
 pub async fn drain_pending_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &CancellationToken) -> Result<()> {
     while !cancellation.is_cancelled() {
-        if analyze_pending_in(queue, cancellation, Q::MAX_INPUTS).await? < Q::MAX_INPUTS {
+        if process_up_to(queue, cancellation, Q::MAX_INPUTS, Duration::MAX).await? < Q::MAX_INPUTS {
             break;
         }
         tokio::task::yield_now().await;
@@ -190,6 +212,8 @@ mod tests {
         pending: Vec<(char, u32)>,
         moving: Vec<char>,
         archived: Vec<char>,
+        /// How long the archive takes for each input.
+        takes: Duration,
         selected: char,
         aside: Vec<char>,
         tries: u32,
@@ -207,6 +231,7 @@ mod tests {
         async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
             self.tries += 1;
             self.selected = input.0;
+            tokio::time::sleep(self.takes).await;
             if self.archived.contains(&input.0) {
                 return Ok(DiagnosticTurn::Blocked(DeliveryProblem::Transport.error()));
             }
@@ -255,6 +280,25 @@ mod tests {
         queue.archived.clear();
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!(queue.done[2..], [('a', 1), ('a', 2)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_diagnosis_ends_its_turn_and_a_quick_one_does_not() {
+        let cancellation = CancellationToken::new();
+        let pending = ('a'..='h').map(|database| (database, 1)).collect::<Vec<_>>();
+        let mut queue = Databases { pending, takes: Duration::from_secs(1), ..Default::default() };
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 3);
+        queue.takes = Duration::from_secs(26);
+        let started = Instant::now();
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 1);
+        assert_eq!(started.elapsed(), queue.takes, "a poll that is due waits for one slow read, and not for three");
+        // An input that can't go on isn't progress, so the turn still reaches the next one.
+        queue.archived = vec!['e'];
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 1);
+        assert_eq!(queue.done.last(), Some(&('f', 1)));
+        queue.archived.clear();
+        drain_pending_in(&mut queue, &cancellation).await.unwrap();
+        assert_eq!(queue.pending, [], "nothing else waits while the collector starts");
     }
 
     #[tokio::test]
