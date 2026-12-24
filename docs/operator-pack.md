@@ -168,6 +168,10 @@ yet. A retry doesn't count again, because every capture and every incident revis
 counts what can be read but has no arrival time. `CapturesNotPublished` counts complete reads of any kind that the
 collector reported and the warehouse doesn't show.
 
+The queries only know what has arrived in part. An incident of which the warehouse has no row at all is in no column, and
+`InTimePercent` can still be 100. The same goes for a poll, but `CapturesNotPublished` counts it. Look at the collector's
+`culprit_collector_undelivered_ranges` too before you trust a good number.
+
 | Stage | In the warehouse | In the collector's JSON events |
 | --- | --- | --- |
 | Capture finished | `CollectedUntil` | `collection` |
@@ -189,7 +193,9 @@ collector and arrival times from ADX, so a difference between their clocks is pa
 - `publication-pending`: a complete read isn't published. It may still arrive and close the gap.
 - `pressure-stop`: the collector left a read out on purpose, because the server was under pressure.
 - `read-failed`: a read ended with an error.
-- `missed-poll`: nothing is known about the gap.
+- `missed-poll`: nothing is known about the gap. When a pool is full, all its databases rest, and only the one whose read
+  was refused has a `pressure-stop`. Look for one in another database of the same pool. A database without a deadlock
+  schedule also shows up here as soon as another database of its engine has one.
 
 A receipt names its connection and not its source. The reasons `publication-pending`, `pressure-stop` and
 `read-failed` can therefore come from another read of the same database. The collector's `collection` events name the
