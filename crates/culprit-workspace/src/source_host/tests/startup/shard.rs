@@ -23,7 +23,7 @@ use culprit_native_collector::collector::delivery::sink::{Publication, Submissio
 use culprit_native_collector::collector::service::ArchiveOutage;
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourceShutdown, StateSnapshotDescription,
     TelemetryStream, source_observation::SourceObservation,
@@ -66,6 +66,7 @@ pub(super) struct Archive {
     silent: Arc<AtomicBool>,
     signed_out: Arc<AtomicBool>,
     without_container: Arc<AtomicBool>,
+    without_uploads: Arc<AtomicBool>,
     /// What it answers for an object that it lost, or that is damaged.
     lost: Arc<Mutex<BTreeMap<String, Option<Vec<u8>>>>>,
     upload_ms: Arc<AtomicU64>,
@@ -88,6 +89,10 @@ impl Archive {
     }
     pub(super) fn find_everything_again(&self) {
         self.lost.lock().unwrap().clear();
+    }
+    /// Its small records stay writable, so only the captures have to wait.
+    pub(super) fn takes_uploads(&self, takes: bool) {
+        self.without_uploads.store(!takes, Ordering::SeqCst);
     }
     pub(super) fn uploads_take(&self, longer: Duration) {
         self.upload_ms.store(longer.as_millis().try_into().unwrap(), Ordering::SeqCst);
@@ -136,6 +141,9 @@ impl ObjectTransport for Archive {
     }
     async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
         self.take().await?;
+        if self.without_uploads.load(Ordering::SeqCst) {
+            return Err(DeliveryProblem::Transport.error());
+        }
         tokio::time::sleep(Duration::from_millis(self.upload_ms.load(Ordering::SeqCst))).await;
         self.blobs.put_file(key, path, bytes).await
     }
@@ -525,6 +533,8 @@ pub(super) struct Samples {
     pub(super) quarantined: Mutex<Vec<(String, String)>>,
     /// Every message about the archive.
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
+    /// The limit that new work waits for.
+    pub(super) full: Mutex<Vec<OutboxProblem>>,
 }
 
 impl ServiceReporter for Samples {
@@ -543,6 +553,11 @@ impl ServiceReporter for Samples {
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
         self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().as_str().into()));
+        Ok(())
+    }
+    fn outbox_full(&self, error: &Error, _: HeldCaptures) -> Result<()> {
+        let Some(culprit_model::ErrorDetail::Outbox(problem)) = error.detail else { panic!("not full: {error:?}") };
+        self.full.lock().unwrap().push(problem);
         Ok(())
     }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {

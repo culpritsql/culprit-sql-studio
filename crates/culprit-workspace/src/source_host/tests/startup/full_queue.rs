@@ -121,26 +121,28 @@ impl SourceFactory<BuiltinCaptureFiles> for DeniedSource {
     }
 }
 
-/// Refused before it started, so its control record is all there is to archive.
-async fn refused_read(outbox: &mut Outbox) {
+/// Refused before it started, so its control record is all there is to archive. Delivery writes that when it looks for work.
+pub(super) async fn refused_read(outbox: &mut Outbox, connection: &str) {
     let mut request = activity();
     (request.budget.page_bytes, request.budget.total_bytes) = (1024, 1024);
-    let mut lease = outbox.reserve_connection("fixture", &request, &"a".repeat(64), engine_ids::MSSQL).await.unwrap();
+    let mut lease = outbox.reserve_connection(connection, &request, &"a".repeat(64), engine_ids::MSSQL).await.unwrap();
     let refused = read(&DeniedSource, request, &mut lease).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::PermissionDenied);
     lease.finish_observed(CollectorCaptureOutcome::Failed { code: ErrorCode::PermissionDenied }, 1.0).await.unwrap();
-    outbox.delivery().next_archive(1).await.unwrap();
 }
 
 /// Leaves a diagnosis to do.
-async fn complete_read(
+pub(super) async fn complete_read(
     outbox: &mut Outbox,
+    connection: &str,
     source: &impl SourceFactory<BuiltinCaptureFiles>,
     request: CollectionRequest,
-) {
-    let mut lease = outbox.reserve("fixture", &request).await.unwrap();
+) -> culprit_model::CaptureIdentity {
+    let mut lease = outbox.reserve(connection, &request).await.unwrap();
     assert_eq!(read(source, request, &mut lease).await.unwrap().status, CollectionStatus::Complete);
+    let identity = lease.identity().clone();
     lease.finish().await.unwrap();
+    identity
 }
 
 async fn read(
@@ -181,7 +183,7 @@ fn sampled_later(source: &QualificationFixture, minutes: i64) -> QualificationFi
     later
 }
 
-fn undiagnosed(state: &Path) -> i64 {
+pub(super) fn undiagnosed(state: &Path) -> i64 {
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
     let journal = rusqlite::Connection::open_with_flags(state.join("outbox/journal.sqlite3"), flags).unwrap();
     let waiting = "SELECT count(*) FROM diagnostic_inputs WHERE acknowledged=0";
@@ -203,15 +205,16 @@ async fn fill(
     let fence = local.recovery.acquire().await.unwrap();
     outbox.begin_remote_epoch(&fence, owner.high_sequence).await.unwrap();
     if fills == Fills::BeforeStart {
-        complete_read(&mut outbox, source, source.request()).await;
+        complete_read(&mut outbox, "fixture", source, source.request()).await;
     }
     if fills == Fills::Undiagnosed {
         for minutes in 0..UNDIAGNOSED {
-            complete_read(&mut outbox, &sampled_later(source, minutes), source.request()).await;
+            complete_read(&mut outbox, "fixture", &sampled_later(source, minutes), source.request()).await;
         }
     } else {
         for _ in 0..4 {
-            refused_read(&mut outbox).await;
+            refused_read(&mut outbox, "fixture").await;
+            outbox.delivery().next_archive(1).await.unwrap();
         }
     }
     let held = outbox.status(10, None).await.unwrap();
@@ -221,16 +224,20 @@ async fn fill(
         Limit::Captures => config.limits.max_captures = held.captures,
         Limit::Bytes => {
             config.limits.max_bytes = 128 * 1024 * 1024;
-            let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
-            // Stands in for a large sample; the archive frees whatever this capture was charged.
-            let changed = journal.execute(
-                "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE sequence=
-                 (SELECT max(sequence) FROM captures WHERE collection LIKE '%collector-connections%')",
-                [(config.limits.max_bytes - held.charged_bytes - 1024) as i64],
-            );
-            assert_eq!(changed.unwrap(), 1);
+            leave_a_kilobyte(config, held.charged_bytes);
         }
     }
+}
+
+/// One refused read stands in for a large sample. The archive frees whatever this capture was charged.
+pub(super) fn leave_a_kilobyte(config: &CollectorConfig, charged: u64) {
+    let journal = rusqlite::Connection::open(config.state.join("outbox/journal.sqlite3")).unwrap();
+    let changed = journal.execute(
+        "UPDATE captures SET charged_bytes=charged_bytes+?1 WHERE sequence=
+         (SELECT max(sequence) FROM captures WHERE collection LIKE '%collector-connections%')",
+        [(config.limits.max_bytes - charged - 1024) as i64],
+    );
+    assert_eq!(changed.unwrap(), 1);
 }
 
 /// The archive is held back until the operator was told which limit is reached. From then on nothing may need help.

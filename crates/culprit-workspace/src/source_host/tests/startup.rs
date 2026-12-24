@@ -16,6 +16,7 @@ mod lost_history;
 mod server_clock;
 mod shard;
 mod simulated_day;
+mod unfinished_restore;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
