@@ -138,7 +138,8 @@ impl Investigations {
                 if issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
                     return withheld(job, &issue);
                 }
-                return failed(job, error, attempt.map(|attempt| attempt.capture), source_work);
+                let failure = failed(job, error, attempt.map(|attempt| attempt.capture), source_work)?;
+                return Ok(WorkResult { cost: admitted.cost(), ..failure });
             }
         };
         let manifest = &capture.manifest;
@@ -438,7 +439,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::NotStarted => FocusRetry::NotStarted,
         Outcome::NoRoom => FocusRetry::NoRoom,
-        Outcome::ReadUnavailable => FocusRetry::ReadUnavailable,
+        Outcome::ReadUnavailable | Outcome::ReadFailed => FocusRetry::LocalFailure,
         Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };

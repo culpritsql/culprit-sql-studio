@@ -139,7 +139,7 @@ impl Interval {
         let (capture, missing) =
             match backend.capture_history(job, request.clone(), storage.outbox, cancellation, journal).await {
                 Ok(capture) => capture,
-                Err(error) => return work::capture_failure(job, error, None, backend.source_work()),
+                Err(error) => return work::capture_failure(job, error, None, backend),
             };
         let manifest = &capture.manifest;
         if let Some(description) = &manifest.description {
@@ -149,11 +149,11 @@ impl Interval {
                     let (capture, source_work) = (capture.manifest.capture, backend.source_work());
                     return work::changed(job, FleetWork::Capture, other, Some(capture), Some(source_work));
                 }
-                Err(error) => return work::failure(job, FleetWork::Capture, error, None),
+                Err(error) => return work::capture_failure(job, error, None, backend),
             }
         }
         if let Err(error) = self.verify(manifest, &request) {
-            return work::failure(job, FleetWork::Capture, error, None);
+            return work::capture_failure(job, error, None, backend);
         }
         let outcome = if manifest.status == CollectionStatus::Complete {
             self.commit(journal, job, checkpoint, manifest, missing, backend.used_route_revision()).await?
@@ -239,7 +239,7 @@ fn was_tried_in_vain(result: &WorkResult) -> bool {
     event.work == FleetWork::Capture
         && result.changed.is_none()
         && event.status != CollectionStatus::Incomplete(CollectionStop::Cancelled)
-        && matches!(result.outcome, Outcome::Failed | Outcome::NotReady)
+        && matches!(result.outcome, Outcome::Failed | Outcome::ReadFailed | Outcome::NotReady)
         && !never_connected
 }
 
@@ -258,9 +258,10 @@ mod tests {
             },
         );
         let job = crate::collector::fleet::test_support::job(&inventory);
-        let tried = |error: Error, source_work| {
-            was_tried_in_vain(&work::capture_failure(&job, error, None, source_work).unwrap())
+        let failed = |error: Error, source_work| {
+            work::failure_for((&job).into(), FleetWork::Capture, error, None, Some(source_work))
         };
+        let tried = |error: Error, source_work| was_tried_in_vain(&failed(error, source_work).unwrap());
         for stop in [
             CollectionStop::TimedOut,
             CollectionStop::ByteLimit,
@@ -274,7 +275,7 @@ mod tests {
             assert!(!tried(Error::new(code, "every other hour fails like this too"), Quiescent), "{code:?}");
         }
         // The server closed the connection in the middle of this read, and that may be because of the read.
-        let mut lost = work::capture_failure(&job, Error::new(ErrorCode::ConnectionFailed, "gone"), None, Quiescent);
+        let mut lost = failed(Error::new(ErrorCode::ConnectionFailed, "gone"), Quiescent);
         let capture = CaptureIdentity { observation_id: "observation".into(), revision: None };
         lost.as_mut().unwrap().event.capture = Some(capture);
         assert!(was_tried_in_vain(&lost.unwrap()));

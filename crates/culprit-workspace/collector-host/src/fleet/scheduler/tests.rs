@@ -55,6 +55,62 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
 }
 
 #[test]
+fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answered() {
+    use CollectionStop as Stop;
+    let own = [
+        Stop::InvalidPage,
+        Stop::PageLimit,
+        Stop::QueryLimit,
+        Stop::ByteLimit,
+        Stop::RowLimit,
+        Stop::MissingDefinitions,
+        Stop::RetentionGap,
+    ];
+    let shared = [
+        Stop::Pending,
+        Stop::Cancelled,
+        Stop::CancellationUnconfirmed,
+        Stop::TimedOut,
+        Stop::SourceChanged,
+        Stop::StorageFailed,
+        Stop::SourceUnavailable,
+    ];
+    let busy = [Stop::Pressure, Stop::PressureUnavailable];
+    // The pool's polls wait two seconds after a failure of the read's own, and a minute after any other.
+    let waits = |stop, code, source_work| {
+        let mut fleet = inventory();
+        fleet.targets.truncate(2);
+        for target in &mut fleet.targets {
+            let budget = &mut target.schedules[0].budget;
+            (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
+        }
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
+        scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
+        assert_eq!(scheduler.jobs[0].failures, 1, "{stop:?}");
+        scheduler.wait(Duration::ZERO)
+    };
+    let failed = Some(ErrorCode::QueryFailed);
+    let settled = Some(SourceWorkState::Quiescent);
+    for stop in own {
+        assert_eq!(waits(stop, failed, settled), seconds(2), "{stop:?}");
+    }
+    for stop in shared {
+        assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
+    }
+    for source_work in [None, Some(SourceWorkState::Active), Some(SourceWorkState::Unconfirmed)] {
+        for stop in own.into_iter().chain(shared).chain(busy).chain([Stop::SourceNotReady]) {
+            for code in [failed, Some(ErrorCode::PermissionDenied)] {
+                assert_eq!(waits(stop, code, source_work), RESOURCE_GAP, "{stop:?} {source_work:?}");
+            }
+        }
+    }
+    for stop in busy {
+        assert_eq!(waits(stop, failed, settled), RESOURCE_GAP, "{stop:?}");
+    }
+}
+
+#[test]
 fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
     let mut fleet = inventory();
     let schedule = &mut fleet.targets[0].schedules[0];

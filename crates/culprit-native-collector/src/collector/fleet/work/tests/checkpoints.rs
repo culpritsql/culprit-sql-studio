@@ -33,7 +33,7 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
     assert_eq!(progress.next.target.as_ref(), manifest.description.as_ref().map(|source| &source.target));
     assert!(progress.next.last_until.is_none());
     assert!(progress.durable_gaps.is_empty());
-    assert!(matches!(progress.on_complete(), Outcome::Failed));
+    assert!(matches!(progress.on_complete(), Outcome::ReadFailed));
 
     manifest.description.as_mut().unwrap().target = pool("another-pool");
     let Err(Refusal::Capture(error)) = pending().after_capture(&job, &manifest, now()) else {

@@ -390,6 +390,63 @@ fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_his
     }
 }
 
+/// A settled read whose page nobody can use says nothing about the pool. It cost what it cost, so the reads behind it
+/// wait for the measured rest, but no poll of a neighbour waits for it.
+#[test]
+fn a_page_that_cannot_be_encoded_delays_its_own_job_and_no_poll_in_its_pool() {
+    let fleet = busy_shard();
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    let mut costly_until = Duration::ZERO;
+    while now < seconds(7_200) {
+        now += scheduler.wait(now);
+        let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
+        starts.entry((job.target.clone(), job.schedule.id.clone())).or_default().push(now);
+        let is_poll = ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident;
+        assert!(is_poll || job.resource != "west" || now >= costly_until, "the server rests as measured");
+        let is_broken = job.target == "0"
+            && match &job.schedule.collection {
+                ScheduledCollection::QueryHistory { .. } => true,
+                ScheduledCollection::Snapshot { dataset } => {
+                    [SnapshotDataset::Objects, SnapshotDataset::Columns, SnapshotDataset::Cleanup].contains(dataset)
+                }
+                _ => false,
+            };
+        let (elapsed, cpu_ms, outcome) = if is_broken {
+            let settled = Some(SourceWorkState::Quiescent);
+            (5, 1_300, Outcome::after_stop(CollectionStop::InvalidPage, Some(ErrorCode::QueryFailed), settled))
+        } else {
+            (if is_poll { 2 } else { 4 }, 40, Outcome::Complete)
+        };
+        now += seconds(elapsed);
+        if is_broken {
+            costly_until = now + seconds(60);
+        }
+        let observed = ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
+        scheduler.finish_with_cost(now, outcome, observed).unwrap();
+    }
+    let mut late = BTreeMap::new();
+    for target in &fleet.targets {
+        for poll in ["live", "deadlocks"] {
+            let times = &starts[&(target.id.clone(), poll.to_owned())];
+            let gaps = times.windows(2).map(|pair| (pair[1] - pair[0]).as_secs());
+            let long = gaps.filter(|gap| !(60..=75).contains(gap)).collect::<Vec<_>>();
+            if !long.is_empty() {
+                late.insert((&target.id, poll), long);
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:?}");
+    // The broken export is tried again, each time after a longer wait, up to 15 minutes.
+    let retries = &starts[&("0".to_owned(), "history".to_owned())];
+    let waits = retries.windows(2).map(|pair| (pair[1] - pair[0]).as_secs()).collect::<Vec<_>>();
+    assert!(waits.len() >= 7, "{waits:?}");
+    for (wait, least) in waits.iter().zip([120, 240, 480].into_iter().chain(std::iter::repeat(900))) {
+        assert!(*wait >= least && *wait <= least + 300, "{waits:?}");
+    }
+}
+
 #[test]
 fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queue() {
     let fleet = busy_shard();

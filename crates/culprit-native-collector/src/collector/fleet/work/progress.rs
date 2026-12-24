@@ -19,7 +19,7 @@ pub(super) struct Progress {
 impl Progress {
     pub(super) fn on_complete(&self) -> Outcome {
         // Even a complete artifact can be a bounded prefix of the requested window.
-        if self.next.pending.is_some() { Outcome::Failed } else { Outcome::Complete }
+        if self.next.pending.is_some() { Outcome::ReadFailed } else { Outcome::Complete }
     }
 }
 

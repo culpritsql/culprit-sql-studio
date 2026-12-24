@@ -1,7 +1,8 @@
 //! A durable reservation grants a bounded start window; waiting on disk cannot authorize a late native start.
 
 use super::{
-    FleetBackend, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW,
+    FleetBackend, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, schedule::recorded_cost,
+    scheduler::ADMISSION_START_WINDOW,
 };
 use crate::collector::capture::{CaptureResult, CollectionAdmissionWindow};
 use crate::collector::outbox::Outbox;
@@ -12,6 +13,7 @@ use culprit_model::locate_error;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, SourceWorkState,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
+    read_metrics::ReadCost,
 };
 use std::sync::{
     Mutex, OnceLock,
@@ -31,6 +33,8 @@ pub(super) struct AdmittedBackend<'a> {
 struct AdmittedCapture {
     source_work: SourceWorkState,
     attempt: Option<DiagnosticAttemptReceipt>,
+    /// What the read used, also when its answer is refused afterwards.
+    cost: ReadCost,
 }
 impl<'a> AdmittedBackend<'a> {
     pub fn new(backend: &'a dyn FleetBackend<BuiltinCaptureFiles>, admitted_at: Instant) -> Self {
@@ -40,7 +44,11 @@ impl<'a> AdmittedBackend<'a> {
             start_before: admitted_at + ADMISSION_START_WINDOW,
             claimed: AtomicBool::new(false),
             dispatch_route: OnceLock::new(),
-            capture: Mutex::new(AdmittedCapture { source_work: SourceWorkState::NotStarted, attempt: None }),
+            capture: Mutex::new(AdmittedCapture {
+                source_work: SourceWorkState::NotStarted,
+                attempt: None,
+                cost: ReadCost::default(),
+            }),
         }
     }
     fn check(&self) -> Result<()> {
@@ -76,15 +84,17 @@ impl<'a> AdmittedBackend<'a> {
     pub fn source_work(&self) -> SourceWorkState {
         self.capture.lock().map_or(SourceWorkState::Unconfirmed, |state| state.source_work)
     }
+    pub fn cost(&self) -> ReadCost {
+        self.capture.lock().map_or(ReadCost::default(), |state| state.cost)
+    }
     pub fn attempt(&self) -> Result<Option<DiagnosticAttemptReceipt>> {
         self.capture
             .lock()
             .map(|state| state.attempt.clone())
             .map_err(|_| locate_error!(CollectionStop::CancellationUnconfirmed.error()))
     }
-    fn record_capture(&self, source_work: SourceWorkState, attempt: Option<DiagnosticAttemptReceipt>) -> Result<()> {
-        *self.capture.lock().map_err(|_| locate_error!(CollectionStop::CancellationUnconfirmed.error()))? =
-            AdmittedCapture { source_work, attempt };
+    fn record_capture(&self, capture: AdmittedCapture) -> Result<()> {
+        *self.capture.lock().map_err(|_| locate_error!(CollectionStop::CancellationUnconfirmed.error()))? = capture;
         Ok(())
     }
     pub async fn discover(
@@ -164,7 +174,11 @@ impl<'a> AdmittedBackend<'a> {
         admission: FleetSourceAdmission,
     ) -> Result<CaptureResult> {
         let expected = admission.investigation.as_ref().map(DiagnosticInvestigationIntent::key).transpose()?;
-        self.record_capture(SourceWorkState::Active, None)?;
+        self.record_capture(AdmittedCapture {
+            source_work: SourceWorkState::Active,
+            attempt: None,
+            cost: ReadCost::default(),
+        })?;
         let outcome = self.backend.capture(connection, request, outbox, cancellation, admission).await;
         let unconfirmed = matches!(outcome.source_work, SourceWorkState::Active | SourceWorkState::Unconfirmed)
             || outcome.source_work == SourceWorkState::NotStarted
@@ -176,10 +190,11 @@ impl<'a> AdmittedBackend<'a> {
             || outcome.result.as_ref().is_ok_and(|manifest| {
                 manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed)
             });
-        self.record_capture(
-            if unconfirmed { SourceWorkState::Unconfirmed } else { outcome.source_work },
-            outcome.attempt.clone(),
-        )?;
+        self.record_capture(AdmittedCapture {
+            source_work: if unconfirmed { SourceWorkState::Unconfirmed } else { outcome.source_work },
+            attempt: outcome.attempt.clone(),
+            cost: outcome.result.as_ref().map_or(ReadCost::default(), recorded_cost),
+        })?;
         if unconfirmed {
             let error = locate_error!(
                 CollectionStop::CancellationUnconfirmed.error(),

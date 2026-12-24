@@ -1362,13 +1362,15 @@ Unavailable and truncated sources must remain distinguishable from complete empt
 Collection admits one native operation at a time per workspace. Give every database sharing a physical pool
 the same `admission_group` and assign that group to one shard owner. Each database keeps its own checkpoints
 and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
-cooldown, with a two-second floor. A rejected login, an inaccessible database or a missing grant
-leaves a visible gap. Once the source confirms that the read stopped, the collector backs off that
-read independently. Other databases in the same pool can keep polling and publishing Query Store
-data after the measured cooldown. An unsupported feature follows the same rule. Pressure, timeouts
-after dispatch and uncertain failures keep the longer pool delay. When the collector can prove a
-timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
-existing pool timers unchanged. A zero query count alone cannot establish that proof.
+cooldown, with a two-second floor. A rejected login, an inaccessible database, a missing grant, an
+unsupported feature, a page that can't be used and a read that reaches its own limits leave a visible
+gap. Once the source confirms that such a read stopped, the collector backs off that read alone, longer
+after each failure. The polls of the other databases in the pool go on two seconds later, as after a good
+read, and every other read waits for the measured cooldown. Pressure, timeouts after dispatch, a source
+that has moved to another server, and any read that may still run keep the longer pool delay for polls
+too. When the collector can prove a timeout or cancellation happened before dispatch, it backs off the
+affected schedule and leaves existing pool timers unchanged. A zero query count alone cannot establish
+that proof.
 
 When the source refuses an investigation because the login lacks a right, the collector doesn't send that
 investigation to the same connection again for 24 hours. Each new incident records the missing permission

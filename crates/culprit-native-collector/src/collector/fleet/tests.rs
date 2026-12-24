@@ -162,7 +162,8 @@ async fn a_capture_file_failure_shares_its_os_code_without_its_path_or_sentence(
     assert!(local.contains(&sentence));
     let serialized_error = serde_json::to_string(&error).unwrap();
 
-    let stopped = work::capture_failure(&job, error, None, SourceWorkState::Quiescent).unwrap();
+    let settled = Some(SourceWorkState::Quiescent);
+    let stopped = work::failure_for((&job).into(), FleetWork::Capture, error, None, settled).unwrap();
     assert_eq!(stopped.event.status, CollectionStatus::Incomplete(CollectionStop::StorageFailed));
     let wire = serde_json::to_value(&stopped.event).unwrap();
     assert_eq!(wire["diagnostic"]["class"], serde_json::to_value(class).unwrap());

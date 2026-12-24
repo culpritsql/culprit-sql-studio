@@ -123,11 +123,11 @@ pub(super) async fn execute(
     journal.save(&job.key, &checkpoint).await?;
     let capture = match backend.capture(&job.connection, request, storage.outbox, cancellation).await {
         Ok(capture) => capture,
-        Err(error) => return capture_failure(job, error, gap, backend.source_work()),
+        Err(error) => return capture_failure(job, error, gap, backend),
     };
     let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
         Ok(progress) => progress,
-        Err(Refusal::Capture(error)) => return failure(job, FleetWork::Capture, error, gap),
+        Err(Refusal::Capture(error)) => return capture_failure(job, error, gap, backend),
         Err(Refusal::OtherDatabase(other)) => {
             return changed(
                 job,
@@ -248,13 +248,15 @@ pub(super) fn completed_for(
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, gap: Option<TelemetryRange>) -> Result<WorkResult> {
     failure_for(job.into(), work, error, gap, None)
 }
+/// What the read used counts, also when its answer can't be used.
 pub(super) fn capture_failure(
     job: &Job,
     error: Error,
     gap: Option<TelemetryRange>,
-    source_work: SourceWorkState,
+    backend: &AdmittedBackend<'_>,
 ) -> Result<WorkResult> {
-    failure_for(job.into(), FleetWork::Capture, error, gap, Some(source_work))
+    let failure = failure_for(job.into(), FleetWork::Capture, error, gap, Some(backend.source_work()))?;
+    Ok(WorkResult { cost: backend.cost(), ..failure })
 }
 pub(super) fn failure_for(
     identity: WorkIdentity<'_>,
