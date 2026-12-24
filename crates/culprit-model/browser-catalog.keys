@@ -78,7 +78,6 @@ core.blocking.advice.prevent.mysql
 core.blocking.advice.prevent.postgres
 core.blocking.advice.prevent.sqlite
 core.blocking.advice.readers_rcsi
-core.connection.network_port_unavailable
 core.dashboard.tile.now
 core.deadlock.explanation.cycle
 core.deadlock.explanation.key_lookup
