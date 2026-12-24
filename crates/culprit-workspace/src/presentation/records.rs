@@ -8,6 +8,7 @@ use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{BlockNode, Finding, LiveState, QueryProgress, QueryStat, Report, ResolvedReport};
 use culprit_model::Roster;
+use culprit_model::deadlock::DeadlockReport;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
 use culprit_model::plan::PlanWarning;
@@ -90,6 +91,13 @@ pub fn blocking(live: &LiveState) -> Value {
         "incomplete": live.blocking_incomplete(),
         "notes": live.notes,
     })
+}
+
+/// Deadlocks as `policy` lets a reader see them.
+pub fn deadlocks(report: &DeadlockReport, policy: SqlDisclosure) -> Result<Value> {
+    let mut shown = report.clone();
+    super::disclosure::deadlocks(&mut shown, policy);
+    culprit_model::present_json_value(&shown, policy.advice_presentation())
 }
 
 /// [`blocking`] with what a reader needs to follow each session.

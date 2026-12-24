@@ -14,7 +14,6 @@ use culprit_workspace::{
     Workspace,
     presentation::{records, statement::bounded_template},
 };
-use serde_json::json;
 
 use crate::output::{Format, Out};
 
@@ -143,11 +142,7 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
     if out.format() == Format::Json {
-        let mut presented = culprit_model::present_json_value(&report, policy.advice_presentation())?;
-        if args.file.is_some() {
-            presented["source"] = json!(t!("cli.deadlocks.from_file"));
-        }
-        out.value(&presented);
+        out.value(&records::deadlocks(&report, policy)?);
         return Ok(0);
     }
     let local = culprit_model::AdvicePresentation {
@@ -261,6 +256,7 @@ mod tests {
         t,
     };
     use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    use serde_json::json;
 
     use super::*;
 

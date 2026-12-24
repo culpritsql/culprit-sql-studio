@@ -3,16 +3,14 @@
 use std::borrow::Cow;
 
 use culprit_core::LiveState;
-use culprit_model::{Engine, deadlock::DeadlockReport, i18n::Message, without_secrets};
-use culprit_model::{disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
-use culprit_workspace::presentation::{disclosure::sanitize_relation_identifier, records};
+use culprit_model::{deadlock::DeadlockReport, disclosure::SqlDisclosure, i18n::Message};
+use culprit_workspace::presentation::records;
 use serde_json::{Value, json};
 
 const SQL_CLIP: usize = 300;
 
 fn clip(sql: &str, policy: SqlDisclosure) -> String {
-    let template = policy.sql(sql);
-    let bounded = culprit_workspace::presentation::statement::bounded_template(&template, policy, SQL_CLIP);
+    let bounded = culprit_workspace::presentation::statement::bounded_template(sql, policy, SQL_CLIP);
     bounded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -32,88 +30,73 @@ pub(crate) fn sentence<'a>(text: &'a str, recipe: Option<&Message>, policy: SqlD
         .map_or_else(|| policy.opaque(text).into(), |shown| shown.render().into())
 }
 
-fn graph_field(raw: &str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &str {
-    if policy.allows_original() { raw } else { public(raw) }
+/// How many deadlocks an answer holds. It counts them all.
+const LISTED: usize = 20;
+
+pub fn deadlocks(report: &DeadlockReport, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
+    let mut listed = report.clone();
+    listed.deadlocks.truncate(LISTED);
+    let record = records::deadlocks(&listed, policy)?;
+    let clip = |sql: &Value| sql.as_str().map(|sql| clip(sql, policy));
+    Ok(deadlocks_listed(&record, report, clip))
 }
 
-pub fn deadlocks(
-    report: &DeadlockReport,
-    engine: Engine,
-    policy: SqlDisclosure,
-) -> culprit_model::error::Result<Value> {
-    if policy.owner() != &engine.id() {
-        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
-    }
+/// The fields of `record`, which its reader may see, that an agent needs. `report` only says how many there are.
+fn deadlocks_listed(record: &Value, report: &DeadlockReport, clip: impl Fn(&Value) -> Option<String>) -> Value {
     let database_scope = report.has_database_scope();
-    let counted_since =
-        report.counted_since.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at));
-    let grammar = engine.grammar();
-    let sanitize_object = |raw: &str| {
-        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4) }
-    };
-    let sanitize_index = |raw: &str| {
-        if policy.allows_original() { raw.to_owned() } else { sanitize_relation_identifier(raw, grammar, 4) }
-    };
-    let graphs = report
-        .deadlocks
-        .iter()
-        .take(20)
-        .map(|d| -> culprit_model::error::Result<Value> {
-            let fixes = d.present_fixes(policy.advice_presentation())?;
-            Ok(json!({
-                "id": without_secrets(&d.id).into_owned(),
-                "at": d.at.as_deref().filter(|at| policy.allows_original() || graph::is_timestamp(at)),
-                "pattern": d.pattern,
-                "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
-                "headline": sentence(&d.headline, d.messages.headline.as_ref(), policy),
-                "explanation": sentence(&d.explanation, d.messages.explanation.as_ref(), policy),
-                "processes": d.processes.iter().map(|p| json!({
-                    "session": p.session.as_deref().map(|name| without_secrets(name).into_owned()),
-                    "victim": p.victim,
-                    "application": p.application.as_deref().map(|name| without_secrets(name).into_owned()),
-                    "login": p.login.as_deref().map(|name| without_secrets(name).into_owned()),
-                    "isolation": p.isolation.as_deref().map(|iso| graph_field(iso, policy, graph::isolation)),
-                    "statement": p.statement.as_deref().map(|sql| clip(sql, policy)),
-                })).collect::<Vec<_>>(),
-                "resources": d.resources.iter().map(|r| json!({
-                    "kind": graph_field(&r.kind, policy, graph::resource_kind),
-                    "object": r.object.as_deref().map(sanitize_object),
-                    "index": r.index.as_deref().map(sanitize_index),
-                    "holders": r.holders.iter().map(|h| json!({
-                        "process": without_secrets(&h.process).into_owned(),
-                        "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
-                    })).collect::<Vec<_>>(),
-                    "waiters": r.waiters.iter().map(|h| json!({
-                        "process": without_secrets(&h.process).into_owned(),
-                        "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
-                    })).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
-                "fixes": fixes.into_iter().map(|(fix, sql)| json!({
-                    "title": sentence(&fix.title, fix.messages.title.as_ref(), policy),
-                    "detail": sentence(&fix.detail, fix.messages.detail.as_ref(), policy),
-                    "sql": sql,
-                    "finding": fix.finding.as_deref().map(|id| id.to_owned()),
-                    "kind": fix.kind,
-                })).collect::<Vec<_>>(),
-            }))
+    let graphs = rows(&record["deadlocks"], |graph| {
+        json!({
+            "id": graph["id"],
+            "at": graph["at"],
+            "pattern": graph["pattern"],
+            "objects": graph["objects"],
+            "headline": graph["headline"],
+            "explanation": graph["explanation"],
+            "processes": rows(&graph["processes"], |process| json!({
+                "session": process["session"],
+                "victim": process["victim"],
+                "application": process["application"],
+                "login": process["login"],
+                "isolation": process["isolation"],
+                "statement": clip(&process["statement"]),
+            })),
+            "resources": rows(&graph["resources"], |resource| json!({
+                "kind": resource["kind"],
+                "object": resource["object"],
+                "index": resource["index"],
+                "holders": resource["holders"],
+                "waiters": resource["waiters"],
+            })),
+            "fixes": rows(&graph["fixes"], |fix| json!({
+                "title": fix["title"],
+                "detail": fix["detail"],
+                "sql": fix["sql"],
+                "finding": fix["finding"],
+                "kind": fix["kind"],
+            })),
         })
-        .collect::<culprit_model::error::Result<Vec<_>>>()?;
-    Ok(json!({
-        "source": culprit_model::without_secrets(&report.source),
-        "scope": report.scope,
-        "since_hours": report.since_hours,
+    });
+    let of_database = |value: &Value| if database_scope { value.clone() } else { Value::Null };
+    json!({
+        "source": record["source"],
+        "scope": record["scope"],
+        "since_hours": record["since_hours"],
         "count": database_scope.then_some(report.deadlocks.len()),
-        "counted": report.counted.filter(|_| database_scope),
-        "counted_since": counted_since.filter(|_| database_scope),
+        "counted": of_database(&record["counted"]),
+        "counted_since": of_database(&record["counted_since"]),
         "history": {
             "graph_count": report.deadlocks.len(),
-            "counted": report.counted,
-            "counted_since": counted_since,
+            "counted": record["counted"],
+            "counted_since": record["counted_since"],
         },
         "database_scope_note": (!database_scope).then(|| culprit_model::t!("evidence.deadlocks.database_scope")),
-        "note": report.note.as_ref().map(|note| policy.sentence(note).unwrap_or_else(|| "…".into())),
+        "note": record["note"]["text"],
         "deadlocks": graphs,
-    }))
+    })
+}
+
+fn rows(list: &Value, row: impl Fn(&Value) -> Value) -> Vec<Value> {
+    list.as_array().into_iter().flatten().map(row).collect()
 }
 
 #[cfg(test)]
@@ -179,7 +162,7 @@ mod tests {
         };
         for policy in [granted_policy(), test_policy()] {
             let mut report = DeadlockReport { deadlocks: vec![graph(Some(engine), "orders")], ..Default::default() };
-            let presented = deadlocks(&report, engine, policy).unwrap();
+            let presented = deadlocks(&report, policy).unwrap();
             assert!(
                 presented["deadlocks"][0]["fixes"]
                     .as_array()
@@ -187,10 +170,10 @@ mod tests {
                     .iter()
                     .any(|fix| { fix["sql"].as_str().is_some_and(|sql| sql.contains("orders")) })
             );
-            assert!(deadlocks(&report, other, policy).is_err());
+            assert!(deadlocks(&report, policy.for_owner(other)).is_err());
             for refused in [graph(Some(engine), ""), graph(Some(other), "orders"), graph(None, "orders")] {
                 report.deadlocks.push(refused);
-                assert!(deadlocks(&report, engine, policy).is_err());
+                assert!(deadlocks(&report, policy).is_err());
                 assert!(culprit_model::present_json_value(&report, policy.advice_presentation()).is_err());
                 report.deadlocks.pop();
             }
@@ -209,7 +192,7 @@ mod tests {
         let engine =
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let policy = SqlDisclosure::redacted(engine);
-        let answer = deadlocks(&report, engine, policy).unwrap();
+        let answer = deadlocks(&report, policy).unwrap();
         let record = culprit_model::present_json_value(&report, policy.advice_presentation()).unwrap();
         let own = ["count", "history", "graph_count", "database_scope_note"];
         crate::record_names::assert_from_record(&answer, &record, &own);
@@ -219,7 +202,6 @@ mod tests {
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
         use culprit_model::{MeasurementScope, deadlock::Deadlock};
 
-        let engine = test_engine();
         for scope in [
             None,
             Some(MeasurementScope::Server),
@@ -242,7 +224,7 @@ mod tests {
                 };
                 for (policy, expected_note) in [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
                 {
-                    let response = deadlocks(&report, engine, policy).unwrap();
+                    let response = deadlocks(&report, policy).unwrap();
                     assert_eq!(response["scope"], json!(scope));
                     for field in ["count", "counted", "counted_since"] {
                         assert!(response[field].is_null(), "unqualified database {field}");
@@ -267,7 +249,7 @@ mod tests {
             source: "system_health event files".into(),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy()).unwrap();
+        let response = deadlocks(&report, test_policy()).unwrap();
         assert_eq!(response["note"], format!("{}\n{REDACTED_PLACEHOLDER}", sentence.render()));
         assert!(!response.to_string().contains("marker-plan"));
     }
@@ -280,7 +262,7 @@ mod tests {
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_engine(), test_policy()).unwrap();
+        let response = deadlocks(&report, test_policy()).unwrap();
         assert_eq!(response["scope"], "database");
         assert_eq!(response["count"], 0);
         assert_eq!(response["counted"], 72.0);
@@ -453,7 +435,7 @@ mod tests {
                 deadlocks: vec![d],
                 ..Default::default()
             };
-            let redacted = deadlocks(&report, engine, policy).unwrap();
+            let redacted = deadlocks(&report, policy).unwrap();
             assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], raw_index, "{engine_id}");
         }
 
@@ -485,13 +467,13 @@ mod tests {
             )],
             ..Default::default()
         };
-        let on_granted = deadlocks(&hostile, engine, granted).unwrap();
+        let on_granted = deadlocks(&hostile, granted).unwrap();
         assert_eq!(on_granted["source"], "the event file");
         assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["kind"], "CANARY_KIND");
         assert_eq!(on_granted["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "CANARY_MODE");
 
-        let on_stats = deadlocks(&hostile, engine, redacted_policy).unwrap();
+        let on_stats = deadlocks(&hostile, redacted_policy).unwrap();
         let serialized = on_stats.to_string();
         for canary in ["CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
             assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
@@ -538,7 +520,7 @@ mod tests {
             )],
             ..Default::default()
         };
-        let known_stats = deadlocks(&known, engine, redacted_policy).unwrap();
+        let known_stats = deadlocks(&known, redacted_policy).unwrap();
         assert_eq!(known_stats["source"], "system_health");
         assert_eq!(known_stats["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(known_stats["deadlocks"][0]["resources"][0]["kind"], "keylock");
@@ -597,7 +579,7 @@ mod tests {
             ..Default::default()
         };
 
-        let out = deadlocks(&padded, engine, redacted).unwrap();
+        let out = deadlocks(&padded, redacted).unwrap();
         assert_eq!(out["deadlocks"][0]["processes"][0]["isolation"], "read committed");
         assert_eq!(out["deadlocks"][0]["resources"][0]["kind"], "keylock");
         assert_eq!(out["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "X (row)");

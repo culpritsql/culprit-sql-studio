@@ -203,7 +203,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
 /// Sanitize a schema/object/index identifier using the scanner identifier rule, withholding non-identifiers as
 /// [`culprit_model::REDACTED_PLACEHOLDER`].
-pub fn sanitize_relation_identifier(
+fn sanitize_relation_identifier(
     text: &str,
     grammar: &culprit_model::dialect::GrammarProfile,
     max_parts: usize,
@@ -502,6 +502,14 @@ pub fn query_progress(
     *session_context = None;
     *request_key = request_key.as_deref().map(|name| without_secrets(name).into_owned());
     Ok(())
+}
+
+/// Deadlocks as `policy` lets a reader see them. A shared scan keeps the same of them as a masked reader sees.
+pub fn deadlocks(report: &mut culprit_model::deadlock::DeadlockReport, policy: SqlDisclosure) {
+    report.hide_secrets();
+    if !policy.allows_original() {
+        report.redact(policy.plan_profile(), policy.grammar());
+    }
 }
 
 /// What is running now, as `policy` lets a reader see it. What only identifies a session to the database, or offers an
@@ -960,6 +968,130 @@ mod tests {
         }
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         SqlDisclosure::at_publication(owner, &Grant)
+    }
+
+    /// Each text of the report is planted: a name with a password in it, and anything else with a value.
+    #[test]
+    fn a_deadlock_shows_no_reader_a_password_and_a_masked_reader_no_value() {
+        use culprit_model::deadlock::{
+            Deadlock, DeadlockFix, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_in,
+        };
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let granted = mssql_original_grant(&roster);
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let name = |field: &str| format!("{field};Pwd=SECRET_{field}");
+        // A stored record can hold a client's name as it was before it was cleaned.
+        let client = |field: &str| Some(serde_json::from_value(name(field).into()).unwrap());
+        let value = |field: &str| format!("VALUE_{field} = 'x'");
+        let sql = |field: &str| format!("SELECT id FROM dbo.orders WHERE note = 'VALUE_{field}'");
+        let lock = |field: &str| vec![LockHolder { process: name(field), mode: Some(value(&format!("{field}_mode"))) }];
+        let process = DeadlockProcess {
+            id: name("process"),
+            session: Some(name("session")),
+            victim: true,
+            statement: Some(sql("statement")),
+            procedure: Some(value("procedure")),
+            login: client("login"),
+            host: client("host"),
+            application: client("application"),
+            database: Some(name("database")),
+            isolation: Some(value("isolation")),
+            wait_mode: Some(value("wait_mode")),
+            log_used: Some(1.0),
+        };
+        let resource = DeadlockResource {
+            id: value("lock"),
+            kind: value("kind"),
+            object: Some(value("object")),
+            index: Some(value("index")),
+            holders: lock("holder"),
+            waiters: lock("waiter"),
+        };
+        let fix = |advice| DeadlockFix {
+            title: value("title"),
+            detail: value("detail"),
+            sql: advice,
+            finding: Some(value("finding")),
+            kind: None,
+            messages: Default::default(),
+        };
+        let mut told = Deadlock::new(&name("graph"), Some(value("at")), vec![process], vec![resource]);
+        told.id = value("id");
+        told.objects = vec![value("objects")];
+        told.headline = value("headline");
+        told.explanation = value("explanation");
+        told.fixes = vec![fix(None)];
+
+        // This one is told by a recipe of ours, which quotes both statements, and has SQL to copy.
+        let quoted = |id: &str| DeadlockProcess { id: id.into(), statement: Some(sql(id)), ..Default::default() };
+        let row = |holder: &str, waiter: &str| DeadlockResource {
+            kind: "keylock".into(),
+            holders: vec![LockHolder { process: holder.into(), mode: Some("X".into()) }],
+            waiters: vec![LockHolder { process: waiter.into(), mode: Some("S".into()) }],
+            ..Default::default()
+        };
+        let (locks, both) = (vec![row("a", "b"), row("b", "a")], vec![quoted("a"), quoted("b")]);
+        let mut recipe = Deadlock::new("system_health", None, both, locks);
+        classify_in(owner.spec(), &mut recipe);
+        let mut advice = culprit_model::AdviceSql::builder();
+        advice.expression("note = 'VALUE_advice'");
+        recipe.fixes.push(fix(Some(advice.build())));
+
+        let report = DeadlockReport {
+            scope: Some(culprit_model::MeasurementScope::Database),
+            deadlocks: vec![told, recipe],
+            source: name("source"),
+            since_hours: 24.0,
+            counted: Some(2.0),
+            counted_since: Some(value("counted_since")),
+            note: Some(LocalizedText::engine(value("note"))),
+            recent_only: true,
+            lock_waits_logged: Some(true),
+        };
+        // Written without a reader, so that nothing but this mask hides a text.
+        let shown = |policy| {
+            let mut shown = report.clone();
+            deadlocks(&mut shown, policy);
+            serde_json::to_string(&shown).unwrap()
+        };
+        let (whole, masked) = (shown(granted), shown(SqlDisclosure::redacted(owner)));
+        for answer in [&whole, &masked] {
+            assert!(!answer.contains("SECRET_"), "{answer}");
+            for field in ["source", "graph", "process", "session", "login", "host", "application", "database"] {
+                assert!(answer.contains(&format!("\"{field};Pwd=…\"")), "{field}: {answer}");
+            }
+        }
+        assert!(!masked.contains("VALUE_"), "{masked}");
+        assert!(masked.contains("SELECT id FROM dbo.orders WHERE note = "), "{masked}");
+        let recorded = [
+            "id",
+            "statement",
+            "procedure",
+            "isolation",
+            "wait_mode",
+            "lock",
+            "kind",
+            "object",
+            "index",
+            "holder_mode",
+            "waiter_mode",
+            "title",
+            "detail",
+            "finding",
+            "at",
+            "objects",
+            "headline",
+            "explanation",
+            "a",
+            "b",
+            "advice",
+            "counted_since",
+            "note",
+        ];
+        for field in recorded {
+            assert!(whole.contains(&format!("VALUE_{field}")), "{field}: {whole}");
+        }
     }
 
     #[test]

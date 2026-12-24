@@ -59,9 +59,7 @@ impl ToolRead<'_> {
 
     pub(super) async fn deadlocks(&self, hours: f64) -> ToolResult<Disclosed<Value>> {
         let result = self.authorized(self.read.deadlocks(hours).await)?;
-        let engine = self.server.roster().require(&self.read.engine())?;
-        let policy = self.policy()?;
-        Ok(Disclosed::under(policy, |policy| crate::locks::deadlocks(&result, engine, policy))?)
+        Ok(Disclosed::under(self.policy()?, |policy| crate::locks::deadlocks(&result, policy))?)
     }
 
     pub(super) async fn sample_waits(&self, seconds: u32) -> ToolResult<Disclosed<Value>> {

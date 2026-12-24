@@ -125,6 +125,10 @@ impl SqlDisclosure {
         self.dialect
     }
 
+    pub fn plan_profile(self) -> &'static crate::PlanProfile {
+        self.plan
+    }
+
     pub fn advice_presentation(self) -> AdvicePresentation {
         AdvicePresentation {
             engine: Some(self.owner),
