@@ -1274,6 +1274,9 @@ engine = "yugabyte"
 notes[] = "Candidates come from YSQL plans, the index catalog and foreign keys; DocDB does not publish missing…  (first of 3, #cd37199f)
 tables = []
 taken_at = "2026-10-24T06:52:49.190547Z"
+totals.freed_at_least = false
+totals.freed_bytes = null
+totals.needed_share = null
 
 $ culprit --format json dashboard fixtures/yugabyte-demo.report.json
 attention[] = "statistics"
@@ -1303,7 +1306,7 @@ tiles[].metrics = []  (all 5)
 tiles[].metrics[].key = "total"  (first of 25, #af122ea9)
 tiles[].metrics[].label = "Database time"  (first of 25, #ae8d6fde)
 tiles[].metrics[].text = "537 ms"  (first of 25, #819ae819)
-tiles[].metrics[].value = 536.527688  (first of 25, #04a6b278)
+tiles[].metrics[].value = 536.527688  (first of 25, #52075b0e)
 tiles[].next = "culprit findings fixtures/yugabyte-demo.report.json"  (first of 14, 5 null, #0e0d002e)
 tiles[].status = "info"  (first of 14, #e2e3f381)
 tiles[].takeaway = "537 ms of database time over the 1 minute since statistics were reset."  (first of 14, #31088ca9)

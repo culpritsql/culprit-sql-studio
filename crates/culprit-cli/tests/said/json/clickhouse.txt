@@ -734,6 +734,9 @@ engine = "clickhouse"
 notes[] = "Inspect the sorting key and the parts and granules selected for this query."  (first of 3, #0bd00afd)
 tables = []
 taken_at = "2026-11-27T23:28:12.841310Z"
+totals.freed_at_least = false
+totals.freed_bytes = null
+totals.needed_share = null
 
 $ culprit --format json dashboard fixtures/clickhouse-demo.json
 attention[] = "findings"  (first of 2, #0026fecf)
@@ -763,7 +766,7 @@ tiles[].metrics = []  (all 8)
 tiles[].metrics[].key = "per-day"  (first of 19, #d175a80f)
 tiles[].metrics[].label = "Database time per day"  (first of 19, #2a191b75)
 tiles[].metrics[].text = "323 ms"  (first of 19, #62b80be4)
-tiles[].metrics[].value = 323.1428571  (first of 19, #2b935c73)
+tiles[].metrics[].value = 323.1428571  (first of 19, #9a68db50)
 tiles[].next = "culprit findings fixtures/clickhouse-demo.json"  (first of 14, 5 null, #4cb096cd)
 tiles[].status = "info"  (first of 14, #8a0834a7)
 tiles[].takeaway = "About 323 ms of database time a day over the last 7 days."  (first of 14, #08d148d8)

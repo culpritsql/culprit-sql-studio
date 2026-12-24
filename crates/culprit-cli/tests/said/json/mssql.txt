@@ -1774,6 +1774,9 @@ engine = "mssql"
 notes[] = "Index usage counters have counted for an unknown time; an index has to go unread for a week before …  (#a47669b6)
 tables = []
 taken_at = "2026-10-11T12:13:47Z"
+totals.freed_at_least = false
+totals.freed_bytes = 28459008.0
+totals.needed_share = 0.07511740297
 
 $ culprit --format json dashboard fixtures/mssql-demo.report.json
 attention[] = "findings"  (first of 4, #96722524)

@@ -843,6 +843,9 @@ engine = "sqlite"
 notes[] = "SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself…  (first of 2, #68cd7584)
 tables = []
 taken_at = "2026-10-16T21:01:15Z"
+totals.freed_at_least = false
+totals.freed_bytes = 3649536.0
+totals.needed_share = 0.9887727501
 
 $ culprit --format json dashboard fixtures/sqlite-demo.report.json
 attention[] = "findings"  (first of 2, #fe19035e)

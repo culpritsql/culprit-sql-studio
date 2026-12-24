@@ -1443,6 +1443,9 @@ engine = "postgres"
 notes[] = "PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read who…  (first of 2, #f990cedc)
 tables = []
 taken_at = "2026-10-11T11:54:21Z"
+totals.freed_at_least = false
+totals.freed_bytes = 14311424.0
+totals.needed_share = 0.275661362
 
 $ culprit --format json dashboard fixtures/pg-demo.report.json
 attention[] = "findings"  (first of 3, #b069c190)
