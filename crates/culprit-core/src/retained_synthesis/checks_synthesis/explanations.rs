@@ -36,8 +36,8 @@ struct SelectedReport<'a, 'r> {
     input: ReportInput<'a, 'r>,
     original: &'a NativeProjection<'a>,
     position: usize,
-    /// The capture that opened the incident.
-    first: Option<&'a NativeProjection<'a>>,
+    /// The poll whose wait a page follow-up looked at. That can be a later one than the poll that opened the incident.
+    poll: Option<&'a NativeProjection<'a>>,
 }
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
@@ -114,8 +114,11 @@ impl<'a> IncidentExplanations<'a> {
                 _ => ReportInput::Original(OriginalObservation::select(original, position)?),
             },
         };
-        let first = self.originals.resolve(&episode.first)?.map(|(original, _)| original);
-        Ok(Some(SelectedReport { input, original, position, first }))
+        let poll = match crate::PageWaitActivityEvidence::declared_parent(original.source()) {
+            Some(poll) => self.originals.capture(&poll)?.map(|poll| poll.projection()),
+            None => None,
+        };
+        Ok(Some(SelectedReport { input, original, position, poll }))
     }
 
     fn explain(

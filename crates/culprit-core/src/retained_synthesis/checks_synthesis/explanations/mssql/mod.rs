@@ -73,9 +73,8 @@ pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<E
     Ok(compiler::incident(report, &point.key))
 }
 
-/// The follow-up names the poll that it belongs to. That isn't always the one that opened the incident.
 fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Explanation> {
-    let &super::SelectedReport { original, position, first, .. } = selected;
+    let &super::SelectedReport { original, position, poll, .. } = selected;
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let rows = observations
@@ -83,9 +82,7 @@ fn page(selected: &super::SelectedReport<'_, '_>, owner: Engine) -> Result<Expla
         .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
     let source = original.source();
-    let parent = PageWaitActivityEvidence::declared_parent(source);
-    let first = first.filter(|first| parent.as_ref() == Some(first.original()));
-    let activity = first.map(super::activity::recorded).transpose()?;
+    let activity = poll.map(super::activity::recorded).transpose()?;
     let frame = activity.as_ref().map(|activity| activity.frame()).transpose()?;
     let poll = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(source, frame));
     let report = crate::analysis::page_waits::explain(&rows, Some(&outcome), poll, EngineAccess::admitted(owner))?;

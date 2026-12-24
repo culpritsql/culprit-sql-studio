@@ -298,9 +298,20 @@ async fn synthesize_writers(
     out
 }
 
+const EARLIER: &str = "2020-01-01T11:59:59Z";
+
+#[derive(Clone, Copy, PartialEq)]
+enum PageIncident {
+    /// The poll that the follow-up belongs to has opened it.
+    New,
+    /// An earlier poll has opened it.
+    SeenBefore,
+    Resolved,
+}
+
 async fn synthesize_focused_page(
     mutate_page: impl FnOnce(&mut PageWaitObservation),
-    resolved: bool,
+    incident: PageIncident,
     seq: u64,
 ) -> DerivedDiagnosis {
     let fixture = page_writer_fixture(PageWriterCase::TargetWriter);
@@ -335,6 +346,19 @@ async fn synthesize_focused_page(
     )
     .await;
     let waiter_ref = reference(&act_cap, 0);
+    let earlier = match incident {
+        PageIncident::SeenBefore => {
+            let mut source = act_source.clone();
+            let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
+            for at in [&mut frame.at, &mut frame.observed_from, &mut frame.observed_until] {
+                *at = EARLIER.into();
+            }
+            let request = vec![TelemetryRecord::from(page.request.clone())];
+            let (from, until) = (EARLIER, "2020-01-01T11:59:59.1Z");
+            Some(seal(source, request, seq + 4, EvidenceFamily::ActivityObservations, from, until).await.1)
+        }
+        _ => None,
+    };
     let focus = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             parent: waiter_ref.clone(),
@@ -407,12 +431,14 @@ async fn synthesize_focused_page(
             statement_identity: focus.participant.statement_identity.clone(),
             resource: focus.resource.clone(),
         }),
-        culprit_model::UtcInstant::try_from(original_at).unwrap(),
-        waiter_ref.clone(),
+        culprit_model::UtcInstant::try_from(earlier.as_ref().map_or(original_at.clone(), |_| EARLIER.into())).unwrap(),
+        earlier.as_ref().map_or_else(|| waiter_ref.clone(), |earlier| reference(earlier, 0)),
     )
     .unwrap();
+    episode.latest = waiter_ref.clone();
+    episode.last_seen_at = culprit_model::UtcInstant::try_from(original_at).unwrap();
     let mut rec_cap_opt = None;
-    if resolved {
+    if incident == PageIncident::Resolved {
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
         episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
         let mut rec_source = act_source;
@@ -449,9 +475,8 @@ async fn synthesize_focused_page(
     }
     let diag_cap = seal_diagnostics(episode, seq + 3).await;
     let mut ctx: Vec<&EvidenceCapture> = vec![&act_cap, &page_cap];
-    if let Some(ref rec) = rec_cap_opt {
-        ctx.push(rec);
-    }
+    ctx.extend(&rec_cap_opt);
+    ctx.extend(&earlier);
     let out = policy(false).synthesize_captures(&diag_cap, &ctx, RECORDED_AT, &display()).unwrap();
     out.validate().unwrap();
     out
@@ -829,7 +854,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                     target.object = None;
                 }
             },
-            false,
+            PageIncident::New,
             9_100_100 + (idx as u64) * 10,
         )
         .await;
@@ -861,7 +886,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
                 target.header.partition_id = None;
                 target.object = None;
             },
-            false,
+            PageIncident::New,
             9_100_200 + (idx as u64) * 10,
         )
         .await;
@@ -879,7 +904,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
             wait.native_type = Some("PAGEIOLATCH_SH".into());
             wait.identified_resources = vec![page.resource.clone()];
         },
-        false,
+        PageIncident::New,
         9_100_260,
     )
     .await;
@@ -921,7 +946,7 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
                     page.observed_address = None;
                 }
             },
-            false,
+            PageIncident::New,
             9_100_360 + (idx as u64) * 10,
         )
         .await;
@@ -997,7 +1022,17 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     }
 
     // 2. Contention resolving before enrichment preserves original wait and marks lifecycle Resolved without stale attribution.
-    let res_pending = synthesize_focused_page(|_| {}, true, 9_100_600).await;
+    // The follow-up can belong to a later poll than the one that opened the incident.
+    let mut told = vec![];
+    for (incident, sequence) in [(PageIncident::New, 9_100_560), (PageIncident::SeenBefore, 9_100_580)] {
+        let out = synthesize_focused_page(|_| {}, incident, sequence).await;
+        let [incident] = out.incidents.as_slice() else { panic!() };
+        told.push(incident.mechanism.clone().unwrap());
+    }
+    assert!(!told[0].contains(&t!("view.page_waits.blocking.frame_unavailable")), "{}", told[0]);
+    assert_eq!(told[0], told[1]);
+
+    let res_pending = synthesize_focused_page(|_| {}, PageIncident::Resolved, 9_100_600).await;
     let [res_inc] = res_pending.incidents.as_slice() else { panic!() };
     assert_eq!(res_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(res_inc.affected_queries.len(), 1);
