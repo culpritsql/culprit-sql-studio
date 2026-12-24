@@ -58,7 +58,7 @@ fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     let engine = admitted.snapshot().engine();
     let policy = SqlDisclosure::redacted(engine);
-    dashboard::project(&mut dashboard, policy)?;
+    dashboard::project(&mut dashboard, engine, policy)?;
     Ok(dashboard)
 }
 

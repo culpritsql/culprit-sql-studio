@@ -63,12 +63,13 @@ impl<'a> DigestView<'a> {
             .iter()
             .map(|finding| crate::redact::redact_finding_in(finding, source.snapshot()))
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let grammar = source.snapshot().engine().grammar();
+        let owner = source.snapshot().engine();
+        let known_error = |error: &str| crate::redact::public_error_label(owner.spec(), error);
         let headline = report
             .summary
             .headline_message
             .as_ref()
-            .and_then(|message| message.shared(grammar))
+            .and_then(|message| message.shared_naming(owner.grammar(), &known_error))
             .map(|message| message.render())
             .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
         Ok(Self {

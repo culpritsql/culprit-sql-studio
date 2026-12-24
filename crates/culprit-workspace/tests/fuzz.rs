@@ -1048,8 +1048,8 @@ mod leak {
         use culprit_workspace::presentation::dashboard::project;
         let whole = culprit_workspace::dashboard_report_in(report);
         let mut shared = whole.clone();
-        let policy = SqlDisclosure::redacted(report.snapshot().engine());
-        project(&mut shared, policy).unwrap();
+        let engine = report.snapshot().engine();
+        project(&mut shared, engine, SqlDisclosure::redacted(engine)).unwrap();
         [&whole, &shared].map(|dashboard| serde_json::to_value(dashboard).unwrap())
     }
 

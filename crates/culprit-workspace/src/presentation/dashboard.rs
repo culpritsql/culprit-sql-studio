@@ -1,13 +1,13 @@
 //! One dashboard projection for CLI and agent readers.
 use super::mask::{is_timestamp, is_timestamp_scan_id};
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{GrammarProfile, disclosure::SqlDisclosure, hide_secrets};
+use culprit_model::{Engine, disclosure::SqlDisclosure, hide_secrets};
 use culprit_model::{error::Result, t};
 
 /// Write the tile again from its recipes, and say whether the takeaway is still its sentence. Without a recipe, the
 /// measurements stand for it, or the status when there are none.
-fn share_tile(tile: &mut Tile, grammar: &GrammarProfile) -> bool {
-    let [title, takeaway, detail] = tile.shared_words(grammar);
+fn share_tile(tile: &mut Tile, engine: Engine) -> bool {
+    let [title, takeaway, detail] = tile.shared_words(engine.grammar(), &known_error(engine));
     tile.title = title.unwrap_or_else(|| tile.key.label());
     tile.detail = detail;
     tile.next = None;
@@ -15,6 +15,11 @@ fn share_tile(tile: &mut Tile, grammar: &GrammarProfile) -> bool {
     let is_sentence = takeaway.is_some();
     tile.takeaway = takeaway.unwrap_or_else(|| measured_takeaway(tile));
     is_sentence
+}
+
+/// The code and name of an error that the engine documents, as in the title of its finding.
+fn known_error(engine: Engine) -> impl Fn(&str) -> Option<String> {
+    move |error| culprit_core::redact::public_error_label(engine.spec(), error)
 }
 
 fn measured_takeaway(tile: &Tile) -> String {
@@ -31,7 +36,8 @@ fn measured_takeaway(tile: &Tile) -> String {
     }
 }
 
-pub fn project(dashboard: &mut Dashboard, policy: SqlDisclosure) -> Result<()> {
+/// The dashboard of a scan of `engine`, as a reader with this policy sees it.
+pub fn project(dashboard: &mut Dashboard, engine: Engine, policy: SqlDisclosure) -> Result<()> {
     if policy.allows_original() {
         return Ok(());
     }
@@ -46,10 +52,9 @@ pub fn project(dashboard: &mut Dashboard, policy: SqlDisclosure) -> Result<()> {
     if let Some(coverage) = &mut dashboard.coverage {
         *coverage = policy.report_text(coverage);
     }
-    let grammar = policy.grammar();
     let mut measured = Vec::new();
     for tile in &mut dashboard.tiles {
-        if !share_tile(tile, grammar) {
+        if !share_tile(tile, engine) {
             measured.push(tile.key);
         }
         // The statistics tile copies SQL from a finding or a capability action. Neither carries grammar proof.
@@ -59,7 +64,7 @@ pub fn project(dashboard: &mut Dashboard, policy: SqlDisclosure) -> Result<()> {
             tile.fix_sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?
         };
         for item in &mut tile.items {
-            let [label, value] = item.shared_words(grammar);
+            let [label, value] = item.shared_words(engine.grammar(), &known_error(engine));
             item.label = label.unwrap_or_else(|| policy.opaque(&item.label).into());
             item.value = value;
             item.at = item.at.take().filter(|at| is_timestamp(at));
@@ -97,11 +102,37 @@ mod tests {
         dashboard.tiles.retain(|tile| tile.key != TileKey::Now);
         dashboard.tiles.push(live);
 
-        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
+        project(&mut dashboard, owner, SqlDisclosure::redacted(owner)).unwrap();
         let item = &dashboard.tile(TileKey::Now).unwrap().items[0];
         assert_eq!(item.id, "private-session");
         assert_eq!(item.finding_id.as_ref(), Some(&original));
         assert_eq!(dashboard.database, report.snapshot.server.database);
+    }
+
+    /// The tile says what the title of the finding says. An error that nobody documents can quote a value, so it's hidden in
+    /// both.
+    #[test]
+    fn a_shared_tile_names_a_documented_error_like_the_title_of_its_finding() {
+        const FIXTURE: &str = include_str!("../../../../fixtures/mysql-demo.report.json");
+        let recorded: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        for (error, shown) in [("1205 lock wait timeout", "1205 lock wait timeout"), ("4217 alice", "[redacted]")] {
+            let mut snapshot = recorded["snapshot"].clone();
+            let queries = snapshot["workload"]["queries"].as_array_mut().unwrap();
+            let failing = queries.iter_mut().find(|query| query["costs"]["top_error"].is_string()).unwrap();
+            failing["costs"]["top_error"] = error.into();
+            let report = analyze_fixture(serde_json::from_value(snapshot).unwrap());
+            let admitted = admit_report(&report);
+            let mut dashboard = crate::dashboard_report_in(&admitted);
+            let owner = fixture_engine(&dashboard.engine);
+            project(&mut dashboard, owner, SqlDisclosure::redacted(owner)).unwrap();
+            let published = crate::presentation::disclosure::report(&admitted).unwrap();
+            let failing = published.findings.iter().find(|f| f.id.starts_with("failing-query")).unwrap();
+            let expected = format!("An update of orders fails 28% of the time ({shown})");
+            assert_eq!(failing.title, expected);
+            let tiles = serde_json::to_string(&dashboard.tiles).unwrap();
+            assert!(tiles.contains(&expected), "{tiles}");
+            assert!(!tiles.contains("alice"));
+        }
     }
 
     /// The name of a session statement is its own text. Without a statement, the engine's word for its state stands there.
@@ -126,7 +157,7 @@ mod tests {
         let whole = dashboard.tile(TileKey::Now).unwrap().clone();
         assert!(whole.items.iter().take(2).all(|item| item.label.contains("4217")), "{:?}", whole.items);
 
-        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
+        project(&mut dashboard, owner, SqlDisclosure::redacted(owner)).unwrap();
         let shared = dashboard.tile(TileKey::Now).unwrap();
         assert!(!serde_json::to_string(shared).unwrap().contains("4217"), "{shared:?}");
         assert_eq!(shared.takeaway, whole.takeaway);
@@ -162,7 +193,7 @@ mod tests {
                 .collect();
         }
 
-        project(&mut dashboard, policy).unwrap();
+        project(&mut dashboard, owner, policy).unwrap();
         assert_eq!(dashboard.taken_at, captured);
         for (key, _, _, valid) in cases {
             let events = &dashboard.tile(key).unwrap().items;
@@ -213,10 +244,10 @@ mod tests {
                 owner == &culprit_portable_roster::engine_ids::POSTGRES
             }
         }
-        project(&mut granted, SqlDisclosure::at_publication(owner, &Grant)).unwrap();
+        project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant)).unwrap();
         assert_eq!(granted, dashboard);
 
-        project(&mut dashboard, SqlDisclosure::redacted(owner)).unwrap();
+        project(&mut dashboard, owner, SqlDisclosure::redacted(owner)).unwrap();
         let tile = dashboard.tile(TileKey::Findings).unwrap();
         assert_eq!(tile.title, TileKey::Findings.label());
         assert_eq!(tile.metrics.iter().filter(|m| m.key == "high").count(), 1);

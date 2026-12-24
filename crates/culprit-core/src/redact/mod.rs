@@ -29,7 +29,7 @@ pub use plan::redact_plan_in;
 pub use pressure::redact_pressure_signal;
 use snapshot::redact_snapshot_with;
 pub(crate) use sources::SourceLabels;
-pub use sources::public_source_name;
+pub use sources::{public_error_label, public_source_name};
 
 /// Validate a live `QueryProgress::wait` token against the owner's `wait_rules()` and closed public progress wait set.
 /// Prefix-wildcard wait classes in `wait_rules()` cannot admit open database, relation, or file identifiers unless the
@@ -176,8 +176,7 @@ fn redact_finding_with_grammars(
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-    let known_error = |error: &str| vocabulary.public_statement_error(profile, error);
+    let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,
         |facts| &mut facts.base,

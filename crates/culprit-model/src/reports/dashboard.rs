@@ -45,7 +45,12 @@ impl Recipe {
     }
 
     /// The text without a customer's value, or nothing when it isn't what the recipe wrote.
-    fn shared(&self, text: &str, grammar: &GrammarProfile) -> Option<String> {
+    fn shared(
+        &self,
+        text: &str,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
         if text.is_empty() {
             return Some(String::new());
         }
@@ -55,7 +60,7 @@ impl Recipe {
             Self::Named(role, name) => return shown_argument(role, name, grammar).filter(|_| text == name),
         };
         let written = Self::readings(text).into_iter().position(|text| recipe.matches_rendering(&text))?;
-        let shown = recipe.shared(grammar)?.render_text();
+        let shown = recipe.shared_naming(grammar, known_error)?.render_text();
         Some(if written == 0 { shown } else { format!("{}.", shown.trim_end_matches('.')) })
     }
 }
@@ -284,12 +289,17 @@ impl Tile {
     }
 
     /// The title, the takeaway and the detail without a customer's value. One that nothing vouches for is missing.
-    pub fn shared_words(&self, grammar: &GrammarProfile) -> [Option<String>; 3] {
+    /// `known_error` names an error that the engine documents, as [`crate::i18n::Message::shared_naming`].
+    pub fn shared_words(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> [Option<String>; 3] {
         let [title, takeaway, detail] = &self.recipes;
         [
-            title.shared(&self.title, grammar),
-            takeaway.shared(&self.takeaway, grammar),
-            self.detail.as_deref().and_then(|text| detail.shared(text, grammar)),
+            title.shared(&self.title, grammar, known_error),
+            takeaway.shared(&self.takeaway, grammar, known_error),
+            self.detail.as_deref().and_then(|text| detail.shared(text, grammar, known_error)),
         ]
     }
 
@@ -498,9 +508,16 @@ impl TileItem {
     }
 
     /// The label and the value without a customer's value, as [`Tile::shared_words`].
-    pub fn shared_words(&self, grammar: &GrammarProfile) -> [Option<String>; 2] {
+    pub fn shared_words(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> [Option<String>; 2] {
         let [label, value] = &self.recipes;
-        [label.shared(&self.label, grammar), self.value.as_deref().and_then(|text| value.shared(text, grammar))]
+        [
+            label.shared(&self.label, grammar, known_error),
+            self.value.as_deref().and_then(|text| value.shared(text, grammar, known_error)),
+        ]
     }
 }
 

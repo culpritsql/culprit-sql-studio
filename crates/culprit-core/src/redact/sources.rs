@@ -13,6 +13,12 @@ pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
         || crate::source_id::ALL.iter().any(|id| culprit_model::coverage::same_source(id, source))
 }
 
+/// The code and the name of an error that `owner` documents. A shared copy shows them in place of the error's text, in a
+/// finding and in every other sentence.
+pub fn public_error_label(owner: &Profile, error: &str) -> Option<String> {
+    crate::engines::native_spec_for_id(owner.id).source_vocabulary().public_statement_error(owner, error)
+}
+
 pub(crate) struct SourceLabels {
     profile: &'static Profile,
     vocabulary: &'static dyn NativeSourceVocabulary,

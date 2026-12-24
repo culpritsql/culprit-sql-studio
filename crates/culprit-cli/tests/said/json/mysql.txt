@@ -1454,7 +1454,7 @@ tiles[].items[].at = null  (all 28)
 tiles[].items[].finding_id = "failing-query:4515abd524a46f37"  (first of 28, 22 null, #8a5c2288)
 tiles[].items[].id = "failing-query:4515abd524a46f37"  (first of 28, #425af108)
 tiles[].items[].kind = "finding"  (first of 28, #f20ddd7b)
-tiles[].items[].label = "An update of orders fails 28% of the time ([redacted])"  (first of 28, #d6dcbb93)
+tiles[].items[].label = "An update of orders fails 28% of the time (1205 lock wait timeout)"  (first of 28, #531b2e08)
 tiles[].items[].query_id = "4167fe7f2c20deb7"  (first of 28, 20 null, #3dd73fd0)
 tiles[].items[].share = 0.04188439698  (first of 28, 15 null, #393a65b8)
 tiles[].items[].status = "bad"  (first of 28, 10 null, #e1cf06f7)
@@ -1468,7 +1468,7 @@ tiles[].metrics[].value = 287599.7007  (first of 27, #92b8f5c4)
 tiles[].next = "culprit findings fixtures/mysql-demo.report.json"  (first of 14, 5 null, #953e438a)
 tiles[].scope = "server"
 tiles[].status = "info"  (first of 14, #9ed2c11d)
-tiles[].takeaway = "5 min of database time over the 2 minutes since statistics were reset."  (first of 14, #9a4cf82e)
+tiles[].takeaway = "5 min of database time over the 2 minutes since statistics were reset."  (first of 14, #9ea20cd8)
 tiles[].title = "Database time"  (first of 14, #86bb6306)
 
 $ culprit --format json waits --file fixtures/mysql-demo.report.json

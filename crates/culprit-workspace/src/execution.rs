@@ -72,7 +72,7 @@ impl PreparedDashboard {
 
     pub fn present(mut self, policy: culprit_model::disclosure::SqlDisclosure) -> Result<Dashboard> {
         let policy = self.policy_for(policy);
-        crate::presentation::dashboard::project(&mut self.dashboard, policy)?;
+        crate::presentation::dashboard::project(&mut self.dashboard, self.engine, policy)?;
         Ok(self.dashboard)
     }
 }

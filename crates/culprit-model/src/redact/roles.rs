@@ -2,7 +2,7 @@
 
 use crate::dialect::GrammarProfile;
 use crate::i18n::{LocalizedText, Message, MessageValue};
-use crate::redact::{names_something, redact_message_with, redact_recorded_value};
+use crate::redact::{names_something, redact_recorded_value};
 use crate::sql::{is_session_statement, redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
 use crate::{REDACTED_PLACEHOLDER, without_secrets};
 
@@ -184,13 +184,24 @@ impl Message {
     /// This sentence as a shared copy shows it. The fixed words, the measurements and the names stay, and an engine's
     /// message inside it is hidden. A key nobody registered, a missing argument or one too many gives nothing.
     pub fn shared(&self, grammar: &GrammarProfile) -> Option<Self> {
+        self.shared_naming(grammar, &|_| None)
+    }
+
+    /// As [`Self::shared`]. `known_error` gives the code and name of an error that the engine documents, which stand in
+    /// place of its message.
+    pub fn shared_naming(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
         if !self.is_our_sentence() {
             return None;
         }
         let mut shown = self.clone();
-        redact_message_with(&mut shown, &mut |role, value| {
+        let mut argument = |role: &str, value: &str| {
             shown_argument(role, value, grammar).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
-        });
+        };
+        super::redact_message_and_errors_with(&mut shown, &mut argument, known_error);
         Some(shown)
     }
 }
@@ -198,8 +209,17 @@ impl Message {
 impl MessageValue {
     /// As [`Message::shared`], for a text that can be one measurement on its own. Plain text gives nothing.
     pub fn shared(&self, grammar: &GrammarProfile) -> Option<Self> {
+        self.shared_naming(grammar, &|_| None)
+    }
+
+    /// As [`Message::shared_naming`].
+    pub fn shared_naming(
+        &self,
+        grammar: &GrammarProfile,
+        known_error: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
         match self {
-            Self::Message(message) => message.shared(grammar).map(Self::from),
+            Self::Message(message) => message.shared_naming(grammar, known_error).map(Self::from),
             Self::Text(_) | Self::EngineError(_) => None,
             measured => {
                 let mut shown = measured.clone();
