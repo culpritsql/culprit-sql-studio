@@ -56,6 +56,13 @@ pub struct DerivedFindingEvaluations {
     pub omitted_assessments: u32,
 }
 impl DerivedFindingEvaluations {
+    /// The checks that could have found something in at least one of the assessed inputs: when they don't list a
+    /// finding, it wasn't there. Every other check doesn't say so.
+    pub fn conclusive_checks(&self) -> BTreeSet<String> {
+        let conclusive = self.checks.iter().filter(|check| check.status.shows_absence(check.reason.is_some()));
+        conclusive.map(|check| check.check.clone()).collect()
+    }
+
     pub fn is_valid_for(&self, inputs: &[DerivedInputReference]) -> bool {
         if self.assessment_count != (self.assessments.len() as u32).saturating_add(self.omitted_assessments)
             || self.checks.len() > MAX_DERIVED_CHECK_STATES
@@ -103,5 +110,37 @@ impl DerivedFindingEvaluations {
                     == assessment.checks.len()
                 && serde_json::to_vec(&(assessment.input, &assessment.scope)).is_ok_and(|key| scopes.insert(key))
         }) && culprit_model::serialization::json_size(self, MAX_DERIVED_EVALUATION_BYTES).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::CheckStatus::{self, Assessed, Findings, InsufficientEvidence, NotApplicable, Unavailable};
+
+    /// The archive compares two windows by these checks. A check that had nothing to look at says nothing about a
+    /// finding it doesn't list, unless it could look at another input.
+    #[test]
+    fn only_a_check_that_could_look_shows_that_a_finding_is_gone() {
+        let state = |check: &str, status: CheckStatus, reason: Option<&str>| DerivedCheckEvaluation {
+            check: check.into(),
+            status,
+            reason: reason.map(Into::into),
+            missing: Vec::new(),
+            assessed_queries: 0,
+            unlisted: 0,
+        };
+        let checks = vec![
+            state("clean", Assessed, None),
+            state("found", Findings, None),
+            state("foreign", NotApplicable, None),
+            state("partly", Findings, Some("one read failed")),
+            state("locked", Unavailable, None),
+            state("thin", InsufficientEvidence, Some("too few runs")),
+            state("twice", Unavailable, None),
+            state("twice", Assessed, None),
+        ];
+        let evaluations = DerivedFindingEvaluations { checks, ..Default::default() };
+        assert!(evaluations.conclusive_checks().iter().eq(["clean", "foreign", "found", "twice"]));
     }
 }

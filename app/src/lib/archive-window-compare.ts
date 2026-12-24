@@ -43,16 +43,29 @@ const cutShort = (pages: WindowPages) => new Set(pages.flatMap((page) => page.pu
   .flatMap((analysis) => analysis.context.description.finding_evaluations.checks)
   .flatMap(({ check, unlisted }) => unlisted > 0 ? [check] : []));
 
+/** Whether a window would show a finding of this check. The backend says which checks had what they need. When an
+ * analysis left out how it assessed some of its inputs, nobody can tell. */
+function showsFindingsOf(pages: WindowPages): (check: string) => boolean {
+  const analyses = pages.flatMap((page) => page.published);
+  if (analyses.some(({ context }) => context.description.finding_evaluations.omitted_assessments > 0)) return () => false;
+  const conclusive = new Set(analyses.flatMap((analysis) => analysis.conclusive_checks)), unlisted = cutShort(pages);
+  return (check) => conclusive.has(check) && !unlisted.has(check);
+}
+
 /** The active findings that only one of two windows shows. `null` when the other window wasn't read in full: the
- * finding may stand on a page that nobody read. */
+ * finding may stand on a page that nobody read. `uncompared` counts those whose check couldn't have found them in the
+ * other window, so they are neither new nor gone. */
 export function compareArchivedFindings(baseline: WindowPages, current: WindowPages) {
   const before = activeFindings(baseline), after = activeFindings(current);
+  let uncompared = 0;
   const onlyIn = (findings: Map<string, DerivedFinding>, other: Map<string, DerivedFinding>, pages: WindowPages) => {
-    const unlisted = cutShort(pages);
-    return [...findings].flatMap(([id, row]) => other.has(id) || unlisted.has(row.finding.check) ? [] : [row]);
+    if (!readInFull(pages)) return null;
+    const shows = showsFindingsOf(pages);
+    const missing = [...findings].flatMap(([id, row]) => other.has(id) ? [] : [row]);
+    const comparable = missing.filter((row) => shows(row.finding.check));
+    uncompared += missing.length - comparable.length;
+    return comparable;
   };
-  return {
-    newFindings: readInFull(baseline) ? onlyIn(after, before, baseline) : null,
-    resolvedFindings: readInFull(current) ? onlyIn(before, after, current) : null,
-  };
+  const newFindings = onlyIn(after, before, baseline), resolvedFindings = onlyIn(before, after, current);
+  return { newFindings, resolvedFindings, uncompared };
 }

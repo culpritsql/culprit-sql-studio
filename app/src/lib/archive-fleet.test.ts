@@ -68,10 +68,12 @@ describe("archive fleet triage", () => {
 });
 
 /** One page of a window's published analyses. The last page has no cursor. */
-function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = []) {
+/** `conclusive`: the checks that had what they need in this window. */
+function windowPage(findings: Array<{ id: string; check?: string; inactive?: boolean }>, next: WarehouseWindowReport["next"] = null, unlisted: string[] = [], conclusive = ["fixture", ...unlisted], omitted = 0) {
   return {
     published: [{
-      context: { description: { finding_evaluations: { checks: unlisted.map((check) => ({ check, unlisted: 3 })) } } },
+      context: { description: { finding_evaluations: { checks: unlisted.map((check) => ({ check, unlisted: 3 })), omitted_assessments: omitted } } },
+      conclusive_checks: conclusive,
       findings: findings.map(({ id, check = "fixture", inactive = false }) => ({ finding: { finding: { id, check, inactive } } })),
     }],
     next, gaps: next ? [{ kind: "more-published-analyses" }] : [],
@@ -161,6 +163,20 @@ describe("archived plan & window compare", () => {
     const resolved = compareArchivedFindings(listed, full).resolvedFindings;
     expect(resolved?.map(({ finding }) => finding.id)).toEqual(["other"]);
     expect(compareArchivedFindings(full, listed).newFindings?.map(({ finding }) => finding.id)).toEqual(["other"]);
+  });
+
+  test("a finding is neither gone nor new when its check couldn't look in the other window", () => {
+    const seen = [windowPage([{ id: "locks", check: "blocking" }, { id: "other" }], null, [], ["blocking", "fixture"])];
+    const compared = (pages: WarehouseWindowReport[]) => {
+      const gone = compareArchivedFindings(seen, pages), back = compareArchivedFindings(pages, seen);
+      expect(back.newFindings).toEqual(gone.resolvedFindings);
+      expect(back.uncompared).toBe(gone.uncompared);
+      return [gone.resolvedFindings?.map(({ finding }) => finding.id), gone.uncompared];
+    };
+    expect(compared([windowPage([], null, [], ["blocking", "fixture"])])).toEqual([["locks", "other"], 0]);
+    expect(compared([windowPage([])])).toEqual([["other"], 1]);
+    expect(compared([windowPage([]), windowPage([], null, [], ["blocking"])])).toEqual([["locks", "other"], 0]);
+    expect(compared([windowPage([], null, [], ["blocking", "fixture"], 1)])).toEqual([[], 2]);
   });
 
   test("a finding on a page nobody read is neither new nor gone", () => {

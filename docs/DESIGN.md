@@ -93,7 +93,8 @@ distinct. Coverage and query details start folded; affected queries, culprits an
 
 A pinned window is compared with another one. A finding counts as new or gone only when every published analysis of the
 other window was read and no collected query history in it is without an analysis. Otherwise the finding may still be in
-the data that nobody has analyzed, and the window says how many intervals that is.
+the data that nobody has analyzed, and the window says how many intervals that is. Its check must also have had what it
+needs in the other window. The comparison says how many findings it couldn't compare for that reason.
 
 Archive navigation preserves the last native workspace without displaying its scan controls, report results or
 unqualified command-palette actions. Leaving the view or changing the archive, time or language cancels its owned

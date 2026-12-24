@@ -7778,6 +7778,7 @@
   "ui.archives.window_compare.slower_queries": "Queries slower in current window",
   "ui.archives.window_compare.summary": "{added, plural, =0 {No new findings} one {# new finding} other {# new findings}} · {resolved, plural, =0 {none resolved} one {# finding no longer present} other {# findings no longer present}}",
   "ui.archives.window_compare.title": "What changed across archived windows",
+  "ui.archives.window_compare.uncompared": "{n, plural, one {# finding seen in only one window isn't counted: its check couldn't have found it in the other window.} other {# findings seen in only one window aren't counted: their checks couldn't have found them in the other window.}}",
   "ui.beyond_time.bloat.hint": "Estimated from row counts and column widths in pg_stats",
   "ui.beyond_time.bloat.label": "Empty space",
   "ui.beyond_time.bloat.share": "{share} of the table, estimated",

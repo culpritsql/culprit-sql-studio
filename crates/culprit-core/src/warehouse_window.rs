@@ -39,6 +39,8 @@ pub struct WindowPublishedAnalysis {
     pub native_window_qualified: bool,
     pub rules: WindowPublishedRules,
     pub findings: Vec<WindowPublishedFinding>,
+    /// The checks whose missing findings weren't there. A finding of any other check may only have gone unseen.
+    pub conclusive_checks: Vec<String>,
     pub changes: Vec<WindowPublishedChange>,
     pub read_complete: bool,
 }

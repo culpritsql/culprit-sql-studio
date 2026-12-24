@@ -12,7 +12,7 @@ import type { QueryChange } from "../gen/QueryChange";
 import type { WarehouseWindowComparison } from "../gen/WarehouseWindowComparison";
 import * as i18n from "../lib/i18n";
 import type { Changes } from "../lib/report-events";
-import { SlowerQueries } from "../views/archives/ArchiveWindowCompare";
+import { ChangedFindings, SlowerQueries } from "../views/archives/ArchiveWindowCompare";
 import { fromRust, partial } from "./fixtures";
 import { windowComparisonCase } from "./warehouse-windows";
 
@@ -52,6 +52,12 @@ test("windows the server did not compare never read as no slower queries", () =>
   const html = renderToStaticMarkup(<SlowerQueries comparison={comparison(null, ["REASON"])} />);
   expect(html).toContain("REASON");
   expect(html).not.toContain(t("ui.archives.window_compare.slower_count", { slower: 0 }));
+});
+
+test("the window comparison says how many findings it couldn't compare", () => {
+  const said = (uncompared: number) => renderToStaticMarkup(<ChangedFindings newFindings={[]} resolvedFindings={[]} uncompared={uncompared} />).replaceAll("&#x27;", "'");
+  expect(said(2)).toContain(t("ui.archives.window_compare.uncompared", { n: 2 }));
+  expect(said(0)).toBe(`<p>${t("ui.archives.window_compare.summary", { added: 0, resolved: 0 })}</p>`);
 });
 
 test("the workload's factor and its colour are the server's", () => {

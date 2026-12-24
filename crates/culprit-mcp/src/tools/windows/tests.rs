@@ -302,6 +302,7 @@ fn a_window_is_told_in_the_names_of_its_record() {
         native_window_qualified: false,
         rules: culprit_protocol::WindowPublishedRules::MatchesCurrentBuiltin,
         findings: vec![],
+        conclusive_checks: vec![],
         changes: vec![WindowPublishedChange {
             change: DerivedChange {
                 analysis_id: incident.analysis_id.clone(),

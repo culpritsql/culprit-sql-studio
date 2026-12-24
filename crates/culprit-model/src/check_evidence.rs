@@ -32,6 +32,18 @@ pub enum CheckStatus {
     NotApplicable,
 }
 
+impl CheckStatus {
+    /// Whether a finding that a check in this state doesn't list isn't there. A `limited` check gave a reason why it
+    /// saw only part of its evidence: what it lists counts, what it doesn't list may still be there.
+    pub fn shows_absence(self, limited: bool) -> bool {
+        match self {
+            Self::Unavailable | Self::InsufficientEvidence => false,
+            Self::Findings => !limited,
+            Self::Assessed | Self::NotApplicable => true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CheckAssessment {

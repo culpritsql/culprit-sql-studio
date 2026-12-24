@@ -50,14 +50,11 @@ impl Coverage<'_> {
                 return None;
             }
         }
-        match assessment.status {
-            CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => {
-                let unexplained = || t!("model.absence.evidence_incomplete");
-                Some(assessment.reason.as_ref().map_or_else(unexplained, ToString::to_string))
-            }
-            CheckStatus::Findings => assessment.reason.as_ref().map(ToString::to_string),
-            CheckStatus::Assessed | CheckStatus::NotApplicable => None,
+        if assessment.status.shows_absence(assessment.reason.is_some()) {
+            return None;
         }
+        let unexplained = || t!("model.absence.evidence_incomplete");
+        Some(assessment.reason.as_ref().map_or_else(unexplained, ToString::to_string))
     }
 
     /// A retained baseline can establish recovery even after the earlier plan leaves the current window.

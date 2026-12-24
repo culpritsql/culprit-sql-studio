@@ -51,12 +51,13 @@ export function ArchiveWindowCompare({
 }
 
 /** A finding is new or gone only against a window that was read in full. */
-export function ChangedFindings({ newFindings, resolvedFindings }: ReturnType<typeof compareArchivedFindings>) {
+export function ChangedFindings({ newFindings, resolvedFindings, uncompared }: ReturnType<typeof compareArchivedFindings>) {
   return (
     <>
       {newFindings && resolvedFindings
         ? <p>{t("ui.archives.window_compare.summary", { added: newFindings.length, resolved: resolvedFindings.length })}</p>
         : <p className="muted">{t("ui.archives.window_compare.partial")}</p>}
+      {uncompared > 0 && <p className="muted">{t("ui.archives.window_compare.uncompared", { n: uncompared })}</p>}
       {newFindings && newFindings.length > 0 && (
         <div>
           <h5>{t("ui.archives.window_compare.new_findings")}</h5>
