@@ -365,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn a_start_after_the_scan_counts_no_days_and_a_missing_one_leaves_all_unknown() {
+        let days = |starts: &[Option<&str>]| {
+            days_since_each(starts.iter().copied(), "2026-10-11T12:00:00Z").map(Iterator::collect::<Vec<_>>)
+        };
+        let (early, same, late) = ("2026-10-01T12:00:00Z", "2026-10-11T12:00:00Z", "2026-10-11T12:00:01Z");
+        assert_eq!(days(&[Some(early), Some(same), Some(late)]), Some(vec![10.0, 0.0]));
+        assert_eq!(days(&[Some(early), None]), None);
+    }
+
+    #[test]
     fn epoch_parsing_handles_offsets() {
         let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
         let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();

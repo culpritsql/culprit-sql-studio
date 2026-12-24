@@ -94,3 +94,40 @@ impl CounterPeriod {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_counters_bring_their_own_period_only_where_the_scan_has_none() {
+        let unknown = key!("support.since.unknown");
+        let restart = key!("support.since.restart");
+        let counted = key!("support.since.counted");
+        for (start, days, watched, expected) in [
+            (unknown, None, Some(9.0), (counted, Some(9.0))),
+            (unknown, None, None, (unknown, None)),
+            (restart, Some(30.0), Some(9.0), (restart, Some(30.0))),
+            (restart, Some(30.0), None, (restart, Some(30.0))),
+        ] {
+            let period = CounterPeriod { start, days };
+            let window = CounterWindow { period, days: None, say_per_day: false, may_have_reset: false };
+            let period = window.of_index_usage(watched).period;
+            assert_eq!((period.start, period.days), expected);
+        }
+    }
+
+    #[test]
+    fn an_index_has_a_period_of_its_own_only_when_that_is_shorter() {
+        let own = |created: Option<&str>, watched| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            index.created_at_latest = created.map(Into::into);
+            CounterPeriod::of_index(&index, "2026-10-11T12:00:00Z", watched).map(|period| (period.start, period.days))
+        };
+        let ten_days_ago = Some("2026-10-01T12:00:00Z");
+        assert_eq!(own(ten_days_ago, Some(10.1)), Some((key!("support.since.own"), Some(10.0))));
+        assert_eq!(own(ten_days_ago, Some(10.0)), None);
+        assert_eq!(own(ten_days_ago, None), None);
+        assert_eq!(own(None, Some(30.0)), None);
+    }
+}

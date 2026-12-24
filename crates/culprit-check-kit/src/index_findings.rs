@@ -453,6 +453,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_index_with_another_job_isnt_justified_by_its_reads() {
+        let justified = |change: fn(&mut IndexStat)| {
+            let mut index = crate::index_remedy::test_index("ix_invoice", &["day"], None);
+            change(&mut index);
+            justified_by_reads(&index)
+        };
+        assert!(justified(|_| {}));
+        let jobs: [fn(&mut IndexStat); 6] = [
+            |index| index.is_primary_key = true,
+            |index| index.is_unique = true,
+            |index| index.is_exclusion = true,
+            |index| index.is_clustered = true,
+            |index| index.is_disabled = true,
+            |index| index.partition_of = Some("dbo.invoice".into()),
+        ];
+        assert_eq!(jobs.map(justified), [false; 6]);
+    }
+
+    #[test]
     fn enforced_keys_preserve_order_and_distinguish_disabled_from_unvalidated() {
         let key = |schema: &str, table: &str| ForeignKey {
             schema: schema.into(),

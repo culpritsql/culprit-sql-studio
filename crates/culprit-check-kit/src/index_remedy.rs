@@ -321,7 +321,7 @@ enum Has {
 }
 
 #[cfg(test)]
-fn test_index(name: &str, columns: &[&str], filter: Option<&str>) -> IndexStat {
+pub(crate) fn test_index(name: &str, columns: &[&str], filter: Option<&str>) -> IndexStat {
     serde_json::from_value(serde_json::json!({
         "schema": "dbo", "table": "invoice", "name": name, "kind": "ordered",
         "columns": columns, "include": [], "filter": filter, "is_unique": false,
