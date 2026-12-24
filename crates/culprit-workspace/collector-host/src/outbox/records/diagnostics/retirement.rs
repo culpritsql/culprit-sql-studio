@@ -4,9 +4,14 @@ use culprit_protocol::CheckpointEpisode;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 
+/// Holds the last diagnosis of a database, and the originals of its open incidents.
+pub fn head_owner(scope: &str) -> String {
+    format!("head:{scope}")
+}
+
 pub fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     checkpoint::visit_heads(tx, "WHERE observation_id=?1", [id], |head| {
-        capture_journal::unpin_owner(tx, &format!("head:{}", head.scope))
+        capture_journal::unpin_owner(tx, &head_owner(head.scope))
     })
 }
 

@@ -53,7 +53,7 @@ pub(crate) fn prepare_commit(
         // A manual shared result has no controller step to consume it. Keep its original parent until this
         // immutable native result is archived, using the existing archive-owned pin release.
         let id = &capture.identity.observation_id;
-        capture_journal::pins::transfer(tx, &format!("focus:{id}"), &format!("derived:{id}"))?;
+        capture_journal::pins::transfer(tx, &format!("focus:{id}"), &capture_journal::pins::derived_owner(id))?;
     }
     if capture.request.collection() == TelemetryCollection::Diagnostics {
         complete_step(tx, capture, validated)?;
@@ -77,7 +77,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
         return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     let transition = validate_transition(current.as_ref().map(|(_, checkpoint)| checkpoint), &update)?;
-    let head_owner = format!("head:{scope}");
+    let head_owner = stored::head_owner(&scope);
     capture_journal::unpin_owner(tx, &head_owner)?;
     checkpoint.visit_episode_captures(|observation| pin(tx, &head_owner, observation))?;
     pin(tx, &head_owner, &capture.identity.observation_id)?;
@@ -88,7 +88,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     };
     stored::replace_checkpoint(tx, &scope, checkpoint, &result)?;
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
-    let derived_owner = format!("derived:{}", capture.identity.observation_id);
+    let derived_owner = capture_journal::pins::derived_owner(&capture.identity.observation_id);
     capture_journal::pins::transfer(tx, &stored::history_owner(&input_id), &derived_owner)?;
     for id in transition.capture_ids() {
         pin(tx, &derived_owner, id)?;

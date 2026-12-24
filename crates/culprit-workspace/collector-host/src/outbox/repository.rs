@@ -1089,7 +1089,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         let tx = self.conn.transaction().map_err(failed_here!())?;
         Self::record_archive(&tx, id, range, digest)?;
         let capture_tx = CaptureTx::new(&tx);
-        unpin_owner(&capture_tx, &format!("derived:{id}"))?;
+        unpin_owner(&capture_tx, &pins::derived_owner(id))?;
         let value = f(&capture_tx)?;
         tx.commit().map_err(failed_here!())?;
         Ok(value)
@@ -1314,7 +1314,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             diagnostics::discard(&capture_tx, id)?;
             queue::discard(&capture_tx, id)?;
             outputs::retire_output(&capture_tx, id)?;
-            unpin_owner(&capture_tx, &format!("derived:{id}"))?;
+            unpin_owner(&capture_tx, &pins::derived_owner(id))?;
             forget(&capture_tx, capture)?;
             tx.execute(
                 "INSERT INTO discarded_quarantines VALUES(?1,?2,?3)",

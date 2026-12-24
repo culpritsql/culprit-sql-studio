@@ -4,6 +4,11 @@ use culprit_model::Result;
 use rusqlite::params;
 use std::collections::BTreeSet;
 
+/// Holds what a local result was made from until the archive has the result.
+pub fn derived_owner(id: &str) -> String {
+    format!("derived:{id}")
+}
+
 pub fn pin(tx: &CaptureTx<'_>, owner: &str, observation_id: &str) -> Result<()> {
     tx.db()
         .execute(
