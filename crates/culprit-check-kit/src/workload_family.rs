@@ -4,7 +4,32 @@ use crate::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
 use crate::{Applicability, CheckDecl, SharedCheck};
-use culprit_model::finding::{Category, ElapsedTimeExplanation};
+use culprit_model::{
+    QueryFamilyGrouping,
+    finding::{Category, ElapsedTimeExplanation},
+    i18n::Message,
+    message,
+};
+
+/// A report lists the worst families. An engine reads one more, so that a report can tell when there are others.
+pub const MOST_FAMILIES: usize = 15;
+pub const FAMILIES_READ: usize = MOST_FAMILIES + 1;
+
+/// Fewer copies than this are no finding.
+pub const fn fewest_copies(grouping: QueryFamilyGrouping) -> f64 {
+    match grouping {
+        QueryFamilyGrouping::CachedStatements => 20.0,
+        QueryFamilyGrouping::NormalizedValueLists => 5.0,
+    }
+}
+
+/// Why a family that isn't among those that were read can still be there. An engine reads the ones with the most copies
+/// first, so nothing is missing when the last one has too few for a finding. `copies` is one count per family.
+pub fn families_left_out(grouping: QueryFamilyGrouping, copies: impl ExactSizeIterator<Item = f64>) -> Option<Message> {
+    let full = copies.len() >= FAMILIES_READ;
+    (full && copies.min_by(f64::total_cmp) >= Some(fewest_copies(grouping)))
+        .then(|| message!("evidence.families_left_out", count = FAMILIES_READ.to_string()))
+}
 
 /// The optional native cache diagnosis contributes to the same family as
 /// the portable statement diagnosis, restricted to its own engine.
@@ -42,4 +67,25 @@ pub enum SampleSplit {
     Values,
     Declarations(Vec<String>),
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn families_are_left_out_when_the_read_was_full_and_its_last_family_is_a_finding() {
+        let left_out = |grouping, read: usize, last: f64| {
+            let copies = (1..read).map(|_| 500.0).chain([last]).collect::<Vec<_>>();
+            families_left_out(grouping, copies.into_iter()).is_some()
+        };
+        for (grouping, fewest) in
+            [(QueryFamilyGrouping::CachedStatements, 20.0), (QueryFamilyGrouping::NormalizedValueLists, 5.0)]
+        {
+            assert!(left_out(grouping, FAMILIES_READ, fewest));
+            assert!(!left_out(grouping, FAMILIES_READ, fewest - 1.0), "one more family would have even fewer copies");
+            assert!(!left_out(grouping, MOST_FAMILIES, fewest));
+        }
+        assert!(families_left_out(QueryFamilyGrouping::CachedStatements, std::iter::empty()).is_none());
+    }
 }

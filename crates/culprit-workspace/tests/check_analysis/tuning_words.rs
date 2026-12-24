@@ -58,7 +58,19 @@ description: The same statement sent many times with different literal values (o
         "query_family_mssql_declarations",
         &s.server.engine,
         &run("query-family", &s),
-        r#"id: query-family:0x8A1F · Low · High · score 17.885557044199842 · share Some(0.1227096640020427)
+        r#"id: query-family:0x8A1F · Medium · Medium · score 33.9824670572079 · share Some(0.1227096640020427)
+title: The app sends 1.5K versions of a read from customers that differ only in how their parameters are declared
+summary: 1.5K variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (this one declares `@email nvarchar(9)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration. Statistics split across the copies too, so none of them looks as heavy as the statement really is.
+impact: 1.5K copies
+metric: Variants: 1500 Count
+metric: Executions: 9000 Count
+fix: In the code that sends this statement (one copy is quoted below, as recorded), declare each string parameter with a fixed size, the column's length, instead of letting the driver size it from the value (in ADO.NET, set SqlParameter.Size or use Add with a SqlDbType and size rather than AddWithValue; other drivers have a similar setting). Then one plan serves every value. Forced parameterization can't help: these statements are already parameterized.
+verify: Re-scan after a deploy: this family shrinks to one or a few statements.
+caveat: Culprit sees one of these statements' text, so what the others differ in is inferred from it.
+caveat: One of them, as recorded:
+(@email nvarchar(9))SELECT [id] FROM [shop].[customers] WHERE [email] = @email
+
+id: query-family:0x8A1F · Low · High · score 17.885557044199842 · share Some(0.1227096640020427)
 title: The app sends 300 versions of a read from customers that differ only in how their parameters are declared
 summary: 300 variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (`@P1 nvarchar(7)` and `@P1 nvarchar(12)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration (3.0 MB of plan cache). Statistics split across the copies too, so none of them looks as heavy as the statement really is.
 impact: 300 copies
@@ -71,18 +83,6 @@ fix: In the code that sends this statement (one copy is quoted below, as recorde
 verify: Re-scan after a deploy: this family shrinks to one or a few statements.
 caveat: One of them, as recorded:
 (@P1 nvarchar(7))SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
-
-id: query-family:0x8A1F · Medium · Medium · score 33.9824670572079 · share Some(0.1227096640020427)
-title: The app sends 1.5K versions of a read from customers that differ only in how their parameters are declared
-summary: 1.5K variants of the same statement ran 9.0K times for 12% of database time, because their parameters are declared differently from call to call (this one declares `@email nvarchar(9)`): drivers do this when a string parameter's size comes from each value (ADO.NET's AddWithValue, for one). SQL Server compiles and keeps a plan for each declaration. Statistics split across the copies too, so none of them looks as heavy as the statement really is.
-impact: 1.5K copies
-metric: Variants: 1500 Count
-metric: Executions: 9000 Count
-fix: In the code that sends this statement (one copy is quoted below, as recorded), declare each string parameter with a fixed size, the column's length, instead of letting the driver size it from the value (in ADO.NET, set SqlParameter.Size or use Add with a SqlDbType and size rather than AddWithValue; other drivers have a similar setting). Then one plan serves every value. Forced parameterization can't help: these statements are already parameterized.
-verify: Re-scan after a deploy: this family shrinks to one or a few statements.
-caveat: Culprit sees one of these statements' text, so what the others differ in is inferred from it.
-caveat: One of them, as recorded:
-(@email nvarchar(9))SELECT [id] FROM [shop].[customers] WHERE [email] = @email
 
 id: query-family:0x8A1F · Low · Medium · score 15.260373254024742 · share Some(0.1227096640020427)
 title: The app sends 40 versions of a read from orders that differ only in literal values

@@ -182,3 +182,30 @@ fn copies_that_nobody_read_are_not_an_all_clear() {
         assert!(matches!(evidence(scan), CheckEvidence::Insufficient(_)));
     }
 }
+
+/// A report lists the worst families only. The others aren't gone.
+#[test]
+fn a_family_past_the_worst_ones_is_known_as_not_listed() {
+    let unlisted = |time_of_the_last: f64| {
+        let families = (0..=MOST_FAMILIES).map(|n| QueryFamily {
+            key: format!("family-{n}"),
+            sample: LITERALS[0].into(),
+            variants: 100.0 - n as f64,
+            executions: 400.0,
+            total_time_ms: if n == MOST_FAMILIES { time_of_the_last } else { 10.0 },
+            cached_bytes: None,
+            query_ids: Vec::new(),
+        });
+        let scan = ScanFixture::healthy()
+            .query("one", LITERALS[0], |_| {})
+            .other_work(100.0 * MINUTE)
+            .with(|fields| fields.query_families.extend(families))
+            .admit();
+        let policy = FamilyPolicy { sample_split: |_| Some(SampleSplit::Values), ..FamilyPolicy::OBSERVED_ONLY };
+        let found = culprit_check_kit::Check::run(&QueryFamilyDiagnosis::new(policy), &scan.scan()).unwrap();
+        assert_eq!(found.listed.len(), MOST_FAMILIES);
+        found.unlisted.into_iter().map(|id| id.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(unlisted(10.0), ["query-family:family-15"]);
+    assert_eq!(unlisted(40.0 * MINUTE), ["query-family:family-14"], "fewer copies, but much of the time");
+}

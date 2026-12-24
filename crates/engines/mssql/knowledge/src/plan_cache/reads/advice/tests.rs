@@ -174,3 +174,43 @@ async fn query_families_refuses_zero_and_above_ceiling_windows_without_clamping(
         assert!(cache.calls.is_empty(), "invalid window must fail before querying");
     }
 }
+
+/// The reads return one family more than a report lists. A full read says that there can be others, also when some of
+/// its families are left out because a monitoring tool sent them.
+#[tokio::test]
+async fn a_full_read_says_that_there_can_be_other_families() {
+    use crate::row::Val;
+    use crate::session::scripted::FakeRead;
+    let rows = |families: usize, fewest_copies: i64, sample: &str| {
+        let family = |n: usize| {
+            NativeRow::of(&[
+                ("query_hash", Val::Text(format!("0x{n:016X}"))),
+                ("query_id", Val::Text(n.to_string())),
+                ("sample", Val::Text(if n == 1 { sample.into() } else { "SELECT 1 FROM dbo.orders".into() })),
+                ("variants", Val::Int(if n == families { fewest_copies } else { 500 })),
+                ("executions", Val::Int(900)),
+                ("total_ms", Val::Float(100.0)),
+                ("cached_bytes", Val::Null),
+            ])
+        };
+        (1..=families).map(family).collect::<Vec<_>>()
+    };
+    const OWN: &str = "SELECT 2 FROM dbo.orders";
+    const MONITORING: &str = "SELECT * FROM sys.indexes";
+    for (families, fewest_copies, sample, listed, others) in
+        [(16, 20, OWN, 16, true), (16, 20, MONITORING, 15, true), (16, 19, OWN, 16, false), (15, 20, OWN, 15, false)]
+    {
+        let read_rows = || Ok(rows(families, fewest_copies, sample));
+        let mut cache = FakeRead::new(vec![read_rows()]);
+        let read = query_families(&mut cache, 60, None::<&mut crate::query_store::reads::reader::Reader<FakeRead>>);
+        let read = read.await.unwrap();
+        assert_eq!((read.families.len(), read.left_out.is_some()), (listed, others), "{families} {fewest_copies}");
+
+        let mut cache = FakeRead::new(vec![Ok(vec![])]);
+        let mut stored = crate::query_store::reads::reader::Reader::new(FakeRead::new(vec![read_rows()]));
+        let read = query_families(&mut cache, 60, Some(&mut stored)).await.unwrap();
+        assert_eq!((read.families.len(), read.left_out.is_some()), (listed, others), "{families} {fewest_copies}");
+    }
+    assert!(crate::query_store::reads::families::sql().contains("SELECT TOP (16) query_hash"));
+    assert!(cache_families_sql(0).contains("SELECT TOP (16) "));
+}

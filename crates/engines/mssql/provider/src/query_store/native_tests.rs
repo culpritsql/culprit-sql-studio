@@ -256,7 +256,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );
-    reader.read(&families::sql(), vec![Parameter::Integer(60)], 75).await.unwrap();
+    reader.read(&families::sql(), vec![Parameter::Integer(60)], families::MOST_ROWS).await.unwrap();
     let tuning = tuning::read(&mut reader).await;
     let definitions = reader.definitions(&plans, definitions::Kind::Plan, 2 * 1024 * 1024).await.unwrap();
     assert!(definitions.iter().all(|row| row.payload.text().is_some_and(|text| text.contains("ShowPlanXML"))));

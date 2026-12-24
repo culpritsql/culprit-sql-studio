@@ -14,8 +14,9 @@ use crate::{
     settings::cohort::PostgresSettingsRead,
     timescale::jobs::acquisition::SettledJobs,
 };
+use culprit_check_kit::workload_family::families_left_out;
 use culprit_model::{
-    Capability, Coverage, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
     snapshot_options::SnapshotOptions,
     workload::QueryFamily,
@@ -102,6 +103,10 @@ impl Statements {
         let CollectedWorkload { workload, families, plan_note, plans_withheld, io_ms } = collected;
         coverage.completed(&sources::STATEMENTS, workload.queries.len());
         let families = coverage.read_rows(&sources::QUERY_FAMILIES, families).unwrap_or_default();
+        let copies = families.iter().map(|family| family.variants);
+        if let Some(reason) = families_left_out(QueryFamilyGrouping::NormalizedValueLists, copies) {
+            coverage.partial(&sources::QUERY_FAMILIES, reason);
+        }
         if let Some(message) = plan_note {
             coverage.note("plans", message);
         }
@@ -430,7 +435,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unread_statement_families_are_recorded_as_unread() {
+    async fn statement_families_are_recorded_as_they_were_read() {
         let owner = crate::reads::fixture_owner();
         let mut probe = decode_probe(&Row::from_fields([]), "db.example.com", owner).probe;
         probe.version_num = 130_000;
@@ -440,9 +445,20 @@ mod tests {
             info: Ok(None),
             parallel_workers: false,
         };
-        for (families, state) in
-            [(Ok(vec![]), SourceState::Empty), (Err(CollectionStop::TimedOut.error()), SourceState::Unavailable)]
-        {
+        let families = |count: usize| {
+            let family = |n: usize| {
+                Row::from_fields(
+                    [("key", n.to_string()), ("variants", "5".into())].map(|(name, value)| (name.into(), Some(value))),
+                )
+            };
+            Ok((0..count).map(family).collect::<Vec<_>>())
+        };
+        for (families, state) in [
+            (families(0), SourceState::Empty),
+            (families(15), SourceState::Collected),
+            (families(16), SourceState::Partial),
+            (Err(CollectionStop::TimedOut.error()), SourceState::Unavailable),
+        ] {
             let replies = [Ok(vec![]), Ok(vec![]), Ok(vec![]), families];
             let mut reader = Reader { replies: replies.into(), ..Reader::default() };
             let read = workload::collect_workload(&NoPlans, &mut reader, &probe, &SnapshotOptions::default()).await;

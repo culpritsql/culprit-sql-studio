@@ -1,4 +1,6 @@
 //! Native query-family projection. Cache and Query Store use one parameter-declaration grammar.
+use culprit_check_kit::workload_family::FAMILIES_READ;
+
 /// A statement's text without the parameter declarations a parameterized one starts with
 /// (`(@p0 nvarchar(7),@p1 int)SELECT …` → `SELECT …`): the declarations end at the first `)` followed by neither `,`
 /// nor another `)`. `{text}` is the T-SQL expression of the text. Hashed on its first 4,000 characters (HASHBYTES takes
@@ -9,6 +11,10 @@ pub fn body_sql(text: &str) -> String {
               THEN SUBSTRING({text}, PATINDEX(N'%)[^,)]%', {text}) + 1, 2147483647) ELSE {text} END"
     )
 }
+
+/// The heaviest variants of a family, which its finding links to.
+const MEMBERS_READ: usize = 5;
+pub const MOST_ROWS: usize = FAMILIES_READ * MEMBERS_READ;
 
 /// Query Store queries grouped by query_hash: a family with many members is the same statement sent with different
 /// literals. Members are ranked by time so the family links to its heaviest variants. A variant is a text that differs
@@ -41,7 +47,7 @@ FROM candidates pq JOIN sys.query_store_query_text qt ON qt.query_text_id=pq.que
 WHERE pq.members >= {minimum_variants} AND {application} OPTION(MAXDOP 1);
 
 WITH families AS (
-  SELECT TOP 15 query_hash, COUNT(DISTINCT body_hash) AS variants, SUM(executions) AS executions, SUM(total_ms) AS total_ms
+  SELECT TOP ({families}) query_hash, COUNT(DISTINCT body_hash) AS variants, SUM(executions) AS executions, SUM(total_ms) AS total_ms
   FROM #culprit_family_members
   GROUP BY query_hash
   HAVING COUNT(DISTINCT body_hash) >= {minimum_variants}
@@ -56,11 +62,13 @@ SELECT CONVERT(varchar(20), f.query_hash, 1) AS query_hash, f.variants, f.execut
   CAST(r.query_id AS varchar(20)) AS query_id, r.rn,
   CASE WHEN r.rn = 1 THEN r.sample END AS sample
 FROM families f
-JOIN ranked r ON r.query_hash = f.query_hash AND r.rn <= 5
+JOIN ranked r ON r.query_hash = f.query_hash AND r.rn <= {members}
 ORDER BY f.variants DESC, r.rn OPTION(MAXDOP 1);
 DROP TABLE #culprit_family_members;
 "#,
         minimum_variants = MINIMUM_VARIANTS,
+        families = FAMILIES_READ,
+        members = MEMBERS_READ,
         body = body_sql("qt.query_sql_text"),
         application = crate::statement_origin::application_candidates_sql("qt.query_sql_text"),
         relation = super::runtime::relation(false).trim_end(),
