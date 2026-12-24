@@ -190,3 +190,25 @@ fn timestamps_become_literals_or_nothing() {
     assert_eq!(literal("2026-10-11T16:05:00+02:00").as_deref(), Some("'2026-10-11T14:05:00+00:00'"));
     assert!(literal("2026-10-11'; DROP TABLE x; --").is_none());
 }
+
+/// An interval counts for the period it started in, and no further than that period's end. The server works this out,
+/// so all there is to check here is what it is asked.
+#[test]
+fn recorded_time_is_counted_for_the_period_an_interval_started_in() {
+    let (from, between, until) = ("'2026-11-01'", "'2026-11-02'", "'2026-11-03'");
+    let whole = crate::query_store::reads::replicas::Population::Unpartitioned;
+    let sql = coverage_sql(from, between, until, whole).unwrap();
+    let counted = |started: &str, end: &str, name: &str| {
+        format!(
+            "SUM(CASE WHEN start_time {started} @r0 THEN CAST(DATEDIFF(second, start_time, \
+             CASE WHEN end_time > {end} THEN {end} ELSE end_time END) AS float) ELSE 0 END) AS {name}"
+        )
+    };
+    let mut asked = vec![
+        counted("<", "@r0", "covered"),
+        counted(">=", "@r1", "recent_covered"),
+        "WHERE start_time >= @b0 AND start_time < @r1\n".into(),
+    ];
+    asked.retain(|part| !sql.contains(part));
+    assert_eq!(asked, [""; 0], "not in {sql}");
+}
