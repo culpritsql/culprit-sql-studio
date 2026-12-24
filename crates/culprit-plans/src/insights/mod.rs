@@ -569,17 +569,21 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
     // What the plan expects a run to return or change: PostgreSQL estimates that a modification returns nothing, so
     // what it feeds the modification.
     let root = &plan.root;
-    let fed = root.children.first().filter(|_| root.kind == NodeKind::Modify).map_or(0.0, |c| c.est_rows);
-    let expected = root.est_rows.max(fed).max(1.0);
+    let fed = root.children.first().filter(|_| root.kind == NodeKind::Modify).and_then(PlanNode::stated_rows);
+    // Without any estimate there is nothing the runs could be more than.
+    let expected = root.stated_rows().into_iter().chain(fed).reduce(f64::max).map(|rows| rows.max(1.0));
     let reads = runs.and_then(|runs| runs.reads_per_execution);
     let rows = runs.and_then(|runs| runs.rows_handled_per_execution);
     let mean = runs.and_then(|runs| runs.times.as_ref()).map(|times| times.mean_time_ms);
-    if let Some(rows) =
-        rows.filter(|rows| *rows >= expected * MISESTIMATE_FACTOR && *rows >= culprit_model::plan::MISESTIMATE_MIN_ROWS)
+    if let (Some(expected), Some(rows)) = (expected, rows)
+        && rows >= expected * MISESTIMATE_FACTOR
+        && rows >= culprit_model::plan::MISESTIMATE_MIN_ROWS
     {
         return CheapPlanRuns::MoreRows { expected, rows };
     }
-    if let Some(reads) = reads.filter(|reads| *reads > LOOKUP_PAGES_PER_ROW * rows.unwrap_or(expected).max(1.0)) {
+    if let (Some(reads), Some(handled)) = (reads, rows.or(expected))
+        && reads > LOOKUP_PAGES_PER_ROW * handled.max(1.0)
+    {
         return CheapPlanRuns::MoreReads { reads };
     }
     if let Some(id) = scan {
@@ -588,7 +592,11 @@ pub(crate) fn cheap_plan_runs_with_context(input: PlanInput<'_>, runs: Option<&P
     if let Some(ms) = mean.filter(|ms| *ms >= MATERIAL_MS) {
         return CheapPlanRuns::Slow(ms);
     }
-    if runs.is_some() && (reads.is_none() || rows.is_none()) { CheapPlanRuns::Unmeasured } else { CheapPlanRuns::Cheap }
+    if runs.is_some() && (reads.is_none() || rows.is_none() || expected.is_none()) {
+        CheapPlanRuns::Unmeasured
+    } else {
+        CheapPlanRuns::Cheap
+    }
 }
 
 /// Pages a run may read for each row it returns or changes and still be finding its rows through indexes: a descent of
@@ -830,4 +838,118 @@ pub(crate) fn with_owner<
     }
     insights.items.sort_by(|a, b| b.severity.cmp(&a.severity).then(b.impact.total_cmp(&a.impact)));
     Ok(insights)
+}
+
+#[cfg(test)]
+mod tests {
+    use culprit_model::Properties;
+    use culprit_model::plan::PlanKind;
+    use culprit_model::profile::PlanProfile;
+
+    use super::*;
+
+    fn step(id: u32, op: &str, kind: NodeKind, rows: Option<f64>, children: Vec<PlanNode>) -> PlanNode {
+        let mut node = PlanNode {
+            id,
+            names: Default::default(),
+            op: op.into(),
+            kind,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 0.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            children,
+        };
+        node.set_stated_rows(rows);
+        node
+    }
+
+    /// The plan of an engine that infers joins without a condition and states when a plan is cheap.
+    fn with_input<T>(root: PlanNode, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
+        let policy = crate::redact::test_plan_policy();
+        let profile = PlanProfile {
+            plan_work_threshold: |_| Some(1_000.0),
+            nested_loop_conditions_support_cross_join_inference: true,
+            ..*policy.plan
+        };
+        let plan = Plan {
+            engine: policy.id.clone(),
+            statement: None,
+            kind: PlanKind::Estimated,
+            total_cost: 1.0,
+            root,
+            warnings: Vec::new(),
+            index_hints: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        ask(PlanInput::for_policy(&plan, PlanPolicy { plan: Box::leak(Box::new(profile)), ..policy }).unwrap())
+    }
+
+    fn runs(rows: Option<f64>, reads: f64) -> PlanRunContext {
+        PlanRunContext {
+            reads_per_execution: Some(reads),
+            rows_handled_per_execution: rows,
+            times: None,
+            writes_rows: false,
+            read_unit: culprit_model::ReadUnit::Pages,
+        }
+    }
+
+    #[test]
+    fn runs_are_compared_only_with_an_estimate_that_the_plan_states() {
+        let judge = |estimate, runs| {
+            with_input(step(1, "Index Scan", NodeKind::Seek, estimate, Vec::new()), |plan| {
+                cheap_plan_runs_with_context(plan, Some(&runs))
+            })
+        };
+        let more = CheapPlanRuns::MoreRows { expected: 1.0, rows: 5_000.0 };
+        assert_eq!(judge(Some(1.0), runs(Some(5_000.0), 10.0)), more);
+        assert_eq!(judge(None, runs(Some(5_000.0), 10.0)), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(Some(1.0), runs(None, 33.0)), CheapPlanRuns::MoreReads { reads: 33.0 });
+        assert_eq!(judge(Some(1.0), runs(None, 32.0)), CheapPlanRuns::Unmeasured);
+        assert_eq!(judge(None, runs(None, 33.0)), CheapPlanRuns::Unmeasured);
+        // What a run handles says enough about its reads, whatever the plan expected.
+        assert_eq!(judge(None, runs(Some(1.0), 33.0)), CheapPlanRuns::MoreReads { reads: 33.0 });
+        assert_eq!(judge(Some(1.0), runs(Some(1.0), 4.0)), CheapPlanRuns::Cheap);
+    }
+
+    #[test]
+    fn a_join_without_a_condition_needs_the_rows_of_both_sides() {
+        let crossed = |joined, outer, inner| {
+            let sides = vec![
+                step(2, "Seq Scan", NodeKind::Scan, outer, Vec::new()),
+                step(3, "Seq Scan", NodeKind::Scan, inner, Vec::new()),
+            ];
+            with_input(step(1, "Nested Loop", NodeKind::Join, joined, sides), |plan| {
+                query::cross_joins(&Cx::from_input(plan))
+            })
+        };
+        assert_eq!(crossed(Some(200.0), Some(200.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(100.0), Some(200.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(99.0), Some(200.0), Some(1.0)), [0; 0]);
+        assert_eq!(crossed(Some(100.0), Some(100.0), Some(1.0)), [1]);
+        assert_eq!(crossed(Some(100.0), Some(99.0), Some(1.0)), [0; 0]);
+        for unread in [[None, Some(200.0), Some(1.0)], [Some(200.0), None, Some(1.0)], [Some(200.0), Some(200.0), None]]
+        {
+            assert_eq!(crossed(unread[0], unread[1], unread[2]), [0; 0], "{unread:?}");
+        }
+    }
 }

@@ -135,8 +135,13 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
                 !conditions(n).is_empty() || n.facts().join_filter.is_some() || n.children.iter().any(conditioned)
             }
             let no_condition = !conditioned(inner) && !n.facts().join_filter.is_some();
-            let product = n.children[0].est_rows * inner.est_rows.max(1.0);
-            if no_condition && n.est_rows >= 0.5 * product && product >= 100.0 {
+            let (Some(joined), Some(outer), Some(each)) =
+                (n.stated_rows(), n.children[0].stated_rows(), inner.stated_rows())
+            else {
+                continue;
+            };
+            let product = outer * each.max(1.0);
+            if no_condition && joined >= 0.5 * product && product >= 100.0 {
                 ids.push(n.id);
             }
         }
@@ -554,7 +559,8 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                     rows_read(parent)
                 } else {
                     // In the select list: run for each row the query block returns.
-                    parent.est_rows
+                    let Some(rows) = parent.stated_rows() else { continue };
+                    rows
                 };
                 let outer = if parent.names.relation.is_some() || parent.object.is_some() {
                     node_table_label(cx.input.policy(), parent)
