@@ -113,11 +113,21 @@ fn database_resource(engine: Engine) -> Result<&'static str> {
 struct AccessToken {
     value: culprit_model::Secret,
     refresh_at: Instant,
+    expires_at: Instant,
 }
 #[derive(Default)]
 struct CachedIdentity {
     token: Option<AccessToken>,
     failure: Option<(Instant, Error)>,
+}
+impl CachedIdentity {
+    fn token_until(&self, end: fn(&AccessToken) -> Instant) -> Option<culprit_model::Secret> {
+        self.token.as_ref().filter(|token| Instant::now() < end(token)).map(|token| token.value.copy_secret())
+    }
+    /// The identity service can be away for a few minutes, and the last token works until it expires.
+    fn token_until_expiry(&self) -> Option<culprit_model::Secret> {
+        self.token_until(|token| token.expires_at)
+    }
 }
 type AudienceCache = Arc<tokio::sync::Mutex<CachedIdentity>>;
 
@@ -211,15 +221,13 @@ impl AzureCredential {
     pub async fn token(&self, audience: &Audience) -> Result<culprit_model::Secret> {
         let cache = self.audience(audience)?;
         let mut cache = cache.lock().await;
-        if let Some(token) = &cache.token
-            && Instant::now() < token.refresh_at
-        {
-            return Ok(token.value.copy_secret());
+        if let Some(token) = cache.token_until(|token| token.refresh_at) {
+            return Ok(token);
         }
         if let Some((at, failure)) = &cache.failure
             && at.elapsed() < FAILURE_BACKOFF
         {
-            return Err(failure.clone());
+            return cache.token_until_expiry().ok_or_else(|| failure.clone());
         }
         let started = Instant::now();
         let request = IdentityRequest { config: self.config.clone(), audience: audience.clone() };
@@ -233,7 +241,7 @@ impl AzureCredential {
             }
             Err(error) => {
                 cache.failure = Some((Instant::now(), error.clone()));
-                Err(error)
+                cache.token_until_expiry().ok_or(error)
             }
         }
     }
@@ -290,7 +298,7 @@ fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Ins
     if Instant::now() >= refresh_at {
         return Err(authentication_error());
     }
-    Ok(AccessToken { value, refresh_at })
+    Ok(AccessToken { value, refresh_at, expires_at: started + lifetime })
 }
 fn configuration_error() -> Error {
     Error::invalid(t!("engine.identity.invalid_configuration"))

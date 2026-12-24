@@ -119,6 +119,32 @@ async fn identity_errors_are_bounded_sanitized_and_retried_after_backoff_without
     assert_eq!(endpoint.requests.lock().unwrap().len(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_failed_refresh_leaves_the_old_token_in_use_until_it_expires_and_no_longer() {
+    let refused = || Ok(IdentityReply::from_json(503, serde_json::json!({})));
+    let endpoint = Script::new(vec![reply("old-token", 100), refused(), refused(), refused(), reply("new-token", 100)]);
+    let credential =
+        AzureCredential::with_endpoint(IdentityConfig::ManagedIdentity { client_id: None }, endpoint.clone()).unwrap();
+    let started = Instant::now();
+    let requests = || endpoint.requests.lock().unwrap().len();
+    // The refresh is due after 80 seconds, and a failed one is repeated after 5.
+    for (second, expected, asked) in [
+        (0, Some("old-token"), 1),
+        (81, Some("old-token"), 2),
+        (83, Some("old-token"), 2),
+        (97, Some("old-token"), 3),
+        (99, Some("old-token"), 3),
+        (100, None, 3),
+        (103, None, 4),
+        (110, Some("new-token"), 5),
+    ] {
+        tokio::time::sleep_until(started + Duration::from_secs(second)).await;
+        let token = credential.token(&Audience::storage()).await;
+        assert!(token.ok().as_ref().map(|token| token.expose_secret()) == expected, "second {second}");
+        assert_eq!(requests(), asked, "second {second}");
+    }
+}
+
 #[tokio::test]
 async fn hostile_database_hosts_are_rejected_before_any_identity_request() {
     let endpoint = Script::new(vec![]);

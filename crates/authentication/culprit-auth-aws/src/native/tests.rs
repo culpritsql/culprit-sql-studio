@@ -427,6 +427,43 @@ async fn remote_cache_requires_both_expiry_clocks() {
 }
 
 #[tokio::test]
+async fn a_failed_refresh_leaves_the_last_keys_in_use_until_they_expire_and_no_longer() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("token");
+    std::fs::write(&path, "projected-token").unwrap();
+    let start = ClockReading::now();
+    let lifetime = Duration::from_secs(3600);
+    let expired = "2000-01-01T00:00:00Z";
+    let (url, requests) = server(vec![
+        (200, sts_reply("last-key", &timestamp(start.wall + lifetime))),
+        (503, "refused-refresh-canary".into()),
+        (200, sts_reply("expired-key-canary", expired)),
+        (503, "refused-refresh-canary".into()),
+        (200, sts_reply("new-key", &timestamp(start.wall + lifetime * 2))),
+    ]);
+    let mut provider =
+        provider(&[("AWS_ROLE_ARN", ROLE_ARN), ("AWS_WEB_IDENTITY_TOKEN_FILE", path.to_str().unwrap())], Some(url));
+    let clock = inject_clock(&mut provider, start);
+    let refresh = lifetime - EXPIRY_MARGIN;
+    for (elapsed, expected) in [
+        (Duration::ZERO, Some("last-key")),
+        (refresh, Some("last-key")),
+        (refresh + Duration::from_secs(1), Some("last-key")),
+        (lifetime - Duration::from_secs(1), Some("last-key")),
+        (lifetime, None),
+        (lifetime + Duration::from_secs(1), Some("new-key")),
+    ] {
+        *clock.lock().unwrap() = ClockReading { monotonic: start.monotonic + elapsed, wall: start.wall + elapsed };
+        match (provider.access_keys().await, expected) {
+            (keys, Some(key)) => assert_key(&expect_keys(keys), key, "temporary-secret", Some("temporary-session")),
+            (Ok(_), None) => panic!("expired keys were returned"),
+            (Err(error), None) => assert_error(error, &t!("engine.aws.web_identity_unavailable")),
+        }
+    }
+    assert_eq!(requests.join().unwrap().len(), 5);
+}
+
+#[tokio::test]
 async fn expired_web_identity_credentials_and_reply_bodies_are_never_returned() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("token");
