@@ -1277,8 +1277,9 @@ concurrency permit until the request settles. Batching stays enabled. Queue acce
 publication readback still gate retirement, through the same lifecycle as Event Grid delivery.
 
 ADX's default batching policy can delay each ingestion stage by five minutes. The service checks visibility every
-minute and allows six minutes before emitting a new attempt, avoiding repeated uploads during normal batching.
-That deadline is persisted across restart. Data and the
+minute. Ten seconds after the window ends, when even the slowest rows are usually there, it checks again and then every
+ten seconds at first, so the completion record soon follows its rows. It allows six minutes before emitting a new
+attempt, avoiding repeated uploads during normal batching. That deadline is persisted across restart. Data and the
 completion record are separate stages, so this is a historical telemetry pipeline with several minutes of latency.
 Qualify table batching policies and freshness requirements before using it for urgent activity alerts. See
 [ADX batching policy](https://learn.microsoft.com/en-us/kusto/management/batching-policy).
@@ -1290,9 +1291,9 @@ in ADX, then tell the collector what it is:
 {"delivery": {"credential": "ingestion", "batching_window_seconds": 30}}
 ```
 
-The setting accepts 10 to 1,800 seconds and changes nothing in ADX. A window below a minute is checked as often as it
-ends. A window above five minutes moves the next attempt to a minute after it ends, and a shorter one leaves it at six
-minutes.
+The setting accepts 10 to 1,800 seconds and changes nothing in ADX. With 30 seconds the service checks 30, 40, 50, 60
+and 80 seconds after sending, and then every half a minute. A window above five minutes moves the next attempt to a
+minute after it ends, and a shorter one leaves it at six minutes.
 
 On `/metrics`, `culprit_collector_undelivered_ranges` counts the archived ranges that aren't in the warehouse. It stays
 level while delivery keeps up, and grows for as long as it falls behind. `culprit_collector_delivery_pending_ranges`

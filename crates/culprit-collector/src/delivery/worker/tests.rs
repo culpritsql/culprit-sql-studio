@@ -688,3 +688,35 @@ fn a_full_outbox_never_stops_the_worker_that_empties_it() {
     handle_turn(Err(transport()), &report, policy, "archive", &mut failed).unwrap();
     assert!(handle_turn(Err(transport()), &report, policy, "archive", &mut failed).is_err());
 }
+
+/// How the rows of one range travel when the tables' batching window is `window` seconds: the time in seconds from
+/// their arrival to the marker, and how often the warehouse was asked for them.
+async fn marker_after_rows(window: u32, arrival: u32) -> (i64, usize) {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(i64::from(arrival) * 1_000);
+    let mut machine = Machine::new(root.path());
+    machine.policy.visibility_delay_ms = window.min(60) * 1_000;
+    machine.policy.visibility_expected_ms = Some((window + 10) * 1_000);
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    let (result, _) = run(&mut worker, sleep(secs(400))).await;
+    result.unwrap();
+    let sent = warehouse.sent(&range.range_id);
+    assert_eq!(sent.len(), 1, "nothing is sent twice");
+    let arrived = sent[0] + i64::from(arrival) * 1_000;
+    let late = warehouse.marked(&range.range_id).expect("the marker follows the rows") - arrived;
+    (late / 1_000, warehouse.row_reads.load(Ordering::SeqCst))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_marker_follows_soon_after_the_rows_arrive() {
+    // ADX needs some seconds after its window to make the rows visible.
+    let mut late = vec![];
+    for (window, arrival) in [(30, 34), (30, 41), (300, 311)] {
+        late.push(marker_after_rows(window, arrival).await.0);
+    }
+    assert!(late.iter().all(|seconds| *seconds <= 10), "the markers left {late:?} seconds after the rows");
+}

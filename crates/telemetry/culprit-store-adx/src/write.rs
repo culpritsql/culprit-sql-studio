@@ -104,6 +104,10 @@ impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteD
         Some(self.batching.check_ms())
     }
 
+    fn visibility_expected_ms(&self) -> Option<u32> {
+        Some(self.batching.expected_ms())
+    }
+
     fn visibility_timeout_ms(&self) -> Option<u32> {
         Some(self.batching.timeout_ms())
     }

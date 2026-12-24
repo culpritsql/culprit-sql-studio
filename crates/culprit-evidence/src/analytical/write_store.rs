@@ -45,6 +45,10 @@ pub trait StoreWriteDestination: Send + Sync {
     fn visibility_check_ms(&self) -> Option<u32> {
         None
     }
+    /// How long after sending even the slowest rows are normally there. From then on they are looked for more often.
+    fn visibility_expected_ms(&self) -> Option<u32> {
+        None
+    }
     fn visibility_timeout_ms(&self) -> Option<u32> {
         None
     }
