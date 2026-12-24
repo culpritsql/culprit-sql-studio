@@ -45,6 +45,11 @@ backup_retention_days?: number,
  */
 last_full_backup_days?: number, 
 /**
+ * Age in days of a database whose backup history was read in full and holds no usable full backup. The history
+ * may have been cleaned up or be kept on another replica, so this isn't the age of a backup.
+ */
+days_without_full_backup?: number, 
+/**
  * Age in days since the last known-good physical integrity check (`DBCC CHECKDB` / `dbccLastKnownGood`).
  */
 last_integrity_check_days?: number, 

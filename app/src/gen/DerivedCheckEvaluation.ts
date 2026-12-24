@@ -6,4 +6,8 @@ export type DerivedCheckEvaluation = { check: string, status: CheckStatus, reaso
 /**
  * Assessed query identities, never executions, incidents or a complete native workload count.
  */
-assessed_queries: number, };
+assessed_queries: number, 
+/**
+ * How many cases the check found beyond the worst it lists. A finding it no longer lists may be one of them.
+ */
+unlisted: number, };
