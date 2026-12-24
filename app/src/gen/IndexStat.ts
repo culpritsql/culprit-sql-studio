@@ -27,7 +27,8 @@ has_statistics: boolean | null, size_bytes: number | null, reads: number | null,
 /**
  * The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
  * scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
- * see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
+ * see, or its usage counters started over (`counters_since`), or the scans since then couldn't list the indexes.
+ * Its usage counters cover the time since at least.
  * `None`: as old as the counters, as far as anyone knows.
  */
 created_at_latest: string | null, 
