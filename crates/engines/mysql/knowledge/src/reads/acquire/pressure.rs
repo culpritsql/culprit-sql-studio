@@ -188,6 +188,24 @@ mod tests {
         }
     }
 
+    /// Without a limit there is no share of it to state, and nothing more to ask about it.
+    #[test]
+    fn connections_are_compared_only_with_a_limit() {
+        for (max, sessions_asked) in [(100, 1), (0, 0)] {
+            let connected =
+                Rec::from_values(vec![("Variable_name", "Threads_connected".into()), ("Value", "80".into())]);
+            let limit = Rec::from_values(vec![("max", Value::UInt(max))]);
+            let mut replies = vec![Ok(vec![process_list(true, 0)]), Ok(vec![connected]), Ok(vec![limit])];
+            replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
+            replies.extend([Ok(vec![]), Ok(vec![])]);
+            let mut reader = Read::with(replies);
+            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            assert!(reader.replies.is_empty());
+            let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
+            assert_eq!(compared, max > 0, "a limit of {max}");
+        }
+    }
+
     #[test]
     fn a_failed_status_read_keeps_the_process_list_and_its_own_coverage_gap() {
         let mut reader = Read::with(vec![

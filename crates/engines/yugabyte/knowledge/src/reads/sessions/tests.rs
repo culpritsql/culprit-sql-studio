@@ -1,6 +1,7 @@
 use super::*;
 use crate::reads::fixture::{BACKEND, NODE, NOW, REQUEST, Reader, probe, row};
 use crate::reads::fixture_owner;
+use culprit_protocol::CollectionStop;
 
 /// The waiter's own transaction, then the one it waits for.
 const WAITING: &str = "3d2d9e10-555b-4ae2-a683-a8402505e418";
@@ -22,7 +23,11 @@ fn backend(pid: &str, transaction: &str) -> Row {
 }
 
 async fn read(backends: Vec<Row>) -> YsqlSessions {
-    let lock = row(&[
+    read_with(backends, Ok(vec![lock()])).await.unwrap()
+}
+
+fn lock() -> Row {
+    row(&[
         ("node", Some(NODE)),
         ("pid", Some("42")),
         ("transaction", Some(WAITING)),
@@ -30,18 +35,20 @@ async fn read(backends: Vec<Row>) -> YsqlSessions {
         ("mode", Some("{STRONG_WRITE}")),
         ("locktype", Some("row")),
         ("object", Some("public.orders")),
-    ]);
+    ])
+}
+
+async fn read_with(backends: Vec<Row>, locks: Result<Vec<Row>>) -> Result<YsqlSessions> {
     let replies = [
         vec![probe(&[])],
         vec![row(&[("node", Some(NODE))])],
         vec![row(&[("node", Some("t")), ("transaction_id", Some("t"))])],
         backends,
         vec![],
-        vec![lock],
     ];
-    let mut reader = Reader { replies: replies.into_iter().map(Ok).collect(), ..Default::default() };
+    let mut reader = Reader { replies: replies.into_iter().map(Ok).chain([locks]).collect(), ..Default::default() };
     // A production connection offers no session actions, so the read asks only for what it shows.
-    read_live(&mut reader, "fixture.invalid", 5433, fixture_owner(), Environment::Production).await.unwrap()
+    read_live(&mut reader, "fixture.invalid", 5433, fixture_owner(), Environment::Production).await
 }
 
 #[tokio::test]
@@ -57,4 +64,31 @@ async fn a_lock_owner_without_a_session_is_a_transaction_and_not_an_invented_ses
     let live = read(vec![backend("42", WAITING), backend("43", HOLDING)]).await;
     assert_eq!(live.sessions[0].blocked_by.as_ref(), Some(&live.sessions[1].id));
     assert!(live.unresolved_owners.is_empty());
+}
+
+/// Each thing that a reader should know about the list is said once, however many rows it applies to.
+#[tokio::test]
+async fn a_note_about_several_rows_is_said_once() {
+    let live = read(vec![backend("0", HOLDING), backend("0", HOLDING), backend("42", WAITING)]).await;
+    let mut expected = [
+        t!("provider.yugabyte.sessions.no_backend"),
+        t!("provider.yugabyte.sessions.hidden"),
+        t!("provider.yugabyte.sessions.lock_limits"),
+        t!("provider.yugabyte.sessions.node_scope", node = NODE),
+    ];
+    expected.sort();
+    assert_eq!(live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), expected);
+}
+
+/// The sessions stay when the server refuses to list its locks. A read that was stopped has nothing to show.
+#[tokio::test]
+async fn locks_that_were_not_read_are_a_note_unless_the_whole_read_was_stopped() {
+    let refused = read_with(vec![backend("42", WAITING)], Err(culprit_model::Error::invalid("refused"))).await.unwrap();
+    assert_eq!((refused.sessions.len(), refused.locks.len()), (1, 0));
+    let unavailable = t!("provider.yugabyte.sessions.locks_unavailable");
+    assert!(refused.notes.iter().any(|note| note.as_str() == unavailable));
+
+    let stopped = CollectionStop::InvalidPage;
+    let error = read_with(vec![backend("42", WAITING)], Err(stopped.error())).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), stopped);
 }

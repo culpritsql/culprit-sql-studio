@@ -33,6 +33,16 @@ fn a_shared_row_keeps_every_property_that_can_be_read() {
     }
 }
 
+/// Nobody knows what a property that no reader writes may hold.
+#[test]
+fn a_shared_row_hides_a_property_that_no_reader_writes() {
+    let mut row = decode(&native_row("pg_recovery", "local", serde_json::json!({"kind": "standby"}))).unwrap().sample;
+    row.measurements.properties.insert("conninfo".into(), "a value".into());
+    culprit_model::redact::redact_native_replication_sample(&mut row, crate::replication::known_property).unwrap();
+    assert_eq!(row.measurements.properties["conninfo"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(row.measurements.properties["kind"], "standby");
+}
+
 #[test]
 fn standby_commit_age_remains_context_even_with_large_backlog_or_intentional_delay() {
     for (behind, age, delay) in
