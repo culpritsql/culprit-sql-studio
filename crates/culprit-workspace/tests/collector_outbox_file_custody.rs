@@ -331,7 +331,7 @@ fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_fina
         files.begin_page(0).unwrap();
         assert!(files.write_page(0, &[record("one")]).unwrap().is_none());
         if limit == 1 {
-            assert_eq!(files.begin_page(0).unwrap_err().reason, CollectionStop::RowLimit);
+            files.begin_page(0).unwrap();
             assert_eq!(files.write_page(0, &[record("two")]).unwrap().unwrap().reason, CollectionStop::RowLimit);
         }
         assert_eq!(files.manifest.files[0].rows, 1);

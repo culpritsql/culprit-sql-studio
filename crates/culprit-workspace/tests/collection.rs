@@ -2149,7 +2149,7 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
 }
 
 #[tokio::test]
-async fn snapshot_row_budget_stops_paging_before_native_completion_or_publication() {
+async fn a_snapshot_over_its_row_budget_keeps_the_rows_that_fit_and_never_completes() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::PagedOperational);
     let workspace = dir.workspace(state.clone());
@@ -2160,7 +2160,8 @@ async fn snapshot_row_budget_stops_paging_before_native_completion_or_publicatio
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
     assert_eq!(manifest.files[0].rows, 1);
     assert_eq!(state.completions.load(Ordering::SeqCst), 0);
-    assert_eq!(state.calls.load(Ordering::SeqCst), 1, "no next native page is admitted after the row budget is full");
+    // Only the next page shows whether the list has more rows than the budget, or exactly as many.
+    assert_eq!(state.calls.load(Ordering::SeqCst), 2);
     assert!(state.closed.load(Ordering::SeqCst));
 }
 

@@ -244,8 +244,13 @@ impl ServiceReporter for DeliveryObserver {
         panic!("unexpected source work")
     }
 
-    fn delivery(&self, _: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
-        result.map(|_| ())
+    fn delivery(&self, entry: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
+        // No warehouse listens here, and a start first asks it for its columns.
+        let unanswered = Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport));
+        match result {
+            Err(error) if entry.is_none() && error.detail == unanswered => Ok(()),
+            result => result.map(|_| ()),
+        }
     }
 
     fn synthesis(&self, _: &SynthesisTurn) -> Result<()> {
