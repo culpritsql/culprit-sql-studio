@@ -635,6 +635,9 @@ impl Out {
                     self.paint(DIM, &c.size_bytes.map(format::bytes).unwrap_or_default())
                 ));
                 self.line(format_args!("{}", indent(&c.reason, "             ")));
+                for caveat in &c.caveats {
+                    self.line(self.paint(DIM, &indent(caveat, "             ")));
+                }
                 if let Some(sql) = &c.sql {
                     self.line(self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "             ")));
                 }

@@ -384,8 +384,8 @@ mod telemetry_model {
             self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
         }
 
-        /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits for a lock and the
-        /// read names no other session that holds it.
+        /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
+        /// for a lock and the read names no other session that holds it.
         pub fn blocking_incomplete(&self) -> bool {
             let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
             let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
