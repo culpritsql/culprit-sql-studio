@@ -87,7 +87,10 @@ pub enum Outcome {
     NotStarted,
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
-    /// The read may still run, or what stopped it may be the server that its pool shares. Everything there waits.
+    /// The read has ended, and it doesn't show whether it or its server was the reason. After a poll the whole pool
+    /// waits. Any other read asks for more than a poll does, so the polls go on: each looks at the load first.
+    ReadStopped,
+    /// The read may still run, or this machine can't keep the next one. Everything in its pool waits.
     Failed,
     /// Part of the source's history was gone before it was read. The next window is past it, so this is progress.
     /// `resume` asks for what survives soon.
@@ -116,6 +119,8 @@ pub enum FocusRetry {
     Withheld,
     /// [`Outcome::ReadUnavailable`] or [`Outcome::ReadFailed`].
     LocalFailure,
+    /// [`Outcome::ReadStopped`].
+    Stopped,
     Failed,
     Pressure,
 }
@@ -128,6 +133,7 @@ enum OutcomeKind {
     NoRoom,
     /// Only the read itself failed, which says nothing about the pool.
     LocalFailure,
+    Stopped,
     Failed,
     Pressure,
     Skipped {
@@ -137,7 +143,7 @@ enum OutcomeKind {
 impl OutcomeKind {
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
+            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
             Self::NotReady | Self::NoRoom | Self::Withheld => Ok(previous),
@@ -168,12 +174,12 @@ impl Outcome {
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
             CollectionStop::SourceUnavailable => Self::after_error(code),
-            // The server may be slow or another one by now, or the disk can't keep the next read either.
-            CollectionStop::TimedOut
-            | CollectionStop::Cancelled
+            // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
+            // and finds a table that somebody has just changed.
+            CollectionStop::TimedOut | CollectionStop::SourceChanged => Self::ReadStopped,
+            CollectionStop::Cancelled
             | CollectionStop::CancellationUnconfirmed
             | CollectionStop::Pending
-            | CollectionStop::SourceChanged
             | CollectionStop::StorageFailed => Self::Failed,
         }
     }
@@ -192,7 +198,7 @@ impl Outcome {
                 | ErrorCode::InvalidInput
                 | ErrorCode::ConfirmationRequired,
             )
-            | None => Self::Failed,
+            | None => Self::ReadStopped,
         }
     }
 
@@ -210,6 +216,7 @@ impl Outcome {
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
+            Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -624,14 +631,17 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
                 // The reads behind it wait for what it cost, and the polls no longer than after a good read.
                 OutcomeKind::LocalFailure if resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
+                OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
                 // It doesn't prove that a full pool has room again.
                 OutcomeKind::LocalFailure | OutcomeKind::NotReady => {
                     failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
                 }
-                _ => RESOURCE_GAP,
+                // Nor does this one, so it doesn't shorten the rest of a full pool.
+                _ => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
             };
             resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
-            let batch_delay = poll_delay.max(spacing.batch);
+            let slow_server = if matches!(outcome, OutcomeKind::Stopped) { RESOURCE_GAP } else { Duration::ZERO };
+            let batch_delay = poll_delay.max(slow_server).max(spacing.batch);
             let focus_delay = batch_delay.max(spacing.focus);
             resource.focus_due =
                 resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);

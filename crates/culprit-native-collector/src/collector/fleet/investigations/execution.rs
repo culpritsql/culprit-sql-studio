@@ -440,6 +440,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::NotStarted => FocusRetry::NotStarted,
         Outcome::NoRoom => FocusRetry::NoRoom,
         Outcome::ReadUnavailable | Outcome::ReadFailed => FocusRetry::LocalFailure,
+        Outcome::ReadStopped => FocusRetry::Stopped,
         Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };

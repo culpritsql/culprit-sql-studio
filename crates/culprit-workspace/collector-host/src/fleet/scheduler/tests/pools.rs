@@ -390,10 +390,22 @@ fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_his
     }
 }
 
-/// A settled read whose page nobody can use says nothing about the pool. It cost what it cost, so the reads behind it
-/// wait for the measured rest, but no poll of a neighbour waits for it.
+/// A read that has ended says little about the pool, whether nobody can use its page, it was too slow, its table has just
+/// changed or its statement failed. It cost what it cost, so the reads behind it wait for the measured rest, but no poll of a
+/// neighbour waits for it.
 #[test]
-fn a_page_that_cannot_be_encoded_delays_its_own_job_and_no_poll_in_its_pool() {
+fn a_background_read_that_ends_without_a_result_delays_its_own_job_and_no_poll_in_its_pool() {
+    for stop in [
+        CollectionStop::InvalidPage,
+        CollectionStop::TimedOut,
+        CollectionStop::SourceChanged,
+        CollectionStop::SourceUnavailable,
+    ] {
+        two_hours_beside_a_broken_read(stop);
+    }
+}
+
+fn two_hours_beside_a_broken_read(stop: CollectionStop) {
     let fleet = busy_shard();
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     let mut now = Duration::ZERO;
@@ -415,7 +427,7 @@ fn a_page_that_cannot_be_encoded_delays_its_own_job_and_no_poll_in_its_pool() {
             };
         let (elapsed, cpu_ms, outcome) = if is_broken {
             let settled = Some(SourceWorkState::Quiescent);
-            (5, 1_300, Outcome::after_stop(CollectionStop::InvalidPage, Some(ErrorCode::QueryFailed), settled))
+            (5, 1_300, Outcome::after_stop(stop, Some(ErrorCode::QueryFailed), settled))
         } else {
             (if is_poll { 2 } else { 4 }, 40, Outcome::Complete)
         };
@@ -437,7 +449,7 @@ fn a_page_that_cannot_be_encoded_delays_its_own_job_and_no_poll_in_its_pool() {
             }
         }
     }
-    assert!(late.is_empty(), "{late:?}");
+    assert!(late.is_empty(), "{stop:?}: {late:?}");
     // The broken export is tried again, each time after a longer wait, up to 15 minutes.
     let retries = &starts[&("0".to_owned(), "history".to_owned())];
     let waits = retries.windows(2).map(|pair| (pair[1] - pair[0]).as_secs()).collect::<Vec<_>>();

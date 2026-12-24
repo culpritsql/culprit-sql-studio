@@ -51,7 +51,8 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     }
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
-    assert!(matches!(Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
+    let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);
+    assert!(matches!(unavailable, Outcome::ReadStopped));
 }
 
 #[test]
@@ -353,6 +354,25 @@ fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     }
     assert!(scheduler.take(seconds(899)).unwrap().is_none());
     assert!(scheduler.take(seconds(900)).unwrap().is_some());
+}
+
+/// A timeout doesn't show that a full pool has room again.
+#[test]
+fn a_read_without_an_answer_does_not_shorten_the_rest_of_a_full_pool() {
+    let settled = Some(SourceWorkState::Quiescent);
+    for source_work in [settled, None] {
+        let mut value = inventory();
+        value.targets.truncate(2);
+        let mut scheduler = Scheduler::new(&value, "one").unwrap();
+        for time in [0, 60, 180] {
+            scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
+            scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
+        }
+        scheduler.take(seconds(420)).unwrap().map(scheduled).unwrap();
+        scheduler.finish(seconds(420), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
+        assert!(scheduler.take(seconds(659)).unwrap().is_none(), "{source_work:?}");
+        assert!(scheduler.take(seconds(660)).unwrap().is_some(), "{source_work:?}");
+    }
 }
 
 /// A pool with two databases next to one database outside any pool, each of them full in turn.

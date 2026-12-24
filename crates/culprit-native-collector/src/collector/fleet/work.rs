@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
         assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();
-        assert!(matches!(unknown.outcome, Outcome::Failed));
+        assert!(matches!(unknown.outcome, Outcome::ReadStopped));
     }
 
     #[test]
@@ -392,7 +392,7 @@ mod tests {
                 assert!(matches!(
                     (source_work, retry.outcome),
                     (Some(SourceWorkState::NotStarted), Outcome::NotStarted)
-                        | (Some(SourceWorkState::Quiescent), Outcome::Failed)
+                        | (Some(SourceWorkState::Quiescent), Outcome::ReadStopped)
                 ));
                 assert_ne!(retry.event.status, CollectionStatus::Complete);
                 assert_eq!(retry.event.error_code, Some(ErrorCode::Timeout));

@@ -21,27 +21,33 @@ const BROKEN: Range<u64> = 400..1_300;
 const BUSY: Range<u64> = 1_300..1_800;
 const END: u64 = 2_700;
 
-/// Its page has an empty cursor, which nobody can go on from.
-struct Unusable(Box<TelemetrySource>);
+/// It runs into its time limit, or its page has an empty cursor, which nobody can go on from.
+struct Broken {
+    source: Box<TelemetrySource>,
+    is_slow: bool,
+}
 #[async_trait::async_trait]
-impl CaptureSource<BuiltinCaptureFiles> for Unusable {
+impl CaptureSource<BuiltinCaptureFiles> for Broken {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.0.describe().await
+        self.source.describe().await
     }
     fn query_count(&self) -> u32 {
-        self.0.query_count()
+        self.source.query_count()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        Ok(match self.0.read_page(stream, cursor).await? {
+        if self.is_slow {
+            return Ok(CollectionRead::Stopped(CollectionStop::TimedOut));
+        }
+        Ok(match self.source.read_page(stream, cursor).await? {
             CollectionRead::Page { records, .. } => CollectionRead::Page { records, next_cursor: Some(String::new()) },
             stopped => stopped,
         })
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.0.finish().await
+        self.source.finish().await
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.0.close().await
+        self.source.close().await
     }
 }
 
@@ -114,6 +120,7 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
     let (reads, start) = (Reads::recorded().idle(), Instant::now());
     let windows = Arc::new(Mutex::new(BTreeMap::<String, Vec<(String, String)>>::new()));
     let read_windows = windows.clone();
+    let tries = std::sync::atomic::AtomicUsize::new(0);
     let answer = move |database: &str, request: &CollectionRequest| {
         let now = start.elapsed().as_secs();
         if BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
@@ -131,7 +138,11 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
         }
         let source = reads.answer(database, request)?;
         let is_broken = columns && database == "broken" && BROKEN.contains(&now);
-        Ok(if is_broken { Box::new(Unusable(source)) } else { source })
+        if !is_broken {
+            return Ok(source);
+        }
+        let is_slow = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+        Ok(Box::new(Broken { source, is_slow }))
     };
     let mut shard = Shard::<Log>::new(&DATABASES, &schedules, OutboxLimits::default(), answer).await;
     shard.config.health_listen = free_address();
@@ -156,9 +167,12 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
 
     // One read fails, with bounded tries. Nobody else in its pool waits for it.
     let tries = shard.log.of("broken", "columns");
-    let failed = CollectionStatus::Incomplete(CollectionStop::InvalidPage);
-    let failed = tries.iter().filter(|(_, status)| *status == failed).map(|(at, _)| *at).collect::<Vec<_>>();
-    assert!((2..=4).contains(&failed.len()), "{} tries in 15 minutes", failed.len());
+    let failed = tries.iter().map(|(_, status)| status).filter(|status| **status != CollectionStatus::Complete);
+    let failed = failed.filter(|status| **status != CollectionStatus::Incomplete(CollectionStop::Pressure));
+    let failed = failed.cloned().collect::<Vec<_>>();
+    assert!((2..=4).contains(&failed.len()), "{failed:?} in 15 minutes");
+    assert_eq!(failed[0], CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    assert!(failed[1..].iter().all(|status| *status == CollectionStatus::Incomplete(CollectionStop::InvalidPage)));
     for (database, _) in DATABASES {
         let gap = shard.log.longest_gap(database, start, SETTLED..BUSY.start);
         assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s beside a broken read");
