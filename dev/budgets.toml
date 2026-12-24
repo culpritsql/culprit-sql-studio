@@ -63,8 +63,10 @@ one-engine-questions = 70
 #   exception, such as a plan that states no estimate. The browser has no Knowledge package to ask.
 # - CapabilityProfile, EvidenceValues, EngineAnalysisPolicy, StatementMetricValues: every engine answers, and one differs
 #   from the rest today.
+# - EvidencePolicy: the one source or counter that a shared evidence rule must not overlook. Only SQL Server judges its
+#   plan cache and counts cancelled runs apart, and only YugabyteDB counts the use of an index on each node.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
-one-engine-settings = 154
+one-engine-settings = 157
 # Reads in the engine packages whose error is dropped. Record it with `Coverage::read_rows` or `Coverage::read_value`, so
 # that the report says what is missing. A value that no required source stands for gets a source of its own. The ones left:
 # - Most leave their value unknown, but the report doesn't say that a read failed. Nearly all are MySQL's.
@@ -75,5 +77,6 @@ one-engine-settings = 154
 swallowed-reads = 33
 
 [loosened]
+one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
 swallowed-reads = { to = 33, reason = "It now counts every spelling that drops the error of an `.await`, such as `if let Ok(rows) = read.await`. By the old spellings, 24 are left of 26." }
 timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

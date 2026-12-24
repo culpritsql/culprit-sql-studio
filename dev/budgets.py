@@ -35,7 +35,8 @@ SHARED = [f"crates/culprit-{name}/src" for name in
           ("model", "protocol", "check-kit", "checks", "plans", "evidence", "core")]
 # Where the shared packages declare what an engine says about itself. Every engine fills these structs in.
 SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/policy_values.rs",
-            "crates/culprit-model/src/dialect/grammar.rs", "crates/culprit-check-kit/src/engine_policy.rs")
+            "crates/culprit-model/src/dialect/grammar.rs", "crates/culprit-check-kit/src/engine_policy.rs",
+            "crates/culprit-check-kit/src/evidence/requirements.rs")
 # Core asks each engine through the traits in native/. The engines answer beside it.
 QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")

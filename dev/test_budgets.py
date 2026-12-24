@@ -295,6 +295,15 @@ class OneEngine(unittest.TestCase):
         self.assertEqual(settings(same.replace(", ", ",\n    ").replace(" }", ",\n}"), same, same), 0)
         self.assertEqual(settings(same.replace("deep_roots: false, ", ""), same, same), 1)
 
+    def test_every_file_of_settings_is_there(self):
+        for name in budgets.SETTINGS:
+            self.assertIn("pub struct ", (budgets.ROOT / name).read_text(encoding="utf-8"), name)
+
+    def test_the_evidence_policy_is_a_setting(self):
+        declared = [name for name in budgets.SETTINGS
+                    if "pub struct EvidencePolicy {" in (budgets.ROOT / name).read_text(encoding="utf-8")]
+        self.assertEqual(len(declared), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
