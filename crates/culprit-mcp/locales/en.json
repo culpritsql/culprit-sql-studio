@@ -47,7 +47,7 @@
   "mcp.error.invalid_arguments": "Invalid tool arguments. Check the tool’s input schema.",
   "mcp.error.no_connection": "No connection named '{name}'",
   "mcp.error.no_connection_hint": "Call list_connections for the names this server exposes. A connection the person hasn't shared with agents isn't listed; they can share it with `culprit conn set <name> --agent stats`.",
-  "mcp.error.no_finding": "No finding '{id}' in the latest report for {connection}",
+  "mcp.error.no_finding": "No finding '{id}' in this report for {connection}",
   "mcp.error.no_finding_hint": "Call findings for the current ids",
   "mcp.error.no_query": "No query '{id}' in the latest scan",
   "mcp.error.no_query_hint": "Call top_queries for the ids",

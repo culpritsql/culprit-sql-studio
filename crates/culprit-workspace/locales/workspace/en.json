@@ -211,7 +211,7 @@
   "engine.secrets.unavailable_hint.linux": "Culprit keeps passwords in the Secret Service (GNOME Keyring, KWallet). Without one, as on servers, containers and CI, pass the password with --password-env NAME and set CULPRIT_KEYCHAIN=off",
   "engine.secrets.unavailable_hint.macos": "Unlock the login keychain, or pass the password with --password-env NAME (and set CULPRIT_KEYCHAIN=off to skip the keychain)",
   "engine.secrets.unavailable_hint.windows": "Culprit keeps passwords in Windows Credential Manager; pass the password with --password-env NAME instead (and set CULPRIT_KEYCHAIN=off to skip it)",
-  "engine.share.no_finding": "No finding '{id}' in the latest report for {name}",
+  "engine.share.no_finding": "No finding '{id}' in this report for {name}",
   "engine.share.no_finding_hint": "List the current ids with `culprit findings {name}`",
   "engine.share.not_scanned": "'{name}' hasn't been scanned yet",
   "engine.share.plan_of_query": "Plan of query {query}",

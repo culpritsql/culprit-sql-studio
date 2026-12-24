@@ -572,7 +572,11 @@ fn native_definitions(roster: &culprit_model::Roster) -> Vec<Tool> {
             ToolId::PlanInsights,
             "Plan insights",
             format!(
-                "What's wrong in a query's plan, ranked by how much of the plan's work it affects: key lookups,                  functions on filtered columns, leading wildcards, NOT IN, scalar functions, spills, misestimates,                  repeated loops and more. Each insight has a plain sentence, the operator ids, a fix (often SQL to copy)                  and a verify step. Pass query_id for a query from the latest scan, or sql to check a statement                  (planned, never executed). `note` says what this engine's plan can't show.{DATA_NOTE}"
+                "What's wrong in a query's plan, ranked by how much of the plan's work it affects: key lookups, \
+                 functions on filtered columns, leading wildcards, NOT IN, scalar functions, spills, misestimates, \
+                 repeated loops and more. Each insight has a plain sentence, the operator ids, a fix (often SQL to \
+                 copy) and a verify step. Pass query_id for a query from the latest scan, or sql to check a statement \
+                 (planned, never executed). `insights.note` says what this engine's plan can't show.{DATA_NOTE}"
             ),
         ),
         tool(
