@@ -15,7 +15,9 @@ use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
     PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline, TimelineSource, Workload,
 };
-use culprit_model::{LocalizedText, Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceState, format, message};
+use culprit_model::{
+    FindingId, LocalizedText, Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceState, format, message,
+};
 
 use crate::{
     ListedCheck, SharedCheck,
@@ -279,8 +281,7 @@ pub trait ScanEvidenceSource {
     fn has_histograms(&self) -> bool;
     /// Whether the database's waits were read, each with its time.
     fn has_waits(&self) -> bool;
-    /// The indexes whose reads were counted.
-    fn counted_indexes(&self) -> Vec<&IndexStat>;
+    fn indexes(&self) -> Vec<&IndexStat>;
     fn tables_empty(&self) -> bool;
     fn all_tables_measured(&self, measure: TableMeasure) -> bool;
 
@@ -546,7 +547,6 @@ fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
     profile: &Profile,
     contribution: &dyn EvidenceContribution<S>,
 ) -> bool {
-    let counted = s.counted_indexes();
     crate::settings::watched_long_enough(
         s.server(),
         s.workload(),
@@ -554,19 +554,50 @@ fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
         s.taken_at(),
         s.sources(),
         contribution.policy().per_node_index_usage_source,
-        counted.into_iter().map(|index| index.counters_since.as_deref()),
+        s.indexes().into_iter().filter(|index| index.reads.is_some()).map(|index| index.counters_since.as_deref()),
         profile,
     )
 }
 
-/// Without earlier scans to look at, or after some that couldn't list the indexes, every index may have come since. A
-/// check that waits for them to be a week old then has nothing to judge, and what it reported before isn't gone.
-fn index_ages<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
-    let counted = s.counted_indexes();
-    if !counted.is_empty() && counted.iter().all(|index| crate::index_findings::too_new(index, s.taken_at())) {
+/// What a check that waits for a week without reads can judge.
+fn index_history<S: ScanEvidenceSource + ?Sized>(
+    s: &S,
+    profile: &Profile,
+    contribution: &dyn EvidenceContribution<S>,
+) -> CheckEvidence {
+    use crate::index_findings::{justified_by_reads, links::index_subject_key, too_new};
+    let mut judged = s.indexes();
+    judged.retain(|index| justified_by_reads(index));
+    if judged.is_empty() {
+        return CheckEvidence::Available;
+    }
+    let too_short = || message!("evidence.index_usage_week").into();
+    if !watched_long_enough(s, profile, contribution) {
+        return CheckEvidence::Insufficient(too_short());
+    }
+    judged.retain(|index| index.reads.is_some());
+    // Without earlier scans to look at, or after some that couldn't list the indexes, every index may have come since.
+    // There is nothing to judge then, and what the check reported before isn't gone.
+    if !judged.is_empty() && judged.iter().all(|index| too_new(index, s.taken_at())) {
         return CheckEvidence::Insufficient(message!("evidence.index_usage_new").into());
     }
-    CheckEvidence::Available
+    // Nor is it gone for a table whose own counters started over.
+    let counted_days =
+        |index: &IndexStat| crate::settings::days_between(index.counters_since.as_deref()?, s.taken_at());
+    judged.retain(|index| counted_days(index).is_some_and(|days| !super::absence_is_supported(Some(days))));
+    if judged.is_empty() {
+        return CheckEvidence::Available;
+    }
+    let findings = judged.iter().flat_map(|index| {
+        [
+            FindingId::new(&SharedCheck::UnusedIndex.id(), &index.qualified_table()),
+            FindingId::new(&SharedCheck::OverlappingIndex.id(), &index_subject_key(index)),
+        ]
+    });
+    match findings.collect::<Result<BTreeSet<_>, _>>() {
+        Ok(findings) => CheckEvidence::AllBut { findings: findings.into_iter().collect(), reason: too_short() },
+        Err(_) => CheckEvidence::Insufficient(too_short()),
+    }
 }
 
 fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> LocalizedText {
@@ -683,10 +714,7 @@ impl Requirement<'_> {
             Self::IndexHistory if s.index_usage_scope().is_none() => {
                 insufficient(message!("evidence.index_usage_scope"))
             }
-            Self::IndexHistory if !watched_long_enough(s, engine.profile(), contribution) => {
-                insufficient(message!("evidence.index_usage_week"))
-            }
-            Self::IndexHistory => index_ages(s),
+            Self::IndexHistory => index_history(s, engine.profile(), contribution),
             Self::Query(measure) => query(*measure, s, engine, contribution),
             Self::Tables(measure) => tables(*measure, s),
             Self::Posture(measure) => posture_evidence(*measure, s),
@@ -1001,8 +1029,8 @@ impl ScanEvidenceSource for SnapshotBase {
         !waits.is_empty() && waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
-    fn counted_indexes(&self) -> Vec<&IndexStat> {
-        self.fields().indexes.iter().filter(|index| index.reads.is_some()).collect()
+    fn indexes(&self) -> Vec<&IndexStat> {
+        self.fields().indexes.iter().collect()
     }
 
     fn tables_empty(&self) -> bool {

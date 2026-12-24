@@ -140,6 +140,17 @@ impl IndexMetric {
     }
 }
 
+/// Whether only its reads justify the index. A key, constraint or storage index stays without any, an index the
+/// optimizer can't use has none, and a partition's copy is judged at its parent.
+pub fn justified_by_reads(index: &IndexStat) -> bool {
+    !(index.is_primary_key
+        || index.is_unique
+        || index.is_exclusion
+        || index.is_clustered
+        || index.is_disabled
+        || index.partition_of.is_some())
+}
+
 /// The most days the index can have been there, as far as the scans can tell.
 pub fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
     let created = epoch_seconds(index.created_at_latest.as_deref()?)?;

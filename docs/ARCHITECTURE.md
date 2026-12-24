@@ -1096,8 +1096,10 @@ Rules every source follows:
   ask `Workload::kind()`, never the name. The same for a product that rides on another's provider:
   use `ResolvedServer::product_descriptor` on the admitted server.
 - **Date the counters.** Usage counters count from the latest moment they may have started: the server's start, a
-  statistics reset, a database restored since (SQL Server's `create_date`), one that reopens with AUTO_CLOSE, MariaDB's
-  userstat turned on. The collector dates what it can see (`IndexStat::counters_since`) and the scans add what they saw
+  statistics reset, a database restored or reopened since, MariaDB's userstat turned on. The read of the counters dates
+  them (`IndexStat::counters_since`): PostgreSQL by `stats_reset`, SQL Server by the oldest use still on record, which
+  is no older than the counters and needs no right to see the server's start. What can't be dated proves nothing before
+  the scan. The scans add what they saw
   (`culprit-core/src/analysis/history/indexes.rs::date_new_indexes`). When scans couldn't list the indexes and no
   earlier list settles what came meanwhile, every index may be as new as the scan after. Absence waits a week from then.
 

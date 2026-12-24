@@ -999,8 +999,8 @@ impl ScanEvidenceSource for ScopedSource {
     fn has_waits(&self) -> bool {
         self.0.has_waits()
     }
-    fn counted_indexes(&self) -> Vec<&IndexStat> {
-        self.0.counted_indexes()
+    fn indexes(&self) -> Vec<&IndexStat> {
+        self.0.indexes()
     }
     fn tables_empty(&self) -> bool {
         self.0.tables_empty()

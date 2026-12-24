@@ -90,8 +90,8 @@ impl ScanEvidenceSource for Snapshot {
         !self.waits.is_empty() && self.waits.iter().all(|wait| wait.wait_ms.is_some())
     }
 
-    fn counted_indexes(&self) -> Vec<&culprit_model::catalog::IndexStat> {
-        self.indexes.iter().map(|index| &index.base).filter(|index| index.reads.is_some()).collect()
+    fn indexes(&self) -> Vec<&culprit_model::catalog::IndexStat> {
+        self.indexes.iter().map(|index| &index.base).collect()
     }
 
     fn tables_empty(&self) -> bool {

@@ -3,7 +3,7 @@ use culprit_check_kit::evidence::absence_is_supported;
 pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
-pub(super) use culprit_check_kit::index_findings::{age_days, too_new};
+pub(super) use culprit_check_kit::index_findings::{age_days, justified_by_reads, too_new};
 use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat, IndexUsageScope};
 use culprit_model::{EngineOwners, Profile, t};
@@ -97,7 +97,7 @@ impl<'a> SearchIndex<'a> {
     }
 
     fn preferred_drop(&self, keeper: &Self) -> bool {
-        if keeper.index.is_unique || keeper.index.is_primary_key {
+        if keeper.index.is_unique || keeper.index.is_primary_key || keeper.index.is_exclusion {
             return true;
         }
         let (reads, kept_reads) = (self.index.reads.unwrap_or(0.0), keeper.index.reads.unwrap_or(0.0));
@@ -168,11 +168,7 @@ impl Usage {
     /// Nobody read it where the reads were counted. One week of observations and an old enough index are required
     /// for absence. A key, constraint or storage index remains necessary even with no reads.
     pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
-        !index.is_primary_key
-            && !index.is_unique
-            && !index.is_clustered
-            && !index.is_disabled
-            && index.partition_of.is_none()
+        justified_by_reads(index)
             && self.scope.is_some()
             && self.covers_week()
             && index.reads == Some(0.0)
@@ -260,6 +256,7 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
     let mut pairs = Vec::new();
     for (a, row) in rows.iter().enumerate() {
         if row.index.is_primary_key
+            || row.index.is_exclusion
             || (row.index.is_unique && !(compare_invalid && row.index.is_disabled))
             || row.index.is_clustered
             || (row.index.is_disabled && !compare_invalid)
@@ -297,12 +294,8 @@ fn overlapping(
     let mut reported = std::collections::HashSet::new();
     for (a, row) in rows.iter().enumerate() {
         let redundant = redundant.iter().any(|(i, _)| rows[*i].identity() == row.identity());
-        if row.index.is_primary_key
-            || row.index.is_unique
-            || row.index.is_clustered
-            || row.index.is_disabled
+        if !justified_by_reads(row.index)
             || row.index.filter.is_some()
-            || row.index.partition_of.is_some()
             || redundant
             || usage.unread(row.index, taken_at)
             || too_new(row.index, taken_at)

@@ -310,17 +310,23 @@ pub fn watched_days<'a, P, C, V, W>(
         }
         // Each contributing node can reset independently. The latest proven reset bounds absence, but cannot be
         // used as the denominator of older positive totals from the other nodes.
-        return index_read_counters_since
-            .map(|since| days_between(since?, taken_at))
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .filter(|d| *d >= 0.0)
-            .reduce(f64::min);
+        return days_since_each(index_read_counters_since, taken_at)?.reduce(f64::min);
     }
     if statement_counters_may_have_reset(server, workload, profile) {
         return workload.and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
     }
-    counter_days(uptime_hours)
+    // Without a start for all counters, the read of each index says since when it counts. The longest period is the
+    // scan's: an index whose own counters started later is judged by its own (`index_findings::too_new`).
+    counter_days(uptime_hours).or_else(|| days_since_each(index_read_counters_since, taken_at)?.reduce(f64::max))
+}
+
+/// The days each index has been counted. `None` when one of them doesn't say.
+fn days_since_each<'a>(
+    starts: impl Iterator<Item = Option<&'a str>>,
+    taken_at: &str,
+) -> Option<impl Iterator<Item = f64>> {
+    let days = starts.map(|since| days_between(since?, taken_at)).collect::<Option<Vec<_>>>()?;
+    Some(days.into_iter().filter(|days| *days >= 0.0))
 }
 
 /// Whether the usage counters have counted long enough to say that nothing read or changed something.
