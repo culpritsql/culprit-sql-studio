@@ -171,7 +171,7 @@ pub use credentials::{
 };
 pub use custody::*;
 pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryTimes, QuarantineCounts};
-pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
+pub use diagnostic_restore::DiagnosticCapturePolicy;
 pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{
     ChangedDatabase, FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory,

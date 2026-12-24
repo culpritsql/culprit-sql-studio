@@ -6,8 +6,8 @@ use crate::collector::{
     delivery::{
         journal::{DeliveryHealthReader, DeliveryJournal},
         object_store::ObjectRecoveryStore,
-        recovery::RecoveryStore,
-        restore::{restore_diagnostic_inputs_page, restore_diagnostics_page},
+        recovery::{RecoveryStore, unreachable},
+        restore::{diagnostic_heads_page, diagnostic_inputs_page},
         worker::DeliveryJournals,
     },
     diagnostics::{DiagnosticPolicies, drain_pending},
@@ -15,22 +15,32 @@ use crate::collector::{
     service::{DeliveryJournalRole, ServiceReporter, recover_outbox, report_saved_quarantines},
     synthesis::AutomaticSynthesis,
 };
-use culprit_core::{evidence::NativeRange, telemetry::BuiltinCaptureFiles};
-use culprit_evidence::delivery::{contract::Contract, mutations::Fence, recovery::RecoveryRead as _};
-use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_core::{
+    evidence::{NativeRange, RangeManifest},
+    telemetry::BuiltinCaptureFiles,
+};
+use culprit_evidence::delivery::{
+    contract::Contract, heads::DiagnosticHead, mutations::Fence, recovery::RecoveryRead as _,
+};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{MAX_CURSOR_BYTES, collector_fleet::MAX_FLEET_TARGETS};
-use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 pub struct RecoveredOutbox {
     pub outbox: Outbox,
     pub fence: Fence,
-    high_sequence: u64,
+    pub restoration: Restoration,
 }
 
 impl RecoveredOutbox {
     pub async fn enable_capture(&mut self) -> Result<()> {
-        self.outbox.begin_remote_epoch(&self.fence, self.high_sequence).await
+        self.outbox.begin_remote_epoch(&self.fence, self.restoration.high_sequence).await
     }
 }
 
@@ -86,7 +96,8 @@ pub async fn send_again(state: &Path, contract: &Contract) -> Result<u32> {
     }
 }
 
-/// Cancellation settles any write already in progress. Only a fully restored epoch can reach activation.
+/// Cancellation settles any write already in progress. The archive that can make room starts only after this, so what a
+/// full queue has no room for is left to `finish_pending`.
 pub async fn recover(
     run: &ServiceRun<'_>,
     admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
@@ -118,36 +129,39 @@ pub async fn recover(
         return Ok(None);
     }
     let fence = store.acquire().await?;
-    let high_sequence = restore_diagnostic_state(&mut outbox, store, cancellation).await?;
+    let mut restoration = Restoration::plan(&outbox, store, cancellation).await?;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
-    outbox.begin_diagnostic_epoch(&fence, high_sequence).await?;
+    outbox.begin_diagnostic_epoch(&fence, restoration.high_sequence).await?;
     let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
-    match drain_pending(&mut outbox, &policies, cancellation, Some(store)).await {
-        // The archive that can make room starts only after this. The diagnosis stays pending until then.
-        Err(error) if outbox.refused_for_room(&error) => {}
-        result => result?,
-    }
-    let writer = RecoveredOutbox { outbox, fence, high_sequence };
+    restoration.settle(&mut outbox, &policies, store, cancellation).await?;
+    let writer = RecoveredOutbox { outbox, fence, restoration };
     Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
 }
 
 const ANALYZE_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
-/// Without a fleet, nothing else returns to a diagnosis that a full queue or a silent archive left pending at startup.
+/// What a full queue or a silent archive left at startup, while delivery runs. No database is read before everything is
+/// restored. From then on a fleet returns to the diagnoses itself, and without one nothing else does.
 pub(super) async fn finish_pending(
     outbox: &mut Outbox,
-    config: &CollectorConfig,
+    restoration: &mut Restoration,
+    policies: &DiagnosticPolicies,
     store: &ObjectRecoveryStore,
+    has_fleet: bool,
+    max_work: Option<u32>,
     cancellation: &CancellationToken,
 ) -> Result<()> {
-    let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
     let mut freed = outbox.room_freed();
-    while !cancellation.is_cancelled() {
-        match drain_pending(outbox, &policies, cancellation, Some(store)).await {
-            Err(error) if outbox.refused_for_room(&error) => {}
+    loop {
+        match restoration.settle(outbox, policies, store, cancellation).await {
+            // As at the start, a service waits for the archive and finite work reports the error.
+            Err(error) if max_work.is_none() && unreachable(&error) => {}
             result => result?,
+        }
+        if cancellation.is_cancelled() || has_fleet && restoration.is_finished() {
+            return Ok(());
         }
         tokio::select! { biased;
             _ = cancellation.cancelled() => {},
@@ -155,7 +169,6 @@ pub(super) async fn finish_pending(
             _ = tokio::time::sleep(ANALYZE_AGAIN_AFTER) => {},
         }
     }
-    Ok(())
 }
 
 /// Never initialize a missing component until every survivor agrees on the namespace.
@@ -187,72 +200,113 @@ fn existing<T>(path: &Path, open: impl FnOnce() -> Result<T>) -> Result<Option<T
 pub(super) const RESTORE_PAGE_ROWS: u32 = 128;
 pub(super) const MAX_RESTORE_PAGES: usize = MAX_FLEET_TARGETS;
 
-#[derive(Clone, Copy)]
-enum RestorePhase {
-    WorkingSet,
-    PendingNativeInputs,
+/// What the archive still has to give back to this queue. A full queue takes the rest when delivery has made room.
+pub struct Restoration {
+    /// Of the whole archive, so it is known before anything is restored.
+    pub(super) high_sequence: u64,
+    /// The last diagnosis of each database.
+    heads: VecDeque<DiagnosticHead>,
+    /// Samples without a diagnosis in the archive, oldest first.
+    inputs: VecDeque<RangeManifest>,
+    /// The pages behind those inputs. None after the last one.
+    more_inputs: Option<Pages>,
 }
 
-pub(super) async fn restore_diagnostic_state(
-    outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CancellationToken,
-) -> Result<u64> {
-    let mut high = 0;
-    for phase in [RestorePhase::WorkingSet, RestorePhase::PendingNativeInputs] {
-        high = high.max(restore_phase(outbox, recovery, cancellation, phase).await?);
-        if cancellation.is_cancelled() {
-            break;
+impl Restoration {
+    pub async fn plan(
+        outbox: &Outbox,
+        store: &dyn RecoveryStore<NativeRange>,
+        cancellation: &CancellationToken,
+    ) -> Result<Self> {
+        let queue = outbox.recovery_store_id();
+        let (mut high_sequence, mut heads, mut pages) = (0, VecDeque::new(), Pages::default());
+        while !cancellation.is_cancelled() {
+            let page = diagnostic_heads_page(queue, store, pages.cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
+            let more = pages.turn(page.next_cursor)?;
+            high_sequence = high_sequence.max(page.high_sequence);
+            heads.extend(page.heads);
+            if !more {
+                break;
+            }
         }
+        Ok(Self { high_sequence, heads, inputs: VecDeque::new(), more_inputs: Some(Pages::default()) })
     }
-    Ok(high)
+
+    pub fn is_finished(&self) -> bool {
+        self.heads.is_empty() && self.inputs.is_empty() && self.more_inputs.is_none()
+    }
+
+    /// Goes on where the last call failed, so nothing is restored or reported twice.
+    pub async fn advance(
+        &mut self,
+        outbox: &mut Outbox,
+        store: &dyn RecoveryStore<NativeRange>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        while !cancellation.is_cancelled() {
+            if let Some(head) = self.heads.front() {
+                recovery::restore_head(outbox, store, head).await?;
+                self.heads.pop_front();
+            } else if let Some(input) = self.inputs.front() {
+                recovery::restore_original(outbox, store, input).await?;
+                self.inputs.pop_front();
+            } else if let Some(pages) = &mut self.more_inputs {
+                let queue = outbox.recovery_store_id();
+                let page = diagnostic_inputs_page(queue, store, pages.cursor.as_deref(), RESTORE_PAGE_ROWS).await?;
+                if !pages.turn(page.next_cursor)? {
+                    self.more_inputs = None;
+                }
+                self.inputs.extend(page.ranges);
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restores what the queue has room for and diagnoses what it holds. Whatever doesn't fit yet stays for the next call.
+    async fn settle(
+        &mut self,
+        outbox: &mut Outbox,
+        policies: &DiagnosticPolicies,
+        store: &dyn RecoveryStore<NativeRange>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        match self.advance(outbox, store, cancellation).await {
+            Err(error) if outbox.refused_for_room(&error) => {}
+            result => result?,
+        }
+        // Without the last diagnosis of its database, a sample would begin a new history.
+        if self.heads.is_empty() {
+            match drain_pending(outbox, policies, cancellation, Some(store)).await {
+                Err(error) if outbox.refused_for_room(&error) => {}
+                result => result?,
+            }
+        }
+        Ok(())
+    }
 }
 
-async fn restore_phase(
-    outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CancellationToken,
-    phase: RestorePhase,
-) -> Result<u64> {
-    let mut high = 0;
-    let mut cursor = None;
-    let mut visited = BTreeSet::new();
-    for _ in 0..MAX_RESTORE_PAGES {
-        if cancellation.is_cancelled() {
-            return Ok(high);
+/// Where a list of the archive goes on.
+#[derive(Default)]
+struct Pages {
+    cursor: Option<String>,
+    visited: BTreeSet<String>,
+}
+
+impl Pages {
+    /// Whether another page follows. A list that repeats itself would never end.
+    fn turn(&mut self, next: Option<String>) -> Result<bool> {
+        if let Some(next) = &next
+            && (next.len() > MAX_CURSOR_BYTES
+                || !self.visited.insert(next.clone())
+                || self.visited.len() == MAX_RESTORE_PAGES)
+        {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        let (next, sequence) = match phase {
-            RestorePhase::WorkingSet => {
-                let page = restore_diagnostics_page(
-                    &mut recovery::OutboxDiagnosticRestore(outbox),
-                    recovery,
-                    cursor.as_deref(),
-                    RESTORE_PAGE_ROWS,
-                )
-                .await?;
-                (page.next_cursor, page.high_sequence)
-            }
-            RestorePhase::PendingNativeInputs => {
-                let page = restore_diagnostic_inputs_page(
-                    &mut recovery::OutboxDiagnosticRestore(outbox),
-                    recovery,
-                    cursor.as_deref(),
-                    RESTORE_PAGE_ROWS,
-                )
-                .await?;
-                (page.next_cursor, page.high_sequence)
-            }
-        };
-        high = high.max(sequence);
-        let Some(next) = next else {
-            return Ok(high);
-        };
-        if next.len() > MAX_CURSOR_BYTES || !visited.insert(next.clone()) {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        cursor = Some(next);
+        self.cursor = next;
+        Ok(self.cursor.is_some())
     }
-    Err(DeliveryProblem::Integrity.error())
 }
 fn private_state(path: &Path) -> Result<()> {
     if path.try_exists().map_err(|_| storage())?
@@ -265,3 +319,6 @@ fn private_state(path: &Path) -> Result<()> {
 fn storage() -> culprit_model::error::Error {
     DeliveryProblem::Storage.error()
 }
+
+#[cfg(test)]
+mod tests;

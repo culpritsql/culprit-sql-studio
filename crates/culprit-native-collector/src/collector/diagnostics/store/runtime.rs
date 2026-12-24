@@ -49,6 +49,16 @@ impl Outbox {
         }
     }
 
+    /// Whether nothing of this input has to come back from the archive.
+    pub(crate) async fn holds_diagnostic_input(&self, reference: &DiagnosticCaptureRef) -> Result<bool> {
+        self.files
+            .run(|| {
+                let reference = reference.clone();
+                move |files| files.holds_diagnostic_input(&reference)
+            })
+            .await
+    }
+
     /// Cache authenticated original evidence without adding or acknowledging diagnostic work.
     pub async fn cache_diagnostic_evidence(
         &mut self,

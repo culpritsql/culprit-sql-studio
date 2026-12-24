@@ -72,6 +72,8 @@ pub struct ScriptedStore {
     /// How often somebody opened a manifest, or looked for one.
     pub opened: AtomicUsize,
     pub refuses_next_commit: AtomicBool,
+    /// Samples that wait for their diagnosis.
+    pub diagnostic_inputs: Vec<Manifest>,
     id: String,
     saved: Mutex<Saved>,
 }
@@ -91,6 +93,7 @@ impl ScriptedStore {
             lost_commits: BTreeSet::new(),
             opened: AtomicUsize::new(0),
             refuses_next_commit: AtomicBool::new(false),
+            diagnostic_inputs: vec![],
             id: digest(b"scripted store"),
             saved: Mutex::default(),
         }
@@ -202,7 +205,7 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         Ok(page)
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
-        unreachable!()
+        Ok(RecoveryPage { ranges: self.diagnostic_inputs.clone(), next_cursor: None, high_sequence: 0 })
     }
     async fn diagnostic_input_pending(&self, _: &DiagnosticCaptureRef, _: u32) -> Result<bool> {
         unreachable!()
@@ -217,7 +220,7 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         Ok(())
     }
     async fn diagnostic_heads(&self, _: Option<&str>, _: u32) -> Result<DiagnosticHeadPage> {
-        unreachable!()
+        Ok(DiagnosticHeadPage { heads: vec![], next_cursor: None, high_sequence: 0 })
     }
     async fn diagnostic_original_groups(&self, _: &[String]) -> Result<OriginalHistoryLookup> {
         unreachable!()

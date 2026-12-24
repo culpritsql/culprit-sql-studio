@@ -1,4 +1,4 @@
-use super::restore::{MAX_RESTORE_PAGES, RESTORE_PAGE_ROWS, restore_diagnostic_state};
+use super::restore::{MAX_RESTORE_PAGES, RESTORE_PAGE_ROWS, Restoration};
 use super::*;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
@@ -32,9 +32,9 @@ use culprit_protocol::{
 use culprit_read::{FrozenSource, ObservationReader};
 use std::{collections::VecDeque, sync::Mutex};
 
-struct NativeFrame {
-    source: CollectionDescription,
-    rows: Vec<TelemetryRecord>,
+pub(super) struct NativeFrame {
+    pub source: CollectionDescription,
+    pub rows: Vec<TelemetryRecord>,
 }
 #[async_trait::async_trait]
 impl ObservationReader<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame {
@@ -67,7 +67,18 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame
         Ok(Box::new(FrozenSource::new(Self { source: self.source.clone(), rows: self.rows.clone() }, request)?))
     }
 }
-async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionManifest {
+/// Everything at once, as at a start with enough room. Returns the archive's last sequence.
+async fn restore_diagnostic_state(
+    outbox: &mut Outbox,
+    store: &dyn RecoveryStore<NativeRange>,
+    cancellation: &CancellationToken,
+) -> Result<u64> {
+    let mut restoration = Restoration::plan(outbox, store, cancellation).await?;
+    restoration.advance(outbox, store, cancellation).await?;
+    assert_eq!(restoration.is_finished(), !cancellation.is_cancelled());
+    Ok(restoration.high_sequence)
+}
+pub(super) async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionManifest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
@@ -91,7 +102,7 @@ async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionMan
     assert_eq!(result.status, CollectionStatus::Complete);
     result
 }
-async fn archive(
+pub(super) async fn archive(
     store: &ObjectRecoveryStore,
     fence: &Fence,
     outbox: &Outbox,
@@ -345,8 +356,8 @@ async fn empty_outbox(path: &Path, store: &ScriptedStore) -> Outbox {
 async fn restore_pages_keep_independent_cursors_order_and_maximum_high_sequence() {
     let root = tempfile::tempdir().unwrap();
     let store = ScriptedStore::new(
-        vec![heads(9, Some("next-head")), heads(3, None)],
-        vec![inputs(15, Some("next-input")), inputs(10, None)],
+        vec![heads(9, Some("next-head")), heads(15, Some("last-head")), heads(3, None)],
+        vec![inputs(10, Some("next-input")), inputs(10, None)],
     );
     let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
     assert_eq!(restore_diagnostic_state(&mut outbox, &store, &CancellationToken::new()).await.unwrap(), 15);
@@ -355,6 +366,7 @@ async fn restore_pages_keep_independent_cursors_order_and_maximum_high_sequence(
         vec![
             PhaseCall::Heads(None),
             PhaseCall::Heads(Some("next-head".into())),
+            PhaseCall::Heads(Some("last-head".into())),
             PhaseCall::Inputs(None),
             PhaseCall::Inputs(Some("next-input".into()))
         ]

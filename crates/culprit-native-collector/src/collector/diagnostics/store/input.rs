@@ -83,6 +83,20 @@ impl CaptureStore {
         })
     }
 
+    /// Whether nothing of this input has to come back from the archive: it is done, or its rows are still here. A
+    /// damaged original doesn't count, because the archive's copy can take its place.
+    pub(super) fn holds_diagnostic_input(&mut self, reference: &DiagnosticCaptureRef) -> Result<bool> {
+        let id = &reference.capture.observation_id;
+        Ok(match self.diagnostic_input_state(reference, DIAGNOSTIC_CONTROLLER_VERSION)? {
+            DiagnosticInputState::Missing | DiagnosticInputState::EvidenceOnly => false,
+            DiagnosticInputState::Consumed => true,
+            DiagnosticInputState::Pending => {
+                self.journal.with_conn(|conn| stored::is_restored(conn, id))?
+                    || self.validated(id).is_ok_and(|held| held.manifest_sha == reference.manifest_sha256)
+            }
+        })
+    }
+
     pub(super) fn next_diagnostic_input(&mut self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
         Ok(self.next_diagnostic_input_beside(controller_version, &[], 0)?.map(|(_, input)| input))
     }

@@ -898,7 +898,8 @@ Service [recovery](../crates/culprit-native-collector/src/collector_service/rest
 namespace of every surviving outbox, archive journal and delivery journal before creating missing state.
 It checks saved outbox limits before replaying unfinished captures. Recovery acquires the writer fence,
 restores the verified diagnostic working set and sealed native inputs still owed analysis, and starts a
-diagnostic-only allocation epoch at the recovered sequence high-water mark.
+diagnostic-only allocation epoch at the recovered sequence high-water mark. What a full outbox has no room for
+is restored while delivery runs, because only delivery can make that room. Native work waits until all of it is back.
 
 [Source activation](../crates/culprit-native-collector/src/collector_service/sources.rs) binds database credentials
 only after recovery permits native work. Only a live enrollment with work can promote that same epoch to

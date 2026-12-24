@@ -1912,7 +1912,8 @@ retire together. Active episodes and resolved episodes with deferred analysis ke
 
 Cold input restoration checks the exact pending obligation in the configured recovery store and verifies the local
 retirement generation before installation. An already acknowledged input cannot become new work after its local
-metadata was removed. An older capture still pending in recovery remains admissible; capture age, native sequence
+metadata was removed. An input whose original is intact in the outbox is not copied from the archive, so its rows count
+once. An older capture still pending in recovery remains admissible; capture age, native sequence
 and owner epoch never substitute for that exact check. A checkpoint from another analysis-controller version cannot
 acknowledge the current version's native obligation.
 
@@ -2294,7 +2295,8 @@ Startup first acquires recovery ownership, restores the full verified diagnostic
 original native inputs still owed analysis. Those obligations are independent of unfinished warehouse publication;
 an already analyzed input is not requeued merely because its delivery is delayed. Restoration uses bounded pages,
 checksums, cursor checks and local quota, preserving the capture-sequence high-water mark. It runs before source
-credential binding or database sessions. The diagnostic-only epoch then permits bounded, cancellable batches of
+credential binding or database sessions. Only what a full outbox has no room for follows later, while delivery runs, and
+still before the first database session. The diagnostic-only epoch then permits bounded, cancellable batches of
 offline analysis. Only a later, separately admitted native activation can resolve source credentials and promote
 the same epoch without resetting its sequence.
 
@@ -2611,6 +2613,9 @@ the diagnoses that its samples wait for. It names what the outbox holds or needs
 A full outbox does not stop the collector. Work that finds no room waits until a capture is archived, and the service
 reports the event `outbox-full` with the limit that ran out: `captures-full` or `bytes-full`. There is no third limit.
 Whatever the outbox keeps about its captures counts towards its bytes.
+At a start, the diagnoses and samples that come back from the archive need room as well. If there is too little, the
+collector archives and diagnoses what it holds, takes back the rest as room gets free, and only then reads its databases
+again.
 Its `unconfirmed` field counts the captures that the archive can't free: their database work was never confirmed to
 have stopped. The event `outbox-unconfirmed` gives the same count as soon as there is one, also when the outbox is
 not full. If the collector can't confirm the end itself, check the server and acknowledge each of them with the command
