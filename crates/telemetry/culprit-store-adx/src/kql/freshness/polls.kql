@@ -1,0 +1,28 @@
+// Gaps between two complete polls, by database and source. The time before the first and after the last
+// poll of the window counts as a gap too. Let the window end ten minutes ago, or polls on their way look missed. A source
+// that no database read since the day before the window isn't known here.
+declare query_parameters(window_from:datetime,window_until:datetime);
+let Longest=75.0;
+$DATABASESlet Known=materialize(CulpritPublishedRangesV1
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and CollectedUntil >= window_from-1d and CollectedUntil < window_until
+| where RangeKind in ("current","time-window") and InvestigationContext in ("","null")
+| extend Observation=parse_json(SourceDescription).observation
+| extend Kind=tostring(Observation.kind)
+| where Kind in ("activity","retained-events")
+| extend State=iff(Kind == "activity",tostring(Observation.data.coverage.state),iff(isempty(tostring(Observation.data.unavailable_error)),"collected","unavailable"))
+| extend Outcome=case(State in ("collected","empty"),"complete",State == "partial","incomplete","unavailable")
+| summarize Outcome=take_any(Outcome) by ResourceId,Engine,Source=SourceName,ObservationId,At=CollectedUntil);
+let Polls=Known | where At >= window_from;
+let Expected=materialize(Databases
+| join kind=inner (Known | distinct Engine,Source) on Engine
+| project ResourceId,Source,Connection
+| union (Known | distinct ResourceId,Source)
+| summarize Connection=take_anyif(Connection,isnotempty(Connection)) by ResourceId,Source
+| extend Database=coalesce(Connection,ResourceId));
+let Gaps=materialize(union (Polls | where Outcome == "complete" | project ResourceId,Source,At),(Expected | project ResourceId,Source,At=window_from),(Expected | project ResourceId,Source,At=window_until)
+| order by ResourceId asc,Source asc,At asc
+| extend SameSeries=ResourceId == prev(ResourceId) and Source == prev(Source),GapFrom=prev(At)
+| where SameSeries
+| project ResourceId,Source,GapFrom,GapUntil=At,Seconds=(At-GapFrom)/1s
+| join kind=inner Expected on ResourceId,Source
+| project ResourceId,Connection,Database,Source,GapFrom,GapUntil,Seconds);

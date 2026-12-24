@@ -18,7 +18,7 @@ fn the_script_stops_at_the_first_command_that_fails() {
     let assets = configured(binding()).unwrap();
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
-    assert_eq!(assets.examples.len(), 27);
+    assert_eq!(assets.examples.len(), 31);
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
@@ -374,7 +374,7 @@ fn every_function_is_installed_after_the_ones_that_it_calls() {
 }
 
 #[test]
-fn a_standalone_query_has_the_installed_bodies_and_needs_only_the_tables() {
+fn a_standalone_query_store_view_has_the_installed_bodies_and_needs_only_the_tables() {
     let assets = configured(binding()).unwrap();
     let base = eligibility::published(&SchemaCatalog::new().unwrap(), EligibilityScope::Resource);
     let bodies = assets.commands.iter().chain([&base]).map(|command| {
@@ -382,7 +382,8 @@ fn a_standalone_query_has_the_installed_bodies_and_needs_only_the_tables() {
         (defined_by(command), body.trim())
     });
     let bodies = bodies.collect::<std::collections::BTreeMap<_, _>>();
-    let standalone = assets.examples.iter().filter(|example| example.name.ends_with("-standalone")).collect::<Vec<_>>();
+    let standalone = |name: &str| name.starts_with("query-store-") && name.ends_with("-standalone");
+    let standalone = assets.examples.iter().filter(|example| standalone(example.name)).collect::<Vec<_>>();
     assert_eq!(standalone.len(), 3);
     for example in standalone {
         let query = &example.query;
@@ -404,5 +405,62 @@ fn a_standalone_query_has_the_installed_bodies_and_needs_only_the_tables() {
             }
         }
         assert!(rest.ends_with("(resource,window_from,window_until)"));
+    }
+}
+
+const FRESHNESS: [&str; 4] = [
+    "activity-freshness-standalone",
+    "incident-freshness-standalone",
+    "poll-gaps-standalone",
+    "long-poll-gaps-standalone",
+];
+
+/// The words of a query, without its comments and texts.
+fn words(query: &str) -> Vec<String> {
+    let code = query.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    let code = code.split('"').step_by(2).collect::<Vec<_>>().join(" ");
+    let word = |text: char| !(text.is_ascii_alphanumeric() || text == '_');
+    code.split(word).filter(|word| !word.is_empty()).map(Into::into).collect()
+}
+
+#[test]
+fn the_freshness_queries_only_read_and_need_nothing_installed() {
+    let b = binding();
+    let assets = configured(b.clone()).unwrap();
+    for name in FRESHNESS {
+        let query = &assets.examples.iter().find(|example| example.name == name).unwrap().query;
+        assert!(query.contains("declare query_parameters(window_from:datetime,window_until:datetime);"), "{name}");
+        assert!(query.contains(&b.contract_id) && query.contains(&b.recovery_store_id), "{name}");
+        assert!(!query.lines().any(|line| line.trim_start().starts_with('.')), "{name} has a command");
+        assert!(!query.contains(&b.policy.name), "{name} calls an installed helper");
+        assert!(!query.contains("\n\n") && !query.contains('$') && query.len() < 64 * 1024, "{name}");
+        assert!(!assets.script.contains(query.as_str()));
+    }
+}
+
+/// A query fails or counts nothing when it names a column that a table doesn't have.
+#[test]
+fn the_freshness_queries_name_only_columns_that_the_tables_have() {
+    let catalog = SchemaCatalog::new().unwrap();
+    let tables = catalog.tables().map(|schema| schema.table());
+    let columns = catalog.tables().flat_map(|schema| schema.columns().iter().map(|column| column.name.as_str()));
+    let known = tables.chain(columns).collect::<std::collections::BTreeSet<_>>();
+    let assets = configured(binding()).unwrap();
+    for name in FRESHNESS {
+        let query = &assets.examples.iter().find(|example| example.name == name).unwrap().query;
+        // Everything else in capitals gets its value in the query itself.
+        let gets_value = |word: &str| {
+            let starts = |rest: &str| rest.starts_with('=') && !rest.starts_with("==");
+            query.match_indices(word).any(|(at, _)| {
+                !query[..at].ends_with(|before: char| before.is_ascii_alphanumeric())
+                    && starts(query[at + word.len()..].trim_start())
+            })
+        };
+        let unknown = words(query)
+            .into_iter()
+            .filter(|word| word.starts_with(|first: char| first.is_ascii_uppercase()) && word != "P")
+            .filter(|word| !known.contains(word.as_str()) && !gets_value(word))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(unknown.is_empty(), "{name}: {unknown:?}");
     }
 }

@@ -101,9 +101,14 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         .unwrap();
     let adx_names: BTreeSet<&str> = adx.examples.iter().map(|ex| ex.name).collect();
     let ch_names: BTreeSet<&str> = ch.examples.iter().map(|ex| ex.name).collect();
-    // A policy that only Azure Data Explorer has, and the views as plain queries for a cluster where nothing is installed.
+    // A policy and arrival times that only Azure Data Explorer has, and the views as plain queries for a cluster where
+    // nothing is installed.
     let adx_only = BTreeSet::from([
+        "activity-freshness-standalone",
+        "incident-freshness-standalone",
+        "long-poll-gaps-standalone",
         "opt-in-adx-queued-batching",
+        "poll-gaps-standalone",
         "query-store-interval-standalone",
         "query-store-runtime-standalone",
         "query-store-wait-standalone",

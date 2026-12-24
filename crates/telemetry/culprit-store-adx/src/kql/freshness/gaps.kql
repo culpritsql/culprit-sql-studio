@@ -1,0 +1,7 @@
+Gaps
+| summarize GapP50=round(percentile(Seconds,50),1),GapP95=round(percentile(Seconds,95),1),LongestGap=round(max(Seconds),1),LongGaps=countif(Seconds > Longest),
+    BeforeFirstPoll=round(maxif(Seconds,GapFrom == window_from),1),AfterLastPoll=round(maxif(Seconds,GapUntil == window_until),1) by ResourceId,Database,Source
+| join kind=leftouter (Polls | summarize Complete=countif(Outcome == "complete"),Incomplete=countif(Outcome == "incomplete"),Unavailable=countif(Outcome == "unavailable") by ResourceId,Source) on ResourceId,Source
+| join kind=leftouter Databases on ResourceId
+| project Database,Source,Complete=coalesce(Complete,0),Incomplete=coalesce(Incomplete,0),Unavailable=coalesce(Unavailable,0),GapP50,GapP95,LongestGap,LongGaps,BeforeFirstPoll,AfterLastPoll,CapturesNotPublished,OldestNotPublishedSeconds
+| order by Database asc,Source asc

@@ -1,0 +1,14 @@
+let Unpublished=CulpritCollectorConnectionsV1
+| where ContractId == $CONTRACT and CollectorFinishedAt >= window_from and CollectorFinishedAt < window_until
+| where Purpose == "baseline" and OriginalState == "ready"
+| project Connection=ConnectionName,FinishedAt=CollectorFinishedAt,ObservationId=tostring(parse_json(OriginalAttempt).capture.observation_id)
+| join kind=leftanti (CulpritPublishedRangesV1
+    | where ContractId == $CONTRACT and RecoveryStoreId == $STORE and CollectedUntil >= window_from-1h
+    | project ObservationId) on ObservationId
+| summarize NotPublished=count_distinct(ObservationId),OldestNotPublished=min(FinishedAt) by Connection;
+let Databases=materialize(CulpritCollectorConnectionsV1
+| where ContractId == $CONTRACT and CollectorFinishedAt >= window_from-1d and CollectorFinishedAt < window_until
+| extend Linked=tostring(parse_json(NativeTargetLink).resource_id)
+| summarize Linked=take_anyif(Linked,isnotempty(Linked)) by Connection=ConnectionName,Engine
+| join kind=leftouter Unpublished on Connection
+| project Connection,Engine,ResourceId=coalesce(Linked,Connection),CapturesNotPublished=coalesce(NotPublished,0),OldestNotPublishedSeconds=round((now()-OldestNotPublished)/1s,0));

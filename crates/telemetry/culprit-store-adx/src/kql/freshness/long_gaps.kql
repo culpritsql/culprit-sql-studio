@@ -1,0 +1,22 @@
+let Published=CulpritPublishedRangesV1
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and CollectedUntil >= window_from-1h
+| distinct ObservationId;
+let Attempts=CulpritCollectorConnectionsV1
+| where ContractId == $CONTRACT and CollectorFinishedAt >= window_from and CollectorFinishedAt < window_until and Purpose == "baseline"
+| project Connection=ConnectionName,At=CollectorFinishedAt,OriginalState,OriginalStop,ObservationId=tostring(parse_json(OriginalAttempt).capture.observation_id)
+| distinct Connection,At,OriginalState,OriginalStop,ObservationId
+| join kind=leftouter (Published | extend IsPublished=true) on ObservationId
+| project Connection,At,Outcome=case(OriginalState == "ready",iff(coalesce(IsPublished,false),"published","not-published"),OriginalStop in ("pressure","pressure-unavailable"),"pressure","failed");
+// A receipt names its connection and not its source, so these counts cover every scheduled read of the database.
+let Overlong=Gaps | where Seconds > Longest;
+Overlong
+| join kind=leftouter (Overlong | join kind=inner Attempts on Connection
+    | where At > GapFrom and At < GapUntil
+    | summarize NotPublished=countif(Outcome == "not-published"),PressureStops=countif(Outcome == "pressure"),FailedReads=countif(Outcome == "failed") by ResourceId,Source,GapFrom) on ResourceId,Source,GapFrom
+| join kind=leftouter (Overlong | join kind=inner (Polls | where Outcome != "complete" | project ResourceId,Source,At,Outcome) on ResourceId,Source
+    | where At > GapFrom and At < GapUntil
+    | summarize Unavailable=countif(Outcome == "unavailable"),Incomplete=countif(Outcome == "incomplete") by ResourceId,Source,GapFrom) on ResourceId,Source,GapFrom
+| project Database,Source,GapFrom,GapUntil,Seconds=round(Seconds,1),Unavailable=coalesce(Unavailable,0),Incomplete=coalesce(Incomplete,0),NotPublished=coalesce(NotPublished,0),
+    PressureStops=coalesce(PressureStops,0),FailedReads=coalesce(FailedReads,0)
+| extend LikelyReason=case(Unavailable > 0,"source-unavailable",Incomplete > 0,"poll-incomplete",NotPublished > 0,"publication-pending",PressureStops > 0,"pressure-stop",FailedReads > 0,"read-failed","missed-poll")
+| order by Seconds desc

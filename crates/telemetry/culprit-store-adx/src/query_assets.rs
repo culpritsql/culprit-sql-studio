@@ -107,6 +107,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         .push(QueryExample { name: "fleet-summary", query: format!("{name}FleetSummary(ago(24h),now(),now(),30m)") });
     examples.push(query_store::executions(name));
     examples.extend(query_store::standalone(&catalog, name, &commands)?);
+    examples.extend(freshness::examples(&catalog, &binding)?);
     // A range is published only when all of its tables have arrived, so one that is left out keeps the old delay.
     #[cfg(feature = "write")]
     examples.push(QueryExample {
@@ -118,6 +119,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let operator = operators::assets(&binding)?;
     Ok(QueryHelperAssets { binding, commands, script, examples, operator })
 }
+mod freshness;
 mod operators;
 mod query_store;
 #[cfg(test)]

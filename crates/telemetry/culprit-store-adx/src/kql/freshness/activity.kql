@@ -1,0 +1,37 @@
+// From the end of each activity poll until its rows can be read, by database. Let the window end ten minutes ago.
+// ingestion_time() is approximate, and empty where a table has no IngestionTime policy.
+declare query_parameters(window_from:datetime,window_until:datetime);
+let Target=120.0;
+$FUNCTIONS$DATABASESlet Rows=CulpritActivityV1
+| where ContractId == $CONTRACT and CollectedUntil >= window_from and CollectedUntil < window_until
+| where RangeKind == "current" and InvestigationContext in ("","null")
+| extend Arrived=ingestion_time()
+| summarize Arrived=min(Arrived) by ResourceId,RangeId,CollectedUntil,BatchId,RowOrdinal
+| summarize RowsAt=max(Arrived),RowsWithoutTime=countif(isnull(Arrived)) by ResourceId,RangeId,CollectedUntil;
+let Markers=CulpritPublishedRangesV1
+| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and CollectedUntil >= window_from and CollectedUntil < window_until
+| where RangeKind == "current" and InvestigationContext in ("","null")
+| extend Arrived=ingestion_time(),Observation=parse_json(SourceDescription).observation
+| where tostring(Observation.kind) == "activity"
+| summarize MarkerAt=min(Arrived),MarkerCount=count(),ExpectedRows=max(tolong(Observation.data.observations)) by ResourceId,RangeId,CollectedUntil;
+let Eligible=CulpritActivityV1NamespaceEligible($CONTRACT,$STORE,window_from,window_until)
+| summarize EligibleRows=count() by ResourceId,RangeId,CollectedUntil;
+let Summary=union Rows,Markers,Eligible
+| summarize RowsAt=max(RowsAt),RowsWithoutTime=max(RowsWithoutTime),MarkerAt=max(MarkerAt),MarkerCount=max(MarkerCount),
+    ExpectedRows=max(ExpectedRows),EligibleRows=max(EligibleRows) by ResourceId,RangeId,CollectedUntil
+| extend HasRows=coalesce(ExpectedRows,1) > 0,RowsAt=iff(coalesce(RowsWithoutTime,0) == 0,RowsAt,datetime(null))
+| extend IsReadable=coalesce(MarkerCount,0) > 0 and (not(HasRows) or coalesce(EligibleRows,0) > 0)
+| extend ReadableAt=case(not(IsReadable) or isnull(MarkerAt),datetime(null),not(HasRows),MarkerAt,isnull(RowsAt),datetime(null),max_of(RowsAt,MarkerAt))
+| extend ToRows=(RowsAt-CollectedUntil)/1s,ToMarker=(MarkerAt-RowsAt)/1s,ToReadable=(ReadableAt-CollectedUntil)/1s,Age=(now()-CollectedUntil)/1s
+| summarize PollCount=count(),Readable=countif(IsReadable),Pending=countif(not(IsReadable)),Overdue=countif(not(IsReadable) and Age > Target),
+    OldestPending=maxif(Age,not(IsReadable)),MissingTimes=countif(IsReadable and isnull(ReadableAt)),InTime=countif(ToReadable <= Target),
+    RowsP50=percentile(ToRows,50),RowsP95=percentile(ToRows,95),MarkerP50=percentile(ToMarker,50),MarkerP95=percentile(ToMarker,95),
+    ReadableP50=percentile(ToReadable,50),ReadableP95=percentile(ToReadable,95) by ResourceId
+| extend Due=Readable-MissingTimes+Overdue;
+Summary
+| join kind=fullouter Databases on ResourceId
+| project Database=coalesce(Connection,ResourceId),Polls=coalesce(PollCount,0),Readable=coalesce(Readable,0),Pending=coalesce(Pending,0),Overdue=coalesce(Overdue,0),
+    OldestPendingSeconds=round(OldestPending,0),MissingTimes=coalesce(MissingTimes,0),InTimePercent=iff(coalesce(Due,0) == 0,real(null),round(100.0*InTime/Due,1)),
+    RowsP50=round(RowsP50,1),RowsP95=round(RowsP95,1),MarkerP50=round(MarkerP50,1),MarkerP95=round(MarkerP95,1),
+    ReadableP50=round(ReadableP50,1),ReadableP95=round(ReadableP95,1),CapturesNotPublished,OldestNotPublishedSeconds
+| order by Database asc
