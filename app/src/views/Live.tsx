@@ -1,9 +1,10 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
-import { Lock, Pause, Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { Deadlocks, QueryProgressPanel } from "./deferred-panels";
 import { useCallback, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
+import { LiveCalm } from "../components/LiveCalm";
 import { SessionCensus } from "../components/SessionCensus";
 import { sessionPresentationKey } from "../lib/live-census";
 import { savedConnectionRouteKey } from "../lib/saved-connection-route";
@@ -91,12 +92,9 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const sessions = state?.sessions ?? [];
   const chains = state?.blocking?.chains ?? [];
   const heads = new Set(chains.map((chain) => chain.head));
-  // Someone waits for a lock, and the read couldn't say who holds it: not the same as nobody waiting.
-  const unnamedBlocker = chains.length === 0 && sessions.some((s) => s.waiting_on_lock);
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
   const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.has(s.id));
-  const activeNow = census.active;
   const freshness = paused
     ? t("ui.live.paused")
     : hidden
@@ -166,20 +164,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           onLocate={locate}
         />
       ) : (
-        <div className={`live-calm ${unnamedBlocker ? "" : "good"}`}>
-          <span className={unnamedBlocker ? "sev medium" : "pulse"} aria-hidden />{" "}
-          {unnamedBlocker
-            ? t("ui.live.lock_waits")
-            : state?.notes?.length
-              ? t("ui.live.limited")
-              : t("ui.live.no_blocking")}
-          {state ? ` · ${t("ui.live.active_sessions", { n: activeNow, count: String(activeNow) })}` : ""}
-          {state?.session_actions_note && (
-            <span className="muted live-note" title={t("ui.live.actions_note")}>
-              <Lock size={12} /> {state.session_actions_note}
-            </span>
-          )}
-        </div>
+        <LiveCalm state={state} active={census.active} stopped={paused || hidden} />
       )}
       {state?.notes?.length ? <details className="notice"><summary>{t("ui.live.limitations", { count: String(state.notes.length) })}</summary>{state.notes.map((note) => <p key={note}>{note}</p>)}</details> : null}
       {state?.session_census && censusOpen && <div id="live-census" className="live-census"><SessionCensus report={state.session_census} /></div>}

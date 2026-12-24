@@ -89,6 +89,10 @@
   background: var(--low);
 }
 
+.sev.unknown {
+  background: var(--text-3);
+}
+
 .eyebrow {
   font-size: var(--fs-micro);
   font-weight: 600;
