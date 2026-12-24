@@ -29,7 +29,33 @@ const SUSPECT_EDITIONS: &[i64] = &{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dataset::MssqlDataset;
     use crate::platform::{self, EngineEdition};
+    use crate::source_read::{self, QuestionDataset};
+    use culprit_protocol::DatasetFields;
+
+    /// A dataset without a recipe compiles, and only a user who asks for it learns that nothing reads it.
+    #[test]
+    fn every_dataset_has_a_recipe_that_fills_it() {
+        let filled: Vec<_> = DECLARED
+            .iter()
+            .filter_map(|read| match read.selects {
+                Selects::Dataset(DatasetFields::Native(dataset))
+                | Selects::Source(DatasetFields::Native(dataset), _) => Some(dataset),
+                Selects::Focused(kind) => Some(crate::focused_recipe::rules(kind).dataset),
+                Selects::Question(question) => match source_read::definition(question).dataset {
+                    QuestionDataset::Native(dataset) => Some(dataset),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .map(|dataset| serde_json::to_string(&dataset).unwrap())
+            .collect();
+        let every = <MssqlDataset as ts_rs::TS>::inline(&ts_rs::Config::default());
+        let unread: Vec<_> = every.split(" | ").filter(|name| !filled.iter().any(|dataset| dataset == name)).collect();
+        assert!(every.contains(" | "), "{every}");
+        assert_eq!(unread, [""; 0], "datasets that no recipe in declared.rs fills");
+    }
 
     #[test]
     fn advertised_platforms_match_the_capabilities_of_their_native_owners() {

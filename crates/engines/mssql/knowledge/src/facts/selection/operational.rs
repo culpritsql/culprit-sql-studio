@@ -60,7 +60,40 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             (MssqlDataset::MissingIndexes, Self::MssqlMissingIndex(_)) => {
                 source == read_sources::catalog::MISSING_INDEXES.id && target.database().is_some()
             }
-            _ => false,
+            // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
+            (
+                MssqlDataset::Cdc
+                | MssqlDataset::ChangeFeed
+                | MssqlDataset::BackupHistory
+                | MssqlDataset::ColumnstoreRowgroups
+                | MssqlDataset::TableMemory
+                | MssqlDataset::FullTextPopulations
+                | MssqlDataset::NumaNodes
+                | MssqlDataset::ProcessCpu
+                | MssqlDataset::DatabasePerformanceCounters
+                | MssqlDataset::SuspectPages
+                | MssqlDataset::HyperscaleLogComponents
+                | MssqlDataset::WaitCounters
+                | MssqlDataset::PlanCacheSummary
+                | MssqlDataset::CacheEntryMemory
+                | MssqlDataset::Tuning
+                | MssqlDataset::StatementGrants
+                | MssqlDataset::CurrentRequestMemory
+                | MssqlDataset::PageWaitTargets
+                | MssqlDataset::PageWaitWriters
+                | MssqlDataset::PageTaskHolders
+                | MssqlDataset::TaskSpace
+                | MssqlDataset::MemoryFailures
+                | MssqlDataset::IndexOperations
+                | MssqlDataset::MissingIndexes
+                | MssqlDataset::QueryCompilation
+                | MssqlDataset::CompilerAdmission
+                | MssqlDataset::WorkerStarvation
+                | MssqlDataset::CurrentExecutionProfile
+                | MssqlDataset::CachedRuntime
+                | MssqlDataset::CachedDefinitions,
+                _,
+            ) => false,
         }
     }
 
