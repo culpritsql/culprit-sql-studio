@@ -185,6 +185,30 @@ async fn the_original_of_an_open_incident_leaves_when_the_queue_needs_its_room()
     assert!(fixture.may_leave(&original));
 }
 
+/// The message says to go on with the old limits until the archive has made room. So the archive must be able to.
+#[tokio::test]
+async fn limits_below_what_open_incidents_hold_are_refused_and_let_go_of_it() {
+    let mut fixture = Fixture::new().await;
+    let (input, original) = fixture.native(vec![activity("42")], 0).await;
+    let opening = start(&input);
+    fixture.derive(input, opening, true).await;
+    assert!(!fixture.may_leave(&original));
+    fixture.native(vec![], 1).await;
+
+    let Fixture { root, files, store, owner, contract, head } = fixture;
+    drop(files);
+    let path = root.path().join("outbox");
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    let held = outbox.status(1, None).await.unwrap().captures;
+    let lower = OutboxLimits { max_captures: held - 1, ..OutboxLimits::default() };
+    let refused = outbox.set_limits(&lower).await.unwrap_err();
+    assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.limits.finish_the_queue"));
+    drop(outbox);
+    let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+    let mut fixture = Fixture { root, files, store, owner, contract, head }.restarted().await;
+    assert!(fixture.may_leave(&original));
+}
+
 #[tokio::test]
 async fn replay_and_one_sealed_checkpoint_are_charged_until_their_own_retirement() {
     let mut fixture = Fixture::new().await;

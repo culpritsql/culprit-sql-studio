@@ -2365,6 +2365,10 @@ The archive worker checks for an eligible local capture to retire even while new
 Retirement requires a verified remote commit, settled source work and no outstanding pin. Restarting
 the service preserves outstanding analysis and recovery obligations.
 
+An open incident keeps its original captures in the outbox, also when the archive has them, until the analysis has
+read them for its last revision. So an outbox with open incidents doesn't become empty. It gives them up earlier when
+it is about half full.
+
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
 verify the connection and the exact archived capture before a follow-up. If the journal is lost,

@@ -255,6 +255,8 @@ impl Outbox {
                 move |files| {
                     let now = files.journal.limits();
                     if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
+                        // If the queue holds more, the archive can make the room before the next try.
+                        files.journal.with_tx(super::records::diagnostics::release_open_incidents)?;
                         let finishable = |conn: &JournalRead<'_>| {
                             QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
                         };
