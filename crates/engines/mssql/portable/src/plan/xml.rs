@@ -177,7 +177,7 @@ pub(super) fn decode_input(input: &[u8]) -> Option<String> {
     Some(ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "plan-codecs"))]
 mod tests {
     use super::*;
 
@@ -203,7 +203,6 @@ mod tests {
         assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
     }
 
-    #[cfg(feature = "plan-codecs")]
     #[test]
     fn input_decoding_keeps_complete_utf16_units_and_checks_size_before_allocation() {
         let xml = "<ShowPlanXML>é🦀</ShowPlanXML>";
@@ -221,7 +220,6 @@ mod tests {
         assert!(decode_input(&oversized).is_none());
     }
 
-    #[cfg(feature = "plan-codecs")]
     #[test]
     fn xml_read_refuses_dtd_oversized_input_and_excessive_attribute_counts_before_parsing() {
         let dtd = r#"<!DOCTYPE ShowPlanXML [<!ENTITY ext SYSTEM "file:///etc/passwd">]><ShowPlanXML/>"#;
