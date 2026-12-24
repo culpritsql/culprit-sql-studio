@@ -116,27 +116,33 @@ async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_qu
     }
 }
 
-/// The same while the question is asked and while its answer is diagnosed.
+/// From then on the question holds its sample, and after the answer the diagnosis does, until the archive has that too.
 #[tokio::test]
-async fn a_sample_that_leaves_while_its_question_is_asked_or_answered_is_still_used() {
-    for step in 0..12 {
-        let archive = Archive::new().await;
-        let mut runtime = one_failed_plan(&archive).await;
-        let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
-        assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
-        let archived = archive.acknowledge(&mut runtime).await;
-        let delivery = runtime.fixture.outbox.delivery();
-        let ((), ()) = tokio::join!(archive.answer(&mut runtime), async {
-            for _ in 0..step * 4 {
-                delivery.status(1, None).await.unwrap();
-            }
-            for range in archived.values() {
-                delivery.evict(range).await.unwrap();
-            }
-        });
-        let (_, answered) = retired_episode(&runtime.fixture.outbox, &incident).await;
-        assert_eq!(answered.first, incident.first, "step {step}");
+async fn a_sample_stays_until_the_archive_has_what_its_answer_told() {
+    let archive = Archive::new().await;
+    let mut runtime = one_failed_plan(&archive).await;
+    let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
+    let sample = &incident.first.capture.observation_id;
+    assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
+    let archived = archive.acknowledge(&mut runtime).await;
+    let delivery = runtime.fixture.outbox.delivery();
+    let mut tries = 0;
+    let archive_worker = async {
+        loop {
+            assert!(!delivery.evict(&archived[sample]).await.unwrap(), "it left after {tries} tries");
+            tries += 1;
+        }
+    };
+    tokio::select! {
+        () = archive_worker => {}
+        () = archive.answer(&mut runtime) => {}
     }
+    assert!(tries > 10, "only {tries} tries during the question and its diagnosis");
+    let (_, answered) = retired_episode(&runtime.fixture.outbox, &incident).await;
+    assert_eq!(answered.first, incident.first);
+
+    archive.acknowledge(&mut runtime).await;
+    assert!(runtime.fixture.outbox.delivery().evict(&archived[sample]).await.unwrap());
 }
 
 /// A new sample continues an incident whose diagnosis leaves at any point of the new diagnosis.
