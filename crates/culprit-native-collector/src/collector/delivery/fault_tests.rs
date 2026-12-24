@@ -378,7 +378,7 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
     let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
     let driver = DeliveryDriver::new(&journal, store.as_ref(), &sink, &capabilities, policy).unwrap();
     let status = driver.step(&id, &owner, now + 10_000).await.unwrap();
-    assert_eq!(status.phase, DeliveryPhase::PublicationPending);
+    assert_eq!(status.phase, DeliveryPhase::AwaitingPublication);
     assert_eq!(sink.attempts.lock().unwrap().len(), 1);
 }
 

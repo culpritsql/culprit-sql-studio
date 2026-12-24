@@ -165,9 +165,11 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             DeliveryPhase::AwaitingData => {
                 let committed = self.committed(entry).await?;
                 match self.verify_page(entry, &committed, now).await {
-                    Ok(Some(_)) => {
+                    Ok(Some(verified)) => {
                         entry.state.times.acknowledged_ms.get_or_insert(completed_at(now, started));
-                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?
+                        // Saved first, so a step that ends here goes on with the marker and sends no rows again.
+                        self.attempt(entry, DeliveryPhase::PublicationPending, now).await?;
+                        self.publish(entry, &verified, now, started).await?
                     }
                     Ok(None) => (),
                     Err(error)
@@ -180,31 +182,13 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
             DeliveryPhase::PublicationPending => {
                 let committed = self.committed(entry).await?;
-                let publication =
-                    Publication { range_id: entry.id().into(), manifest_digest: committed.manifest_digest().into() };
-                if entry.state.verification.is_none() && self.sink.publication_visible(&publication, &committed).await?
+                if entry.state.verification.is_none()
+                    && self.sink.publication_visible(&expected_publication(&committed), &committed).await?
                 {
                     self.transition(entry, DeliveryPhase::Published, now).await?;
                 } else {
                     match self.verify_page(entry, &committed, now).await {
-                        Ok(Some(verified)) => {
-                            let attempt = entry.state.attempt.as_ref().ok_or_else(|| {
-                                locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.attempt_exists")
-                            })?;
-                            let result = self.sink.publish(&verified, attempt).await?;
-                            if result != publication {
-                                return Err(locate_error!(
-                                    DeliveryProblem::Integrity.error(),
-                                    "delivery.publication.result_matches"
-                                ));
-                            }
-                            self.begin_visibility_wait(
-                                entry,
-                                DeliveryPhase::AwaitingPublication,
-                                completed_at(now, started),
-                            )
-                            .await?;
-                        }
+                        Ok(Some(verified)) => self.publish(entry, &verified, now, started).await?,
                         Ok(None) => (),
                         Err(error)
                             if error.detail
@@ -218,9 +202,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
             DeliveryPhase::AwaitingPublication => {
                 let committed = self.committed(entry).await?;
-                let publication =
-                    Publication { range_id: entry.id().into(), manifest_digest: committed.manifest_digest().into() };
-                if self.sink.publication_visible(&publication, &committed).await? {
+                if self.sink.publication_visible(&expected_publication(&committed), &committed).await? {
                     self.transition(entry, DeliveryPhase::Published, now).await?;
                 } else {
                     self.retry_visibility(entry, DeliveryPhase::PublicationPending, now).await?;
@@ -264,6 +246,22 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
         }
     }
+    async fn publish(
+        &self,
+        entry: &mut PendingRange<D>,
+        verified: &VerifiedRange<D>,
+        now: i64,
+        started: tokio::time::Instant,
+    ) -> Result<()> {
+        let attempt =
+            entry.state.attempt.as_ref().ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.attempt_exists")
+            })?;
+        if self.sink.publish(verified, attempt).await? != expected_publication(verified.committed()) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.result_matches"));
+        }
+        self.begin_visibility_wait(entry, DeliveryPhase::AwaitingPublication, completed_at(now, started)).await
+    }
     async fn transition(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
         entry.state.verification = None;
         entry.state.phase = phase;
@@ -304,6 +302,9 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         entry.state.attempt = Some(DeliveryAttempt::new(ordinal)?);
         self.transition(entry, phase, now).await
     }
+}
+fn expected_publication<D: RangeDomain + PartialEq>(range: &CommittedRange<D>) -> Publication {
+    Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() }
 }
 fn completed_at(now: i64, started: tokio::time::Instant) -> i64 {
     now.saturating_add(started.elapsed().as_millis().min(i64::MAX as u128) as i64)
