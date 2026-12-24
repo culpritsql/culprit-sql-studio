@@ -246,7 +246,7 @@ impact: 26.4 MB unused
 metric: Size: 27729920
 metric: Writes that updated the index: 0
 metric: Counting for: 10
-fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 26.4 MB and makes writes to shop.order_items cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
@@ -263,7 +263,7 @@ impact: 4.3 MB unused
 metric: Size: 4464640
 metric: Writes that updated the index: 50000
 metric: Counting for: 10
-fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 4.3 MB and makes writes to shop.support_tickets cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.
@@ -285,7 +285,7 @@ impact: 53.6 MB unused
 metric: Size: 56180736
 metric: Writes that updated the index: 0
 metric: Counting for: 10
-fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused."#,
@@ -319,7 +319,7 @@ impact: 53.6 MB unused
 metric: Size: 56180736
 metric: Writes that updated the index: 2000000
 metric: Counting for: 8
-fix: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+fix: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 cost: Frees 53.6 MB and makes writes to shop.orders cheaper.
 verify: Watch the queries on this table for a week after disabling; none should get slower.
 caveat: Usage counters reset when the server restarts or fails over, so an index used only by a monthly job can look unused.

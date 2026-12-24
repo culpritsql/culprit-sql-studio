@@ -107,7 +107,7 @@ fn an_index_unread_on_one_server_is_reported_without_a_statement_and_not_at_all_
                 assert_eq!(runs.is_some_and(|sql| sql.contains("DISABLE")), everywhere, "{scope:?}");
             }
             let caveat = "If you have replicas, check them too before you drop it.";
-            assert_eq!(unused[0].caveats.iter().any(|said| *said == caveat), !everywhere);
+            assert_eq!(unused[0].reason.ends_with(caveat), !everywhere);
             assert_eq!(finding.summary.ends_with(caveat), !everywhere);
             let note = &report.summary.index_notes[0];
             assert_eq!(

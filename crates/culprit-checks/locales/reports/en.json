@@ -187,7 +187,7 @@
   "view.advisor.cleanup.foreign_key_caveat": "It supports the foreign key {key}; deletes on the parent scan without it.",
   "view.advisor.cleanup.invalid": "Marked invalid after an unfinished concurrent build; the planner never reads it.",
   "view.advisor.cleanup.invalid_maintained": "Marked invalid after an unfinished concurrent build; the planner never reads it, yet every write to {table} still updates it.",
-  "view.advisor.cleanup.overlap": "Read {reads} times next to {other}'s {other_reads}; both start with {key}, so its queries can almost always seek on {other} instead.",
+  "view.advisor.cleanup.overlap": "Read {reads} times {scope, select, all {} nodes {on the cluster's current nodes } other {on this server }}next to {other}'s {other_reads}; both start with {key}, so its queries can almost always seek on {other} instead.",
   "view.advisor.cleanup.overlap_caveat": "Check the plans of the queries that read {index} before hiding it.",
   "view.advisor.cleanup.prefix": "Its keys are the start of {other}'s, so any seek it serves {other} serves too.",
   "view.advisor.cleanup.prefix_caveat": "{index} is narrower; keep it if a hot query scans it rather than seeking.",

@@ -237,11 +237,12 @@ fn an_index_unread_on_one_server_is_listed_without_a_statement() {
     };
     let caveat = "If you have replicas, check them too before you drop it.";
     let here = listed(IndexUsageScope::ConnectedMember);
-    assert!(here.iter().all(|it| it.sql.is_none() && it.caveats.iter().any(|said| *said == caveat)));
+    assert!(here.iter().all(|it| it.sql.is_none() && it.reason.ends_with(caveat)));
+    assert!(here[0].reason.contains(" times on this server next to "), "{}", here[0].reason);
     assert!(here[1].reason.starts_with("Not read once on this server "), "{}", here[1].reason);
     let everywhere = listed(IndexUsageScope::AllReadMembers);
-    assert!(everywhere.iter().all(|it| it.sql.is_some() && it.caveats.iter().all(|said| *said != caveat)));
-    assert!(!everywhere[1].reason.contains("this server"), "{}", everywhere[1].reason);
+    assert!(everywhere.iter().all(|it| it.sql.is_some() && !it.reason.contains("replicas")));
+    assert!(everywhere.iter().all(|it| !it.reason.contains("this server")), "{}", everywhere[1].reason);
 }
 
 /// Only the finding about an index the engine builds is linked to that proposal.

@@ -106,7 +106,13 @@ pub(super) fn word_overlapping(o: &OverlappingIndex<'_>) -> Words {
     let (a, b) = (o.index, o.wider);
     let table_name = format!("{}.{}", a.schema, a.table);
     let mut words = Words {
-        title: t!("check.overlapping_index.title", index = &a.name, wider = &b.name, lead = o.lead),
+        title: t!(
+            "check.overlapping_index.title",
+            index = &a.name,
+            scope = o.usage.place(),
+            wider = &b.name,
+            lead = o.lead
+        ),
         ..Words::default()
     };
     words.summary = [

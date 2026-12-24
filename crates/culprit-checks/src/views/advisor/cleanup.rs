@@ -21,6 +21,9 @@ pub fn index_cleanups<'a>(
         row.reversible_cleanup(profile, server, table_kind(row.index.schema.as_str(), row.index.table.as_str()))
     };
     let unread_since = catalog.usage.say(since);
+    // Beside the reason, because some readers get no caveats.
+    let look_elsewhere =
+        |reason: String| [reason].into_iter().chain(catalog.usage.elsewhere(1)).collect::<Vec<_>>().join(" ");
     let drop_sql =
         |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.index.schema.as_str(), row.index.table.as_str()));
     let mut cleanups = Vec::new();
@@ -56,6 +59,7 @@ pub fn index_cleanups<'a>(
         let reason = t!(
             "view.advisor.cleanup.overlap",
             reads = format::count(row.index.reads.unwrap_or(0.0)),
+            scope = catalog.usage.place(),
             other = other.index.name.as_str(),
             other_reads = format::count(other.index.reads.unwrap_or(0.0)),
             key = row.keys().next().unwrap_or_default()
@@ -64,14 +68,9 @@ pub fn index_cleanups<'a>(
             row,
             CleanupKind::Overlap,
             Some(other),
-            reason,
+            look_elsewhere(reason),
             catalog.usage.allow(hide(row)).sql,
-            catalog
-                .usage
-                .elsewhere(1)
-                .into_iter()
-                .chain([t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())])
-                .collect(),
+            vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
             IndexFinding::Overlapping.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
         listed.insert(row.identity());
@@ -94,14 +93,13 @@ pub fn index_cleanups<'a>(
         let backs = catalog
             .backing_foreign_key(position)
             .map(|fk| t!("view.advisor.cleanup.foreign_key_caveat", key = &fk.name));
-        let caveats = catalog.usage.elsewhere(1).into_iter().chain(backs).collect();
         cleanups.push(cleanup(
             row,
             CleanupKind::Unused,
             None,
-            reason,
+            look_elsewhere(reason),
             catalog.usage.allow(hide(row)).sql,
-            caveats,
+            backs.into_iter().collect(),
             IndexFinding::Unused.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
     }

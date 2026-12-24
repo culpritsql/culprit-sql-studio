@@ -41,7 +41,7 @@
   "provider.yugabyte.plan.redacted_constants": "This retained YSQL plan redacts constants; the original values cannot establish filter selectivity.",
   "support.lock_holder.log.yugabyte": "YSQL statement logs and DocDB wait-queue evidence",
   "support.lock_holder.yugabyte": "Correlate YSQL statement logs and DocDB wait-queue evidence by transaction, node and time. Configure supported logging through YugabyteDB administration.",
-  "support.since.cluster_nodes": "across cluster nodes since each node's database counters were reset; no common counting period is known",
+  "support.since.cluster_nodes": "since each node's database counters were reset; no common counting period is known",
   "ui.deadlocks.source.yugabyte": "DocDB distributed deadlocks require YSQL error and YB-TServer evidence. PostgreSQL heap deadlock counters do not establish this database's distributed deadlocks.",
   "ui.indexes.yugabyte_pk_size": "Primary-key storage is included in the base table; no independent index size is charged",
   "ui.waits_panel.no_history.yugabyte": "DocDB RPC timings may overlap and do not provide an exclusive historical wait mix. Inspect native storage metrics or sample active YSQL sessions."

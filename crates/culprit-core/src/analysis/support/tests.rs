@@ -1341,11 +1341,7 @@ fn support_phrases_read_as_english_writes_them() {
              nothing (Culprit reads it as unknown); written to a file (FILE), it is the real wait."
                 .into(),
         ),
-        (
-            "since yugabyte",
-            "across cluster nodes since each node's database counters were reset; no common counting period is known"
-                .into(),
-        ),
+        ("since yugabyte", "since each node's database counters were reset; no common counting period is known".into()),
         ("since userstat", "since userstat was turned on or its statistics last flushed".into()),
         ("since reset", "true | since the server started or its performance_schema counters were last reset".into()),
         ("INSERT INTO orders (id) VALUES (1)", "an insert into orders".into()),

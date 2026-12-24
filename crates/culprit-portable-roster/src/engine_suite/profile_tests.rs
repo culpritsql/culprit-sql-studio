@@ -507,9 +507,9 @@ Mssql.metrics.runtime_cache_note.SQL Server: Some("The plan cache keeps the fast
 Mssql.session_advice.discard: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
 Mssql.session_advice.reset: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
 Mssql.session_advice.set: Some("The driver or the connection pool sends this around the application's statements, not the application's own code: a pooled connection returns to the login's defaults each time it is reused (sp_reset_connection), so options set per session are sent again on every checkout. Set them once instead: as the database's or the login's defaults, or in the connection string where the driver allows.")
-Mssql.unused_index_advice.0.None: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
-Mssql.unused_index_advice.0.Some("hypertable"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
-Mssql.unused_index_advice.0.Some("timescale-chunk"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.0.None: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.0.Some("hypertable"): Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.0.Some("timescale-chunk"): Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 Mssql.change_setting.0.work_mem: Set work_mem to 64MB. | Some("EXEC sp_configure 'work_mem', '64MB';\nRECONFIGURE;")
 Mssql.database_setting.0.work_mem: None
 Mssql.change_setting.0.max_connections: Set max_connections to 200. | Some("EXEC sp_configure 'max_connections', 200;\nRECONFIGURE;")
@@ -520,9 +520,9 @@ Mssql.wait_not_per_statement.0.cpu: Query Store didn't record this wait for indi
 Mssql.wait_not_per_statement.0.memory: Query Store didn't record this wait for individual queries in the window.
 Mssql.index_advice_sources.0.true: None
 Mssql.index_advice_sources.0.false: None
-Mssql.unused_index_advice.1.None: Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
-Mssql.unused_index_advice.1.Some("hypertable"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
-Mssql.unused_index_advice.1.Some("timescale-chunk"): Disable first: the definition stays, nothing reads it, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.1.None: Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.1.Some("hypertable"): Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
+Mssql.unused_index_advice.1.Some("timescale-chunk"): Disable first: the definition stays, and `ALTER INDEX … REBUILD` brings it back. Drop it after a full business cycle without complaints.
 Mssql.change_setting.1.work_mem: Set work_mem to 64MB. | Some("EXEC sp_configure 'work_mem', '64MB';\nRECONFIGURE;")
 Mssql.database_setting.1.work_mem: None
 Mssql.change_setting.1.max_connections: Set max_connections to 200. | Some("EXEC sp_configure 'max_connections', 200;\nRECONFIGURE;")

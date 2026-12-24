@@ -30,7 +30,7 @@
       "core.waits.category.log.meaning.yugabyte": "8d58a4d0939e75a6c2b67174c976688a1bef512776bcd1e3fdda975869f5931c",
       "support.lock_holder.log.yugabyte": "37ededfa4e03f96b69a487169860f2e250d4e0a6e94f1bbff067383bb2bba197",
       "support.lock_holder.yugabyte": "69063dcd47ccd94bb603ddef7b7336d782e7c3ad0e006fda20cad537c617c8a6",
-      "support.since.cluster_nodes": "20fb38f5b97cf063954d6fa18dc7818b24f3a5e38db06fbc58e0dd0ca4a3884a",
+      "support.since.cluster_nodes": "8110869b51a7941a0afc43f535072560053a555a8696958ec62e3697b2f50b9f",
       "ui.deadlocks.source.yugabyte": "1da86b571336a1ea9678c43f69e904245ae234e5dfed818289d7dcc2761fb651",
       "ui.indexes.yugabyte_pk_size": "bbeb559e2070e34bcdade4edb34ab4cfac774e2f86ed5b13cafc389e6a113014",
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
@@ -65,7 +65,7 @@
   "core.waits.category.log.meaning.yugabyte": "Фиксации транзакций ждут репликации DocDB и надёжной записи журнала Raft. Сопоставьте задержку транзакций с затронутыми таблетами и репликами.",
   "support.lock_holder.log.yugabyte": "журналы инструкций YSQL и данные очередей ожидания DocDB",
   "support.lock_holder.yugabyte": "Сопоставьте журналы инструкций YSQL и данные очередей ожидания DocDB по транзакции, узлу и времени. Настройте поддерживаемое логирование средствами администрирования YugabyteDB.",
-  "support.since.cluster_nodes": "по узлам кластера с момента сброса счётчиков базы данных на каждом узле; общий период подсчёта неизвестен",
+  "support.since.cluster_nodes": "с момента сброса счётчиков базы данных на каждом узле; общий период подсчёта неизвестен",
   "ui.deadlocks.source.yugabyte": "Для диагностики распределённых взаимоблокировок DocDB требуются данные ошибок YSQL и YB-TServer. Счётчики взаимоблокировок кучи PostgreSQL не отражают распределённые взаимоблокировки в этой базе данных.",
   "ui.indexes.yugabyte_pk_size": "Хранение первичного ключа включено в базовую таблицу; отдельный размер индекса не учитывается",
   "ui.waits_panel.no_history.yugabyte": "Времена выполнения RPC в DocDB могут перекрываться и не образуют взаимоисключающего распределения исторических ожиданий. Проверьте системные метрики хранилища или снимите выборку активных сессий YSQL."

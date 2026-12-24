@@ -42,7 +42,7 @@
       "provider.yugabyte.plan.redacted_constants": "39f406cf4eb84b7784a0d7aa8071d527db5a3b571b5802ec452c52b746deb5e4",
       "support.lock_holder.log.yugabyte": "37ededfa4e03f96b69a487169860f2e250d4e0a6e94f1bbff067383bb2bba197",
       "support.lock_holder.yugabyte": "69063dcd47ccd94bb603ddef7b7336d782e7c3ad0e006fda20cad537c617c8a6",
-      "support.since.cluster_nodes": "20fb38f5b97cf063954d6fa18dc7818b24f3a5e38db06fbc58e0dd0ca4a3884a",
+      "support.since.cluster_nodes": "8110869b51a7941a0afc43f535072560053a555a8696958ec62e3697b2f50b9f",
       "ui.deadlocks.source.yugabyte": "1da86b571336a1ea9678c43f69e904245ae234e5dfed818289d7dcc2761fb651",
       "ui.indexes.yugabyte_pk_size": "bbeb559e2070e34bcdade4edb34ab4cfac774e2f86ed5b13cafc389e6a113014",
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
@@ -89,7 +89,7 @@
   "provider.yugabyte.plan.redacted_constants": "Dieser aufbewahrte YSQL-Plan schwärzt Konstanten; aus den ursprünglichen Werten lässt sich die Filterselektivität nicht ermitteln.",
   "support.lock_holder.log.yugabyte": "YSQL-Anweisungslogs und Belege aus der DocDB-Warteschlange",
   "support.lock_holder.yugabyte": "Korrelieren Sie YSQL-Anweisungslogs und Belege aus der DocDB-Warteschlange nach Transaktion, Knoten und Zeit. Konfigurieren Sie die unterstützte Protokollierung über die YugabyteDB-Administration.",
-  "support.since.cluster_nodes": "über die Cluster-Knoten hinweg seit dem Zurücksetzen der Datenbankzähler des jeweiligen Knotens; ein gemeinsamer Zählzeitraum ist nicht bekannt",
+  "support.since.cluster_nodes": "seit dem Zurücksetzen der Datenbankzähler des jeweiligen Knotens; ein gemeinsamer Zählzeitraum ist nicht bekannt",
   "ui.deadlocks.source.yugabyte": "Verteilte DocDB-Deadlocks erfordern YSQL-Fehler und Belege aus YB-TServer. Die Heap-Deadlock-Zähler von PostgreSQL belegen keine verteilten Deadlocks dieser Datenbank.",
   "ui.indexes.yugabyte_pk_size": "Der Speicher des Primärschlüssels ist in der Basistabelle enthalten; eine eigene Indexgröße wird nicht berechnet",
   "ui.waits_panel.no_history.yugabyte": "DocDB-RPC-Zeiten können sich überschneiden und liefern keine exklusive historische Verteilung der Wartezeiten. Prüfen Sie native Speichermetriken oder erfassen Sie aktive YSQL-Sitzungen per Stichprobe."

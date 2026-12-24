@@ -147,9 +147,13 @@ impl Usage {
         t!("check.unused_index.counted_on", scope = self.place(), since = since)
     }
 
-    /// The keyword the texts choose the place by.
+    /// The keyword the texts choose the place by. A text about every server names none.
     pub(crate) fn place(self) -> &'static str {
-        if self.scope == Some(IndexUsageScope::ObservedMembers) { "nodes" } else { "server" }
+        match self.scope {
+            Some(IndexUsageScope::AllReadMembers) => "all",
+            Some(IndexUsageScope::ObservedMembers) => "nodes",
+            Some(IndexUsageScope::ConnectedMember) | None => "server",
+        }
     }
 
     pub fn covers_week(self) -> bool {

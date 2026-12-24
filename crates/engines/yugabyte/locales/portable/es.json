@@ -42,7 +42,7 @@
       "provider.yugabyte.plan.redacted_constants": "39f406cf4eb84b7784a0d7aa8071d527db5a3b571b5802ec452c52b746deb5e4",
       "support.lock_holder.log.yugabyte": "37ededfa4e03f96b69a487169860f2e250d4e0a6e94f1bbff067383bb2bba197",
       "support.lock_holder.yugabyte": "69063dcd47ccd94bb603ddef7b7336d782e7c3ad0e006fda20cad537c617c8a6",
-      "support.since.cluster_nodes": "20fb38f5b97cf063954d6fa18dc7818b24f3a5e38db06fbc58e0dd0ca4a3884a",
+      "support.since.cluster_nodes": "8110869b51a7941a0afc43f535072560053a555a8696958ec62e3697b2f50b9f",
       "ui.deadlocks.source.yugabyte": "1da86b571336a1ea9678c43f69e904245ae234e5dfed818289d7dcc2761fb651",
       "ui.indexes.yugabyte_pk_size": "bbeb559e2070e34bcdade4edb34ab4cfac774e2f86ed5b13cafc389e6a113014",
       "ui.waits_panel.no_history.yugabyte": "c6359789f999ed57c671d728c07ddf9ae288e3aa04c454477b648a63cec1d92a"
@@ -89,7 +89,7 @@
   "provider.yugabyte.plan.redacted_constants": "Este plan de YSQL conservado oculta las constantes; los valores originales no permiten establecer la selectividad del filtro.",
   "support.lock_holder.log.yugabyte": "los registros de instrucciones de YSQL y la evidencia de la cola de espera de DocDB",
   "support.lock_holder.yugabyte": "Relaciona los registros de instrucciones de YSQL y la evidencia de la cola de espera de DocDB por transacción, nodo y hora. Configura el registro admitido desde la administración de YugabyteDB.",
-  "support.since.cluster_nodes": "en los nodos del clúster desde que se restablecieron los contadores de base de datos de cada nodo; no se conoce un periodo de recuento común",
+  "support.since.cluster_nodes": "desde que se restablecieron los contadores de base de datos de cada nodo; no se conoce un periodo de recuento común",
   "ui.deadlocks.source.yugabyte": "Los interbloqueos distribuidos de DocDB requieren evidencia de errores de YSQL y de YB-TServer. Los contadores de interbloqueos del heap de PostgreSQL no establecen los interbloqueos distribuidos de esta base de datos.",
   "ui.indexes.yugabyte_pk_size": "El almacenamiento de la clave primaria está incluido en la tabla base; no se le atribuye un tamaño de índice propio",
   "ui.waits_panel.no_history.yugabyte": "Los tiempos de RPC de DocDB pueden solaparse y no dan un reparto histórico exclusivo de las esperas. Revisa las métricas nativas de almacenamiento o muestrea las sesiones YSQL activas."
