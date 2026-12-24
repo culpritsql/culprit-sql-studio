@@ -22,6 +22,8 @@ mod native_owner;
 #[cfg(feature = "collector")]
 mod parts;
 mod records;
+#[cfg(feature = "collector")]
+pub(in crate::registry::mssql) mod scheduled;
 
 type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRequest>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;

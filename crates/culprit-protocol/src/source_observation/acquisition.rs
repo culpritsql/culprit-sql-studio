@@ -19,12 +19,29 @@ impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<
 {
     /// A guarded read needs the actual executor's role. An activity scope keeps its
     /// original census clock, while a snapshot follow-up retains the execution header.
+    /// A page that is described before its rows says nothing about the role. The reader has
+    /// `bound` it to the approval on the same connection.
     pub fn investigation_read_context(
         source: &impl crate::activity::ActivityFocusSource<Observation = Self>,
+        bound: Option<&NativeReadContext>,
     ) -> Result<NativeReadContext> {
         let observation = source.observation();
         if let Self::Activity { .. } = observation {
             return crate::ActivitySnapshotDescription::read_context(source);
+        }
+        if let Self::PagedSnapshot { snapshot, header: None, scope: None } = observation {
+            let bound = bound.ok_or_else(invalid_page)?;
+            if !source.partition_is_consistent() || !snapshot.is_valid() {
+                return Err(invalid_page());
+            }
+            let (target, partition) = source.target_partition();
+            return Ok(NativeReadContext {
+                target: target.clone(),
+                partition: partition.clone(),
+                database_writable: bound.database_writable,
+                observed_from: snapshot.observed_from.clone(),
+                observed_until: bound.observed_until.clone(),
+            });
         }
         if observation.engine_scope().is_some()
             && let Some(execution) = observation.execution_context()

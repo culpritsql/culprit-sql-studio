@@ -5,7 +5,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, ResourceDiscoveryRequest, SourceShutdown, TelemetryStream,
 };
 mod cache;
-mod catalog;
+pub(super) mod catalog;
 mod columnstore;
 mod compilation;
 mod domain_captures;

@@ -1,7 +1,7 @@
 //! Check the original profile before work and again before releasing the result of an await.
 //! The held reader always owns shutdown, including when its approval has been withdrawn.
 use super::{NativeProfileApproval, NativeProfileGuard, changed};
-use culprit_model::Result;
+use culprit_model::{Result, locate_error};
 pub use culprit_protocol::ProfileDomain;
 use culprit_protocol::{CaptureSource, CollectionReadFields, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
@@ -65,7 +65,11 @@ impl<D: ProfileDomain> CaptureSource<D> for ProfileSource<D> {
         let description = self.inner.describe().await?;
         match &self.authority {
             Authority::Registration(_) => self.authority.active()?,
-            Authority::Native(guard) => guard.bind_described(&D::original_execution(&description)?)?,
+            Authority::Native(guard) => {
+                let context = D::original_execution(&description, guard.state.binding.get());
+                let context = context.map_err(|error| locate_error!(error, "capture.context.known"))?;
+                guard.bind_described(&context)?;
+            }
         }
         Ok(description)
     }

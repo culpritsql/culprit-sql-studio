@@ -17,6 +17,8 @@ mod query_plan;
 mod readable_secondary_recovery;
 mod request_memory;
 mod resources;
+#[cfg(feature = "collector")]
+mod scheduled;
 mod state;
 mod task_space;
 mod worker_starvation;
@@ -93,7 +95,7 @@ fn export_roundtrip(
     exported
 }
 
-fn builtin_admission(
+pub(super) fn builtin_admission(
     request: &CollectionRequest,
     active: impl Fn() -> bool + Send + Sync + 'static,
 ) -> SourceProfileAdmission {

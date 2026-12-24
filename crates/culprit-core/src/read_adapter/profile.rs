@@ -4,8 +4,11 @@ use culprit_model::Result;
 use culprit_protocol::{NativeReadContext, ProfileDomain};
 
 impl ProfileDomain for BuiltinCaptureFiles {
-    fn original_execution(description: &CollectionDescription) -> Result<NativeReadContext> {
-        SourceObservation::investigation_read_context(description)
+    fn original_execution(
+        description: &CollectionDescription,
+        bound: Option<&NativeReadContext>,
+    ) -> Result<NativeReadContext> {
+        SourceObservation::investigation_read_context(description, bound)
     }
 
     fn verified_execution<'a>(

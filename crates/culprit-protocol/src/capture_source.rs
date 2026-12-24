@@ -130,7 +130,12 @@ pub trait HistoryBinding<D: SourceDomain, Header, Row, Completion>: Send {
 
 /// Only the installed observation and final evidence know which native context was acquired.
 pub trait ProfileDomain: SourceDomain {
-    fn original_execution(description: &Self::Description) -> Result<NativeReadContext>;
+    /// `bound` is the context that this read has already bound to its approval, if any. It only supplies what the
+    /// description can't know yet, and the caller compares the result with it.
+    fn original_execution(
+        description: &Self::Description,
+        bound: Option<&NativeReadContext>,
+    ) -> Result<NativeReadContext>;
     fn verified_execution<'a>(
         completion: &'a Self::Completion,
         original: &'a NativeReadContext,

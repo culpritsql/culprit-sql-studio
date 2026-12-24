@@ -261,6 +261,15 @@ pub(super) fn approved_database_replies(physical: &str, created: &str, event: St
     ]
 }
 
+#[cfg(feature = "collector")]
+pub(super) fn quiet_replies(shared: bool) -> Replies {
+    if shared {
+        shared_replies(vec![], vec![], vec![shared_configuration()], instance_metadata())
+    } else {
+        approved_database_replies("physical", "2020-01-01T05:00:00.6133333", db_event(1))
+    }
+}
+
 async fn profiled_database_record(physical: &str, created: &str, event: String) -> String {
     let mut request = db_request();
     request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);

@@ -253,6 +253,16 @@ fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<TelemetrySource> {
     open_traced(replies, req).0
 }
 
+/// The replies of a server without a replica.
+#[cfg(feature = "collector")]
+pub(in crate::registry::mssql) fn without_replicas(edition: i64) -> Vec<Reply> {
+    let families = match edition {
+        5 => vec![Ok(vec![])],
+        _ => vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![])],
+    };
+    complete(edition, families)
+}
+
 fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {
     open(complete(edition, data), &request())
 }
