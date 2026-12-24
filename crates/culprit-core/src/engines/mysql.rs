@@ -228,10 +228,6 @@ impl super::NativeSourceVocabulary for Mysql {
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
         culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
     }
-
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mysql_knowledge::redact::replica_statuses(role)
-    }
 }
 
 impl super::NativeReplication for Mysql {

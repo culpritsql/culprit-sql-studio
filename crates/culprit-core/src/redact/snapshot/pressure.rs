@@ -94,7 +94,7 @@ impl SnapshotShare<'_> {
             |native| &mut native.retention,
             culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE,
             culprit_model::message!("view.cleanup.invalid"),
-            |retention| retention.redact_for_sharing(database, self.profile.session_states()),
+            |retention| retention.redact_for_sharing(database),
         );
     }
 

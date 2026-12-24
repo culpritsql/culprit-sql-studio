@@ -24,8 +24,8 @@ use culprit_model::{
 use culprit_mssql_portable::{PROFILE, advice_fragments as sql};
 
 use super::{
-    AutomaticTuningOption, ForcedPlan, OPTION_STATES, PlanCommand, QueryHint, QueryStoreScope, RecommendedIndex,
-    TuningAdvice, TuningRecommendation, base_score, decision, declaration, metric, text_metric, verdict,
+    AutomaticTuningOption, ForcedPlan, PlanCommand, QueryHint, QueryStoreScope, RecommendedIndex, TuningAdvice,
+    TuningRecommendation, base_score, decision, declaration, metric, text_metric, verdict,
 };
 
 mod digest;
@@ -726,7 +726,7 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
     };
     let summary_message = culprit_model::message!(
         "check.tuning_advice.correction_not_running.summary",
-        actual = MessageValue::one_of(&plan.actual, OPTION_STATES),
+        actual = MessageValue::state_word(&plan.actual),
         reasoned = MessageValue::keyword(if plan.reason.is_some() { "yes" } else { "no" }),
         reason = reason_value.clone()
     );

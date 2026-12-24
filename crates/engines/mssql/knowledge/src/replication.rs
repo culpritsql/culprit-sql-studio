@@ -275,21 +275,8 @@ pub fn incident_measurement(
     Some(MeasurementScope::Database)
 }
 
-/// What `suspend_reason_desc` can give for a database that an availability group keeps.
-const SUSPEND_REASONS: &[&str] = &[
-    "SUSPEND_FROM_APPLY",
-    "SUSPEND_FROM_CAPTURE",
-    "SUSPEND_FROM_PARTNER",
-    "SUSPEND_FROM_REDO",
-    "SUSPEND_FROM_RESTART",
-    "SUSPEND_FROM_REVALIDATION",
-    "SUSPEND_FROM_UNDO",
-    "SUSPEND_FROM_USER",
-    "SUSPEND_FROM_XRF_UPDATE",
-];
-
 pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {
-    match reason.map(|reason| MessageValue::one_of(reason, SUSPEND_REASONS)) {
+    match reason.map(MessageValue::state_word) {
         Some(reason) => message!("incident.native.ag.reason", replica = replica, reason = reason),
         None => message!("incident.native.ag.suspended", replica = replica),
     }
@@ -302,6 +289,17 @@ pub fn movement_suspended_guidance() -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
+        let shown = |reason: &str| {
+            let title = movement_suspended_title("secondary", Some(reason));
+            title.shared(culprit_mssql_portable::PROFILE.grammar()).unwrap().render()
+        };
+        assert!(shown("SUSPEND_FROM_USER").contains("SUSPEND_FROM_USER"));
+        assert!(shown("SUSPEND_FROM_SEEDING").contains("SUSPEND_FROM_SEEDING"));
+        assert!(!shown("no row for 'alice'").contains("alice"));
+    }
 
     #[test]
     fn a_copys_seconds_are_measured_from_2016_and_in_azure() {

@@ -102,27 +102,9 @@ pub enum LogReuseBlocker {
     Other,
 }
 
-/// What `sys.databases` can give in `log_reuse_wait_desc`.
-const REUSE_WAITS: &[&str] = &[
-    "ACTIVE_BACKUP_OR_RESTORE",
-    "ACTIVE_TRANSACTION",
-    "AVAILABILITY_REPLICA",
-    "CHECKPOINT",
-    "DATABASE_MIRRORING",
-    "DATABASE_SNAPSHOT_CREATION",
-    "LOG_BACKUP",
-    "LOG_SCAN",
-    "NOTHING",
-    "OLDEST_PAGE",
-    "OTHER_TRANSIENT",
-    "REPLICATION",
-    "SLOG_SCAN",
-    "XTP_CHECKPOINT",
-];
-
 /// The reason as SQL Server names it.
 pub(super) fn reuse_wait(reason: &str) -> MessageValue {
-    MessageValue::one_of(reason, REUSE_WAITS)
+    MessageValue::state_word(reason)
 }
 
 impl LogReuseBlocker {

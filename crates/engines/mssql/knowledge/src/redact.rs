@@ -7,8 +7,7 @@ use crate::catalog::index_operations::contention::{
     history::{ContentionBaseline, EscalationBaseline},
 };
 use crate::query_store::compilation::baseline::CompilationBaseline;
-use culprit_model::redact::{ReplicaStatuses, redact_native_identity, redact_resource_identity};
-use culprit_model::resources::ReplicaRole;
+use culprit_model::redact::{redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
 use culprit_model::{Result, hide_secrets};
 use culprit_protocol::redact::redact_read_context;
@@ -53,27 +52,6 @@ const COUNTER_PROPERTIES: &[&str] = &[
 
 pub fn known_counter_property(name: &str) -> bool {
     COUNTER_PROPERTIES.contains(&name) || MSSQL_SCHEDULER_FIELDS.iter().any(|field| field.name == name)
-}
-
-pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
-    if role != ReplicaRole::Replica {
-        return ReplicaStatuses::default();
-    }
-    ReplicaStatuses {
-        states: &[
-            "NOT SYNCHRONIZING",
-            "SYNCHRONIZING",
-            "SYNCHRONIZED",
-            "REVERTING",
-            "INITIALIZING",
-            "PENDING",
-            "SEEDING",
-            "CATCH_UP",
-            "SUSPENDED",
-        ],
-        sync_modes: &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
-        wal_states: &[],
-    }
 }
 
 pub fn redact_availability_replica(sample: &mut AvailabilityReplicaSample) {

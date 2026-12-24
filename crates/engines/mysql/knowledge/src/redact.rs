@@ -1,7 +1,6 @@
 //! What a shared copy of MySQL's and MariaDB's own facts says.
 
-use culprit_model::redact::{ReplicaStatuses, redact_native_identity, redact_resource_identity};
-use culprit_model::resources::ReplicaRole;
+use culprit_model::redact::{redact_native_identity, redact_resource_identity};
 use culprit_model::{hide_secrets, message};
 use culprit_protocol::redact::FactShareDisposition;
 
@@ -12,14 +11,6 @@ use crate::reads::sources::SESSION_MEMORY;
 use crate::session_memory::SessionMemorySnapshot;
 
 const SESSION_MEMORY_SOURCE: &str = SESSION_MEMORY.name;
-
-pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
-    if role == ReplicaRole::ThisServer {
-        ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }
-    } else {
-        ReplicaStatuses::default()
-    }
-}
 
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.

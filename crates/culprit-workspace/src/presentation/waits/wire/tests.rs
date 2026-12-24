@@ -249,7 +249,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
 #[test]
 fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     use culprit_model::resources::{OpenTransaction, Replica, ReplicaRole};
-    let marker = "private-pressure-marker";
+    let marker = "private-pressure-marker 7";
     let name = "shown-pressure-name";
     let mut saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

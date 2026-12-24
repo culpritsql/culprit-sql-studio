@@ -1,16 +1,16 @@
 //! What a shared copy of a cleanup population says. It keeps the measured ages, their order and the ties.
 use super::{RetentionObservation, RetentionSnapshot};
-use culprit_model::{Result, hide_secrets, redact::keep_declared};
+use culprit_model::{Result, hide_secrets, redact::keep_state_word};
 use culprit_protocol::CollectionStop;
 
-fn redact_holder(holder: &mut RetentionObservation, transaction_states: &[&str]) {
+fn redact_holder(holder: &mut RetentionObservation) {
     hide_secrets([&mut holder.name, &mut holder.identity.id, &mut holder.source]);
     hide_secrets(holder.identity.qualifiers.values_mut());
     if let Some(client) = &mut holder.client {
         client.hide_secrets();
     }
     hide_secrets(&mut holder.database);
-    keep_declared(&mut holder.native_state, transaction_states);
+    keep_state_word(&mut holder.native_state);
     if let Some(session) = &mut holder.session {
         hide_secrets([&mut session.id, &mut session.generation]);
     }
@@ -28,12 +28,12 @@ fn redact_holder(holder: &mut RetentionObservation, transaction_states: &[&str])
 impl RetentionSnapshot {
     /// Refuse malformed reads on both sides of the projection. Native identity equality
     /// and the selected database must still describe the admitted cleanup population.
-    pub fn redact_for_sharing(mut self, selected: &str, transaction_states: &[&str]) -> Result<Self> {
+    pub fn redact_for_sharing(mut self, selected: &str) -> Result<Self> {
         if !self.is_valid() || !self.holders.iter().all(|holder| holder.fits_database_capture(selected)) {
             return Err(CollectionStop::InvalidPage.error());
         }
         for holder in &mut self.holders {
-            redact_holder(holder, transaction_states);
+            redact_holder(holder);
         }
         hide_secrets(self.sources.iter_mut().map(|source| &mut source.source));
         hide_secrets(&mut self.coverage.native_sources);

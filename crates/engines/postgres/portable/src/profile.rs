@@ -594,7 +594,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: family::SESSION_STATES,
     is_public_progress_phase: family::is_public_maintenance_phase,
     is_public_progress_phase_basis: is_public_postgres_progress_basis,
     is_public_progress_wait: family::is_public_progress_wait,

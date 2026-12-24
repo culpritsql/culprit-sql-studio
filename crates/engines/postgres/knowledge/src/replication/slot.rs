@@ -7,9 +7,6 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 
-/// What PostgreSQL gives in `invalidation_reason`.
-const INVALIDATION_REASONS: &[&str] = &["idle_timeout", "rows_removed", "wal_level_insufficient", "wal_removed"];
-
 pub(super) fn recorded_name<'a>(
     source: &str,
     identity: &NativeIdentity,
@@ -81,7 +78,7 @@ impl PostgresSlotLoss {
     }
 
     pub fn title(&self) -> Message {
-        match self.reason.as_deref().map(|reason| MessageValue::one_of(reason, INVALIDATION_REASONS)) {
+        match self.reason.as_deref().map(MessageValue::state_word) {
             Some(reason) => message!("incident.native.slot.reason", slot = self.slot.as_str(), reason = reason),
             None => message!("incident.native.slot.lost", slot = self.slot.as_str()),
         }
@@ -95,6 +92,18 @@ impl PostgresSlotLoss {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_copy_shows_why_a_later_postgres_gave_up_a_slot() {
+        let shown = |reason: &str| {
+            let loss = PostgresSlotLoss { slot: "ledger".into(), reason: Some(reason.into()), backend_start: None };
+            loss.title().shared(culprit_postgres_portable::PROFILE.grammar()).unwrap().render()
+        };
+        assert!(shown("wal_removed").contains("wal_removed"));
+        assert!(shown("subscriber_dropped").contains("subscriber_dropped"));
+        assert!(!shown("no row for 'alice'").contains("alice"));
+    }
+
     use culprit_model::native_counters::NativeCounterSet;
 
     #[test]

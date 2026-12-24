@@ -273,7 +273,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     storage_file_grouping: StorageFileGrouping::NamedFiles,
     connection_slot_uses_processes: None,
     session_wait_reports_lock_type: true,
-    session_states: &[],
     is_public_progress_phase: culprit_model::profile::no_public_progress_text,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: culprit_model::profile::no_public_progress_text,

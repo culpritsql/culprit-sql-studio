@@ -13,6 +13,15 @@ pub const REDACTED_PLACEHOLDER: &str = "[redacted]";
 /// here: a new field then stops the build until someone masks it or calls it public.
 pub fn public<T>(_: T) {}
 
+/// Whether a text can be what a server calls a state, such as `NOT SYNCHRONIZING` or `idle in transaction (aborted)`.
+/// There is no list of them, because a later version has new ones. A text with a quote, a number or another mark can
+/// carry a value from a query. Only ask this about a column that holds the server's own words, never about an error.
+pub fn is_state_word(text: &str) -> bool {
+    text.starts_with(char::is_alphabetic)
+        && text.chars().count() <= 64
+        && text.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '_' | '-' | '(' | ')'))
+}
+
 /// Roles of catalog arguments that name something, which a shared report shows. A role belongs to the declared name,
 /// independent of how a saved value is represented or rendered.
 pub fn names_something(role: &str) -> bool {

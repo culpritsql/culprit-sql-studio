@@ -301,6 +301,18 @@ mod tests {
     }
 
     #[test]
+    fn a_servers_state_is_shown_in_letters_only() {
+        for state in ["LOG_BACKUP", "NOT SYNCHRONIZING", "idle in transaction (aborted)", "confirmación asincrónica"]
+        {
+            assert_eq!(shown_reason(MessageValue::state_word(state)), state);
+        }
+        let long = "a".repeat(65);
+        for text in ["", "Duplicate entry 'alice'", "order 4711", "alice@example.com", "password=abc", "a, b", &long] {
+            assert_eq!(shown_reason(MessageValue::state_word(text)), REDACTED_PLACEHOLDER, "{text}");
+        }
+    }
+
+    #[test]
     fn an_argument_nobody_sorted_is_hidden() {
         assert_eq!(shown_argument("a_role_nobody_sorted", "alice", &TEST_GRAMMAR), None);
         assert_eq!(shown_argument("error", "duplicate key (alice)", &TEST_GRAMMAR), None);

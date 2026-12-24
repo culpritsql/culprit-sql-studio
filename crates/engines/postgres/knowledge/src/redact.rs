@@ -1,7 +1,6 @@
 //! What a shared copy of PostgreSQL's and TimescaleDB's own facts says.
 
-use culprit_model::redact::{ReplicaStatuses, redact_resource_identity};
-use culprit_model::resources::ReplicaRole;
+use culprit_model::redact::redact_resource_identity;
 use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
@@ -11,31 +10,6 @@ use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
 };
-
-pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
-    match role {
-        ReplicaRole::Slot => ReplicaStatuses {
-            states: &[],
-            sync_modes: &["logical", "physical"],
-            wal_states: &["reserved", "extended", "unreserved", "lost"],
-        },
-        ReplicaRole::Replica | ReplicaRole::ThisServer => ReplicaStatuses {
-            states: &[
-                "startup",
-                "catchup",
-                "streaming",
-                "backup",
-                "stopping",
-                "starting",
-                "waiting",
-                "restarting",
-                "stopped",
-            ],
-            sync_modes: &["async", "potential", "sync", "quorum"],
-            wal_states: &[],
-        },
-    }
-}
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.

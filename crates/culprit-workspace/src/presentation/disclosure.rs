@@ -713,7 +713,7 @@ mod tests {
             "not-a-time".into(),
         );
         progress.page_server_reads = Some("1".repeat(21));
-        progress.state = Some("CANARY_STATE".into());
+        progress.state = Some("CANARY_STATE 'alice'".into());
         progress.wait = Some("CANARY_WAIT".into());
         progress.phase = Some("CANARY_PHASE".into());
         progress.estimate = Some(StatementEstimate::Command { fraction: 0.5, basis: "CANARY_BASIS".into() });
@@ -745,11 +745,9 @@ mod tests {
             culprit_portable_roster::engine_ids::POSTGRES,
             kept_at.into(),
         );
-        cross_engine.state = Some("running".into());
         cross_engine.wait = Some("PAGEIOLATCH_SH".into());
         cross_engine.phase = Some("BACKUP DATABASE".into());
         query_progress(&mut cross_engine, pg_policy, &roster).unwrap();
-        assert_eq!(cross_engine.state.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(cross_engine.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(cross_engine.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
 
@@ -1150,11 +1148,11 @@ mod tests {
             "not-a-time".into(),
         );
         progress.statement = Some(sql.into());
-        progress.state = Some("CANARY_STATE".into());
+        progress.state = Some("CANARY_STATE 'alice'".into());
         query_progress(&mut progress, policy, &roster).unwrap();
         assert_eq!(progress.statement.as_deref(), Some(sql), "a grant for this engine keeps the progress statement");
         assert_eq!(progress.taken_at, "not-a-time");
-        assert_eq!(progress.state.as_deref(), Some("CANARY_STATE"));
+        assert_eq!(progress.state.as_deref(), Some("CANARY_STATE 'alice'"));
 
         let mut verification = Verification {
             connection: "shop".into(),

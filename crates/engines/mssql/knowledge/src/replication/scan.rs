@@ -129,3 +129,29 @@ impl ReplicationRead {
             .is_some()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How a replica commits is our own phrase, so a shared copy has to show it in every language.
+    #[test]
+    fn a_shared_copy_shows_how_a_replica_commits_in_every_language() {
+        let mut sample = GeoReplicationSample { role: Some(0), ..Default::default() };
+        sample.native_state = Some("SEEDING".into());
+        for language in culprit_model::i18n::languages() {
+            culprit_model::i18n::scope(&language.code, || {
+                let summary = sample.scan_summary().unwrap();
+                let mut shared = summary.clone();
+                culprit_model::redact::redact_replica_status(&mut shared, |_| None);
+                assert_eq!((shared.state, shared.sync), (summary.state, summary.sync), "{}", language.code);
+                for phrase in [
+                    culprit_model::t!("provider.mssql.replication.asynchronous_commit"),
+                    culprit_model::t!("provider.mssql.replication.synchronous_commit"),
+                ] {
+                    assert!(culprit_model::redact::is_state_word(&phrase), "{phrase}");
+                }
+            });
+        }
+    }
+}

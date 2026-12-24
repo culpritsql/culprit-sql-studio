@@ -59,9 +59,6 @@ fn parse_mssql_server_endpoint(server: &str) -> Option<(String, Option<u16>)> {
     (!host.is_empty()).then(|| (host.to_owned(), port))
 }
 
-const MSSQL_SESSION_STATES: &[&str] =
-    &["running", "suspended", "runnable", "sleeping", "background", "dormant", "pending", "rollback", "preconnect"];
-
 const MSSQL_PUBLIC_WAITS: &[&str] = &[
     "ASYNC_IO_COMPLETION",
     "ASYNC_NETWORK_IO",
@@ -592,7 +589,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
-    session_states: MSSQL_SESSION_STATES,
     is_public_progress_phase: culprit_model::profile::no_public_progress_text,
     is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
     is_public_progress_wait: is_public_mssql_progress_wait,

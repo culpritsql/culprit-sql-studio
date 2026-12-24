@@ -57,9 +57,9 @@ impl MessageKeyword {
     }
 }
 
-/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a setting is set to or what
-/// something is called. Only [`MessageValue::word`], [`MessageValue::one_of`], [`MessageValue::name`] and a setting's own
-/// value make one.
+/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
+/// what a setting is set to or what something is called. Only [`MessageValue::word`], [`MessageValue::one_of`],
+/// [`MessageValue::state_word`], [`MessageValue::name`] and a setting's own value make one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(transparent)]
 #[derive(crate::EngineOwners)]
@@ -404,7 +404,13 @@ impl MessageValue {
         Self::Word(MessageWord::setting(text))
     }
 
-    /// What the engine calls something, when it's one of the `known` words. Any other text can quote a value, so sharing
+    /// What the server calls a state or the reason of one, from a column that holds only such words. Any other text can
+    /// quote a value, so sharing hides it like an engine's message.
+    pub fn state_word(text: &str) -> Self {
+        if crate::redact::is_state_word(text) { Self::name(text) } else { Self::EngineError(text.to_owned()) }
+    }
+
+    /// What a plan calls something, when it's one of the `known` words. Any other text can quote a value, so sharing
     /// hides it like an engine's message.
     pub fn one_of(text: &str, known: &[&'static str]) -> Self {
         known

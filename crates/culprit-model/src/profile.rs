@@ -669,8 +669,6 @@ pub struct ReportingProfile {
     pub explain_aggregate_run_variation: bool,
     pub retains_statement_family_entries: bool,
     pub monitoring: MonitoringProfile,
-    /// Closed set of native session/transaction states safe to disclose for this engine.
-    pub session_states: &'static [&'static str],
     /// Whether a `QueryProgress::phase` string belongs to this engine's closed public phase vocabulary.
     pub is_public_progress_phase: fn(&str) -> bool,
     /// Whether a `QueryProgress::phase_basis` string belongs to this engine's closed public basis vocabulary.
@@ -1653,15 +1651,6 @@ impl Profile {
 
     pub fn reporting(&self) -> &'static ReportingProfile {
         self.reporting
-    }
-
-    pub fn session_states(&self) -> &'static [&'static str] {
-        self.reporting.session_states
-    }
-
-    pub fn is_public_session_state(&self, state: &str) -> bool {
-        let trimmed = state.trim();
-        !trimmed.is_empty() && self.reporting.session_states.contains(&trimmed)
     }
 
     pub fn is_public_progress_phase(&self, phase: &str) -> bool {

@@ -523,10 +523,6 @@ pub fn scoped_signal_label(_: &str, _: culprit_model::SignalScope) -> Option<cul
     None
 }
 
-/// Closed set of PostgreSQL and YSQL `pg_stat_activity.state` session/transaction states safe for disclosure.
-pub const SESSION_STATES: &[&str] =
-    &["active", "idle", "idle in transaction", "idle in transaction (aborted)", "fastpath function call", "disabled"];
-
 const PUBLIC_LOCK_EVENTS: &[&str] = &[
     "relation",
     "extend",

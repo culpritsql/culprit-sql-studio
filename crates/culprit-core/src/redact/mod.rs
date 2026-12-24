@@ -7,7 +7,7 @@
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::redact_reference;
+use culprit_model::redact::{is_state_word, redact_reference};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -55,8 +55,8 @@ fn admit_owner_progress_field(value: &mut Option<String>, allow: impl FnOnce(&st
     }
 }
 
-/// Validate `QueryProgress` `state`, `wait`, `phase`, and `phase_basis` strictly against the owner's declared
-/// session states, `wait_rules()`, and closed progress vocabularies.
+/// The state is the server's own word. A wait or a phase can name a file or a table, so both and the basis of the phase
+/// have to be in the owner's `wait_rules()` and closed progress vocabularies.
 pub fn redact_query_progress_fields(
     profile: &culprit_model::Profile,
     state: &mut Option<String>,
@@ -64,7 +64,7 @@ pub fn redact_query_progress_fields(
     phase: &mut Option<String>,
     phase_basis: &mut Option<String>,
 ) {
-    admit_owner_progress_field(state, |text| profile.is_public_session_state(text));
+    admit_owner_progress_field(state, is_state_word);
     admit_owner_progress_field(wait, |text| is_public_progress_wait(profile, text));
     admit_owner_progress_field(phase, |text| profile.is_public_progress_phase(text));
     admit_owner_progress_field(phase_basis, |text| profile.is_public_progress_phase_basis(text));

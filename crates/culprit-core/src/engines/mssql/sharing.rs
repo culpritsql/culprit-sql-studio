@@ -59,8 +59,4 @@ impl NativeSnapshotRedaction for Mssql {
     }
 }
 
-impl crate::engines::NativeSourceVocabulary for Mssql {
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mssql::redact::replica_statuses(role)
-    }
-}
+impl crate::engines::NativeSourceVocabulary for Mssql {}

@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 use crate::workload_advice::{
-    AutomaticTuningOption, OPTION_STATES,
+    AutomaticTuningOption,
     capture::TuningEvidence,
     originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation},
 };
@@ -125,8 +125,8 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
             message!("view.tuning.option.title", name = &value.name),
             message!(
                 "view.tuning.option.explanation",
-                desired = MessageValue::one_of(&value.desired, OPTION_STATES),
-                actual = MessageValue::one_of(&value.actual, OPTION_STATES),
+                desired = MessageValue::state_word(&value.desired),
+                actual = MessageValue::state_word(&value.actual),
                 has_reason = MessageValue::keyword(if value.reason.is_some() { "yes" } else { "no" }),
                 reason = value
                     .reason

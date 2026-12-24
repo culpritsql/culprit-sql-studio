@@ -15,19 +15,9 @@ use crate::{hide_secrets, without_secrets};
 /// Names what goes with the value that holds it, which masking code drops as a whole.
 pub fn withheld<T>(_: T) {}
 
-/// Only native statuses explicitly declared for a replica role can be shared.
-#[derive(Clone, Copy, Default)]
-pub struct ReplicaStatuses {
-    pub states: &'static [&'static str],
-    pub sync_modes: &'static [&'static str],
-    pub wal_states: &'static [&'static str],
-}
-
-/// Suppress unknown native vocabulary without changing the observation it accompanied.
-pub fn keep_declared(value: &mut Option<String>, names: &[&str]) {
-    if value.as_deref().is_some_and(|text| !names.contains(&text)) {
-        *value = None;
-    }
+/// Leave out a state that isn't one.
+pub fn keep_state_word(state: &mut Option<String>) {
+    state.take_if(|text| !is_state_word(text));
 }
 
 pub fn redact_identity(identity: &mut DatabaseIdentity) {
@@ -211,12 +201,11 @@ pub fn redact_pressure_signal(signal: &mut crate::resources::Signal, profile: &c
 
 pub fn redact_replica_status(
     replica: &mut crate::resources::Replica,
-    names: ReplicaStatuses,
     known_error: impl FnOnce(&str) -> Option<String>,
 ) {
-    keep_declared(&mut replica.state, names.states);
-    keep_declared(&mut replica.sync, names.sync_modes);
-    keep_declared(&mut replica.wal_status, names.wal_states);
+    for word in [&mut replica.state, &mut replica.sync, &mut replica.wal_status] {
+        keep_state_word(word);
+    }
     if let Some(error) = &mut replica.error {
         *error = known_error(error).unwrap_or_else(|| "…".into());
     }
@@ -228,18 +217,17 @@ pub fn redact_pressure(
     pressure: &mut crate::resources::Pressure,
     selected: &str,
     profile: &crate::Profile,
-    replica_statuses: impl Fn(crate::resources::ReplicaRole) -> ReplicaStatuses,
     known_error: impl Fn(&str) -> Option<String>,
 ) {
     pressure.redact_names(selected);
     if let Some(transaction) = &mut pressure.oldest_transaction {
-        keep_declared(&mut transaction.state, profile.session_states());
+        keep_state_word(&mut transaction.state);
     }
     for signal in &mut pressure.signals {
         redact_pressure_signal(signal, profile);
     }
     for replica in &mut pressure.replicas {
-        redact_replica_status(replica, replica_statuses(replica.role), &known_error);
+        redact_replica_status(replica, &known_error);
     }
 }
 

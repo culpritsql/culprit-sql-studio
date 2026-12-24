@@ -361,11 +361,7 @@ impl super::NativeScan for Postgres {
         }
     }
 }
-impl super::NativeSourceVocabulary for Postgres {
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_postgres_knowledge::redact::replica_statuses(role)
-    }
-}
+impl super::NativeSourceVocabulary for Postgres {}
 
 impl super::NativeReplication for Postgres {
     fn claims_view(&self, source: &str) -> bool {

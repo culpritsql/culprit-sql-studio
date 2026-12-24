@@ -82,6 +82,7 @@ fn original() -> SnapshotDraft {
     for index in 0..12 {
         second.identity.qualifiers.insert(format!("{PRIVATE}.key.{index}"), format!("{PRIVATE}.value.{index}"));
     }
+    second.native_state = Some("idle in a later version".into());
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.replicas = vec![Replica::new(PRIVATE, ReplicaRole::Slot), Replica::new(&spoof, ReplicaRole::Slot)];
     pressure.oldest_transaction =
@@ -134,7 +135,8 @@ fn shared_holders_keep_their_names_ties_and_references() {
     assert_eq!(holder.transactions_behind(CleanupHorizon::Data), Some(73482));
     assert_eq!(holder.age_seconds, Some(23.0));
     assert_eq!(holder.client, snapshot.pressure.unwrap().native.retention.unwrap().holders[0].client);
-    assert!(holder.native_state.is_none());
+    assert!(holder.native_state.is_none(), "it holds more than letters");
+    assert_eq!(read.holders[1].native_state.as_deref(), Some("idle in a later version"));
     assert_eq!(pressure.native.wait_counters.as_ref().unwrap().sources[0].source, holder.source);
     assert!(copy.sources.iter().any(|outcome| outcome.source.as_str() == holder.source));
     assert!(copy.notes.iter().any(|note| note.collector == holder.source));

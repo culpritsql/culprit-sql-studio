@@ -9,21 +9,14 @@ use culprit_model::resources::Replica;
 #[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
     let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-    let names = vocabulary.replica_statuses(replica.role);
-    culprit_model::redact::redact_replica_status(replica, names, |error| {
-        vocabulary.public_statement_error(profile, error)
-    });
+    culprit_model::redact::redact_replica_status(replica, |error| vocabulary.public_statement_error(profile, error));
 }
 
 pub(super) fn redact(pressure: &mut Pressure, selected: &str, profile: &Profile) {
     let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-    culprit_model::redact::redact_pressure(
-        pressure,
-        selected,
-        profile,
-        |role| vocabulary.replica_statuses(role),
-        |error| vocabulary.public_statement_error(profile, error),
-    );
+    culprit_model::redact::redact_pressure(pressure, selected, profile, |error| {
+        vocabulary.public_statement_error(profile, error)
+    });
 }
 
 #[cfg(test)]
@@ -76,51 +69,55 @@ mod tests {
         }
     }
 
-    #[test]
-    fn published_replica_states_require_the_native_owner_and_role() {
-        let roster = culprit_portable_roster::builtin_roster();
-        for owner in roster.engines() {
-            for role in [ReplicaRole::Replica, ReplicaRole::ThisServer, ReplicaRole::Slot] {
-                let mut replica = Replica::new("secondary", role);
-                replica.state = Some("SYNCHRONIZED".into());
-                replica.sync = Some("SYNCHRONOUS_COMMIT".into());
-                replica.wal_status = Some("reserved".into());
-                super::replica_status(&mut replica, owner.spec());
-                let expected = owner.id() == culprit_portable_roster::engine_ids::MSSQL && role == ReplicaRole::Replica;
-                assert_eq!(replica.state.is_some(), expected);
-                assert_eq!(replica.sync.is_some(), expected);
-                assert_eq!(
-                    replica.wal_status.is_some(),
-                    owner.id() == culprit_portable_roster::engine_ids::POSTGRES && role == ReplicaRole::Slot
-                );
-            }
-        }
+    /// The words of a replica as a shared copy shows them: its state, how it's in step, and what is kept for its slot.
+    fn shared_words(profile: &culprit_model::Profile, role: ReplicaRole, words: [&str; 3]) -> [Option<String>; 3] {
+        let [state, sync, wal_status] = words.map(|word| (!word.is_empty()).then(|| word.to_owned()));
+        let mut replica = Replica { state, sync, wal_status, ..Replica::new("secondary", role) };
+        super::replica_status(&mut replica, profile);
+        [replica.state, replica.sync, replica.wal_status]
+    }
+
+    fn assert_shown(profile: &culprit_model::Profile, role: ReplicaRole, words: [&str; 3]) {
+        assert_eq!(shared_words(profile, role, words).map(Option::unwrap_or_default), words, "{role:?}");
     }
 
     #[test]
-    fn published_replica_states_do_not_cross_engines_or_native_roles() {
-        use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+    fn a_shared_copy_shows_a_replication_state_of_a_later_postgres() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        assert_shown(profile, ReplicaRole::Replica, ["streaming", "quorum", ""]);
+        assert_shown(profile, ReplicaRole::Replica, ["flushing", "remote_apply", ""]);
+        assert_shown(profile, ReplicaRole::Slot, ["", "logical", "lost"]);
+        assert_shown(profile, ReplicaRole::Slot, ["", "failover", "archived"]);
+    }
 
+    #[test]
+    fn a_shared_copy_shows_a_replication_state_of_a_later_mysql() {
+        let profile = &culprit_mysql_portable::PROFILE;
+        assert_shown(profile, ReplicaRole::ThisServer, ["Connecting", "", ""]);
+        assert_shown(profile, ReplicaRole::ThisServer, ["Preparing", "", ""]);
+    }
+
+    #[test]
+    fn a_shared_copy_shows_a_replication_state_of_a_later_sql_server() {
+        let profile = &culprit_mssql_portable::PROFILE;
+        assert_shown(profile, ReplicaRole::Replica, ["NOT SYNCHRONIZING", "CONFIGURATION_ONLY", ""]);
+        assert_shown(profile, ReplicaRole::Replica, ["RESUMING", "asynchronous commit", ""]);
+        // The other side of a geo link.
+        assert_shown(profile, ReplicaRole::ThisServer, ["CATCH_UP", "asynchronous", ""]);
+    }
+
+    #[test]
+    fn a_shared_replica_hides_its_error_and_a_state_that_can_carry_a_value() {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
             for role in [ReplicaRole::Replica, ReplicaRole::ThisServer, ReplicaRole::Slot] {
-                let mut replica = Replica::new("secondary", role);
-                replica.state = Some("Connecting".into());
-                replica.sync = Some("physical".into());
-                replica.wal_status = Some("private-status".into());
+                let words = ["Duplicate entry 'alice'", "order 4711", "alice@example.com"];
+                assert_eq!(shared_words(owner.spec(), role, words), [None, None, None], "{} {role:?}", owner.id());
+                // An error stays hidden also when it's written in letters only.
+                let mut replica =
+                    Replica { error: Some("cannot apply the row of alice".into()), ..Replica::new("secondary", role) };
                 super::replica_status(&mut replica, owner.spec());
-                let mysql_receiver = owner.id() == MYSQL && role == ReplicaRole::ThisServer;
-                let postgres_slot = owner.id() == POSTGRES && role == ReplicaRole::Slot;
-                assert_eq!(replica.state.as_deref(), mysql_receiver.then_some("Connecting"));
-                assert_eq!(replica.sync.as_deref(), postgres_slot.then_some("physical"));
-                assert_eq!(replica.wal_status, None);
-
-                replica.state = Some("streaming".into());
-                replica.sync = Some("sync".into());
-                super::replica_status(&mut replica, owner.spec());
-                let streaming = owner.id() == POSTGRES && role != ReplicaRole::Slot;
-                assert_eq!(replica.state.as_deref(), streaming.then_some("streaming"));
-                assert_eq!(replica.sync.as_deref(), streaming.then_some("sync"));
+                assert_eq!(replica.error.as_deref(), Some("…"), "{} {role:?}", owner.id());
             }
         }
     }
@@ -212,9 +209,9 @@ mod tests {
     }
 
     #[test]
-    fn yugabyte_oldest_transaction_state_survives_redaction_and_rejects_foreign_states() {
+    fn yugabyte_shows_the_state_of_its_oldest_transaction_and_hides_a_value_in_it() {
         let profile = &culprit_yugabyte_portable::PROFILE;
-        for state in ["active", "idle", "idle in transaction", "idle in transaction (aborted)"] {
+        for state in ["active", "idle", "idle in transaction", "idle in transaction (aborted)", "waiting for a node"] {
             let mut p = Pressure {
                 oldest_transaction: Some(OpenTransaction {
                     session: "42".into(),
@@ -229,20 +226,20 @@ mod tests {
             assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some(state), "{state}");
         }
 
-        let mut foreign = Pressure {
+        let mut value = Pressure {
             oldest_transaction: Some(OpenTransaction {
                 session: "42".into(),
-                state: Some("running".into()),
+                state: Some("name = 'alice'".into()),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        super::redact(&mut foreign, "selected", profile);
-        assert_eq!(foreign.oldest_transaction.as_ref().unwrap().state, None);
+        super::redact(&mut value, "selected", profile);
+        assert_eq!(value.oldest_transaction.as_ref().unwrap().state, None);
     }
 
     #[test]
-    fn query_progress_redaction_enforces_per_engine_vocabularies_and_blocks_identifier_smuggling() {
+    fn query_progress_shows_the_servers_state_and_only_the_waits_and_phases_its_engine_knows() {
         use crate::redact::redact_query_progress_fields;
 
         let pg = &culprit_postgres_portable::PROFILE;
@@ -261,30 +258,28 @@ mod tests {
         assert_eq!(pg_phase.as_deref(), Some("VACUUM: scanning heap"));
         assert_eq!(pg_basis.as_deref(), Some(expected_pg_basis.as_str()));
 
-        // MSSQL state, wait, and phase cannot be smuggled through a PostgreSQL QueryProgress.
-        let mut smuggled_state = Some("running".to_owned());
+        // A state is shown without a list. MSSQL wait and phase cannot be smuggled through a PostgreSQL QueryProgress.
+        let mut later_state = Some("waiting for replay".to_owned());
         let mut smuggled_wait = Some("PAGEIOLATCH_SH".to_owned());
         let mut smuggled_phase = Some("BACKUP DATABASE".to_owned());
         let mut smuggled_basis = Some("estimated_completion_time".to_owned());
         redact_query_progress_fields(
             pg,
-            &mut smuggled_state,
+            &mut later_state,
             &mut smuggled_wait,
             &mut smuggled_phase,
             &mut smuggled_basis,
         );
-        assert_eq!(smuggled_state.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(later_state.as_deref(), Some("waiting for replay"));
         assert_eq!(smuggled_wait.as_deref(), Some(REDACTED_PLACEHOLDER));
         assert_eq!(smuggled_phase.as_deref(), Some(REDACTED_PLACEHOLDER));
         assert_eq!(smuggled_basis.as_deref(), Some(REDACTED_PLACEHOLDER));
 
-        // PostgreSQL state, wait, and phase cannot be smuggled through an MSSQL QueryProgress.
-        let mut rev_state = Some("active".to_owned());
+        // PostgreSQL wait and phase cannot be smuggled through an MSSQL QueryProgress.
         let mut rev_wait = Some("Client: ClientWrite".to_owned());
         let mut rev_phase = Some("VACUUM: scanning heap".to_owned());
         let mut rev_basis = Some("heap blocks".to_owned());
-        redact_query_progress_fields(mssql, &mut rev_state, &mut rev_wait, &mut rev_phase, &mut rev_basis);
-        assert_eq!(rev_state.as_deref(), Some(REDACTED_PLACEHOLDER));
+        redact_query_progress_fields(mssql, &mut None, &mut rev_wait, &mut rev_phase, &mut rev_basis);
         assert_eq!(rev_wait.as_deref(), Some(REDACTED_PLACEHOLDER));
         assert_eq!(rev_phase.as_deref(), Some(REDACTED_PLACEHOLDER));
         assert_eq!(rev_basis.as_deref(), Some(REDACTED_PLACEHOLDER));
@@ -295,11 +290,12 @@ mod tests {
             (mssql, "LATCH_secret_db_orders", "BACKUP DATABASE secret_db"),
             (mysql, "wait/io/file/secret_db/orders.ibd", "stage/sql/SELECT * FROM secret_db.orders"),
         ] {
-            let mut state = None;
+            let mut state = Some(format!("{bad_phase}: 7"));
             let mut wait = Some(bad_wait.to_owned());
             let mut phase = Some(bad_phase.to_owned());
             let mut basis = Some("secret_db.orders".to_owned());
             redact_query_progress_fields(profile, &mut state, &mut wait, &mut phase, &mut basis);
+            assert_eq!(state.as_deref(), Some(REDACTED_PLACEHOLDER), "{} state", profile.id);
             assert_eq!(wait.as_deref(), Some(REDACTED_PLACEHOLDER), "{} wait {bad_wait}", profile.id);
             assert_eq!(phase.as_deref(), Some(REDACTED_PLACEHOLDER), "{} phase {bad_phase}", profile.id);
             assert_eq!(basis.as_deref(), Some(REDACTED_PLACEHOLDER), "{} basis", profile.id);
