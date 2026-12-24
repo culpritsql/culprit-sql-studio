@@ -2,7 +2,7 @@
 //! Catalog decisions and reversible SQL are shared with the diagnoses that supply the links.
 use super::same_table;
 use crate::indexes::catalog::{CatalogReview, IndexFinding, SearchIndex};
-use culprit_check_kit::index_findings::links::CatalogLinks;
+use culprit_check_kit::{counter_period::CounterPeriod, index_findings::links::CatalogLinks};
 use culprit_model::reports::advice::{CleanupKind, IndexCandidate, IndexCleanup};
 use culprit_model::{AdviceSql, IndexState, ServerInfo, format, t};
 use std::collections::HashSet;
@@ -24,6 +24,8 @@ pub fn index_cleanups<'a>(
     // Beside the reason, because some readers get no caveats.
     let look_elsewhere =
         |reason: String| [reason].into_iter().chain(catalog.usage.elsewhere(1)).collect::<Vec<_>>().join(" ");
+    let own_period =
+        |row: &SearchIndex<'_>| CounterPeriod::of_index(row.index, catalog.taken_at, catalog.usage.watched_days);
     let drop_sql =
         |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.index.schema.as_str(), row.index.table.as_str()));
     let mut cleanups = Vec::new();
@@ -36,7 +38,9 @@ pub fn index_cleanups<'a>(
         // the read history of a younger index or one without measured counters.
         let keeper_unused = catalog.usage.proves_unused(other.index, catalog.taken_at);
         let both_unused = keeper_unused && catalog.usage.proves_unused(row.index, catalog.taken_at);
-        let (kind, reason) = covered_reason(exact, both_unused, since, other.index.name.as_str());
+        let own = own_period(row).map(CounterPeriod::say);
+        let (kind, reason) =
+            covered_reason(exact, both_unused, own.as_deref().unwrap_or(since), other.index.name.as_str());
         let caveats = if kind == CleanupKind::Prefix {
             vec![t!("view.advisor.cleanup.prefix_caveat", index = row.index.name.as_str())]
         } else {
@@ -81,14 +85,16 @@ pub fn index_cleanups<'a>(
             continue;
         }
         let table_name = format!("{}.{}", row.index.schema.as_str(), row.index.table.as_str());
+        let own = own_period(row).map(|period| catalog.usage.say(&period.say()));
+        let unread_since = own.as_ref().unwrap_or(&unread_since);
         let reason = match row.index.writes.filter(|writes| *writes > 0.0) {
             Some(writes) => t!(
                 "view.advisor.cleanup.unused_maintained",
-                since = &unread_since,
+                since = unread_since,
                 writes = format::count(writes),
                 table = &table_name
             ),
-            None => t!("view.advisor.cleanup.unused", since = &unread_since, table = &table_name),
+            None => t!("view.advisor.cleanup.unused", since = unread_since, table = &table_name),
         };
         let backs = catalog
             .backing_foreign_key(position)

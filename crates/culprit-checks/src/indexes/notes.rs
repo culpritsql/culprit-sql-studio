@@ -2,7 +2,8 @@
 //! the app states the checks' evidence instead of judging the counters itself (`Summary::index_notes`,
 //! `Summary::foreign_key_indexes`).
 
-use super::catalog::{CatalogReview, IndexFinding};
+use super::catalog::{CatalogReview, IndexFinding, too_new};
+use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 use culprit_model::i18n::{self, Arg, CatalogKey};
@@ -99,8 +100,9 @@ fn unread(
     if catalog.usage.scope.is_none() {
         return Some(t!("view.index_notes.incomplete_read_members"));
     }
-    let since = catalog.usage.say(since);
     let row = &catalog.rows[position];
+    let own = CounterPeriod::of_index(row.index, catalog.taken_at, catalog.usage.watched_days);
+    let since = catalog.usage.say(&own.map_or_else(|| since.to_owned(), CounterPeriod::say));
     let backing = catalog.backing_foreign_key(position);
     if unused {
         return Some(match backing {
@@ -131,10 +133,17 @@ fn unread(
     if row.index.is_unique {
         return Some(t!("view.index_notes.unique", since = since));
     }
+    if row.index.is_exclusion {
+        return Some(t!("view.index_notes.exclusion", since = since));
+    }
     if covered || catalog.usage.unread(row.index, catalog.taken_at) {
         return None;
     }
-    Some(if super::catalog::too_new(row.index, catalog.taken_at) {
+    // The date of all counters says nothing about the age of one index.
+    let all_restarted = own.is_none()
+        && row.index.created_at_latest == row.index.counters_since
+        && !catalog.profile.per_node_index_usage_resets();
+    Some(if too_new(row.index, catalog.taken_at) && !all_restarted {
         match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),
             None => t!("view.index_notes.new"),

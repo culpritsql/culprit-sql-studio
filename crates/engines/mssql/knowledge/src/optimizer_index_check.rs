@@ -96,11 +96,13 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
     }
 
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        let context = RequestWords {
-            workload: self.inputs.catalog.base().fields().workload.as_ref(),
-            taken_at: self.inputs.catalog.base().fields().taken_at.as_str(),
-            window: self.inputs.catalog.reading(),
-        };
+        let fields = self.inputs.catalog.base().fields();
+        let (workload, taken_at) = (fields.workload.as_ref(), fields.taken_at.as_str());
+        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
+        // The requests have counters of their own, which the start of the index usage counters doesn't date.
+        let profile = self.server.engine().spec();
+        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, taken_at, profile);
+        let context = RequestWords { workload, taken_at, window };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);

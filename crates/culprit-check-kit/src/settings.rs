@@ -209,16 +209,6 @@ pub fn counters_measure_a_day<P, C, V, W>(
     per_day_is_measured(days) && !statement_counters_may_have_reset(server, workload, profile)
 }
 
-pub fn since_phrase<P, C, V, W>(
-    server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W>>,
-    uptime_hours: Option<f64>,
-    taken_at: &str,
-    profile: &Profile,
-) -> String {
-    CounterClock::observed(server, workload, uptime_hours, taken_at, profile).words()
-}
-
 /// "since SQL Server started 3 days ago". `opening` starts a sentence with it.
 pub fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
     match (hours, opening) {

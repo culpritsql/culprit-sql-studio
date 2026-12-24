@@ -115,7 +115,7 @@ impl<'a> AdmittedCatalog<'a> {
             base,
             review: Arc::new(review),
             server: culprit_model::ResolvedServer::open(&fields.server, scan.engine())?,
-            reading: CounterWindow::on_scan(scan),
+            reading: CounterWindow::on_scan(scan).of_index_usage(facts.usage.watched_days),
             complete: workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &fields.sources)),
             available: facts.catalog_available,
         })
@@ -285,7 +285,8 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         wider,
                         catalog.backing_foreign_key(a),
                         catalog.usage,
-                        reading.period,
+                        CounterPeriod::of_index(index, catalog.taken_at, catalog.usage.watched_days)
+                            .unwrap_or(reading.period),
                         unread_cleanup(a),
                     ))
                     .map_case(CatalogCase::Overlapping)

@@ -40,7 +40,7 @@ pub(super) fn index_advice_with(
         findings: &report.findings,
         workload: s.workload.as_ref(),
         sources: &s.sources,
-        reading: diagnosis::counter_reading(s, engine),
+        reading: diagnosis::index_usage_reading(s, engine),
     };
     let native = crate::native_spec(engine.resolved()).catalog();
     IndexAdvice::worded(|| advisor().compose(candidates(), |links| native.optimizer_candidates(source, plans, links)))

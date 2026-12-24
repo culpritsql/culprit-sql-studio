@@ -1,7 +1,8 @@
 //! Wording for a measured counter period and its established reset source.
 
+use culprit_model::catalog::IndexStat;
 use culprit_model::i18n::{CatalogKey, Message};
-use culprit_model::{EngineOwners, format, t};
+use culprit_model::{EngineOwners, format, key, t};
 
 /// The measured rate window and the source-specific reset policy for a set of counters.
 #[derive(Clone, Copy, EngineOwners)]
@@ -23,6 +24,15 @@ impl CounterWindow {
             fields.taken_at.as_str(),
             scan.engine().spec(),
         )
+    }
+
+    /// The window of the index usage counters. Where the scan has no clock for all counters, they bring their own
+    /// (`settings::watched_days`). It started no later than that, so it's the denominator of no rate.
+    pub fn of_index_usage(mut self, watched_days: Option<f64>) -> Self {
+        if watched_days.is_some() && self.period.start == key!("support.since.unknown") {
+            self.period = CounterPeriod { start: key!("support.since.counted"), days: watched_days };
+        }
+        self
     }
 
     pub fn how_many(self, total: f64, days: f64, noun: &str) -> String {
@@ -55,6 +65,13 @@ pub struct CounterPeriod {
 }
 
 impl CounterPeriod {
+    /// How long one index has been counted, where that is shorter than the scan's period: it may be newer than the
+    /// counters, or its own may have started over.
+    pub fn of_index(index: &IndexStat, taken_at: &str, watched_days: Option<f64>) -> Option<Self> {
+        let age = crate::index_findings::age_days(index, taken_at)?;
+        (age < watched_days?).then_some(Self { start: key!("support.since.own"), days: Some(age) })
+    }
+
     pub fn say(self) -> String {
         let since = Message::catalog(self.start, &[]).render();
         match self.days {

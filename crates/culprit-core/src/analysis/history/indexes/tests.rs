@@ -13,6 +13,8 @@ use culprit_model::{
 };
 use std::cell::RefCell;
 
+mod counted;
+
 const INDEX: &str = "ix_probe";
 
 /// Saved scans by how many hours ago they were taken, and which of them were read.

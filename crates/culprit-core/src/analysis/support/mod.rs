@@ -202,13 +202,7 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_model::Profile) ->
 }
 
 pub fn since_phrase_in(snapshot: &Snapshot, engine: culprit_model::engine_access::EngineAccess) -> String {
-    culprit_check_kit::settings::since_phrase(
-        &snapshot.server,
-        snapshot.workload.as_ref(),
-        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
-        &snapshot.taken_at,
-        engine.profile(),
-    )
+    super::indexes::diagnosis::index_usage_reading(snapshot, engine).period.say()
 }
 
 #[cfg(test)]

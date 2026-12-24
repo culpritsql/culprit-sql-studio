@@ -46,6 +46,13 @@ pub(crate) fn counter_reading(
     )
 }
 
+pub(crate) fn index_usage_reading(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+) -> culprit_check_kit::counter_period::CounterWindow {
+    counter_reading(snapshot, access).of_index_usage(usage(snapshot, access.profile()).watched_days)
+}
+
 pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
     let snapshot = source.wire();
     Ok(culprit_model::SectionProvenance {

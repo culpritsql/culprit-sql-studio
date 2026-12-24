@@ -678,7 +678,9 @@ fn drop_index_advice<'s>(
     let disable_sql = (input.optimizer.catalog.all_read_members() && input.can_change_index(&ix.schema, &ix.table))
         .then(|| disable_sql(input.server, r, existing))
         .flatten();
-    Some(DropIndex { r, ix, existing, disable_sql, period: input.optimizer.catalog.reading().period })
+    let period = input.optimizer.catalog.reading().period;
+    let period = CounterPeriod::of_index(existing, input.fields.taken_at.as_str(), period.days).unwrap_or(period);
+    Some(DropIndex { r, ix, existing, disable_sql, period })
 }
 
 pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
