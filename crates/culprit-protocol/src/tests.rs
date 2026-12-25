@@ -405,6 +405,9 @@ fn export_protocol_declarations() {
     request_work::FocusedRequestResult::<()>::export(&config).unwrap();
     activity::ActivityWait::<()>::export(&config).unwrap();
     activity::ActivityCounters::export(&config).unwrap();
+    activity::RequestCode::export(&config).unwrap();
+    activity::CodeIdentity::export(&config).unwrap();
+    activity::CodeContent::export(&config).unwrap();
     activity::RequestResourceCounters::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();
     LocalResourceReadScope::export(&config).unwrap();
