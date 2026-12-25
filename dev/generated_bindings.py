@@ -491,7 +491,7 @@ def binding_owners():
 
             QueueKind QueueSample
 
-            MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
+            MssqlRequestExecution MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
