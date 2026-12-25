@@ -614,7 +614,7 @@ def verify(image, provider_test, question_test, cli):
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
-                subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                subprocess.run([provider_test, "--ignored", "--exact", "tests::disposable_http_source", "--nocapture"], env=env, check=True)
                 db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
                 # It's asked whether its own read has ended.
                 db.run("GRANT SELECT ON system.* TO other_reader")
@@ -642,9 +642,9 @@ def verify(image, provider_test, question_test, cli):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
-    parser.add_argument("--provider-test", help="The compiled culprit-workspace library tests. Without it, they are built first")
+    parser.add_argument("--provider-test", help="The compiled culprit-clickhouse-host library tests. Without it, they are built first")
     parser.add_argument("--question-test", help="The compiled culprit-clickhouse-provider library tests")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
-    verify(args.image, args.provider_test or test_binary("culprit-workspace"),
+    verify(args.image, args.provider_test or test_binary("culprit-clickhouse-host"),
            args.question_test or test_binary("culprit-clickhouse-provider"), args.cli)

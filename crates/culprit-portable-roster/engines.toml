@@ -184,6 +184,7 @@ presentation_rank = 5
 comparison_rank = 0
 sql_syntax = "clickhouse"
 products = ["clickhouse"]
+host = true
 
 [engines.knowledge]
 package = "culprit-clickhouse-knowledge"

@@ -4,4 +4,6 @@ use super::Declare;
 pub(super) const HOSTS: &[Declare] = &[
     #[cfg(feature = "sqlite")]
     culprit_sqlite_host::declaration,
+    #[cfg(feature = "clickhouse")]
+    culprit_clickhouse_host::declaration,
 ];

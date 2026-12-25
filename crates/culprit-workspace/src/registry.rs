@@ -1,8 +1,6 @@
 //! Maps an engine to its provider. A new engine is a package `culprit-<engine>-host`, a line in engines.toml and a Cargo
 //! feature with the engine's tag.
 
-#[cfg(feature = "clickhouse")]
-mod clickhouse;
 mod hosts;
 #[cfg(feature = "mssql")]
 pub(crate) mod mssql;
@@ -22,23 +20,11 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(any(
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "clickhouse"
-))]
+#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql"))]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
 use culprit_provider_contract::ProviderDeclaration;
-#[cfg(any(
-    feature = "mssql",
-    feature = "postgres",
-    feature = "yugabyte",
-    feature = "mysql",
-    feature = "clickhouse"
-))]
+#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte", feature = "mysql"))]
 use std::sync::Arc;
 
 /// What the package of an engine's adapter says about itself.
@@ -53,8 +39,6 @@ const INSTALLED: &[Installed] = &[
     (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
     #[cfg(feature = "postgres")]
     (engine_ids::POSTGRES, culprit_postgres_provider::recipes::DECLARED_READS, postgres_registration),
-    #[cfg(feature = "clickhouse")]
-    (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::DECLARED_READS, clickhouse_registration),
     #[cfg(feature = "yugabyte")]
     (engine_ids::YUGABYTE, culprit_yugabyte_provider::recipes::DECLARED_READS, yugabyte_registration),
     #[cfg(feature = "mysql")]
@@ -183,22 +167,6 @@ fn yugabyte_registration() -> Result<ProviderRegistration> {
     )
 }
 
-#[cfg(feature = "clickhouse")]
-fn clickhouse_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::CLICKHOUSE,
-        Arc::new(|spec, context| Ok(Box::new(clickhouse::ClickHouseBinding::open(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        clickhouse::recipes::telemetry_recipes(),
-    )?
-    .with_builtin_safety(
-        culprit_clickhouse_provider::component_version(),
-        Arc::new(clickhouse::recipes::verify_builtin_safety),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(clickhouse::recipes::telemetry_profile_selectors())?;
-    Ok(registration)
-}
 #[cfg(feature = "mysql")]
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
@@ -394,8 +362,6 @@ mod tests {
     fn every_builtin_registration_uses_its_own_native_dispatch_catalog() {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
         let catalogs: &[(EngineId, Catalog)] = &[
-            #[cfg(feature = "clickhouse")]
-            (engine_ids::CLICKHOUSE, clickhouse::recipes::telemetry_recipes),
             #[cfg(feature = "mssql")]
             (engine_ids::MSSQL, mssql::recipes::declarations),
             #[cfg(feature = "postgres")]
@@ -412,9 +378,10 @@ mod tests {
 
     #[cfg(feature = "collector")]
     fn profile_selectors(engine: &EngineId) -> Vec<culprit_core::telemetry::RecipeSelector> {
+        if let Some(declaration) = declared(engine) {
+            return declaration.profile_selectors;
+        }
         match engine.as_str() {
-            #[cfg(feature = "clickhouse")]
-            "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
             #[cfg(feature = "postgres")]
             "postgres" => postgres::recipes::profile_selectors(),
             #[cfg(feature = "mssql")]

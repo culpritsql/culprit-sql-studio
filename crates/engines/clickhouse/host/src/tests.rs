@@ -17,10 +17,15 @@ use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, conne
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::{SourceProfileAdmission, TelemetryRequest};
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
+use culprit_provider_contract::{ProviderReadObservation, SourceProfileAdmission, TelemetryRequest};
+
+fn open(spec: &ConnectionSpec) -> Result<ClickHouseBinding> {
+    let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE)?;
+    ClickHouseBinding::open(spec, owner, ProviderReadContext::unobserved())
+}
 
 /// `system.processes` has no column about locks, so no chain in this read means that nobody asked.
 #[test]
@@ -47,7 +52,7 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
         database: Some("sales".into()),
         ..Default::default()
     };
-    let provider = ClickHouseBinding::open(&connection, ProviderReadContext::unobserved()).unwrap();
+    let provider = open(&connection).unwrap();
     for (declared, descriptor) in declared_recipes().zip(&descriptors) {
         let mut subject = CollectionSubject::Database;
         let selection = match declared.kind {
@@ -118,7 +123,7 @@ async fn disposable_http_source() {
     };
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
-    let restricted = ClickHouseBinding::open(&restricted_spec, ProviderReadContext::unobserved()).unwrap();
+    let restricted = open(&restricted_spec).unwrap();
     let catalog_only = restricted
         .acquire("restricted", &SnapshotOptions::default())
         .await
@@ -133,7 +138,7 @@ async fn disposable_http_source() {
     assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
     assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
-    let provider = ClickHouseBinding::open(&spec, ProviderReadContext::unobserved()).unwrap();
+    let provider = open(&spec).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
     let snapshot = provider
         .acquire("test", &SnapshotOptions::default())
@@ -473,8 +478,7 @@ async fn verify_interrupted_read(spec: &ConnectionSpec) {
         .await
         .unwrap_or_else(|_| panic!("never saw {expected:?} endless statements"));
     }
-    let open = || ClickHouseBinding::open(spec, ProviderReadContext::unobserved()).unwrap();
-    let (interrupted, watching) = (open(), open());
+    let (interrupted, watching) = (open(spec).unwrap(), open(spec).unwrap());
     let leave = async {
         let endless = interrupted.run("SELECT sum(cityHash64(number)) FROM system.numbers", 1);
         tokio::select! {
@@ -488,12 +492,11 @@ async fn verify_interrupted_read(spec: &ConnectionSpec) {
     // Nobody waited for the proof, so only a new provider may ask again.
     assert_eq!(interrupted.source_shutdown(), SourceShutdown::Unconfirmed);
     assert!(interrupted.probe().await.is_err());
-    assert!(open().probe().await.is_ok());
+    assert!(open(spec).unwrap().probe().await.is_ok());
 }
 
 #[test]
 fn statement_observer_preserves_settlement_and_abandonment() {
-    use crate::ProviderReadObservation;
     use culprit_protocol::provider_observation::ProviderSetupAccounting;
     use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
 

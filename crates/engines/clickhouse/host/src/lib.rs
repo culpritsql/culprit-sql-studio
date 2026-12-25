@@ -1,9 +1,10 @@
 //! Bind the driver's settled native replies to the host's provider interface.
 mod capture;
-pub(super) mod recipes;
+mod recipes;
+#[cfg(test)]
+mod tests;
 use std::sync::Arc;
 
-use crate::{Provider, ProviderReadContext, ProviderReads, TelemetryProvider};
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, LiveProcessesRead, component_version};
 use culprit_core::{LiveState, QueryStat, SnapshotAcquisition};
@@ -24,13 +25,31 @@ use culprit_portable_roster::{ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
     Session, SessionResourceUsage, SessionStatementContext, SourceShutdown, connection::ConnectionSpec,
 };
+use culprit_provider_contract::{
+    BuiltinSafety, Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads,
+    TelemetryProvider,
+};
 use culprit_read::{StatementObserver, StatementSettlement};
 
-pub(super) struct ClickHouseBinding(ClickHouseProvider);
+pub fn declaration() -> ProviderDeclaration {
+    ProviderDeclaration {
+        engine: culprit_portable_roster::engine_ids::CLICKHOUSE,
+        reads: culprit_clickhouse_provider::DECLARED_READS,
+        construction: ProviderConstructionPolicy::DeferredNativeWork,
+        open: |spec, owner, context| Ok(Box::new(ClickHouseBinding::open(spec, owner, context)?)),
+        recipes: recipes::telemetry_recipes(),
+        builtin_safety: Some(BuiltinSafety {
+            component: component_version(),
+            verifier: Arc::new(recipes::verify_builtin_safety),
+        }),
+        profile_selectors: recipes::telemetry_profile_selectors(),
+    }
+}
+
+struct ClickHouseBinding(ClickHouseProvider);
 
 impl ClickHouseBinding {
-    pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::CLICKHOUSE)?;
+    fn open(spec: &ConnectionSpec, owner: Engine, context: ProviderReadContext) -> Result<Self> {
         let observer =
             context.is_observed().then(|| -> Arc<dyn StatementObserver> { Arc::new(ReadObservation(context.clone())) });
         let driver = ClickHouseProvider::new_in(spec, owner, observer)?;
@@ -204,6 +223,3 @@ fn bind_plan(owner: Engine, portable: PortablePlan, native: Option<ClickHousePla
         scope,
     )
 }
-
-#[cfg(test)]
-mod tests;

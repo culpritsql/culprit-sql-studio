@@ -10,7 +10,7 @@ use culprit_protocol::recipes::RecipeSubject;
 
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 
-pub(in crate::registry) fn telemetry_recipes() -> Vec<RecipeDescriptor> {
+pub(super) fn telemetry_recipes() -> Vec<RecipeDescriptor> {
     declared_recipes()
         .map(|declared| {
             let (purpose, selector, subject) = match declared.kind {
@@ -62,11 +62,10 @@ fn policy(recipe: &RecipeDescriptor, templates_sha256: String) -> BuiltinRecipeS
         templates_sha256,
     )
 }
-pub(in crate::registry) fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
+pub(super) fn verify_builtin_safety(policy: &BuiltinRecipeSafety) -> Result<bool> {
     Ok(policy.is_registered_in(&telemetry_recipes()))
 }
-#[cfg(feature = "collector")]
-pub(in crate::registry) fn telemetry_profile_selectors() -> Vec<RecipeSelector> {
+pub(super) fn telemetry_profile_selectors() -> Vec<RecipeSelector> {
     vec![
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
         RecipeSelector::Collection(TelemetryCollection::Activity),

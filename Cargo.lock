@@ -1164,6 +1164,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-clickhouse-host"
+version = "0.7.3"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "culprit-clickhouse-knowledge",
+ "culprit-clickhouse-portable",
+ "culprit-clickhouse-provider",
+ "culprit-core",
+ "culprit-model",
+ "culprit-plans",
+ "culprit-portable-roster",
+ "culprit-protocol",
+ "culprit-provider-contract",
+ "culprit-read",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-clickhouse-knowledge"
 version = "0.7.3"
 dependencies = [
@@ -1991,8 +2011,8 @@ dependencies = [
  "culprit-blob-s3",
  "culprit-check-kit",
  "culprit-checks",
+ "culprit-clickhouse-host",
  "culprit-clickhouse-knowledge",
- "culprit-clickhouse-portable",
  "culprit-clickhouse-provider",
  "culprit-cloud",
  "culprit-collector",

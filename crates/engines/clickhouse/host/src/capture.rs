@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
-use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_clickhouse_provider::{
     ActivityFocus, Capture, CaptureReader, CaptureSelection, CapturedFact, ClickHouseInvestigation, OperationalCapture,
 };
@@ -17,6 +16,7 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::{Engine, Error, ErrorCode, Result, Roster, message};
+use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 use culprit_read::{FrozenSource, ObservationReader, ReadApproval};
 
 #[async_trait::async_trait]

@@ -78,13 +78,13 @@ one-engine-settings = 157
 "crates/culprit-cloud" = 10
 "crates/culprit-core" = 18415
 "crates/culprit-native-collector" = 41
-"crates/culprit-workspace" = 3797
+"crates/culprit-workspace" = 3370
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
 "crates/culprit-core" = 12
 "crates/culprit-native-collector" = 2
-"crates/culprit-workspace" = 11
+"crates/culprit-workspace" = 10
 
 # Uses of names that only one engine needs, though the name doesn't say so. Whoever finds another one adds it to NEUTRAL
 # in dev/budgets.py.
