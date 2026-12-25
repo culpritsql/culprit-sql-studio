@@ -207,8 +207,8 @@ mod tests {
             let before = sidecars(&database);
             assert!(before[0].is_some());
             assert!(before[1..].iter().all(Option::is_none));
-            let expected = crate::collector::outbox::problem(OutboxProblem::UnsupportedFormat)
-                .with_message("This Outbox journal uses an unsupported format.");
+            let expected = crate::collector::outbox::problem(OutboxProblem::UnsupportedFormat);
+            let says = format!("wrote {} (format 36, this version needs ", database.display());
             for inspect in [true, false] {
                 let error = if inspect {
                     Files::inspect(&path, 1, None).err().unwrap()
@@ -217,7 +217,7 @@ mod tests {
                 };
                 assert_eq!(error.code, expected.code);
                 assert_eq!(error.detail, expected.detail);
-                assert_eq!(error.message, expected.message);
+                assert!(error.message.contains(&says), "{}", error.message);
                 assert_eq!(error.hint, expected.hint);
                 assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
                 assert_eq!(sidecars(&database), before);
@@ -245,7 +245,7 @@ mod tests {
             };
             assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
             assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
-            assert_eq!(error.message, "This Outbox journal uses an unsupported format.");
+            assert!(error.message.contains("(format 37, this version needs "), "{}", error.message);
             assert_wal_preserved(&before, &sidecars(&database));
         }
     }

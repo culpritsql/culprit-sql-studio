@@ -274,3 +274,24 @@ fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
     drop(journal);
     reopened(held, 1);
 }
+
+#[test]
+fn only_a_file_of_this_version_is_opened_and_another_one_says_what_to_do() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.sqlite3");
+    let id = "a".repeat(32);
+    let set = |name: &str, value: i64| Connection::open(&path).unwrap().pragma_update(None, name, value).unwrap();
+    let refused = || CaptureJournal::<FixtureCaptures>::open(&path, &id, true).err();
+    drop(journal(root.path(), 1 << 20));
+    assert!(refused().is_none());
+    for version in [JOURNAL_VERSION - 1, JOURNAL_VERSION + 1] {
+        set("user_version", version);
+        let error = refused().unwrap();
+        assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+        assert_eq!(error.message, crate::journal_open::other_version(&path, version, JOURNAL_VERSION).render());
+    }
+    set("user_version", JOURNAL_VERSION);
+    set("application_id", APPLICATION_ID + 1);
+    let error = refused().unwrap();
+    assert_eq!(error.message, OutboxProblem::UnsupportedFormat.error().message, "no version of Culprit wrote it");
+}

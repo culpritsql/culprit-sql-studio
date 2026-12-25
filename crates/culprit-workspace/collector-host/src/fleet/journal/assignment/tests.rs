@@ -243,6 +243,12 @@ async fn only_the_same_release_and_shard_find_the_saved_inventory() {
     let path = directory.join(SCHEDULE_JOURNAL_FILENAME);
     Connection::open(&path).unwrap().pragma_update(None, "user_version", JOURNAL_VERSION - 1).unwrap();
     assert!(saved_inventory::<String>(&directory, "one").unwrap().is_none());
-    let error = Journal::open(&directory, &inventory, "one").await.err().unwrap();
-    assert_eq!(error.message, t!("fleet.assignment_changed"));
+    // The commands that look into the state directory say the same as a start.
+    let says = crate::journal_open::other_version(&path, JOURNAL_VERSION - 1, JOURNAL_VERSION).render();
+    let refused = [
+        Journal::open(&directory, &inventory, "one").await.err().unwrap(),
+        super::super::recorded_gaps(&directory, None, 1).unwrap_err(),
+        super::super::accept_database(&directory, "first").unwrap_err(),
+    ];
+    assert_eq!(refused.map(|error| error.message), [&*says; 3]);
 }

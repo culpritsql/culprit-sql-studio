@@ -1,9 +1,5 @@
 {
-  "_meta": {
-    "source_hashes": {
-      "delivery.journal.unsupported_format": "90d333ba5071f873534bc478b87ee66f906a07bcff8a9795a68ad5da3f40d0ee"
-    }
-  },
+  "_meta": {},
   "collection.admission.about": "Inspect or acknowledge the workspace's collection safety state.",
   "collection.admission.accept_database": "Accept that a saved connection leads to another database now. The collector then reads it from the beginning.",
   "collection.admission.accept_database_state": "State directory of the collector that waits, as its log and /ready show it.",
@@ -64,7 +60,6 @@
   "collection.signal_failed": "The collection cancellation handler could not be installed.",
   "collection.snapshot_no_window": "A current-state collection does not take a time window",
   "collection.unsupported": "This provider does not expose a telemetry source.",
-  "delivery.journal.unsupported_format": "This delivery journal uses an unsupported format.",
   "diagnostic.history.reconciliation_deferred": "Earlier diagnostic history could not be verified. The original observation is retained; a new follow-up is deferred.",
   "native_events.context": "Database and client labels are captured context. They do not identify an application service or the statement that caused the event.",
   "native_events.deadlock.graph": "Imported deadlock graph",

@@ -341,10 +341,13 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             preflight.pragma_query_value(None, "user_version", |row| row.get(0)).map_err(failed_here!())?;
         let app: i64 =
             preflight.pragma_query_value(None, "application_id", |row| row.get(0)).map_err(failed_here!())?;
-        if version != JOURNAL_VERSION || app != APPLICATION_ID {
-            let error = problem(OutboxProblem::UnsupportedFormat)
-                .with_message(culprit_model::t!("outbox.journal.unsupported_format"));
-            return Err(locate_error!(error, "outbox.journal.format_supported"));
+        let refused = problem(OutboxProblem::UnsupportedFormat);
+        if app != APPLICATION_ID {
+            return Err(locate_error!(refused, "outbox.journal.is_an_outbox"));
+        }
+        if version != JOURNAL_VERSION {
+            let refused = refused.with_message(crate::journal_open::other_version(path, version, JOURNAL_VERSION));
+            return Err(locate_error!(refused, "outbox.journal.format_supported"));
         }
         let conn = if owner {
             drop(preflight);

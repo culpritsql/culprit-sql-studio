@@ -89,6 +89,8 @@ spec:
           # This assertion applies to this activation. Never use it to clear uncertain native work,
           # force a replacement owner, or resume after volume loss without independent SQL quiescence proof.
           args: [collect, service, run, --config, /run/culprit/collector.json, --source-quiescent]
+          # An error that ends the process is the end of its log. "kubectl describe pod" then shows it with the last state.
+          terminationMessagePolicy: FallbackToLogsOnError
           env:
             - { name: CULPRIT_KEYCHAIN, value: "off" }
           resources:

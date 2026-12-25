@@ -3,7 +3,7 @@ use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failing::{Failed, Failing, Fate, SharedFailing, Stage};
 use crate::failure::{io_failure, io_failure_at, journal_failure};
-use crate::{blocking_state::BlockingState, durable_fs, quarantine};
+use crate::{blocking_state::BlockingState, durable_fs, journal_open::other_version, quarantine};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::range::{RangeDomain, RangeManifest};
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -215,7 +215,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if version != JOURNAL_VERSION {
             let problem = DeliveryProblem::UnsupportedSchema;
-            let error = problem.error().with_message(culprit_model::t!("delivery.journal.unsupported_format"));
+            let error = problem.error().with_message(other_version(&path, version, JOURNAL_VERSION));
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
@@ -1018,7 +1018,7 @@ mod quarantine_tests {
         let error = Journal::open(root.path(), contract()).err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
         assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
-        assert_eq!(error.message, "This delivery journal uses an unsupported format.");
+        assert_eq!(error.message, other_version(&path, 0, JOURNAL_VERSION).render());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(!root.path().join("delivery.sqlite3-wal").exists());
     }

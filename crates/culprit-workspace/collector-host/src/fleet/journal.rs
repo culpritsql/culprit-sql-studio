@@ -4,10 +4,9 @@ use super::{
     scheduler::FleetInventory,
 };
 use crate::failure::{io_failure, io_failure_at, journal_failure, ownership_failure};
-use crate::{blocking_state::BlockingState, durable_fs};
-use culprit_model::Result;
-use culprit_model::locate_error;
+use crate::{blocking_state::BlockingState, durable_fs, journal_open::other_version};
 use culprit_model::plan::digest;
+use culprit_model::{Error, Result, locate_error};
 use culprit_protocol::{FleetGap, FleetGapPage};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -134,6 +133,17 @@ fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
     Ok(json)
 }
 
+fn check_version(connection: &Connection, path: &Path) -> Result<()> {
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+    if version != JOURNAL_VERSION {
+        let refused = Error::invalid(other_version(path, version, JOURNAL_VERSION));
+        return Err(locate_error!(refused, "fleet.journal.format_supported"));
+    }
+    Ok(())
+}
+
 fn assignment_key(inventory: &impl Serialize, shard: &str) -> Result<String> {
     Ok(digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?))
 }
@@ -209,12 +219,7 @@ impl<D: ScheduleDomain> Files<D> {
             durable_fs::sync_directory(directory)
                 .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, directory))?;
         }
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        if version != JOURNAL_VERSION {
-            return Err(locate_error!(assignment::changed()));
-        }
+        check_version(&connection, &path)?;
         let files = Self { _domain: PhantomData, connection, _owner: owner };
         files.accept(inventory, shard)?;
         Ok(files)

@@ -14,8 +14,7 @@
       "fleet.reader.no_derived": "22ba88473e29bbafd821ded991b8cb1a1ecedd2a96a63910558b6464b598ef1e",
       "fleet.reader.partial": "1c9fe561935ac225b84d4d3aadd1fc4e4c1b355c6488795d2b5e0bbe88a270fd",
       "fleet.reader.scope": "6db5158880a7074ee4040ab51ab674ad8e392c4c42c6bf1d2388a770b0273c7d",
-      "fleet.reader.shared_group": "aa78dbe0798ed58393e6f3d1510be365ee8ff50e7aced7fdbce4e232fe8fb360",
-      "outbox.journal.unsupported_format": "5fbe2f8ee14e3d3c9651f26d5f19cb4232e568c24e86357fed6b3daeac17486d"
+      "fleet.reader.shared_group": "aa78dbe0798ed58393e6f3d1510be365ee8ff50e7aced7fdbce4e232fe8fb360"
     }
   },
   "collector.end.journal_broken": "The last run ended because it couldn't record its work any more, at {rule}. Check the disk of the state directory.",
@@ -90,7 +89,8 @@
   "collector.source.unreadable_unknown": "Culprit can't read {file} among its records of earlier reads, and no saved connection belongs to it. No connection waits for it. If you have verified that no earlier read depends on it, delete it.",
   "collector.source.unsettled": "Group {group} still waits at the end of this run, because an earlier read of {connection} may still run on its server. If you have verified that the read has stopped, run 'culprit collect admission acknowledge {observation} --source-quiescent'.",
   "collector.source.unsettled_unreadable": "Group {group} still waits at the end of this run, because an earlier read of {connection} may still run on its server, and the record of that read can't be read or written. Verify that the read has stopped, and then delete {file}.",
-  "fleet.assignment_changed": "The saved state was written by another release, or it has reads that this inventory leaves out or changes. An inventory may only add targets and reads. Put the old inventory back, or let the pending work finish and start with an empty state directory.",
+  "collector.state.other_version": "Another version of Culprit wrote {file} (format {found}, this version needs {needed}). Culprit has not changed it. It can hold captures that are not in the warehouse yet, so don't delete it. Start the version that wrote it and let it deliver everything. Then start this version with an empty state directory and a new recovery prefix. The steps are under \"Move a collector\" in {page}.",
+  "fleet.assignment_changed": "The saved state has reads that this inventory leaves out or changes. An inventory may only add targets and reads. Put the old inventory back, or let the pending work finish and start with an empty state directory.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
   "fleet.cli.admission_expired": "Nothing was sent for {connection} ({schedule}). The collector wasn't ready to start the read within five seconds.",
   "fleet.cli.clock_moved_back": "The clock of this machine was set back, so {connection} ({schedule}) waits. It goes on when the clock has passed the end of its last read again.",
@@ -141,7 +141,6 @@
   "outbox.held": "Captures of {connection} from earlier runs stay in the telemetry outbox until somebody decides about them. Failed an integrity check: {quarantined}. Database work not confirmed to have stopped: {unconfirmed}. `culprit collect outbox status` lists them.",
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
   "outbox.invalid_limits": "Outbox limits must allow 1 MiB to 1 TiB and between 1 and 10,000 captures.",
-  "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",
   "outbox.limits.no_room_to_finish": "The configured limits leave too little room to finish the diagnoses that the telemetry outbox still owes. Captures needed: {captures}, size: {bytes}. Start the collector with higher limits, and lower them once those diagnoses are in the archive.",
   "outbox.limits.queue_holds_more": "The configured limits allow less than the telemetry outbox holds. Captures: {captures}, size: {bytes}. Start the collector with higher limits, and lower them once the archive has made room.",
   "outbox.locked": "Another process owns this telemetry outbox.",
