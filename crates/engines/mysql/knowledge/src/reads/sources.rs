@@ -160,6 +160,18 @@ pub const QUERY_ERRORS: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.query_errors"),
     delivers: &[],
 };
+/// performance_schema's statement history: which errors a digest ended with.
+pub const ERROR_CODES: Source = Source {
+    name: "error-codes",
+    reads: culprit_model::catalog_key!("provider.mysql.source.error_codes"),
+    delivers: &[],
+};
+/// performance_schema's statement history and the slow query log: a statement with values, to plan its digest by.
+pub const SAMPLE_STATEMENTS: Source = Source {
+    name: "sample-statements",
+    reads: culprit_model::catalog_key!("provider.mysql.source.sample_statements"),
+    delivers: &[],
+};
 /// Column histograms (MySQL 8's COLUMN_STATISTICS, MariaDB's column_stats).
 pub const HISTOGRAMS: Source = Source {
     name: culprit_model::coverage::sources::HISTOGRAMS,
@@ -242,6 +254,7 @@ pub const ALL: &[Source] = &[
     LIVE_LOCKS,
     METADATA_LOCKS,
     STATEMENTS,
+    SAMPLE_STATEMENTS,
     TABLES,
     TABLE_WRITES,
     FULL_SCANS,
@@ -260,6 +273,7 @@ pub const ALL: &[Source] = &[
     OPEN_TRANSACTIONS,
     SIGNALS,
     QUERY_ERRORS,
+    ERROR_CODES,
     HISTOGRAMS,
     TRIGGERS,
     PARTITIONS,

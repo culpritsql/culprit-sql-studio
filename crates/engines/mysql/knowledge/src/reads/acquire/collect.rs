@@ -117,6 +117,9 @@ async fn acquire_with_event_validation(
             }
             coverage.completed(&sources::STATEMENTS, collected.workload.queries.len());
             source_waits = collected.waits;
+            for (source, error) in collected.unread {
+                coverage.source_failed(&source, &error);
+            }
             for (collector, message) in collected.notes {
                 coverage.note(collector, message);
             }

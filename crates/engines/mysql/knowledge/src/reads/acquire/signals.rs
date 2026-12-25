@@ -70,7 +70,10 @@ pub async fn collect(
     if probe.performance_schema
         && let Some(workload) = workload
     {
-        coverage.read(&sources::QUERY_ERRORS, attach_errors(conn, &probe.database, &mut workload.queries).await);
+        let codes = attach_errors(conn, &probe.database, &mut workload.queries).await;
+        if let Some(codes) = coverage.read(&sources::QUERY_ERRORS, codes) {
+            coverage.read(&sources::ERROR_CODES, codes);
+        }
     }
     let found = histograms(conn, &probe.database, probe.flavor, &probe.version).await;
     if let Some(found) = coverage.read(&sources::HISTOGRAMS, found) {
@@ -120,14 +123,15 @@ pub async fn collect(
     Readings { operations, replication: replicas, connections, unencrypted_sessions }
 }
 
+/// Count each statement's errors. The inner result is the read of their codes: without it the counts still stand.
 async fn attach_errors(
     conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     queries: &mut [QueryStat],
-) -> culprit_model::Result<()> {
+) -> culprit_model::Result<culprit_model::Result<()>> {
     let digests: Vec<String> = queries.iter().filter_map(|q| q.query_hash.clone()).collect();
     if digests.is_empty() {
-        return Ok(());
+        return Ok(Ok(()));
     }
     let params = || {
         let mut p = vec![Value::from(database.to_string())];
@@ -136,13 +140,15 @@ async fn attach_errors(
     };
     let rows = query_with(conn, &declared::digest_errors_sql(digests.len()), params()).await?;
     let mut codes: HashMap<String, HashMap<u32, f64>> = HashMap::new();
+    let mut read = Ok(());
     for table in HISTORY_ERROR_TABLES {
-        if let Ok(rows) = query_with(conn, &declared::history_errors_sql(table, digests.len()), params()).await {
-            declared::record_error_codes(&rows, &mut codes);
+        match query_with(conn, &declared::history_errors_sql(table, digests.len()), params()).await {
+            Ok(rows) => declared::record_error_codes(&rows, &mut codes),
+            Err(error) => read = read.and(Err(error)),
         }
     }
     declared::attach_digest_errors(queries, &rows, &codes);
-    Ok(())
+    Ok(read)
 }
 
 /// Every file, as far as one read can carry them.
@@ -225,6 +231,36 @@ mod tests {
         assert_eq!(read(30), (30, false));
         assert_eq!(read(9_999), (9_999, false));
         assert_eq!(read(10_000), (9_999, true));
+    }
+
+    #[test]
+    fn error_counts_stand_without_the_codes_that_could_not_be_read() {
+        use crate::reads::{acquire::workload::tests::recorded, session::Rec};
+        let refused = || Err(CollectionStop::TimedOut.error());
+        let counts = || {
+            let row = vec![("digest", "ab".into()), ("errors", Value::UInt(4)), ("warnings", Value::UInt(1))];
+            Ok(vec![Rec::from_values(row)])
+        };
+        let codes = || {
+            let row = vec![("digest", "ab".into()), ("code", Value::UInt(1205)), ("n", Value::UInt(3))];
+            Ok(vec![Rec::from_values(row)])
+        };
+        for (replies, readable, coded) in [
+            (vec![counts(), codes(), codes()], true, true),
+            (vec![counts(), refused(), codes()], false, true),
+            (vec![counts(), codes(), refused()], false, true),
+            (vec![counts(), refused(), refused()], false, false),
+        ] {
+            let mut queries = [recorded("ab")];
+            let read = complete(attach_errors(&mut Read::with(replies), "shop", &mut queries)).unwrap();
+            assert_eq!(read.is_ok(), readable);
+            let costs = queries[0].costs.as_ref().unwrap();
+            assert_eq!(costs.failed, Some(4.0));
+            assert_eq!(costs.top_error.is_some(), coded);
+        }
+        let mut queries = [recorded("ab")];
+        assert!(complete(attach_errors(&mut Read::with(vec![refused()]), "shop", &mut queries)).is_err());
+        assert!(complete(attach_errors(&mut Read::with(vec![]), "shop", &mut [])).unwrap().is_ok());
     }
 
     #[test]

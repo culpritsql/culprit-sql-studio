@@ -209,13 +209,14 @@ pub fn slow_log_ignored(sql: &str, tag: &str) -> bool {
         || head.starts_with("SET ")
 }
 
+/// `consumers_off`: `None` where the server didn't say whether it keeps the texts of statements.
 pub fn no_plans_words(
     flavor: crate::reads::Flavor,
     sample_text: bool,
-    consumers_off: bool,
+    consumers_off: Option<bool>,
 ) -> (culprit_model::i18n::Message, Option<culprit_model::i18n::Message>) {
     use culprit_model::i18n::Message;
-    if !sample_text && consumers_off {
+    if !sample_text && consumers_off == Some(true) {
         let names = ["events_statements_current", "events_statements_history_long"];
         let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
         // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
@@ -237,8 +238,13 @@ pub fn no_plans_words(
             )),
         );
     }
+    let why = if !sample_text && consumers_off.is_none() {
+        culprit_model::message!("provider.mysql.plans.none_planned_unknown")
+    } else {
+        culprit_model::message!("provider.mysql.plans.none_planned")
+    };
     (
-        culprit_model::message!("provider.mysql.plans.none_planned"),
+        why,
         (!sample_text).then(|| {
             culprit_model::message!(
                 "provider.mysql.plans.history_only_hint",

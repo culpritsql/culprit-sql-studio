@@ -308,6 +308,7 @@ MySQL
   live_locks                InnoDB lock relationships · adds detail
   metadata_locks            sys.schema_table_lock_waits (metadata lock dependencies; sys schema and enabled metadata-lock instrumentation required) · adds detail
   workload                  statement digests · performance_schema statement digests, Query plans
+  sample-statements         sample statements to plan · adds detail
   tables                    tables · Table statistics
   table-writes              rows inserted, updated and deleted per table · adds detail
   full-scans                rows read by full table scans · adds detail
@@ -326,6 +327,7 @@ MySQL
   open transactions         open transactions · adds detail
   signals                   the signals' connection · adds detail
   query errors              statement errors · adds detail
+  error-codes               the error codes of each statement · adds detail
   histograms                column statistics · adds detail
   triggers                  triggers · adds detail
   partitions                partitions · adds detail

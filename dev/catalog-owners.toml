@@ -759,6 +759,7 @@ keys = [
   "provider.mysql.plans.no_text_fix",
   "provider.mysql.plans.none_logged",
   "provider.mysql.plans.none_planned",
+  "provider.mysql.plans.none_planned_unknown",
   "provider.mysql.plans.planned",
   "provider.mysql.replica.needs_privilege",
   "provider.mysql.scheduled_events.coverage",

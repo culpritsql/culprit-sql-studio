@@ -39,13 +39,13 @@ impl ServerDigestStatus {
             _ => status.partial = true,
         }
 
-        if let Ok(rows) = conn.read(STATEMENT_STATUS_CONSUMERS_SQL, vec![], 6).await
-            && let Ok(consumers) = decode_statement_consumers(&rows)
-        {
-            status.cpu_enabled = consumers.cpu_enabled && consumers.digest_enabled;
-            status.consumers = decode_consumer_status_settings(&rows);
-        } else {
-            status.partial = true;
+        let consumers = conn.read(STATEMENT_STATUS_CONSUMERS_SQL, vec![], 6).await;
+        match consumers.and_then(|rows| Ok((decode_statement_consumers(&rows)?, rows))) {
+            Ok((consumers, rows)) => {
+                status.cpu_enabled = consumers.cpu_enabled && consumers.digest_enabled;
+                status.consumers = decode_consumer_status_settings(&rows);
+            }
+            Err(_) => status.partial = true,
         }
         status
     }
