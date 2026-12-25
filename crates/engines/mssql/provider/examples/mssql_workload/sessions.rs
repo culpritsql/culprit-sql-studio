@@ -22,7 +22,8 @@ struct Counts {
 async fn session(config: Config, sql: String, number: u64, repeats: bool, counts: Arc<Counts>) {
     let mut client = super::connect(config).await;
     counts.opened.fetch_add(1, Ordering::Relaxed);
-    for repetition in 0u64.. {
+    let mut repetition = 0u64;
+    loop {
         let sql = sql.replace("@n", &number.to_string()).replace("@i", &repetition.to_string());
         let answer = async { client.simple_query(sql).await?.into_results().await }.await;
         // A refusal is part of a busy server: a deadlock, or a grant that took too long.
@@ -31,6 +32,7 @@ async fn session(config: Config, sql: String, number: u64, repeats: bool, counts
         if !repeats {
             std::future::pending::<()>().await;
         }
+        repetition += 1;
     }
 }
 

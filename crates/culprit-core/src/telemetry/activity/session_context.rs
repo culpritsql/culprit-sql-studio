@@ -13,6 +13,7 @@ pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionCon
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
+#[expect(clippy::large_enum_variant, reason = "a session holds it in a box of its own")]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(BackendSample),
