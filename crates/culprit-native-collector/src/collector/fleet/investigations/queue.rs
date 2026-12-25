@@ -1,7 +1,6 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
 
 use super::evidence::resolve_question;
-use super::refusals::LACKS_PERMISSION;
 use super::*;
 use crate::collector::delivery::recovery::is_unusable;
 use crate::collector::diagnostics::{check_archive_answers, read_recovery};
@@ -112,9 +111,9 @@ impl Investigations {
                 continue;
             }
             // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
-            // login may not ask, or that had its one chance, makes room for the next one of its incident.
+            // server refuses, or that had its one chance, makes room for the next one of its incident.
             let over = state.job.target == target.id
-                && (self.bindings.refuses(&state.job)
+                && (self.bindings.refusal(&state.job).is_some()
                     || had_its_chance(&intent, &state)
                     || intent.focus.activity_participant().is_some()
                         && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
@@ -385,8 +384,8 @@ impl Investigations {
         if revision != binding.revision {
             return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
         }
-        if self.bindings.refuses(job) {
-            return Ok(Some(LACKS_PERMISSION));
+        if let Some(issue) = self.bindings.refusal(job) {
+            return Ok(Some(issue.clone()));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Some(DiagnosticAnalysisIssue::Unsupported));

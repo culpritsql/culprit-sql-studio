@@ -73,12 +73,12 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
     }
     let mut line = description(event);
     if let Some(refused) = &event.refused_followup {
-        line = culprit_model::t!(
-            "fleet.cli.followup_refused",
-            connection = &event.connection,
-            recipe = &event.schedule,
-            hours = refused.rest_hours
-        );
+        let (connection, recipe, hours) = (&event.connection, &event.schedule, refused.rest_hours);
+        line = if event.error_code == Some(culprit_model::ErrorCode::PermissionDenied) {
+            culprit_model::t!("fleet.cli.followup_refused", connection = connection, recipe = recipe, hours = hours)
+        } else {
+            culprit_model::t!("fleet.cli.followup_unsupported", connection = connection, recipe = recipe, hours = hours)
+        };
         if let Some(right) = &refused.missing_right {
             line.push('\n');
             line.push_str(right);
@@ -300,6 +300,22 @@ mod tests {
             event_line(&event, Format::Text).unwrap(),
             "shop refused mssql.worker-starvation because the login lacks a right. The collector won't send it to this \
              connection again for 24 hours.\nIt needs a role."
+        );
+        let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
+        let unsupported = FleetCollectionEvent {
+            schedule: "mysql.metadata-locks".into(),
+            error_code: Some(culprit_model::ErrorCode::Unsupported),
+            diagnostic: refusal.clone().into_error().diagnostic().cloned(),
+            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: None }),
+            ..event
+        };
+        assert_eq!(
+            event_line(&unsupported, Format::Text).unwrap(),
+            format!(
+                "shop can't answer mysql.metadata-locks. The collector won't send it to this connection again for 24 \
+                 hours, unless the server restarts.\n{}",
+                refusal.message().render()
+            )
         );
     }
 

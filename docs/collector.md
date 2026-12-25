@@ -1408,7 +1408,8 @@ ended this way, or that the collector couldn't write to its own disk, the whole 
 other read only the reads beside the polls wait that long: a poll is short, and the first poll that ends this
 way too lets the whole pool wait. Pressure and any read that may still run hold up the polls of the pool too.
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
-and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. A
+and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
+holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A
 zero query count alone cannot establish that proof.
 
 When the source refuses an investigation because the login lacks a right, the collector doesn't send that
@@ -1417,7 +1418,8 @@ as its reason, and the collector's log names the investigation and the missing r
 after a day asks once more, so a right that you grant later is noticed.
 An investigation that nobody may ask doesn't hold up the next question about the same incident.
 A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
-doesn't start it.
+doesn't start it. When the server doesn't support an investigation, or isn't one that it is approved for, the wait is
+the same, and it also ends when the server restarts or changes its role. Each new incident then records that reason.
 
 SQL Server can refuse a login or a statement because the database, or its elastic pool, is at its limit: errors 10928,
 10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each

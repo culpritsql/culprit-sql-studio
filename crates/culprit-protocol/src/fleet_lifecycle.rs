@@ -106,7 +106,8 @@ pub struct FleetCollectionEvent {
     pub followup_delay_ms: Option<u64>,
 }
 
-/// The source refused the scheduled follow-up because the login lacks a right, so it rests on this connection.
+/// The source refused the scheduled follow-up, because the login lacks a right or because the server doesn't support it.
+/// It rests on this connection, in the second case no longer than until the server restarts.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct RefusedFollowup {

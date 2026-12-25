@@ -3,7 +3,6 @@
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
     evidence::resolve_optional_evidence,
-    refusals::LACKS_PERMISSION,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
 use crate::collector::delivery::recovery::RecoveryStore;
@@ -342,12 +341,12 @@ impl<'a> Round<'a> {
         if !self.seen.insert(candidate.intent.episode_stage_key()?) {
             return Ok(false);
         }
-        if self.bindings.refusals.covers(&candidate.job.family, &candidate.route_revision) {
+        if let Some(issue) = self.bindings.refusal(&candidate.job).cloned() {
             if candidate.intent.focus.population_participant().is_none() {
-                defer_question(outbox, &candidate.intent, LACKS_PERMISSION).await?;
+                defer_question(outbox, &candidate.intent, issue).await?;
             } else if episode.investigation_event.is_none() {
                 // The incident's state belongs to its general question, so its history says once what is missing.
-                let outcome = DiagnosticInvestigationOutcome::Stopped { issue: LACKS_PERMISSION };
+                let outcome = DiagnosticInvestigationOutcome::Stopped { issue };
                 let event = candidate.intent.record_attempt(None, SourceWorkState::NotStarted, outcome)?;
                 record_investigation(outbox, event).await?;
             }

@@ -1,7 +1,7 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
 
-use culprit_model::{ErrorCode, error_detail::CollectionStop};
-use culprit_protocol::{CollectionStatus, CollectionSubject, RefusedFollowup, SourceWorkState};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionStatus, CollectionSubject, RefusedFollowup};
 mod evidence;
 mod execution;
 mod planning;
@@ -17,7 +17,7 @@ pub(super) use routes::RouteBindings;
 #[cfg(test)]
 mod tests;
 
-use super::{FleetJournal, admission_state::FocusedJob, schedule::Job, scheduler::Outcome, work::WorkResult};
+use super::{FleetJournal, admission_state::FocusedJob, schedule::Job, work::WorkResult};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -50,9 +50,8 @@ impl Investigations {
         planning::PLANNING_TIME
     }
 
-    /// An answer proves the route up to its own time, so what it raises can be asked at once. Only the source itself can
-    /// say that a login lacks a right. A refusal before the read was sent doesn't count, and neither does a failed login
-    /// or a busy server.
+    /// An answer proves the route up to its own time, so what it raises can be asked at once. A refusal that the next
+    /// incidents would get too is remembered, and the event says once how long the follow-up rests.
     pub async fn completed_focus(
         &mut self,
         journal: &FleetJournal,
@@ -63,13 +62,14 @@ impl Investigations {
         if let (CollectionStatus::Complete, Some(source)) = (&result.event.status, &result.source) {
             self.bindings.answered(&job.target, source);
         }
-        let refused = result.event.error_code == Some(ErrorCode::PermissionDenied)
-            && matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Quiescent, .. });
-        if !refused {
-            return Ok(());
-        }
-        self.bindings.remember_refusal(job, now);
-        let missing_right = journal.focused_intent(&job.key).await?.and_then(|intent| intent.focus.missing_right());
+        let Some(issue) = refusals::lasting(result) else { return Ok(()) };
+        let lacks_permission = issue.lacks_permission();
+        self.bindings.remember_refusal(job, issue, now);
+        let missing_right = if lacks_permission {
+            journal.focused_intent(&job.key).await?.and_then(|intent| intent.focus.missing_right())
+        } else {
+            None
+        };
         result.event.refused_followup = Some(RefusedFollowup {
             rest_hours: (refusals::REST.as_secs() / 3600) as u32,
             missing_right: missing_right.map(|right| right.render()),

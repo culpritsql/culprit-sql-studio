@@ -62,6 +62,12 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     let wrong = |work| Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::InvalidInput), work);
     assert!(matches!(wrong(before_start), Outcome::NotStarted));
     assert!(matches!(wrong(ended), Outcome::ReadStopped));
+    for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied] {
+        let refused = |work| Outcome::after_stop(CollectionStop::SourceUnavailable, Some(code), work);
+        assert!(matches!(refused(before_start), Outcome::NotStarted), "nothing was asked: {code:?}");
+        assert!(matches!(refused(ended), Outcome::ReadUnavailable), "the server was asked: {code:?}");
+        assert!(matches!(refused(None), Outcome::Failed), "the read may still run: {code:?}");
+    }
     let failed =
         Outcome::after_stop(CollectionStop::SourceUnavailable, Some(ErrorCode::ConnectionFailed), before_start);
     assert!(matches!(failed, Outcome::ReadStopped));

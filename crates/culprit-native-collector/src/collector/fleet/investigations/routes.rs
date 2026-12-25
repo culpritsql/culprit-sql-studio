@@ -1,6 +1,6 @@
 //! Fresh native observations bind a saved route only for this runner activation.
 
-use super::refusals::Refusals;
+use super::refusals::{Refusals, ServerRun};
 use crate::collector::fleet::admission_state::FocusedJob;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -8,6 +8,7 @@ use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
@@ -154,15 +155,16 @@ impl RouteBindings {
         self.routes.get(target)
     }
 
-    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, now: Duration) {
+    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, issue: DiagnosticAnalysisIssue, now: Duration) {
         if let Some(binding) = self.routes.get(&job.target) {
-            self.refusals.remember(&job.family, &binding.revision, now);
+            self.refusals.remember(&job.family, &binding.revision, ServerRun::of(&binding.source), issue, now);
         }
     }
 
-    /// The login of this route got a refusal for the same question before.
-    pub(super) fn refuses(&self, job: &FocusedJob) -> bool {
-        self.get(&job.target).is_some_and(|binding| self.refusals.covers(&job.family, &binding.revision))
+    /// Why this server didn't answer the same follow-up of an earlier incident, if that still holds.
+    pub(super) fn refusal(&self, job: &FocusedJob) -> Option<&DiagnosticAnalysisIssue> {
+        let binding = self.get(&job.target)?;
+        self.refusals.answer(&job.family, &binding.revision, &ServerRun::of(&binding.source))
     }
 
     /// A follow-up that came back over the bound route says as well as a poll that the same source still answers there.

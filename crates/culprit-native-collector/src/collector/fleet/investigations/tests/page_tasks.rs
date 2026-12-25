@@ -19,7 +19,7 @@ use culprit_core::telemetry::*;
 use culprit_model::{ErrorCode, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, NativeReadContext, batch_id,
-    collector_fleet::ActivityPolicy,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
@@ -178,10 +178,12 @@ async fn the_question_about_the_holder_follows_the_answer_about_the_tasks_withou
     assert!(asked.contains(&RecipeSelector::Focused(TASKS)) && asked.contains(&RecipeSelector::Focused(HOLDERS)));
 }
 
-/// The login lacks a right, or the read failed. Either way its one chance is over and the general question comes next.
+/// The login lacks a right, the server doesn't support it, or the read failed. Either way its one chance is over and the general question comes next.
 #[tokio::test]
 async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() {
-    for (code, lacks_permission) in [(ErrorCode::PermissionDenied, true), (ErrorCode::Timeout, false)] {
+    for (code, lacks_permission) in
+        [(ErrorCode::PermissionDenied, true), (ErrorCode::Unsupported, false), (ErrorCode::Timeout, false)]
+    {
         let mut fixture = fixture(true, false).await;
         also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
         fixture.backend.focus_refusal = Some(code);
@@ -208,11 +210,10 @@ async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() 
 }
 
 /// A remembered refusal costs no read. Each new incident still says once what is missing and gets its general question.
-#[tokio::test]
-async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
+async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIssue {
     let mut fixture = fixture(true, false).await;
     also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
-    fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    fixture.backend.focus_refusal = Some(code);
     let mut later = fixture.backend.activity.records.clone();
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert!(runtime.enroll().await);
@@ -234,10 +235,23 @@ async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
     let [event] = own.filter_map(|revision| revision.investigation.as_ref()).collect::<Vec<_>>().try_into().unwrap();
     assert_eq!(event.intent.focus.selector(), RecipeSelector::Focused(TASKS));
     let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
-    assert!(issue.lacks_permission() && episode.analysis.needs_work());
+    assert!(episode.analysis.needs_work());
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let general = intents.iter().find(|intent| intent.episode_id == episode.id).unwrap();
     assert_eq!(general.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
+    issue.clone()
+}
+#[tokio::test]
+async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
+    assert!(a_new_incident_after_a_refusal(ErrorCode::PermissionDenied).await.lacks_permission());
+}
+#[tokio::test]
+async fn a_new_incident_says_why_the_server_does_not_support_the_question_about_its_tasks() {
+    let refusal = super::support::unapproved_release();
+    assert_eq!(
+        a_new_incident_after_a_refusal(ErrorCode::Unsupported).await,
+        DiagnosticAnalysisIssue::Refused { refusal }
+    );
 }
 
 #[tokio::test]

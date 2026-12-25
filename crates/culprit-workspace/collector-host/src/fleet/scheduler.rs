@@ -95,7 +95,8 @@ pub enum Outcome {
     ReadUnavailable,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
-    /// The read was canceled before any native work, or the saved connection can't be used. Only this job owes a retry.
+    /// The read was canceled before any native work, or it was clear without the server that it can't be answered, for
+    /// example because the saved connection can't be used. Only this job owes a retry.
     NotStarted,
     /// The collector wasn't ready to start the read in time, so it sent nothing and nobody owes a rest. The next try
     /// comes at once and gets an admission of its own. The next ones wait for a minute and then longer each time, but not
@@ -198,8 +199,16 @@ impl Outcome {
             | CollectionStop::RowLimit
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
-            // The saved connection is wrong, so its server wasn't asked.
-            CollectionStop::SourceUnavailable if never_ran && code == Some(ErrorCode::InvalidInput) => Self::NotStarted,
+            // The saved connection is wrong, or it is known without its server that the read can't be answered there.
+            CollectionStop::SourceUnavailable
+                if never_ran
+                    && matches!(
+                        code,
+                        Some(ErrorCode::InvalidInput | ErrorCode::Unsupported | ErrorCode::PermissionDenied)
+                    ) =>
+            {
+                Self::NotStarted
+            }
             CollectionStop::SourceUnavailable => Self::after_error(code),
             // The server may be slow or another one by now. A long read also runs into its time limit on a healthy one,
             // and finds a table that somebody has just changed.

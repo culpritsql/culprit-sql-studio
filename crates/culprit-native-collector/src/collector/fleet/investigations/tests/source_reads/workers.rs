@@ -251,6 +251,13 @@ async fn reasons(runtime: &Runtime) -> Vec<DiagnosticAnalysisIssue> {
 }
 /// Two incidents wait for their worker question when the source refuses the first one.
 async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
+    let expected = match refusal {
+        ErrorCode::Unsupported => DiagnosticAnalysisIssue::Refused { refusal: unapproved_release() },
+        code => {
+            let stopped = Some(CollectionStop::SourceUnavailable);
+            DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped }
+        }
+    };
     let (mut source, mut records) = worker_starvation_basis(false);
     records.push(waiting_in_session("77"));
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
@@ -270,19 +277,22 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
         assert_eq!(rest.is_some(), !asked_again, "the log says it once: {rest:?}");
         if let Some(rest) = rest {
             assert_eq!(rest.rest_hours, 24);
-            assert!(rest.missing_right.unwrap().contains("##MS_ServerStateReader##"));
+            let names_right = rest.missing_right.is_some_and(|right| right.contains("##MS_ServerStateReader##"));
+            assert_eq!(names_right, refusal == ErrorCode::PermissionDenied);
         }
         runtime.finish(result.outcome).await;
         runtime.reconcile().await;
     }
     assert!(asked_again || runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
-    let reasons = reasons(&runtime).await;
-    assert_eq!(reasons.len(), 2);
-    assert!(reasons.iter().all(|issue| issue.lacks_permission() != asked_again), "{reasons:?}");
+    assert_eq!(reasons(&runtime).await, [expected.clone(), expected]);
 }
 #[tokio::test]
 async fn one_refusal_for_a_missing_right_answers_every_waiting_incident() {
     two_waiting_incidents(ErrorCode::PermissionDenied, false).await;
+}
+#[tokio::test]
+async fn one_answer_that_the_server_does_not_support_a_question_answers_every_waiting_incident() {
+    two_waiting_incidents(ErrorCode::Unsupported, false).await;
 }
 #[tokio::test]
 async fn a_failed_login_does_not_stop_the_next_incident_from_asking() {

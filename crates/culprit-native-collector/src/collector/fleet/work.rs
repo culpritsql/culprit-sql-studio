@@ -360,7 +360,13 @@ mod tests {
         for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied, ErrorCode::AuthFailed, ErrorCode::NotFound] {
             for state in [SourceWorkState::NotStarted, SourceWorkState::Quiescent] {
                 let retry = fail(code, Some(state)).unwrap();
-                assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                // Without its server nobody knows whether a sign-in works or an object is there.
+                let known_before = matches!(code, ErrorCode::Unsupported | ErrorCode::PermissionDenied);
+                if known_before && state == SourceWorkState::NotStarted {
+                    assert!(matches!(retry.outcome, Outcome::NotStarted));
+                } else {
+                    assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                }
                 assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
                 assert_eq!(retry.event.error_code, Some(code));
             }

@@ -1,7 +1,6 @@
 //! Revalidate one admitted question before delegating to the shared native capture lifecycle.
 
 use super::evidence::{resolve_optional_evidence, resolve_question};
-use super::refusals::LACKS_PERMISSION;
 use super::*;
 use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetBackend;
@@ -19,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
-    CollectionStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
+    CollectionStatus, DiagnosticCaptureRef, FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
 use tokio_util::sync::CancellationToken;
@@ -206,11 +205,8 @@ impl Investigations {
                 Outcome::FocusedComplete { result }
             }
             None => {
-                let CollectionStatus::Incomplete(stopped) = completed.event.status else {
-                    return Err(locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                let issue = refused_issue(completed.event.diagnostic.as_ref())
-                    .unwrap_or_else(|| stopped_issue(stopped, completed.event.error_code));
+                let issue =
+                    event_issue(&completed.event).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
                 record_attempt(
                     storage,
                     cancellation,
@@ -256,8 +252,8 @@ impl Investigations {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
         // Incidents of the same moment are queued together, so the first one's refusal answers the others too.
-        if self.bindings.refuses(job) {
-            return Ok(Revalidation::Withheld(LACKS_PERMISSION));
+        if let Some(issue) = self.bindings.refusal(job) {
+            return Ok(Revalidation::Withheld(issue.clone()));
         }
         let Some(catalog) = planning::metadata(backend.telemetry_recipes(&target.connection))? else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
@@ -395,6 +391,12 @@ fn capture_failure_issue(
     }
     refused_issue(error.diagnostic())
         .unwrap_or_else(|| stopped_issue(CollectionStop::from_error(error), Some(error.code)))
+}
+
+/// Why an unfinished read has no answer.
+pub(super) fn event_issue(event: &FleetCollectionEvent) -> Option<DiagnosticAnalysisIssue> {
+    let CollectionStatus::Incomplete(stopped) = event.status else { return None };
+    Some(refused_issue(event.diagnostic.as_ref()).unwrap_or_else(|| stopped_issue(stopped, event.error_code)))
 }
 
 fn refused_issue(diagnostic: Option<&culprit_model::error::ErrorDiagnostic>) -> Option<DiagnosticAnalysisIssue> {
