@@ -10,6 +10,11 @@
 # From `to` on, the limit only goes down again.
 
 [limits]
+# Names of checks written as text in code that ships, outside the lists that declare them. When a check gets another name,
+# such a place just stops matching. Take the name from the check's list, or let the check state a fact. The ones left:
+# - Ten are PLAN_FOCUS_CHECKS in Model, which has to become a fact that each check states.
+# - Five name something else that is called the same: a plan warning (twice), a pressure signal (twice) and a lint rule.
+check-names-as-text = 15
 # Production Rust files that read a clock or a date themselves: with a format string, from its numbers, or with a
 # hand-written calendar. `culprit_model::time` reads the clocks. The others read a form nothing else has: a date without
 # a time, an HTTP date, a report ID, and SQL Server Agent's date and time numbers.

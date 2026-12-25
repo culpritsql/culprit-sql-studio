@@ -36,8 +36,8 @@ class BudgetHistory(unittest.TestCase):
             (self.root / f"crates/clock/src/clock{index}.rs").write_text("Time::parse_from_str(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        values = {"clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0, "guard-lines": guard,
-                  "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
+        values = {"check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
+                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -59,7 +59,7 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "clock-files 2, credentials-outside-secret 0, cut-lists 0, "
+        self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, "
                                                "guard-lines 10, name-lookups 0, one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
                                                "one-engine-settings 0, secret-openings 0, swallowed-reads 0\n"))
 
@@ -230,8 +230,8 @@ class BudgetHistory(unittest.TestCase):
             budgets.main(shallow)
 
 
-class Secrets(unittest.TestCase):
-    """Where a credential can get out of its `Secret`. That nobody prints one is up to the compiler."""
+class Compiled(unittest.TestCase):
+    """Counts over the code that ends up in a program."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -267,6 +267,14 @@ class Secrets(unittest.TestCase):
         self.assertEqual(budgets.secret_openings(self.root), {})
         self.write(budgets.SECRET, self.secret + "impl Secret { pub fn reveal(&self) -> &str { &self.0 } }")
         self.assertEqual(budgets.secret_openings(self.root), {"crates/oak": 1})
+
+    def test_the_name_of_a_check_written_as_text_counts(self):
+        self.write("crates/oak/src/check_list.rs", 'check_list! { enum Oak { Rings = "missing-rings", Config = "config" } }')
+        for text, counted in (('fn a(id: &str) -> bool { id == "missing-rings" }', 1),
+                              ('const FOCUS: &[&str] = &["missing-rings", "missing-rings:elm", "missing", "config"];', 2),
+                              ('// "missing-rings"\n#[cfg(test)] mod tests { const A: &str = "missing-rings"; }', 0)):
+            self.write("crates/oak/src/lib.rs", "mod check_list; " + text)
+            self.assertEqual(budgets.check_names_as_text(self.root), counted, text)
 
     def test_an_opening_cannot_move_to_another_package(self):
         def problems(limits, counts, lowest={}):

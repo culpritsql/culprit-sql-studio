@@ -130,6 +130,15 @@ def credentials_outside_secret(root):
     return found
 
 
+def check_names_as_text(root):
+    """A name without a hyphen, such as `config`, is an ordinary word and isn't looked for."""
+    code = compiled(root)
+    lists = {name for name in code if name.endswith("/check_list.rs")}
+    names = {check for name in lists for check in re.findall(r'=\s*"(\w+-[\w-]+)"', code[name])}
+    return sum(text.split(":")[0] in names for name in code.keys() - lists
+               for _, text in rust.rust_string_literals(code[name]))
+
+
 def clock_files(root):
     return sum(bool(CLOCK.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
@@ -262,8 +271,9 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"clock-files": clock_files, "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
-          "guard-lines": guard_lines, "name-lookups": name_lookups,
+COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files,
+          "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists, "guard-lines": guard_lines,
+          "name-lookups": name_lookups,
           "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
           "secret-openings": secret_openings, "swallowed-reads": swallowed_reads}
