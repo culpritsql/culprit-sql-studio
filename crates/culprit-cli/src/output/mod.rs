@@ -104,6 +104,7 @@ fn stopped_lines(read: &StoppedRead) -> impl Iterator<Item = String> + use<> {
     [
         read.step.map(|known| t!("cli.error.stopped.step", step = step(known), page = page)),
         read.limit.map(|known| t!("cli.error.stopped.limit", limit = limit(known))),
+        read.refused.as_ref().map(|answer| answer.message().render()),
         read.statement.as_ref().map(|statement| {
             let (id, elapsed) = (statement.template_id.as_str(), format::duration(statement.elapsed_ms));
             match statement.first_row_ms.map(format::duration) {
@@ -114,7 +115,8 @@ fn stopped_lines(read: &StoppedRead) -> impl Iterator<Item = String> + use<> {
             }
         }),
         (!parts.is_empty()).then(|| t!("cli.error.stopped.parts", parts = parts)),
-        Some(t!("cli.error.stopped.end", confirmed = confirmed)),
+        // A refused answer is the end of its statement, so only a doubt about it needs a line.
+        (read.refused.is_none() || !read.stop_confirmed).then(|| t!("cli.error.stopped.end", confirmed = confirmed)),
     ]
     .into_iter()
     .flatten()

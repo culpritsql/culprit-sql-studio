@@ -680,6 +680,7 @@ fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
         page: Some(2),
         statement: Some(statement.clone()),
         limit: Some(TimeLimit::Statement),
+        refused: None,
         stop_confirmed: true,
         steps: vec![
             StepTime { step: ReadStep::Describe, elapsed_ms: 400.0 },
@@ -713,6 +714,41 @@ fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
     assert_eq!(
         lines(silent),
         ["The whole read reached its time limit.", "The server hasn't confirmed that the read is over."]
+    );
+}
+
+#[test]
+fn a_read_whose_answer_was_refused_names_the_column_and_never_its_value() {
+    use culprit_model::error::{ExpectedValue, FoundValue, ReadStep, RefusedAnswer, StoppedRead, StoppedStatement};
+    let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::OutOfRange);
+    let refused = "The server's answer couldn't be used. Its column log_size should have a whole number, but the number \
+                   was out of range.";
+    let error = Error::internal("unchanged").with_refused_answer(answer.clone());
+    let lines = |error: &Error| diagnostic_lines(error.diagnostic()).collect::<Vec<_>>();
+    // An answer that came has ended the read, so there is nothing to confirm.
+    assert_eq!(lines(&error), [refused]);
+    let statement = StoppedStatement {
+        template_id: "sample-template".into(),
+        elapsed_ms: 20.0,
+        first_row_ms: Some(20.0),
+        round_trip_ms: None,
+    };
+    let read = StoppedRead {
+        step: Some(ReadStep::Page),
+        page: Some(1),
+        statement: Some(statement),
+        refused: Some(answer),
+        stop_confirmed: false,
+        ..StoppedRead::ended()
+    };
+    assert_eq!(
+        lines(&error.with_stopped_read(Some(read))),
+        [
+            "The read stopped at page 1.",
+            refused,
+            "Statement sample-template ran for 20 ms. Its first row came after 20 ms.",
+            "The server hasn't confirmed that the read is over.",
+        ]
     );
 }
 

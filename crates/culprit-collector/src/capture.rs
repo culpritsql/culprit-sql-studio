@@ -6,7 +6,7 @@ mod observation;
 pub mod writer;
 use culprit_admission::SourceGate;
 use culprit_model::{
-    CaptureIdentity, Result,
+    CaptureIdentity, Error, Result,
     error::{StoppedRead, TimeLimit},
     error_detail::CollectionStop,
 };
@@ -187,8 +187,15 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         lease.source_closed(shutdown).await?;
     }
     let queries = source.query_count();
-    let mut stopped = source.stopped_read().or_else(|| out_of_time.then(|| StoppedRead::at_limit(TimeLimit::Capture)));
+    // The source knows where its read was, and the error knows which answer it couldn't use.
+    let first = result.as_ref().map_or_else(Some, Option::as_ref);
+    let refused = first.and_then(Error::refused_answer).cloned();
+    let mut stopped = source
+        .stopped_read()
+        .or_else(|| out_of_time.then(|| StoppedRead::at_limit(TimeLimit::Capture)))
+        .or_else(|| refused.is_some().then(StoppedRead::ended));
     if let Some(read) = &mut stopped {
+        read.refused = refused;
         // The read's own end came after this one, so it can't say why.
         read.limit = if out_of_time { Some(TimeLimit::Capture) } else { read.limit };
         read.stop_confirmed = shutdown != SourceShutdown::Unconfirmed;
@@ -196,7 +203,6 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
     // Native shutdown precedes waiting for any outstanding storage operation. A slow disk must not delay Attention.
     if shutdown == SourceShutdown::Unconfirmed {
         let error = CollectionStop::CancellationUnconfirmed.error();
-        let first = result.as_ref().map_or_else(Some, Option::as_ref);
         let error = match first {
             Some(first) => error.with_diagnostic_from(first),
             None => locate_error!(error, "capture.shutdown.unconfirmed"),
