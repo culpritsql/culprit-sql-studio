@@ -123,7 +123,8 @@ fn question_label(signal: &DiagnosticSignal) -> Message {
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
-        DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
+        // The poll says nothing about memory, and only one of the engines measures it afterwards.
+        DiagnosticSignal::ClientResultOutput { .. } => "client-output",
         DiagnosticSignal::Engine(signal) => match signal.name() {
             SignalName::Own(name) => return name,
             SignalName::Kind(kind) => kind,

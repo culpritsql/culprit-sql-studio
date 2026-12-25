@@ -1856,7 +1856,6 @@
   "view.output_grant_retention.observed_wait": "At the later point, the database reported {value} ms for the current output wait; continuity with the earlier wait is not established.",
   "view.output_grant_retention.original_wait": "At the original point, the database reported {value} ms for the request’s current output wait; this is a native point value.",
   "view.output_grant_retention.recorded": "The original result-output question has retained native memory context. A matched row alone does not establish a slow client, network cause or impact on another request.",
-  "view.output_grant_retention.title": "Memory held during result output",
   "view.output_grant_retention.verify": "Observe the same native output wait and memory reservation again. Verify any other request’s admission or lock dependency separately.",
   "view.page_holders.entry.after": "Final task-holder point",
   "view.page_holders.entry.before": "First task-holder point",

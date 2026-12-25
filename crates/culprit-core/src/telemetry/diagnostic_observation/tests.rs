@@ -422,6 +422,18 @@ fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> Diag
         .unwrap()
 }
 
+/// The poll knows whom the request waited for. Nobody has measured any memory yet, and PostgreSQL never does.
+#[test]
+fn the_title_of_an_incident_about_a_waiting_client_says_only_what_the_poll_saw() {
+    use culprit_checks::views::incident_history::ReportedEpisode;
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+    for (engine, port, native_wait) in [(POSTGRES, 5432, "Client: ClientWrite"), (MSSQL, 1433, "ASYNC_NETWORK_IO")] {
+        let title = client_output_episode(engine, port, native_wait).native_guidance().condition.render();
+        assert_eq!(title, "A request waited for its client to take the rows");
+    }
+}
+
 #[test]
 fn shared_output_wait_owes_a_live_reservation_read_only_on_its_native_owner() {
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};

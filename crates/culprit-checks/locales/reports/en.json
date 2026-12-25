@@ -948,7 +948,7 @@
   "view.incident_history.cli.observed": "First {first} · latest {latest} · recorded {recorded}",
   "view.incident_history.cli.omitted": "Showing {shown} of {total} selected revisions; the JSON report retains the full bounded selection.",
   "view.incident_history.cli.recipe": "Recorded follow-up recipe {recipe} · version {version}",
-  "view.incident_history.condition": "{kind, select, long-running {Long-running request observation} blocked {Blocked activity observation} idle-blocker {Idle blocking activity observation} lock {Lock-wait observation} memory {Request memory observation} compilation {Compilation-admission observation} log {Log-governance wait observation} page {Page-wait observation} task-page {A parallel query waited for a page in memory} other {Recorded source-observation group}}",
+  "view.incident_history.condition": "{kind, select, long-running {Long-running request observation} blocked {Blocked activity observation} idle-blocker {Idle blocking activity observation} client-output {A request waited for its client to take the rows} lock {Lock-wait observation} memory {Request memory observation} compilation {Compilation-admission observation} log {Log-governance wait observation} page {Page-wait observation} task-page {A parallel query waited for a page in memory} other {Recorded source-observation group}}",
   "view.incident_history.entries": "Selected revisions",
   "view.incident_history.evidence.analysis": "Typed analysis original",
   "view.incident_history.evidence.attempt": "Recorded follow-up capture",
