@@ -10,8 +10,12 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, i18n::ReportText, message,
-    plan::deadlock::DeadlockReport, wait_resources::ObservedWaitResource, workload::StatementOrigin,
+    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant,
+    i18n::ReportText,
+    message,
+    plan::{PayloadUnavailable, deadlock::DeadlockReport},
+    wait_resources::ObservedWaitResource,
+    workload::StatementOrigin,
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
@@ -92,6 +96,24 @@ pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Res
     Ok(blocking_for_version(conn, Ok(version)).await.locks)
 }
 
+/// What each connection ran last, by its ID.
+pub struct LastStatements {
+    texts: HashMap<String, String>,
+    /// Why a connection isn't among them.
+    otherwise: PayloadUnavailable,
+}
+
+impl LastStatements {
+    pub fn of(&self, id: &str) -> std::result::Result<String, PayloadUnavailable> {
+        self.texts.get(id).cloned().ok_or(self.otherwise)
+    }
+
+    #[cfg(test)]
+    pub fn found(texts: HashMap<String, String>) -> Self {
+        Self { texts, otherwise: PayloadUnavailable::Missing }
+    }
+}
+
 /// The most recent statement of each sleeping connection (performance_schema keeps it after it finished). MariaDB
 /// turns the current-statement consumer off by default; the per-thread history, when on, has it too. A failed read is
 /// one of `notes`.
@@ -99,8 +121,9 @@ pub async fn last_statements(
     conn: &mut impl crate::reads::session::QueryRead,
     grammar: &GrammarProfile,
     notes: &mut Vec<ReportText>,
-) -> HashMap<String, String> {
+) -> LastStatements {
     let mut out: HashMap<String, String> = HashMap::new();
+    let mut otherwise = PayloadUnavailable::Missing;
     for sql in LAST_STATEMENTS_SQLS {
         let rows = match query(conn, sql).await {
             Ok(rows) => rows,
@@ -109,6 +132,11 @@ pub async fn last_statements(
                 if !notes.contains(&note.clone().into()) {
                     notes.push(note.into());
                 }
+                otherwise = if error.code == ErrorCode::PermissionDenied {
+                    PayloadUnavailable::Restricted
+                } else {
+                    PayloadUnavailable::SourceUnavailable
+                };
                 continue;
             }
         };
@@ -121,7 +149,7 @@ pub async fn last_statements(
             }
         }
     }
-    out
+    LastStatements { texts: out, otherwise }
 }
 
 /// When the latest deadlock happened, in UTC. InnoDB prints the time in the server's own zone, and the server converts it,
@@ -286,7 +314,9 @@ mod tests {
             let mut notes = Vec::new();
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let latest = complete(last_statements(&mut Read::with(replies), grammar, &mut notes));
-            assert_eq!((latest.len(), notes.len()), (found, said));
+            assert_eq!((latest.texts.len(), notes.len()), (found, said));
+            let missing = if said == 0 { PayloadUnavailable::Missing } else { PayloadUnavailable::SourceUnavailable };
+            assert_eq!(latest.of("8"), Err(missing), "connection 8 isn't in any answer");
         }
     }
 

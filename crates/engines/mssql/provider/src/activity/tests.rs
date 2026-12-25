@@ -29,7 +29,7 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     let session = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert_eq!(live.census.rows.len(), 2);
-    assert_eq!(session.sql.as_deref(), Some(sql));
+    assert_eq!(session.sql.as_deref(), Ok(sql));
     assert_eq!(interactive.session().closed, 1);
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
@@ -61,7 +61,7 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
         reader(vec![Ok(rows.clone()), Ok(vec![details(0, "SELECT 1"), details(1, last)])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut interactive, false).await.unwrap();
     let sleeper = live.census.rows.iter().find(|row| row.point.key.session.id == "55").unwrap();
-    assert_eq!(sleeper.sql.as_deref(), Some(last));
+    assert_eq!(sleeper.sql.as_deref(), Ok(last));
     assert!(sleeper.point.idle && sleeper.point.key.request.is_none());
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
     assert_eq!(sleeper.point.transaction_age_ms, Some(culprit_model::Counter::new(90_000)));
@@ -92,7 +92,7 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
             IdentityDetail::Endpoint,
         );
         let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
-        assert_eq!(live.census.rows[0].sql.as_deref(), Some("WAITFOR DELAY '00:00:10'"));
+        assert_eq!(live.census.rows[0].sql.as_deref(), Ok("WAITFOR DELAY '00:00:10'"));
         let selectors = xml_parameter(&reader.session().calls[1]);
         assert!(selectors.contains("handle=\"ABAB"));
         assert!(selectors.contains("begin=\"0\" end=\"-1\""));
@@ -134,7 +134,7 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
         live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads,
         Some(culprit_model::Counter::new(20))
     );
-    assert!(live.census.rows[0].sql.is_none());
+    assert_eq!(live.census.rows[0].sql, Err(PayloadUnavailable::Restricted));
     assert_eq!(live.notes.len(), 1);
     assert_eq!(reader.session().closed, 1);
 }
@@ -198,7 +198,7 @@ async fn requests_without_a_statement_get_their_batch_from_one_live_read_and_non
         else {
             panic!()
         };
-        assert_eq!((sql, text.as_str()), (&None, batch));
+        assert_eq!((sql.is_err(), text.as_str()), (true, batch));
     }
     assert_eq!(interactive.query_count(), 2);
     let read = &interactive.session().calls[1];
@@ -229,7 +229,7 @@ async fn native_requests_without_a_statement_position_preserve_counters_without_
     assert_eq!(live.census.rows.len(), 1);
     let LiveParticipant { point, sql } = &live.census.rows[0];
     assert_eq!(point.request_counters.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(10)));
-    assert!(sql.is_none() && point.code.is_none());
+    assert_eq!((sql, &point.code), (&Err(PayloadUnavailable::Missing), &None));
     assert_eq!(interactive.query_count(), 1);
     let mut exporting = baseline_reader(vec![metadata]);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
@@ -251,7 +251,7 @@ async fn an_observed_request_wins_over_a_later_absence_probe_without_attributing
         Some(culprit_model::Counter::new(10))
     );
     assert_eq!(live.census.rows[0].point.command.as_deref(), Some("SELECT"));
-    assert!(live.census.rows[0].sql.is_none());
+    assert!(live.census.rows[0].sql.is_err());
     let mut exporting = baseline_reader(vec![metadata]);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
@@ -283,7 +283,7 @@ async fn page_wait_targets_share_the_request_identity_without_inventing_a_holder
         assert_eq!(targets[0].native.id, "5:1:4144");
         assert_eq!(targets[0].native.qualifiers["source"], "sys.dm_exec_requests.wait_resource");
         assert!(wait_info.owners.iter().all(|owner| !owner.is_blocker()), "a waited-on page is not its holder");
-        assert_eq!(participant.sql.as_deref(), Some(sql));
+        assert_eq!(participant.sql.as_deref(), Ok(sql));
         let mut exporting = baseline_reader(vec![row]);
         let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
         let wait = frame.rows[0].wait.as_ref().unwrap();

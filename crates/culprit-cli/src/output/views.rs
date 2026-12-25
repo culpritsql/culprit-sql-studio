@@ -10,27 +10,29 @@ use culprit_model::{
     t,
 };
 use culprit_plans::view::{StepShare, hottest_step_in};
-use culprit_workspace::presentation::records;
+use culprit_workspace::presentation::{records, statement};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
 /// The SQL of a session, and words for one that isn't what the session runs now: the last statement of an idle session,
-/// or the whole batch of a request without a current statement.
+/// or the whole batch of a request without a current statement. Without any SQL, the words say why.
 pub(crate) fn session_work(session: &culprit_protocol::Session) -> (Option<String>, Option<&str>) {
+    let missing = session.sql_unavailable.map(|reason| statement::why_missing(reason).render());
     if let Some(code) = &session.code {
         let text = match code.batch() {
             Some(DefinitionPayload::Available { text, .. }) => Some(text.as_str()),
             _ => None,
         };
-        return (Some(code_note(code).render()), text);
+        let words = std::iter::once(code_note(code).render()).chain(missing).collect::<Vec<_>>();
+        return (Some(words.join(" ")), text);
     }
     let words = session
         .sql_context
         .filter(|context| *context != culprit_protocol::SessionStatementContext::CurrentRequest)
         .map(|context| culprit_checks::blocking::statement_label(context).render());
-    (words, session.sql.as_deref())
+    (words.or(missing), session.sql.as_deref())
 }
 
 pub(super) fn query_progress_json(

@@ -120,7 +120,7 @@ impl Closure {
                             frame.records.push(ActivityRecord {
                                 facts: context.record.facts.clone(),
                                 row: context.record.row.clone(),
-                                sql: None,
+                                sql: shared::NOT_ASKED,
                             });
                             self.by_pid.insert(owner, next);
                         }

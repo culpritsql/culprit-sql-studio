@@ -3,7 +3,7 @@ use crate::{
     relation_locks::PostgresLockPoint,
     transaction_metadata::{ActorWitness, TransactionActor},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, plan::PayloadUnavailable};
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
@@ -65,10 +65,13 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+/// A read of the sessions has no texts. Another one asks for those of the sessions that somebody looks at.
+pub(crate) const NOT_ASKED: std::result::Result<String, PayloadUnavailable> = Err(PayloadUnavailable::NotCollected);
+
 pub struct ActivityRecord<R> {
     pub facts: Option<BackendPoint>,
     pub row: R,
-    pub sql: Option<String>,
+    pub sql: std::result::Result<String, PayloadUnavailable>,
 }
 
 impl<R: NativeRow> ActivityRecord<R> {
@@ -93,7 +96,7 @@ pub fn decode_row<R: NativeRow>(row: R, database_oid: &str) -> Result<ActivityRe
     let facts = ActivityRow::decode(&row, database_oid, PROFILE.grammar())?
         .map(ActivityRow::into_point_with_locks)
         .transpose()?;
-    Ok(ActivityRecord { facts, row, sql: None })
+    Ok(ActivityRecord { facts, row, sql: NOT_ASKED })
 }
 pub async fn observe_complete<R, F>(
     database_oid: &str,
@@ -109,7 +112,7 @@ where
     if read.limited {
         return Err(CollectionStop::RowLimit.error());
     }
-    let records = read.records.into_iter().map(|(row, facts)| ActivityRecord { facts, row, sql: None }).collect();
+    let records = read.records.into_iter().map(|(row, facts)| ActivityRecord { facts, row, sql: NOT_ASKED }).collect();
     Ok(ActivityFrame { at: read.observed_at, records, locks: vec![] })
 }
 pub fn selector(record: &ActivityRecord<impl NativeRow>) -> Result<activity::DetailTarget> {
@@ -144,7 +147,7 @@ where
         };
         let pid = facts.key.session.id.parse::<u64>().map_err(|_| invalid())?;
         if let Some(detail) = by_pid.get(&pid) {
-            record.sql = detail.text().map(str::to_owned);
+            record.sql = detail.text_or_reason().map(str::to_owned);
             if facts.key.request.is_some() {
                 facts.statement = detail.payload(grammar);
                 facts.statement_maintenance =
@@ -163,10 +166,11 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
     let text = |alias| row.value(alias).flatten();
     let number = |alias| text(alias)?.trim().parse::<f64>().ok().filter(|value| value.is_finite());
     let active = text("state") == Some("active");
+    let (sql, sql_unavailable) = Session::sql_or_reason(record.sql.clone(), None);
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: record.sql.as_ref().map(|_| SessionStatementContext::of_statement(active)),
+        sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(active)),
         code: None,
         activity_key: None,
         action_target: None,
@@ -175,7 +179,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
         application: text("application_name").filter(|value| !value.is_empty()).map(ClientName::from),
         host: text("host").map(ClientName::from),
         database: text("database").map(str::to_owned),
-        command: if active { record.sql.as_deref().and_then(command) } else { None },
+        command: if active { sql.as_deref().and_then(command) } else { None },
         wait: if active { activity::native_wait(row) } else { None },
         waiting_on_lock: activity::waiting_on_lock(row),
         wait_resources: None,
@@ -203,7 +207,8 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
         transaction_ms: number("transaction_ms"),
         cpu_ms: None,
         reads: None,
-        sql: record.sql.clone(),
+        sql,
+        sql_unavailable,
         maintenance: if active {
             record.facts.as_ref().and_then(|facts| {
                 facts.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind)
@@ -367,6 +372,7 @@ mod tests {
             cpu_ms: None,
             reads: None,
             sql: None,
+            sql_unavailable: None,
             maintenance: None,
             sql_context: None,
             code: None,
@@ -385,10 +391,16 @@ mod tests {
             ("idle in transaction (aborted)", SessionStatementContext::PreviousStatement),
         ] {
             let row = culprit_protocol::text_query::Row::from_fields([("state".into(), Some(state.into()))]);
-            let mut record = ActivityRecord { facts: None, row, sql: None };
-            assert_eq!(project(&record, |_| None).sql_context, None, "nothing was read");
-            record.sql = Some("UPDATE orders SET total = 0".into());
-            assert_eq!(project(&record, |_| None).sql_context, Some(context), "{state}");
+            let mut record = ActivityRecord { facts: None, row, sql: NOT_ASKED };
+            let shown = |record: &_| {
+                let session = project(record, |_| None);
+                (session.sql_context, session.sql_unavailable)
+            };
+            assert_eq!(shown(&record), (None, Some(PayloadUnavailable::NotCollected)));
+            record.sql = Err(PayloadUnavailable::Restricted);
+            assert_eq!(shown(&record), (None, Some(PayloadUnavailable::Restricted)));
+            record.sql = Ok("UPDATE orders SET total = 0".into());
+            assert_eq!(shown(&record), (Some(context), None), "{state}");
         }
     }
 

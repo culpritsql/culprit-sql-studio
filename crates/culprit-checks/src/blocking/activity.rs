@@ -74,9 +74,19 @@ fn number(value: Option<Counter>) -> Option<f64> {
 fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
     let current =
         (row.key.request.is_some() && row.statement.is_available()).then_some(SessionStatementContext::CurrentRequest);
-    let previous =
-        row.previous.as_ref().filter(|previous| previous.text().is_some_and(DefinitionPayload::is_available));
-    let sql = previous.and_then(PreviousRequest::text).unwrap_or(&row.statement);
+    let ended = row.previous.as_ref().and_then(PreviousRequest::text);
+    let previous = row.previous.as_ref().filter(|_| ended.is_some_and(DefinitionPayload::is_available));
+    // Without any text, the reason is that of what the session ran last, if the server was asked for it.
+    let sql = if previous.is_none() && row.statement.is_available() {
+        &row.statement
+    } else {
+        ended.unwrap_or(&row.statement)
+    };
+    let shown = match sql {
+        DefinitionPayload::Available { text, .. } => Ok(text.clone()),
+        DefinitionPayload::Unavailable { reason } => Err(*reason),
+    };
+    let (sql, sql_unavailable) = Session::sql_or_reason(shown, row.code.as_ref());
     let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
     Session {
         resource_usage: None,
@@ -99,11 +109,9 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         transaction_ms: number(row.transaction_age_ms),
         cpu_ms: None,
         reads: None,
-        sql: match sql {
-            DefinitionPayload::Available { text, .. } => Some(text.clone()),
-            _ => None,
-        },
+        sql,
         code: row.code.clone(),
+        sql_unavailable,
         maintenance: (row.is_valid()
             && !row.idle
             && row.key.request.is_some()
@@ -267,6 +275,7 @@ mod tests {
             ),
             (PreviousRequest::Statement { text: unread }, None, None),
         ] {
+            let reason = if sql.is_none() { Some(PayloadUnavailable::Restricted) } else { None };
             let mut holder = idle_session("43");
             holder.open_transactions = Some(1);
             holder.previous = Some(previous);
@@ -274,7 +283,7 @@ mod tests {
             waits_on(&mut waiter, vec![session_owner(&holder)]);
             let graph = graph(&[waiter, holder]);
             let head = graph.chains[0].tree.context.as_ref().unwrap();
-            assert_eq!((head.sql.as_deref(), head.sql_context), (sql, context));
+            assert_eq!((head.sql.as_deref(), head.sql_context, head.sql_unavailable), (sql, context, reason));
             assert!(!graph.chains[0].headline.contains("UPDATE"), "{}", graph.chains[0].headline);
         }
     }
@@ -292,7 +301,8 @@ mod tests {
             rows[1].code = code.clone();
             let graph = graph(&rows);
             let head = &graph.chains[0].tree;
-            assert_eq!((&head.context.as_ref().unwrap().sql, &head.context.as_ref().unwrap().code), (&None, &code));
+            let shown = head.context.as_ref().unwrap();
+            assert_eq!((&shown.sql, &shown.code, shown.sql_unavailable), (&None, &code, None));
             let waiter = head.children[0].context.as_ref().unwrap();
             assert!(waiter.sql.is_some() && waiter.code.is_none());
         }

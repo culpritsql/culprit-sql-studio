@@ -1,5 +1,5 @@
 //! Process-list reads and native action authority share the same held database identity.
-use super::deadlocks::BlockingEvidence;
+use super::deadlocks::{BlockingEvidence, LastStatements};
 use crate::{
     innodb_transactions::waits_for_a_row,
     reads::{
@@ -14,11 +14,11 @@ use crate::{
     scan::pressure::observation,
 };
 use culprit_model::{
-    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message, session_number, t,
-    time::canonical_time,
+    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message,
+    plan::PayloadUnavailable, session_number, t, time::canonical_time,
 };
 use culprit_protocol::{NativeReadContext, Session, SessionActionTarget, SessionStatementContext};
-use std::collections::HashMap;
+
 pub struct LiveReply {
     pub notes: Vec<ReportText>,
     pub taken_at: String,
@@ -154,7 +154,7 @@ impl LiveRows {
         &self,
         taken_at: String,
         mut blocking: BlockingEvidence,
-        last_statements: HashMap<String, String>,
+        last_statements: LastStatements,
         grammar: &GrammarProfile,
     ) -> LiveReply {
         let mut sessions = Vec::new();
@@ -193,7 +193,7 @@ impl LiveRows {
         &self,
         r: &Rec,
         blocking: &BlockingEvidence,
-        last_statements: &HashMap<String, String>,
+        last_statements: &LastStatements,
         grammar: &GrammarProfile,
     ) -> ProjectedSession {
         let id = r.string("id");
@@ -224,9 +224,13 @@ impl LiveRows {
         });
         let current = r.text("info").filter(|sql| !sql.is_empty());
         // What an idle session in a transaction ran last. Its locks can come from any statement of the transaction.
-        let sql = current
-            .clone()
-            .or_else(|| (!active && in_transaction).then(|| last_statements.get(&id).cloned()).flatten());
+        let sql = match &current {
+            Some(sql) => Ok(sql.clone()),
+            None if !active && in_transaction => last_statements.of(&id),
+            None if active => Err(PayloadUnavailable::Missing),
+            None => Err(PayloadUnavailable::NotCollected),
+        };
+        let (sql, sql_unavailable) = Session::sql_or_reason(sql, None);
         let session = Session {
             resource_usage: None,
             progress_eligible: None,
@@ -254,6 +258,7 @@ impl LiveRows {
             cpu_ms: None,
             reads: None,
             sql,
+            sql_unavailable,
             maintenance: if active {
                 current.and_then(|raw| {
                     culprit_model::StatementMaintenance::classify_for_grammar(&raw, grammar).maintenance_kind()
@@ -296,6 +301,8 @@ fn unresolved_metadata_lock() -> ReportText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
     #[test]
     fn native_wait_state_drives_lock_counts_before_progress_is_rendered() {
         let live = LiveRows {
@@ -314,7 +321,7 @@ mod tests {
         };
         let blocking =
             BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
-        let latest = HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]);
+        let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
         let result =
             live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar());
         assert_eq!(result.wait_counts, vec![("Lock".into(), 1)]);
@@ -337,13 +344,18 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blocking =
                 BlockingEvidence { blockers: HashMap::new(), locks: vec![], resources: HashMap::new(), notes: vec![] };
-            let latest = HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]);
+            let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
-            live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0).sql
+            let session = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar).sessions.remove(0);
+            (session.sql, session.sql_unavailable)
         };
-        assert_eq!(shown("Sleep", Some(1_000.0)).as_deref(), Some("SELECT 42"));
-        assert_eq!(shown("Sleep", None), None, "it holds nothing");
-        assert_eq!(shown("Query", Some(1_000.0)), None, "it runs another statement now");
+        assert_eq!(shown("Sleep", Some(1_000.0)), (Some("SELECT 42".into()), None));
+        assert_eq!(shown("Sleep", None), (None, Some(PayloadUnavailable::NotCollected)), "it holds nothing");
+        assert_eq!(
+            shown("Query", Some(1_000.0)),
+            (None, Some(PayloadUnavailable::Missing)),
+            "it runs another statement now"
+        );
     }
 
     #[test]

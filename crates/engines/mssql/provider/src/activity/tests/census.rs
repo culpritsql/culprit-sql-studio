@@ -12,7 +12,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     assert_eq!(reader.session().closed, 1);
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
     let participant = &live.census.rows[0];
-    assert!(participant.sql.is_none());
+    assert_eq!(participant.sql, Err(PayloadUnavailable::NotCollected));
     let point = &participant.point;
     assert!(point.idle && point.elapsed_ms.is_none() && point.key.request.is_none());
     assert_eq!(point.session_counters.logical_reads, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
@@ -51,7 +51,7 @@ async fn quiet_rows_do_not_expand_the_existing_active_request_sql_enrichment_pop
     assert!(!xml_parameter(&reader.session().calls[1]).contains("session="), "nobody asks for the last batch");
     let active = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert!(active.point.key.request.is_some());
-    assert_eq!(active.sql.as_deref(), Some("SELECT 1"));
+    assert_eq!(active.sql.as_deref(), Ok("SELECT 1"));
 }
 
 #[tokio::test]

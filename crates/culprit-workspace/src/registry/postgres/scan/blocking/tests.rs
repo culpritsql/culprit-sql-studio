@@ -178,7 +178,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
             && sql.contains("a.query_start IS NOT DISTINCT FROM t.query_start")
     );
     assert!(
-        frame.records.iter().all(|row| row.sql.is_none()),
+        frame.records.iter().all(|row| row.sql.is_err()),
         "a disappeared statement cannot inherit another backend's SQL"
     );
 }
@@ -206,7 +206,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
         context(changed(metadata(20, "42", false), "query_start", "2020-01-01T05:59:59Z"), &[10]),
     ] {
         let mut frame = activity_frame(vec![metadata(10, "42", true), metadata(20, "42", false)]);
-        frame.records[1].sql = Some("DELETE FROM private_old_request".into());
+        frame.records[1].sql = Ok("DELETE FROM private_old_request".into());
         let original_key = frame.records[1].facts.as_ref().unwrap().key.clone();
         let mut reader = Reader::new(vec![Ok(vec![edges(10, &[20])]), Ok(vec![observed]), Ok(vec![lock(10)])]);
         blockers(&mut reader, &mut frame, options()).await.unwrap();

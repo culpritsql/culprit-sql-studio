@@ -69,10 +69,26 @@ test("a blocker without a current statement shows its batch or procedure, and ne
   html = markup(live);
   expect(html).toContain(t("view.request_code.unnamed_module", { object: "10000" }));
   expect(html).toContain("NAME OF 10000 shows it to a login with the right SEE NAMES.");
+  head.code = { identity, phase: "compiling", content: { kind: "batch", text: { state: "unavailable", reason: "oversized" } } };
+  head.sql_unavailable = "oversized";
+  html = markup(live);
+  expect(html).toContain(t("view.request_code.compiling"));
+  expect(html).not.toContain(t("view.request_code.batch"));
+  expect(html).toContain(t("evidence.cli.page_holders.sql_oversized"));
   head.code = { identity, phase: "unknown", content: { kind: "unknown" } };
   html = markup(live);
   expect(html).toContain(t("view.request_code.unknown"));
   expect(html).not.toContain("whole_batch");
+});
+
+test("a session without any SQL says why", () => {
+  const live = blockingEvidence();
+  const head = live.blocking!.chains[0]!.tree.context!;
+  const why = t("evidence.cli.page_holders.sql_restricted");
+  expect(markup(live)).not.toContain(why);
+  head.sql = null;
+  head.sql_unavailable = "restricted";
+  expect(markup(live)).toContain(why);
 });
 
 test("a transaction that blocks without a session is named, and its marker is not shown as a session", () => {

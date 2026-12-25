@@ -23,6 +23,7 @@ import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
+import { whySqlIsMissing } from "../lib/missing-sql";
 import { requestCodeNote, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { waitResourceLabel } from "../lib/wait-resources";
@@ -302,6 +303,7 @@ function SessionRow({
       <td className="sqlcell" title={sql}>
         {s.sql_context && <small className="live-counter-detail muted">{statementLabel(s.sql_context)}</small>}
         {s.code && <small className="live-counter-detail muted">{requestCodeNote(s.code)}</small>}
+        {s.sql_unavailable && <small className="live-counter-detail muted">{whySqlIsMissing(s.sql_unavailable)}</small>}
         {oneLine(sql)}
       </td>
       <td className="muted">{s.application ?? ""}</td>

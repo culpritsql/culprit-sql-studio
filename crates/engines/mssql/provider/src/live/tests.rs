@@ -30,7 +30,7 @@ async fn production_live_reads_keep_the_original_query_count_and_do_not_acquire_
     assert_eq!(live.census.context.target.database(), Some(&database));
     assert_eq!(reader.query_count(), 2);
     assert!(live.action_context.is_none());
-    assert_eq!(live.census.rows[0].sql.as_deref(), Some("SELECT original_statement"));
+    assert_eq!(live.census.rows[0].sql.as_deref(), Ok("SELECT original_statement"));
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
         let mut reader = activity_reader(replies);
         let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
         assert_eq!(live.census.rows.len(), 1);
-        assert_eq!(live.census.rows[0].sql.as_deref(), Some("SELECT original_statement"));
+        assert_eq!(live.census.rows[0].sql.as_deref(), Ok("SELECT original_statement"));
         assert!(live.action_context.is_none());
         assert!(!live.notes.is_empty());
     }

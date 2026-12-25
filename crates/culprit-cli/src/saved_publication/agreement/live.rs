@@ -11,6 +11,7 @@ use culprit_model::changes::{
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{Engine, EngineId, Result, catalog::IndexStat, format, message, t, workload::TimelineSource};
 use culprit_portable_roster::BuiltinPlan;
 use culprit_protocol::{Session, SourceShutdown};
@@ -67,7 +68,8 @@ impl Recorded {
         recorded
     }
 
-    /// Two requests of one session that both wait, somebody who waits alone and far longer than the recorded sessions,
+    /// Two requests of one session that both wait, somebody who waits alone and far longer than the recorded sessions
+    /// and whose SQL this login may not see,
     /// a step whose progress nobody measured (a fraction alone would be worked out again from the rows), and the
     /// recipes of the texts. An engine words those itself, so a recipe that shows every name stands for its own.
     fn add_what_the_recordings_lack(&mut self) {
@@ -79,6 +81,10 @@ impl Recorded {
                 wait_ms: Some(600_000.0),
                 activity_key: None,
                 action_target: None,
+                sql: None,
+                sql_context: None,
+                code: None,
+                sql_unavailable: Some(PayloadUnavailable::Restricted),
                 ..waiter.clone()
             };
             sessions.extend([waiter, alone]);

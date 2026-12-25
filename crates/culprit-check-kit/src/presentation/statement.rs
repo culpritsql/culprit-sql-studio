@@ -1,6 +1,8 @@
 //! One bounded SQL excerpt and native-unavailability wording for observation output.
 use culprit_model::{
     format,
+    i18n::Message,
+    message,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
 };
@@ -18,19 +20,24 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
         Some(DefinitionPayload::Available { text, .. }) => {
             t!("evidence.cli.page_holders.sql", sql = sql_excerpt(text))
         }
-        Some(DefinitionPayload::Unavailable { reason }) => match reason {
-            PayloadUnavailable::Missing => t!("evidence.cli.page_holders.sql_missing"),
-            PayloadUnavailable::Restricted => t!("evidence.cli.page_holders.sql_restricted"),
-            PayloadUnavailable::Encrypted => t!("evidence.cli.page_holders.sql_encrypted"),
-            PayloadUnavailable::Oversized => t!("evidence.cli.page_holders.sql_oversized"),
-            PayloadUnavailable::RedactionFailed => t!("evidence.cli.page_holders.sql_redaction_failed"),
-            PayloadUnavailable::NotCollected => t!("evidence.cli.page_holders.sql_not_collected"),
-            PayloadUnavailable::SourceUnavailable => t!("evidence.cli.page_holders.sql_source_unavailable"),
-            PayloadUnavailable::KeptInOriginal => t!("evidence.cli.page_holders.sql_in_original"),
-            PayloadUnavailable::NotInTime => t!("evidence.cli.page_holders.sql_not_in_time"),
-            PayloadUnavailable::BeingChanged => t!("evidence.cli.page_holders.sql_being_changed"),
-        },
+        Some(DefinitionPayload::Unavailable { reason }) => why_missing(*reason).render(),
         None => t!("evidence.cli.page_holders.sql_not_retained"),
+    }
+}
+
+/// Why a text of the server isn't here.
+pub fn why_missing(reason: PayloadUnavailable) -> Message {
+    match reason {
+        PayloadUnavailable::Missing => message!("evidence.cli.page_holders.sql_missing"),
+        PayloadUnavailable::Restricted => message!("evidence.cli.page_holders.sql_restricted"),
+        PayloadUnavailable::Encrypted => message!("evidence.cli.page_holders.sql_encrypted"),
+        PayloadUnavailable::Oversized => message!("evidence.cli.page_holders.sql_oversized"),
+        PayloadUnavailable::RedactionFailed => message!("evidence.cli.page_holders.sql_redaction_failed"),
+        PayloadUnavailable::NotCollected => message!("evidence.cli.page_holders.sql_not_collected"),
+        PayloadUnavailable::SourceUnavailable => message!("evidence.cli.page_holders.sql_source_unavailable"),
+        PayloadUnavailable::KeptInOriginal => message!("evidence.cli.page_holders.sql_in_original"),
+        PayloadUnavailable::NotInTime => message!("evidence.cli.page_holders.sql_not_in_time"),
+        PayloadUnavailable::BeingChanged => message!("evidence.cli.page_holders.sql_being_changed"),
     }
 }
 

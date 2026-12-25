@@ -317,7 +317,6 @@
   "ui.archives.remove_confirm": "Remove this archive connection and its keychain password? Published evidence remains in the archive.",
   "ui.archives.s3": "Amazon S3",
   "ui.archives.shard": "Published shard name",
-  "ui.archives.sql_unknown": "The original query text is unavailable.",
   "ui.archives.tenant": "Azure CLI tenant ID (optional)",
   "ui.archives.time_invalid": "Choose a valid UTC date and time.",
   "ui.archives.title": "Archives",

@@ -274,6 +274,7 @@ mod tests {
             progress_eligible: None,
             sql_context: None,
             code: None,
+            sql_unavailable: None,
             activity_key: None,
             action_target: None,
             id: id.into(),

@@ -9,6 +9,7 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
+import { whySqlIsMissing } from "../lib/missing-sql";
 import { requestCodeNote, requestCodeText } from "../lib/request-code";
 import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
@@ -193,6 +194,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
           {s?.sql_context && s.sql_context !== "current-request" && <span className="block-lock">{statementLabel(s.sql_context)}</span>}
           {s?.code && <span className="block-lock">{requestCodeNote(s.code)}</span>}
+          {s?.sql_unavailable && <span className="block-lock">{whySqlIsMissing(s.sql_unavailable)}</span>}
           {sql && <span className="block-sql mono">{oneLine(sql)}</span>}
         </span>
       </div>

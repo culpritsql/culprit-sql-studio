@@ -962,6 +962,7 @@ fn session(id: &str, state: &str) -> Session {
         cpu_ms: None,
         reads: None,
         sql: None,
+        sql_unavailable: None,
         maintenance: None,
     })
 }

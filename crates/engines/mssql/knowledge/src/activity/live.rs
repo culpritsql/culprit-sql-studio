@@ -3,7 +3,10 @@ use super::{
     MssqlActivityPoint,
     waits::{CurrentWait, current_waits},
 };
-use culprit_model::{ActivityKey, Counter, NativeIdentity, Result, SessionAction, plan::ActivityClient};
+use culprit_model::{
+    ActivityKey, Counter, NativeIdentity, Result, SessionAction,
+    plan::{ActivityClient, PayloadUnavailable},
+};
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
@@ -14,7 +17,7 @@ use culprit_protocol::{
 
 pub struct LiveParticipant {
     pub point: MssqlActivityPoint,
-    pub sql: Option<String>,
+    pub sql: std::result::Result<String, PayloadUnavailable>,
 }
 
 pub struct LiveReading {
@@ -49,7 +52,7 @@ impl ProjectedLive {
 impl<'a, Lock> LiveSessionInput<'a, Lock> {
     pub fn from_activity_point<SessionCtx>(
         row: &'a culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
-        sql: Option<String>,
+        sql: std::result::Result<String, PayloadUnavailable>,
         frame_session_authoritative: bool,
     ) -> Self
     where
@@ -97,7 +100,7 @@ pub struct LiveSessionInput<'a, Lock> {
     pub statement_identity: Option<&'a NativeIdentity>,
     pub has_session_generation_authority: bool,
     pub code: Option<&'a RequestCode>,
-    pub sql: Option<String>,
+    pub sql: std::result::Result<String, PayloadUnavailable>,
     pub maintenance: Option<culprit_model::MaintenanceKind>,
     pub frame_session_authoritative: bool,
 }
@@ -201,10 +204,11 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
             ActivityWaitOwner::Unknown { .. } => None,
         })
     });
+    let (sql, sql_unavailable) = Session::sql_or_reason(facts.sql.clone(), facts.code);
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: facts.sql.as_ref().map(|_| {
+        sql_context: sql.as_ref().map(|_| {
             if facts.key.request.is_some() {
                 SessionStatementContext::CurrentRequest
             } else {
@@ -229,8 +233,9 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
         transaction_ms: number(facts.transaction_age_ms),
         cpu_ms: number(counters.cpu_ms),
         reads: number(counters.logical_reads),
-        sql: facts.sql.clone(),
+        sql,
         code: facts.code.cloned(),
+        sql_unavailable,
         maintenance: facts.maintenance,
     }
 }
@@ -320,7 +325,8 @@ mod tests {
                 owners: vec![ActivityWaitOwner::Session { id: blocker.into(), generation: None }],
                 resources: None,
             });
-            project_session(&LiveSessionInput::from_activity_point(&row, None, true), None).blocked_by
+            project_session(&LiveSessionInput::from_activity_point(&row, Err(PayloadUnavailable::Missing), true), None)
+                .blocked_by
         };
         assert_eq!(blocked_by("51"), None);
         assert_eq!(blocked_by("52").as_deref(), Some("52"));
@@ -332,10 +338,13 @@ mod tests {
 
         let mut row = point("51", "shop", "worker", Some("0"), Some(500));
         let shown = |row: &MssqlActivityPoint| {
-            let session = project_session(&LiveSessionInput::from_activity_point(row, None, true), None);
-            (session.sql, session.code)
+            let session = project_session(
+                &LiveSessionInput::from_activity_point(row, Err(PayloadUnavailable::Missing), true),
+                None,
+            );
+            (session.sql, session.code, session.sql_unavailable)
         };
-        assert_eq!(shown(&row), (None, None));
+        assert_eq!(shown(&row), (None, None, Some(PayloadUnavailable::Missing)));
         let text = DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into());
         let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
         row.code = Some(RequestCode {
@@ -343,7 +352,7 @@ mod tests {
             content: CodeContent::Batch { text },
             phase: culprit_protocol::activity::CodePhase::Unknown,
         });
-        assert_eq!(shown(&row), (None, row.code.clone()));
+        assert_eq!(shown(&row), (None, row.code.clone(), None), "the batch needs no reason");
     }
 
     #[test]
@@ -368,16 +377,16 @@ mod tests {
                 rows: vec![
                     LiveParticipant {
                         point: point("51", "shop", "Culprit", Some("0"), Some(500)),
-                        sql: Some("SELECT 1".into()),
+                        sql: Ok("SELECT 1".into()),
                     },
                     LiveParticipant {
                         point: point("52", "other_db", "worker", Some("0"), Some(900)),
-                        sql: Some("SELECT 2".into()),
+                        sql: Ok("SELECT 2".into()),
                     },
-                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Some("SELECT 3".into()) },
+                    LiveParticipant { point: point("53", "shop", "", None, Some(100)), sql: Ok("SELECT 3".into()) },
                     LiveParticipant {
                         point: point("54", "shop", "worker", Some("0"), Some(250)),
-                        sql: Some("SELECT 4".into()),
+                        sql: Ok("SELECT 4".into()),
                     },
                 ],
             },

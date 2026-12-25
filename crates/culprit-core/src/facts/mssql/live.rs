@@ -106,7 +106,7 @@ mod tests {
                 previous: None,
                 statement_maintenance: None,
             }),
-            sql: Some("SELECT 1".into()),
+            sql: Ok("SELECT 1".into()),
         }
     }
 

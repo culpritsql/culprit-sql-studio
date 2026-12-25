@@ -183,7 +183,7 @@ impl SessionIndex {
                 })
             })
             .flatten();
-        let sql = row.statement.ok();
+        let (sql, sql_unavailable) = Session::sql_or_reason(row.statement, None);
         self.sessions.push(Session {
             resource_usage: None,
             progress_eligible: None,
@@ -209,6 +209,7 @@ impl SessionIndex {
             reads: None,
             maintenance,
             sql,
+            sql_unavailable,
         });
     }
 

@@ -245,7 +245,7 @@ fn a_command_is_a_word_of_the_engine() {
         ("alice@example.com owes 4217", None),
         ("4217", None),
     ] {
-        record.sql = Some(sql.into());
+        record.sql = Ok(sql.into());
         assert_eq!(native::activity::project(&record).command.as_deref(), command, "{sql}");
     }
 }

@@ -615,11 +615,12 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) 
         reads,
         sql,
         code,
+        sql_unavailable,
         maintenance,
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, command, wait, wait_ms));
-    public((elapsed_ms, transaction_ms, cpu_ms, reads, sql_context));
+    public((elapsed_ms, transaction_ms, cpu_ms, reads, sql_context, sql_unavailable));
     // These sessions were read just now, and a client's name is cleaned as it is read.
     public((user, application, host, maintenance, waiting_on_lock));
     *activity_key = None;

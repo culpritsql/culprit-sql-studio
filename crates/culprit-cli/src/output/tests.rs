@@ -160,30 +160,38 @@ fn live_counts_a_session_with_two_waiting_requests_once() {
 }
 
 #[test]
-fn live_says_that_a_batch_is_not_the_current_statement() {
-    use culprit_model::{NativeIdentity, plan::DefinitionPayload};
+fn live_says_that_a_batch_is_not_the_current_statement_and_why_there_is_no_sql() {
+    use culprit_model::{
+        NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
     use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, RequestCode};
 
     let session = |id: &str, sql: Option<&str>| serde_json::json!({ "id": id, "state": "running", "sql": sql });
     let mut live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
         "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
-        "sessions": [session("51", None), session("52", None), session("53", Some("SELECT 3"))],
+        "sessions": [session("51", None), session("52", None), session("53", None), session("54", Some("SELECT 4")), session("55", None)],
     }))
     .unwrap();
     let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1;\n SELECT 2".into()) };
     let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);
-    let code = [(batch, CodePhase::Unknown), (module, CodePhase::Ended)];
+    let unread = CodeContent::Batch { text: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized } };
+    let code = [(batch, CodePhase::Unknown), (module, CodePhase::Ended), (unread, CodePhase::Unknown)];
     for (session, (content, phase)) in live.sessions.iter_mut().zip(code) {
         let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
         session.code = Some(RequestCode { identity, content, phase });
     }
+    live.sessions[2].sql_unavailable = Some(PayloadUnavailable::Oversized);
+    live.sessions[4].sql_unavailable = Some(PayloadUnavailable::Restricted);
     let said = lines(|out| out.live(&live)).join("\n");
-    let [batch, module, statement] = [
+    let shown = [
         "The current statement isn't known. Any SQL shown for the request is its whole batch. · SELECT 1; SELECT 2",
         "The last statement of this request had ended, but the request itself hadn't. The request was in dbo.close_day.",
-        "SELECT 3",
+        "The current statement isn't known. SQL was unavailable because it exceeded the capture limit.",
+        "SELECT 4",
+        "SQL was unavailable because access was restricted.",
     ];
-    for line in [batch, module, statement] {
+    for line in shown {
         assert!(said.lines().any(|shown| shown.ends_with(&format!("  {line}"))), "{said}");
     }
 }

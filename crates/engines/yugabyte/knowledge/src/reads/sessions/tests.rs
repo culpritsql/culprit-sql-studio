@@ -82,21 +82,29 @@ async fn the_sql_of_a_session_that_runs_nothing_is_its_last_statement() {
     let running = backend_that("42", WAITING, "active", sql);
     let idle = backend_that("43", HOLDING, "idle in transaction", sql);
     let live = read(vec![running, idle, backend("44", WAITING)]).await;
+    let shown: Vec<_> = live.sessions.iter().map(|session| (session.sql_context, session.sql_unavailable)).collect();
+    let ran = |context| (Some(context), None);
     assert_eq!(
-        live.sessions.iter().map(|session| session.sql_context).collect::<Vec<_>>(),
-        [Some(SessionStatementContext::CurrentRequest), Some(SessionStatementContext::PreviousStatement), None]
+        shown,
+        [
+            ran(SessionStatementContext::CurrentRequest),
+            ran(SessionStatementContext::PreviousStatement),
+            (None, Some(PayloadUnavailable::Missing))
+        ]
     );
 }
 
 #[tokio::test]
 async fn only_a_missing_right_is_told_as_one() {
-    for (sql, bytes, is_hidden) in
-        [(Some("<insufficient privilege>"), "24", true), (None, "9000000", false), (Some(""), "0", false)]
-    {
+    for (sql, bytes, reason, is_hidden) in [
+        (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted, true),
+        (None, "9000000", PayloadUnavailable::Oversized, false),
+        (Some(""), "0", PayloadUnavailable::Missing, false),
+    ] {
         let live = read(vec![backend_with("42", WAITING, "active", (sql, Some(bytes)))]).await;
-        assert_eq!(live.sessions[0].sql, None);
+        assert_eq!(live.sessions[0].sql_unavailable, Some(reason));
         let hidden = t!("provider.yugabyte.sessions.hidden");
-        assert_eq!(live.notes.iter().any(|note| note.as_str() == hidden), is_hidden, "{sql:?}, {bytes} bytes");
+        assert_eq!(live.notes.iter().any(|note| note.as_str() == hidden), is_hidden, "{reason:?}");
     }
 }
 
