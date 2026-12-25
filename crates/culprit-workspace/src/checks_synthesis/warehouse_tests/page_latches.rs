@@ -968,7 +968,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
         let analyzed =
             crate::collected_resources::page_waits_in(&cap, None, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analyzed.report.entries.len(), 1);
-        assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.verify.allocation")));
+        assert!(analyzed.report.entries[0].investigation.contains(&t!("view.page_waits.page.advice.tempdb_files")));
+        assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.page.verify")));
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

@@ -14,8 +14,8 @@ use culprit_model::{
 
 use super::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
-    PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
-    PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
+    PageTargetIdentityBasis, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+    PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, busy_page::PageContent,
 };
 use crate::catalog::index_operations::MssqlIndexCounter;
 
@@ -117,11 +117,14 @@ enum WaitKind {
     Io,
 }
 
-#[derive(Clone, Copy)]
 enum Investigation {
     Unresolved,
     Storage,
-    TempdbSystemCatalog,
+    /// What the page is for says what to change.
+    Content {
+        explained: Message,
+        advice: Message,
+    },
     MemoryTarget(PageWaitTargetKind),
     MemoryLeaf(LeafPosition),
 }
@@ -133,8 +136,10 @@ impl Investigation {
         };
         if matches!(wait, WaitKind::Io) {
             Self::Storage
-        } else if is_tempdb_system_catalog(target) {
-            Self::TempdbSystemCatalog
+        } else if let content = content(target)
+            && let Some(advice) = content.advice()
+        {
+            Self::Content { explained: content.explain(&[]), advice }
         } else if let Some(position) = LeafPosition::from_target(target) {
             Self::MemoryLeaf(position)
         } else {
@@ -143,12 +148,10 @@ impl Investigation {
     }
 }
 
-fn is_tempdb_system_catalog(target: &MappedPageTarget) -> bool {
-    matches!(target.scope, PageTargetScope::SharedResource { .. })
-        && target.header.database_id == 2
-        && target.object.as_ref().is_some_and(|object| {
-            object.schema.eq_ignore_ascii_case("sys") && object.name.to_ascii_lowercase().starts_with("sys")
-        })
+fn content(target: &MappedPageTarget) -> PageContent<'_> {
+    let header = &target.header;
+    let page = PageWaitAddress { database_id: header.database_id, file_id: header.file_id, page_id: header.page_id };
+    PageContent::new(page, target.object.as_ref())
 }
 
 enum IndexPoint {
@@ -296,13 +299,9 @@ fn render<Request: PageWaitRequest>(
         }
         if let Some(object) = &target.object {
             details.push(object_detail(object));
-            if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
-                details.push(message!(
-                    "view.page_waits.tempdb_catalog.detail",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str()
-                ));
-            }
+        }
+        if let Investigation::Content { explained, .. } = &case.investigation {
+            details.push(explained.clone());
         }
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
@@ -315,7 +314,13 @@ fn render<Request: PageWaitRequest>(
         render_index_point(&mut details, point, case.wait);
     }
     render_blocking(&blocking, &mut details);
-    let investigation = Message::catalog(investigation_message(case.investigation), &[]);
+    let verify = match case.investigation {
+        Investigation::Content { .. } => message!("view.page_waits.page.verify"),
+        Investigation::MemoryTarget(
+            PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
+        ) => message!("view.page_waits.verify.allocation"),
+        _ => message!("view.page_waits.verify"),
+    };
     PageWaitExplanation {
         observation_key: case.key,
         request_key: observation.request.key().clone(),
@@ -325,15 +330,8 @@ fn render<Request: PageWaitRequest>(
         blocking,
         title: title.render(),
         explanation: Message::paragraph(details).into(),
-        investigation: investigation.into(),
-        verify: match case.investigation {
-            Investigation::TempdbSystemCatalog => message!("view.page_waits.verify.tempdb_catalog"),
-            Investigation::MemoryTarget(
-                PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
-            ) => message!("view.page_waits.verify.allocation"),
-            _ => message!("view.page_waits.verify"),
-        }
-        .into(),
+        investigation: investigation_message(case.investigation).into(),
+        verify: verify.into(),
     }
 }
 
@@ -493,11 +491,11 @@ fn recheck_message(check: Option<&PageWaitRecheck>) -> &'static str {
     }
 }
 
-fn investigation_message(investigation: Investigation) -> &'static str {
-    match investigation {
+fn investigation_message(investigation: Investigation) -> Message {
+    let key = match investigation {
+        Investigation::Content { advice, .. } => return advice,
         Investigation::Unresolved => key!("view.page_waits.investigation.unresolved"),
         Investigation::Storage => key!("view.page_waits.investigation.io"),
-        Investigation::TempdbSystemCatalog => key!("view.page_waits.investigation.tempdb_catalog"),
         Investigation::MemoryLeaf(_) => key!("view.page_waits.investigation.leaf_position"),
         Investigation::MemoryTarget(kind) => match kind {
             PageWaitTargetKind::IndexLeaf => key!("view.page_waits.investigation.leaf"),
@@ -509,7 +507,8 @@ fn investigation_message(investigation: Investigation) -> &'static str {
             PageWaitTargetKind::Iam => key!("view.page_waits.investigation.iam"),
             PageWaitTargetKind::Unclassified => key!("view.page_waits.investigation.unclassified"),
         },
-    }
+    };
+    Message::catalog(key, &[])
 }
 
 pub fn invalid() -> Error {
