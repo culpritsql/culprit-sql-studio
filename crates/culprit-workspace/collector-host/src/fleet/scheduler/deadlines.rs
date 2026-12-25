@@ -1,8 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ScheduleClass,
-    ScheduledCollection, ScheduledJob, Scheduler, native_reservation, poll_gaps,
+    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, NextBatch,
+    RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation, poll_gaps,
 };
 use std::cmp::Ordering;
 
@@ -49,15 +49,17 @@ pub(super) enum Rank {
 }
 
 /// When a pool last read query history, and when anything else but a poll. Before the first one, when this run began.
+/// Also when it was last asked about an incident in this run.
 #[derive(Clone, Copy, Default)]
 pub(super) struct LastReads {
     pub(super) query_history: Duration,
     pub(super) others: Duration,
+    question: Option<Duration>,
 }
 
 impl LastReads {
     pub(super) fn none_since(start: Duration) -> Self {
-        Self { query_history: start, others: start }
+        Self { query_history: start, others: start, question: None }
     }
 
     fn slot<N>(&mut self, schedule: &FleetSchedule<N>) -> Option<&mut Duration> {
@@ -74,6 +76,22 @@ impl LastReads {
         if let Some(last) = self.slot(schedule) {
             *last = at;
         }
+    }
+
+    pub(super) fn asked(&mut self, at: Duration) {
+        self.question = Some(at);
+    }
+
+    pub(super) fn last_question(&self) -> Option<Duration> {
+        self.question
+    }
+
+    /// From when on a question goes before the polls that are due. The rest that the pool needs between two questions
+    /// is no time in which it looked for an opening.
+    fn question_goes_first_at(&self, question: &FocusedAdmission) -> Option<Duration> {
+        let rested = self.question.map_or(Duration::ZERO, |last| last.saturating_add(RESOURCE_GAP));
+        let looks = ScheduleClass::bounded(&question.job.budget);
+        looks.then(|| question.due.max(rested).saturating_add(poll_gaps::QUESTION_LOOKS_FOR))
     }
 
     fn owes_turn_at<N>(mut self, schedule: &FleetSchedule<N>) -> Option<Duration> {
@@ -172,6 +190,12 @@ impl PeriodicDeadlines<'_> {
         }
         let own_turn = pending.late_at().map(|at| at.saturating_add(poll_gaps::looks_for(&pending.job.schedule)));
         self.pools_turn_is_over_at(pending).into_iter().chain(own_turn).min()
+    }
+
+    /// The same for a question. Polls on a slow disk can take all the time that there is.
+    pub(super) fn question_goes_first_at(&self, question: &FocusedAdmission) -> Option<Duration> {
+        let last = self.last_reads.get(question.job.resource.as_str()).filter(|_| !self.a_poll_is_waiting)?;
+        last.question_goes_first_at(question)
     }
 
     /// A poll whose pool still rests has already waited for a read, so a late one of another pool may not run into it.
@@ -323,15 +347,24 @@ impl<N: Clone + Eq> Scheduler<N> {
             .max()
     }
 
-    /// While a read is about to go before the polls, they don't extend the rest before it. Otherwise costly polls could
-    /// put it off for ever.
+    /// While a read or a question is about to go before the polls, they don't extend the rest before it. Otherwise costly
+    /// polls could put it off for ever.
     pub(super) fn is_taking_turn(&self, resource: &str, now: Duration) -> bool {
         let Some(pool) = self.resources.get(resource) else { return false };
-        self.jobs
-            .iter()
-            .filter(|job| job.job.resource == resource && job.due <= now && !self.is_held(&job.job))
-            .filter(|job| job.load_allows_at(&pool.pressure) <= now)
-            .any(|job| pool.last_reads.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
+        let last = pool.last_reads;
+        let mut questions = self.focused.values().filter(|pending| {
+            pending.job.resource == resource
+                && pending.status == FocusStatus::Pending
+                && pool.pressure.rests_until(&pending.job.target) <= now
+                && !self.holds(resource, &pending.job.target)
+        });
+        questions.any(|pending| last.question_goes_first_at(pending).is_some_and(|at| at <= now))
+            || self
+                .jobs
+                .iter()
+                .filter(|job| job.job.resource == resource && job.due <= now && !self.is_held(&job.job))
+                .filter(|job| job.load_allows_at(&pool.pressure) <= now)
+                .any(|job| last.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
     }
 
     pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {

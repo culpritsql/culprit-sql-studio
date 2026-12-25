@@ -390,7 +390,8 @@ fn fit_includes_start_native_timeout_shutdown_and_same_resource_gap_at_exact_bou
             assert!(matches!(reserve(&mut scheduler, &mut state, 60), Work::Focused(_)));
         } else {
             assert!(scheduler.take(seconds(60)).unwrap().is_none());
-            assert_eq!(scheduler.wait(seconds(60)), seconds(71));
+            // Two minutes after it was due it doesn't look for an opening any more.
+            assert_eq!(scheduler.wait(seconds(60)), seconds(60));
         }
     }
 }

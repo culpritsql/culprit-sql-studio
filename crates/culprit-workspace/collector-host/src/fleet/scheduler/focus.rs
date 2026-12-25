@@ -395,6 +395,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             native_reservation(&pending.job.budget),
             false,
         )?;
+        if reached {
+            resource.last_reads.asked(now.saturating_sub(self.elapsed(now)?));
+        }
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;
         }

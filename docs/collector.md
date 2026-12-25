@@ -1464,6 +1464,9 @@ saved baseline. Short requests can finish between polls.
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then late reads, and of those
 the one that is late by the most of its own periods. Everything else comes last.
+Polls can take all the time there is, for example when the disk of the collector is slow. So an investigation with a
+time limit of up to 30 seconds that has found no opening for 2 minutes goes before the polls once. Then each poll that
+is due gets its turn before another one does that.
 A server that is at its limit can refuse one investigation after the other for hours. So once a pool has refused one, a
 read that the pool owes a turn, as described below, goes before the next investigation of that pool. A new investigation
 then waits for one read and the rest after it, which is 75 seconds at most with reads of up to 15 seconds, and for the

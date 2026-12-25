@@ -478,6 +478,10 @@ impl<N: Clone + Eq> Scheduler<N> {
         };
         let reads_first = self.jobs.iter().filter(goes_before_questions);
         let reads_first = reads_first.map(|pending| pending.job.resource.as_str()).collect::<BTreeSet<_>>();
+        let goes_before_polls = |question: &FocusedAdmission| {
+            !reads_first.contains(question.job.resource.as_str())
+                && deadlines.question_goes_first_at(question).is_some_and(|at| at <= now)
+        };
         let follow_up = self
             .focused
             .iter()
@@ -487,7 +491,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .max_by_key(|(key, pending)| {
                 let waits_for_read = reads_first.contains(pending.job.resource.as_str());
-                (!waits_for_read, pending.precedence(), Reverse(*key))
+                (!waits_for_read, goes_before_polls(pending), pending.precedence(), Reverse(*key))
             });
         let scheduled = self
             .jobs
@@ -495,7 +499,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             .enumerate()
             .filter(|(_, pending)| {
                 let goes_before = |question: &FocusedAdmission| {
-                    deadlines.rank(pending, now) == Rank::Poll
+                    (deadlines.rank(pending, now) == Rank::Poll && !goes_before_polls(question))
                         || (pending.job.resource == question.job.resource && goes_before_questions(pending))
                 };
                 follow_up.is_none_or(|(_, question)| goes_before(question)) && starts(pending)
@@ -615,7 +619,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
         let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
         if is_poll && self.is_taking_turn(&pending.job.resource, now) {
-            spacing.batch = ScheduleClass::poll_gap();
+            (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
         let reservation = native_reservation(&schedule.budget);
         let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
@@ -691,7 +695,10 @@ impl<N: Clone + Eq> Scheduler<N> {
         let at = self.focus_ready_at(pending).max(now);
         // The first question about a live request can't wait for an opening that costly polls may never leave.
         let in_time = pending.hurries() && deadlines.leaves_polls(at, self.question_takes(&pending.job));
-        (in_time || deadlines.permits(&pending.job, at)).then_some(at)
+        if in_time || deadlines.permits(&pending.job, at) {
+            return Some(at);
+        }
+        deadlines.question_goes_first_at(pending).map(|first| first.max(at))
     }
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))

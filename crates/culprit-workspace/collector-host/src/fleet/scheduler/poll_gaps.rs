@@ -12,6 +12,8 @@ const LOOKS_FOR: Duration = Duration::from_secs(600);
 /// Its pool has already waited for eight minutes, and a read that was due all the time has looked for the last two.
 pub(super) const POOL_LOOKS_FOR: Duration = Duration::from_secs(120);
 const HISTORY_LOOKS_FOR: Duration = Duration::from_secs(120);
+/// Beside polls that leave openings a question has started long before. Chosen, not measured.
+pub(super) const QUESTION_LOOKS_FOR: Duration = Duration::from_secs(120);
 /// A read may hold up a question about a live request for as long as a poll of each minute.
 pub(super) const HOLDS_UP: Duration = lateness(60);
 
@@ -90,11 +92,13 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
     }
 
-    /// Whether a poll that is due hasn't had a turn since the last read of another kind started.
+    /// Whether a poll that is due hasn't had a turn since the last read of another kind or the last question started.
     pub(super) fn a_poll_is_waiting(&self, now: Duration) -> bool {
         let is_poll =
             |pending: &&ScheduledJob<N>| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident;
-        let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start).max();
+        let other = self.jobs.iter().filter(|pending| !is_poll(pending)).filter_map(|pending| pending.last_start);
+        let questions = self.resources.values().filter_map(|pool| pool.last_reads.last_question());
+        let other = other.chain(questions).max();
         self.jobs
             .iter()
             .filter(is_poll)
