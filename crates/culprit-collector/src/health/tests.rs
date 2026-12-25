@@ -95,12 +95,17 @@ fn a_refused_diagnosis_names_its_database_and_the_reason() {
     let content = DiagnosisRefusal::Content { rule: Some("diagnostic.history.groups".into()) };
     health.refused_diagnosis("a \"quoted\"\none", &content, 1).unwrap();
     health.refused_diagnosis("a \"quoted\"\none", &content, 3).unwrap();
+    for (rule, samples) in [(Some("first.rs:7"), 2), (Some("second.rs:9"), 3), (None, 1)] {
+        let question = DiagnosisRefusal::Question { question: "a-question".into(), rule: rule.map(str::to_owned) };
+        health.refused_diagnosis("orders", &question, samples).unwrap();
+    }
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let lines = metrics.lines().filter(|line| line.contains("diagnosis_refused")).collect::<Vec<_>>();
     assert_eq!(
         lines,
         [
             r#"culprit_collector_diagnosis_refused_total{connection="a \"quoted\"\none",reason="diagnostic.history.groups"} 3"#,
+            r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="a-question"} 6"#,
             r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="clock-went-back"} 1"#,
         ]
     );

@@ -688,12 +688,16 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
             write_oldest(&mut body, "diagnosis", "pending", input.collected_until_ms)?;
         }
+        // One question can break several rules. The metric doesn't name them, so they are one series.
+        let mut refused = BTreeMap::<_, u64>::new();
         for ((connection, refusal), samples) in &state.refused_diagnoses {
+            *refused.entry((connection, refusal.reason())).or_default() += samples;
+        }
+        for ((connection, reason), samples) in refused {
             let connection = label(connection);
             writeln!(
                 body,
-                "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
-                refusal.reason()
+                "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{reason}\"}} {samples}",
             )
             .map_err(|_| locate_error!(metric_error()))?;
         }
