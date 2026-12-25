@@ -741,6 +741,7 @@ fn sibling_read(
         },
         source: None,
         cost: Default::default(),
+        passed: vec![],
         outcome: Outcome::More,
         refused: None,
         changed: None,

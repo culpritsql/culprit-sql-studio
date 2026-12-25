@@ -18,6 +18,7 @@ mod deadlines;
 mod early_retry;
 mod focus;
 mod poll_gaps;
+mod pressure;
 mod restore;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
@@ -30,6 +31,8 @@ pub(super) use checkpoint::native_reservation;
 use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
+pub use pressure::LoadCheck;
+use pressure::{AskedRead, Pressure};
 
 pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
 pub(super) type FleetTarget<N> = collector_fleet::FleetTarget<DatasetFields<N>>;
@@ -79,10 +82,13 @@ struct ScheduledJob<N> {
     /// When it last started in this run, how long it held the slot at most, and whether that includes a complete read.
     /// The batches of one hour of query history take very different times.
     last_start: Option<Duration>,
+    /// When it was last refused in this run because a load was too high.
+    refused_at: Duration,
     longest: Duration,
     is_measured: bool,
     /// How many of its last admissions in a row expired before it could start.
     expired: u32,
+    has_load_check: bool,
 }
 pub enum Outcome {
     Complete,
@@ -115,6 +121,7 @@ pub enum Outcome {
     Expired {
         resume: bool,
     },
+    /// The source refused the read because a load was too high. The read stays due and waits only for that load.
     Pressure,
     Skipped {
         more: bool,
@@ -168,10 +175,10 @@ impl OutcomeKind {
     }
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure | Self::Pressure => {
+            Self::Failed | Self::Stopped | Self::NotStarted | Self::LocalFailure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
-            Self::NotReady | Self::NoRoom | Self::Withheld | Self::AdmissionExpired => Ok(previous),
+            Self::NotReady | Self::NoRoom | Self::Withheld | Self::AdmissionExpired | Self::Pressure => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
     }
@@ -270,22 +277,13 @@ struct ResourceAdmission {
     poll_due: Duration,
     /// No early retry of a failed read starts before.
     retry_due: Duration,
-    pressure_failures: u32,
+    pressure: Pressure,
     attempts: u64,
     max_reservation: Duration,
     last_reads: LastReads,
-    /// Whether the last turn went to a poll. A restart begins with one.
-    polled_last: bool,
     /// Whether it was at its limit for the last question, and no other read but polls has had a turn since. Not saved,
     /// like the times of the last reads.
     refused_question: bool,
-}
-impl ResourceAdmission {
-    /// None while the pool owes nobody a turn. After it was full it rests longer than a read may wait, so every read but
-    /// a poll would be owed one. Those that are refused would then take each turn, and no poll could end the rest.
-    fn owed(&self) -> Option<&LastReads> {
-        (self.pressure_failures == 0 || self.polled_last).then_some(&self.last_reads)
-    }
 }
 /// A read that could start now, if there is room for it.
 pub enum Due<'a, N> {
@@ -375,6 +373,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                         let due = jitter(&job, 0);
                         let turn = jobs.len() as u64;
                         let protected_deadline = catalog::deadline(&job.schedule, due)?;
+                        let has_load_check = ScheduledJob::may_have_load_check(&job.schedule.collection);
                         jobs.push(ScheduledJob {
                             job,
                             due,
@@ -386,9 +385,11 @@ impl<N: Clone + Eq> Scheduler<N> {
                             early_by: Duration::ZERO,
                             turn,
                             last_start: None,
+                            refused_at: Duration::ZERO,
                             longest: Duration::ZERO,
                             is_measured: false,
                             expired: 0,
+                            has_load_check,
                         });
                     }
                 }
@@ -531,9 +532,9 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
-        self.finish_with_cost(now, outcome, ReadCost::default())
+        self.settle(now, outcome, ReadCost::default(), &LoadCheck::default())
     }
-    pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
+    pub fn settle(&mut self, now: Duration, outcome: Outcome, cost: ReadCost, load: &LoadCheck) -> Result<()> {
         if outcome.kind().sent_nothing()
             && (cost != ReadCost::default()
                 || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
@@ -547,7 +548,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     return Err(locate_error!(state_failed()));
                 }
                 let index = self.static_index(key)?;
-                let completion = self.completion(index, now, &outcome, cost)?;
+                let completion = self.completion(index, now, &outcome, cost, load)?;
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
@@ -556,7 +557,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
             WorkKey::Focused { key } => {
                 let elapsed = self.elapsed(now)?;
-                self.finish_focus(key, now, &outcome, cost)?;
+                self.finish_focus(key, now, &outcome, cost, load)?;
                 self.asked_for(key, &outcome, elapsed);
             }
         }
@@ -576,7 +577,14 @@ impl<N: Clone + Eq> Scheduler<N> {
         let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
         now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))
     }
-    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion<N>> {
+    fn completion(
+        &self,
+        index: usize,
+        now: Duration,
+        outcome: &Outcome,
+        cost: ReadCost,
+        load: &LoadCheck,
+    ) -> Result<Completion<N>> {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
         let was_early = pending.is_early_at(now.saturating_sub(elapsed));
@@ -586,14 +594,19 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.had_turn(kind, now.saturating_sub(elapsed), elapsed);
         pending.failures = kind.failures_after(pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
-        let usual = pending.next_delay(outcome);
-        let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
-        if !matches!(kind, OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
-            pending.early_by = usual - delay;
+        pending.has_load_check =
+            load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
+        // A refused read stays due since then.
+        if !matches!(kind, OutcomeKind::Pressure) {
+            let usual = pending.next_delay(outcome);
+            let delay = pending.early_retry(outcome, usual).unwrap_or(usual);
+            if !matches!(kind, OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
+                pending.early_by = usual - delay;
+            }
+            pending.due = now.saturating_add(delay);
         }
         pending.expired =
             if matches!(kind, OutcomeKind::AdmissionExpired) { pending.expired.saturating_add(1) } else { 0 };
-        pending.due = now.saturating_add(delay);
         if matches!(kind, OutcomeKind::Complete) {
             pending.due = self.renewed_deadline(&pending, now);
         }
@@ -609,10 +622,12 @@ impl<N: Clone + Eq> Scheduler<N> {
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom | OutcomeKind::AdmissionExpired) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
             resource.refused_question &= is_poll;
-            if was_early && !matches!(kind, OutcomeKind::NotStarted) {
+            if was_early && !matches!(kind, OutcomeKind::NotStarted | OutcomeKind::Pressure) {
                 resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
             }
         }
+        let read = AskedRead { target: &pending.job.target, is_poll, has_check: pending.has_load_check };
+        resource.learn(kind, load, read, now);
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
@@ -704,26 +719,13 @@ impl<N: Clone + Eq> Scheduler<N> {
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
         if !matches!(outcome, OutcomeKind::Skipped { .. }) && !outcome.sent_nothing() {
-            resource.polled_last = is_poll;
             let poll_delay = match outcome {
-                OutcomeKind::Pressure => {
-                    resource.pressure_failures = resource.pressure_failures.saturating_add(1);
-                    failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures)
-                }
-                OutcomeKind::Complete => {
-                    resource.pressure_failures = 0;
+                // The reads behind it wait for what it cost, and the polls no longer than after a good read. What shares
+                // a load that was too high also waits for that.
+                OutcomeKind::Complete | OutcomeKind::LocalFailure | OutcomeKind::NotReady | OutcomeKind::Pressure => {
                     ScheduleClass::poll_gap()
                 }
-                // The reads behind it wait for what it cost, and the polls no longer than after a good read.
-                OutcomeKind::LocalFailure | OutcomeKind::NotReady if resource.pressure_failures == 0 => {
-                    ScheduleClass::poll_gap()
-                }
-                OutcomeKind::Stopped if !is_poll && resource.pressure_failures == 0 => ScheduleClass::poll_gap(),
-                OutcomeKind::Stopped => failure_delay(RESOURCE_GAP.as_secs() as u32, resource.pressure_failures),
-                // It doesn't prove that a full pool has room again.
-                OutcomeKind::LocalFailure | OutcomeKind::NotReady => {
-                    failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
-                }
+                OutcomeKind::Stopped if !is_poll => ScheduleClass::poll_gap(),
                 // Also what the state on disk says while a read runs, in case the process ends before the read does.
                 _ => RESOURCE_GAP,
             };
@@ -753,6 +755,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             }))
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
             .max(self.early_turn(pending))
+            .max(self.load_allows_at(pending))
     }
 }
 

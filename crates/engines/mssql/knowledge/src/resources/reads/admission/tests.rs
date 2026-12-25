@@ -66,3 +66,41 @@ async fn a_missing_number_an_old_sample_and_no_sample_are_told_apart() {
         assert_eq!(refused(rows).await, (CollectionStop::PressureUnavailable, expected));
     }
 }
+
+/// Once the load is low enough again, only a read that measured it may say so.
+#[tokio::test]
+async fn a_check_names_the_loads_that_it_measured_only_if_all_of_them_have_room() {
+    use crate::resources::reads::{
+        history::{fixture::instance_pressure_row, pool::fixture::row as pool_row},
+        instance_admission,
+    };
+    let distinct = |io: FakeRead| {
+        let mut passed = io.passed_loads;
+        passed.sort_by_key(|scope| format!("{scope:?}"));
+        passed.dedup();
+        passed
+    };
+    let mut idle = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(10.0))])]);
+    admit_resources(&mut idle).await.unwrap();
+    assert_eq!(distinct(idle), [Database, Server]);
+    let mut busy = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(78.0))])]);
+    assert!(admit_resources(&mut busy).await.is_err());
+    assert_eq!(distinct(busy), [], "its database is idle, but the read didn't go on");
+
+    for (server, expected) in [(10.0, vec![Pool, Server]), (78.0, vec![])] {
+        let changes = [("avg_data_io_percent", Val::Float(0.0)), ("avg_instance_cpu_percent", Val::Float(server))];
+        let row = replace(&pool_row("2020-01-01T06:01:48Z"), &changes);
+        let observed = ("observed_at", Val::Text("2020-01-01T06:02:00Z".into()));
+        let row = NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain([observed]));
+        let mut pool = FakeRead::new(vec![Ok(vec![row])]);
+        assert_eq!(admit_pool_resources(&mut pool).await.is_ok(), !expected.is_empty());
+        assert_eq!(distinct(pool), expected);
+    }
+
+    let mut instance = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
+    instance_admission::admit_instance_resources(&mut instance).await.unwrap();
+    assert_eq!(distinct(instance), [Server]);
+    let mut report = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
+    instance_admission::read_instance_pressure(&mut report).await.unwrap();
+    assert_eq!(distinct(report), [], "it reports the numbers, whatever they are");
+}

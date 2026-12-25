@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, Outcome};
+use crate::collector::fleet::scheduler::{ADMISSION_START_WINDOW, LoadCheck, Outcome};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, FleetWork};
 use tokio_util::sync::CancellationToken;
@@ -179,7 +179,7 @@ async fn a_read_that_failed_by_itself_still_waits_alone_after_a_restart() {
     assert_eq!(what(failed), is("fixture", "test"));
     // It used so much CPU that the other reads of the pool wait for a minute.
     let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(1_200), ..Default::default() };
-    scheduler.finish_with_cost(Duration::from_secs(5), Outcome::ReadFailed, cost).unwrap();
+    scheduler.settle(Duration::from_secs(5), Outcome::ReadFailed, cost, &LoadCheck::default()).unwrap();
     let state = scheduler.completion_checkpoint(Duration::from_secs(5), clock(5)).unwrap();
     scheduler.persisted(journal.update_scheduler(state).await.unwrap()).unwrap();
     drop(journal);
@@ -302,7 +302,7 @@ async fn skipped_committed_work_restores_its_original_native_resource_admission(
         saved_resource["delay"], before_resource["delay"],
         "committed metadata does not impose a native resource delay"
     );
-    assert_eq!(saved_resource["pressure_failures"], before_resource["pressure_failures"]);
+    assert_eq!(saved_resource["rests"], before_resource["rests"]);
     assert_eq!(
         saved_resource["attempts"].as_u64(),
         Some(before_resource["attempts"].as_u64().unwrap() + 1),

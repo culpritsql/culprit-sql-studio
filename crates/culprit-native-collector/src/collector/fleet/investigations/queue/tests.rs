@@ -177,7 +177,7 @@ async fn a_stale_never_started_route_cancels_durably_without_changing_native_res
     let before = serde_json::to_value(&before.resources[resource]).unwrap();
     let after = serde_json::to_value(&after.resources[resource]).unwrap();
     assert_eq!(after["attempts"], before["attempts"]);
-    assert_eq!(after["pressure_failures"], before["pressure_failures"]);
+    assert_eq!(after["rests"], before["rests"]);
     assert_eq!(after["max_reservation_ms"], before["max_reservation_ms"]);
     assert_eq!(harness.backend.calls.opened.load(std::sync::atomic::Ordering::SeqCst), opened);
     let current = harness

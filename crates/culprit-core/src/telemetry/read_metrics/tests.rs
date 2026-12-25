@@ -14,6 +14,7 @@ fn single_stop(reason: CollectionStop) -> ReadWorkMetrics {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![ReadQueryMetrics {
             template_id: digest(b"SELECT @p"),
             statement: DefinitionPayload::sql_with_grammar("SELECT N'private-stop-cause-canary'", grammar),
@@ -41,6 +42,7 @@ fn aggregate() -> ReadWorkMetrics {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![ReadQueryMetrics {
             template_id: digest(b"SELECT @p"),
             statement: DefinitionPayload::sql_with_grammar("SELECT N'private-stop-cause-canary'", grammar),

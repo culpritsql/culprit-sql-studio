@@ -34,6 +34,7 @@ fn metrics<Native>(queries: u32) -> culprit_protocol::read_metrics::ReadWorkMetr
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates,
         native_session_work: None,
     }

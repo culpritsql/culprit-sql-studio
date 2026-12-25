@@ -41,6 +41,17 @@ fn unconnected_qualification_session() -> ReadSession {
 }
 
 #[test]
+fn the_load_that_a_measured_read_checked_is_recorded_with_its_source() {
+    use culprit_model::MeasurementScope::{Database, Server};
+    let mut reader = protocol_reader();
+    reader.passed_loads(&[Database, Server]);
+    let recorded = reader.owner.as_ref().unwrap().source_metrics().unwrap().client.passed_loads;
+    assert_eq!(recorded, [Database, Server]);
+    reader.owner = None;
+    reader.passed_loads(&[Database]);
+}
+
+#[test]
 fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparation_accounting() {
     let mut owner = unconnected_qualification_session();
     let pool = owner.pool.clone();

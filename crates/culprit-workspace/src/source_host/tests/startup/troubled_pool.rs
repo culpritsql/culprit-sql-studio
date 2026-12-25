@@ -1,10 +1,12 @@
-//! Three pools of two, two and one databases. First one read of one database always fails, then a whole pool is busy.
-//! Another database refuses the same read all the time. Whoever isn't concerned is read on time, and the health output
-//! tells the three apart.
+//! Three pools of two, two and one databases. First one read of one database always fails, then the server of a whole
+//! pool is busy. Another database refuses the same read all the time. Whoever isn't concerned is read on time, and the
+//! health output tells the three apart.
 
 use super::shard::{Accepted, Reads, Shard, free_address, get, metrics, schedule};
 use super::*;
-use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionDescription, SourceCompletion, TelemetrySource};
+use culprit_core::telemetry::{
+    BuiltinCaptureFiles, CollectionDescription, ReadWorkMetrics, SourceCompletion, TelemetryCollection, TelemetrySource,
+};
 use culprit_model::{ErrorCode, MeasurementScope, error::PressureReading};
 use culprit_protocol::{CaptureSource, CollectionStatus, HeldCaptures, SourceShutdown, TelemetryStream};
 use std::{collections::BTreeMap, ops::Range, sync::Mutex};
@@ -54,6 +56,40 @@ impl CaptureSource<BuiltinCaptureFiles> for Broken {
     }
 }
 
+/// A source that asks for the load before any read but an activity poll.
+struct Measured(Box<TelemetrySource>);
+#[async_trait::async_trait]
+impl CaptureSource<BuiltinCaptureFiles> for Measured {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        self.0.describe().await
+    }
+    fn query_count(&self) -> u32 {
+        self.0.query_count()
+    }
+    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        Some(ReadWorkMetrics {
+            connection_work: None,
+            active_tasks: 0,
+            untracked_tasks: 0,
+            passed_loads: vec![MeasurementScope::Database, MeasurementScope::Server],
+            templates: vec![],
+            native_session_work: None,
+        })
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.0.stopped_read()
+    }
+    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        self.0.read_page(stream, cursor).await
+    }
+    async fn finish(&mut self) -> Result<SourceCompletion> {
+        self.0.finish().await
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.0.close().await
+    }
+}
+
 /// When a read ended, and how.
 type End = (Instant, CollectionStatus);
 
@@ -90,15 +126,15 @@ impl Log {
         self.0.lock().unwrap().get(&(database.to_owned(), schedule.to_owned())).cloned().unwrap_or_default()
     }
 
-    /// The longest time in which no activity or deadlock poll of this database was complete.
-    fn longest_gap(&self, database: &str, start: Instant, during: Range<u64>) -> u64 {
+    /// The longest time in which one of these polls of this database wasn't complete.
+    fn longest_gap(&self, polls: &[&str], database: &str, start: Instant, during: Range<u64>) -> u64 {
         let gap = |poll| {
             let ends = self.of(database, poll).into_iter().filter(|(_, status)| *status == CollectionStatus::Complete);
             let ends = ends.map(|(at, _)| (at - start).as_secs()).filter(|at| during.contains(at));
             let ends = [during.start].into_iter().chain(ends).chain([during.end]).collect::<Vec<_>>();
             ends.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
         };
-        POLLS.into_iter().map(gap).max().unwrap()
+        polls.iter().copied().map(gap).max().unwrap()
     }
 }
 
@@ -112,28 +148,34 @@ fn shown(metrics: &str, name: &str, database: &str, schedule: &str) -> Option<(u
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() {
+async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern() {
     let clock = std::time::Instant::now();
     let schedules = [
         schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() }),
-        schedule("deadlocks", 60, ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 0 }),
+        schedule("deadlocks", 60, ScheduledCollection::DeadlockHistory { window_seconds: 3_600, overlap_seconds: 0 }),
         schedule("resources", 300, ScheduledCollection::ResourceHistory { window_seconds: 3_600, overlap_seconds: 0 }),
         schedule("columns", 300, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Columns }),
     ];
     let (reads, start) = (Reads::recorded().idle(), Instant::now());
-    let windows = Arc::new(Mutex::new(BTreeMap::<String, Vec<(String, String)>>::new()));
+    let windows = Arc::new(Mutex::new(BTreeMap::<_, Vec<(String, String)>>::new()));
     let read_windows = windows.clone();
     let tries = std::sync::atomic::AtomicUsize::new(0);
     let answer = move |database: &str, request: &CollectionRequest| {
         let now = start.elapsed().as_secs();
-        if BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
+        let is_measured = request.collection() != TelemetryCollection::Activity;
+        if is_measured && BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
             let (scope, metric) = (MeasurementScope::Server, Some("avg_instance_cpu_percent".to_owned()));
             let (value, limit, sample_age_seconds) = (Some(97.0), Some(70.0), Some(12));
             return Err(PressureReading { scope, metric, value, limit, sample_age_seconds }.refusal());
         }
-        if let CollectionSelection::ResourceHistory { from, until } = &request.selection {
-            let window = (from.clone(), until.clone());
-            read_windows.lock().unwrap().entry(database.to_owned()).or_default().push(window);
+        let window = match &request.selection {
+            CollectionSelection::ResourceHistory { from, until } => Some(("resources", from, until)),
+            CollectionSelection::DeadlockHistory { from, until } => Some(("deadlocks", from, until)),
+            _ => None,
+        };
+        if let Some((history, from, until)) = window {
+            let mut windows = read_windows.lock().unwrap();
+            windows.entry((database.to_owned(), history)).or_default().push((from.clone(), until.clone()));
         }
         let columns = request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Columns);
         if columns && database == "refusing" {
@@ -142,7 +184,7 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
         let source = reads.answer(database, request)?;
         let is_broken = columns && database == "broken" && BROKEN.contains(&now);
         if !is_broken {
-            return Ok(source);
+            return Ok(if is_measured { Box::new(Measured(source)) } else { source });
         }
         let is_slow = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
         Ok(Box::new(Broken { source, is_slow }))
@@ -177,7 +219,7 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
     assert_eq!(failed[0], CollectionStatus::Incomplete(CollectionStop::TimedOut));
     assert!(failed[1..].iter().all(|status| *status == CollectionStatus::Incomplete(CollectionStop::InvalidPage)));
     for (database, _) in DATABASES {
-        let gap = shard.log.longest_gap(database, start, SETTLED..BUSY.start);
+        let gap = shard.log.longest_gap(&POLLS, database, start, SETTLED..BUSY.start);
         assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s beside a broken read");
     }
     let of = |metrics: &str, name: &str, database: &str| shown(metrics, name, database, "columns");
@@ -197,10 +239,14 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
     assert_eq!(of(&failing, "stopped", "refusing").unwrap().1, "source-unavailable");
     assert_eq!(of(&failing, "last_native_observation_age_seconds", "refusing"), None, "it never worked");
 
-    // A busy pool rests as a whole, longer each time, and the others don't notice.
+    // The others don't notice the busy server, and the activity of its own databases is read all the time.
     for database in ["alone", "refusing", "other"] {
-        let gap = shard.log.longest_gap(database, start, SETTLED..END);
-        assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s beside a busy pool");
+        let gap = shard.log.longest_gap(&POLLS, database, start, SETTLED..END);
+        assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s beside a busy server");
+    }
+    for database in ["broken", "sibling"] {
+        let gap = shard.log.longest_gap(&["activity"], database, start, SETTLED..END);
+        assert!(gap <= LONGEST_GAP, "{database} had no activity poll for {gap} s while its server was busy");
     }
     let refused = CollectionStatus::Incomplete(CollectionStop::Pressure);
     let west = schedules.iter().flat_map(|schedule| {
@@ -209,28 +255,40 @@ async fn a_broken_read_and_a_busy_pool_delay_no_poll_that_they_do_not_concern() 
     let mut refused = west.filter(|(_, status)| *status == refused).map(|(at, _)| at).collect::<Vec<_>>();
     refused.sort();
     let waits = refused.windows(2).map(|pair| (pair[1] - pair[0]).as_secs()).collect::<Vec<_>>();
-    assert!(waits.len() >= 3, "{waits:?}");
-    for (wait, least) in waits.iter().zip([60, 120, 240, 480]) {
-        assert!(*wait >= least && *wait <= least + 15, "{waits:?}");
-    }
+    // Both databases together ask it once a minute.
+    assert!(waits.len() >= 6 && waits.iter().all(|wait| (60..=LONGEST_GAP).contains(wait)), "{waits:?}");
     // Also a read that only waits for its turn says why it is late.
     for schedule in &schedules {
-        assert_eq!(shown(&busy, "stopped", "sibling", &schedule.id).unwrap().1, "pressure", "{}", schedule.id);
+        let reason = (schedule.id != "activity").then(|| "pressure".to_owned());
+        assert_eq!(
+            shown(&busy, "stopped", "sibling", &schedule.id).map(|(_, reason)| reason),
+            reason,
+            "{}",
+            schedule.id
+        );
         assert_eq!(shown(&busy, "stopped", "alone", &schedule.id), None, "{}", schedule.id);
     }
 
-    // It comes back by itself, and what it retained meanwhile is read without a gap.
-    let back = (*refused.last().unwrap() - start).as_secs() + 480;
+    // It comes back within a minute, and what it retained meanwhile is read without a gap.
     for (database, _) in DATABASES {
-        let gap = shard.log.longest_gap(database, start, back + LONGEST_GAP..END);
-        assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s after its pool was busy");
+        let gap = shard.log.longest_gap(&POLLS, database, start, BUSY.end..END);
+        assert!(gap <= LONGEST_GAP, "{database} had no poll for {gap} s after its server was busy");
         assert_eq!(shown(&recovered, "lost_history_seconds_total", database, "resources").unwrap().0, 0);
-        let windows = &windows.lock().unwrap()[database];
+        let all = windows.lock().unwrap();
+        for pair in all.values().flat_map(|windows| windows.windows(2)) {
+            assert!(pair[0] == pair[1] || pair[0].1 == pair[1].0, "{pair:?}");
+        }
+        if ["broken", "sibling"].contains(&database) {
+            let at = |time: &str| culprit_model::parse_utc_instant(time).unwrap();
+            let lengths =
+                all[&(database.to_owned(), "deadlocks")][1..].iter().map(|(from, until)| at(until) - at(from));
+            let longest = lengths.max().unwrap().num_seconds();
+            let busy = (BUSY.end - BUSY.start) as i64;
+            assert!((busy..busy + 150).contains(&longest), "one deadlock read covers the busy time: {longest} s");
+        }
+        let windows = &all[&(database.to_owned(), "resources")];
         let caught_up = culprit_model::parse_utc_instant(&windows.last().unwrap().1).unwrap();
         assert!(culprit_collector::clock::now() - caught_up < chrono::TimeDelta::seconds(480), "{caught_up}");
-        for pair in windows.windows(2) {
-            assert!(pair[0] == pair[1] || pair[0].1 == pair[1].0, "{database}: {pair:?}");
-        }
         for schedule in schedules.iter().filter(|schedule| (database, &*schedule.id) != ("refusing", "columns")) {
             assert_eq!(shown(&recovered, "failed", database, &schedule.id).unwrap().0, 0, "{}", schedule.id);
             assert_eq!(shown(&recovered, "stopped", database, &schedule.id), None, "{}", schedule.id);

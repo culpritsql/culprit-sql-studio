@@ -169,14 +169,16 @@ impl State {
     }
 
     /// Why a schedule has to wait although it may be due.
-    pub(super) fn held_back(&self, target: &str, group: &str) -> Option<CollectionStop> {
-        if self.waits.values().any(|reported| reported.wait.group == group) {
+    pub(super) fn held_back(&self, target: &str, schedule: &Schedule) -> Option<CollectionStop> {
+        if self.waits.values().any(|reported| reported.wait.group == schedule.group) {
             return Some(CollectionStop::CancellationUnconfirmed);
         }
         if self.changed.contains_key(target) {
             return Some(CollectionStop::SourceChanged);
         }
-        self.busy.get(group).copied()
+        let busy = self.busy_databases.get(target).or_else(|| self.busy.get(&schedule.group))?;
+        // What was read since then doesn't have to wait.
+        schedule.last_complete.is_none_or(|complete| complete < busy.since).then_some(busy.stopped)
     }
 
     /// The schedules that nothing holds, each with its target.

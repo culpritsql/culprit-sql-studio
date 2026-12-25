@@ -325,6 +325,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                 native_session_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
+                passed_loads: vec![],
                 templates: vec![culprit_protocol::ReadQueryMetrics {
                     template_id: "invalid-template-id".into(),
                     statement: DefinitionPayload::Unavailable {
@@ -348,6 +349,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
             native_session_work: None,
             active_tasks: 1,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![],
         })
     }

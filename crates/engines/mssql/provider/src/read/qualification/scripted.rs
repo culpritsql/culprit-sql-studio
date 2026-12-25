@@ -77,6 +77,9 @@ impl SqlServerSession for ScriptedSession {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);
     }
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        self.metrics.passed_loads(loads);
+    }
 
     fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
@@ -132,7 +135,7 @@ impl QualificationSession for ScriptedSession {
             queries: self.queries,
             client: self.metrics.snapshot()?,
             session: self.work.snapshot(),
-            session_setup: empty_client_metrics(),
+            session_setup: ClientReadMetrics::default(),
         })
     }
     fn ready_for_transfer(&self, accounting: &Phase) -> Result<()> {

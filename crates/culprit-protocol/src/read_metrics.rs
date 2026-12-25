@@ -27,11 +27,13 @@ pub struct ReadCost {
 }
 
 /// Client observations from the reader. A host can attach independent native session measurements.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
+    /// The loads that the source measured and found low enough to go on.
+    pub passed_loads: Vec<culprit_model::MeasurementScope>,
     pub templates: Vec<ReadQueryMetrics>,
 }
 impl ClientReadMetrics {
@@ -58,6 +60,7 @@ impl ClientReadMetrics {
             connection_work: self.connection_work.clone(),
             active_tasks: self.active_tasks,
             untracked_tasks: self.untracked_tasks,
+            passed_loads: self.passed_loads.clone(),
             templates: restrict_read_templates(&self.templates),
         })
     }
@@ -154,6 +157,8 @@ pub struct ReadWorkMetrics<Native> {
     pub connection_work: Option<Box<ReadConnectionWork>>,
     pub active_tasks: u32,
     pub untracked_tasks: u32,
+    /// The loads that the source measured and found low enough to go on. Only a source with such a check has any.
+    pub passed_loads: Vec<culprit_model::MeasurementScope>,
     pub templates: Vec<ReadQueryMetrics>,
     /// Original source-issued native proof stays private in immutable capture/recovery metadata.
     pub native_session_work: Option<Box<Native>>,
@@ -182,6 +187,7 @@ impl<Native> From<ClientReadMetrics> for ReadWorkMetrics<Native> {
             connection_work: metrics.connection_work,
             active_tasks: metrics.active_tasks,
             untracked_tasks: metrics.untracked_tasks,
+            passed_loads: metrics.passed_loads,
             templates: metrics.templates,
             native_session_work: None,
         }

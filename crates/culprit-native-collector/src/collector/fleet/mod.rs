@@ -371,7 +371,8 @@ impl<'a> FleetRunner<'a> {
                 result => result?,
             };
             let finished = self.started.elapsed();
-            self.scheduler.finish_with_cost(finished, result.outcome, result.cost)?;
+            let load = result.load_check();
+            self.scheduler.settle(finished, result.outcome, result.cost, &load)?;
             // A question that the source never got is still the first one.
             result.event.followup_delay_ms = waiting
                 .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())

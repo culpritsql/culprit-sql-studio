@@ -19,22 +19,26 @@ pub async fn admit_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<
         _ => error,
     })?;
     let latest = latest.ok_or_else(|| without_sample(Database, None))?;
-    admit_values(Database, latest.age_seconds(), |metric| (metric.scope(), latest.sample.value(metric)))
+    let passed = admit_values(Database, latest.age_seconds(), |metric| (metric.scope(), latest.sample.value(metric)))?;
+    reader.passed_loads(&passed);
+    Ok(())
 }
 
 pub(super) fn without_sample(scope: MeasurementScope, age: Option<u32>) -> ReadError {
     PressureReading::without_sample(scope, age).refusal().into()
 }
 
+/// The loads that all have room.
 fn admit_values(
     sampled: MeasurementScope,
     age: Option<i64>,
     value: impl Fn(Metric) -> (MeasurementScope, Option<f64>),
-) -> ReadResult<()> {
+) -> ReadResult<Vec<MeasurementScope>> {
     let age = age.and_then(|age| u32::try_from(age).ok());
     if age.is_none_or(|age| age > MAX_SAMPLE_AGE_SECONDS) {
         return Err(without_sample(sampled, age));
     }
+    let mut passed = vec![];
     for (metric, limit) in [
         (Metric::Cpu, PRESSURE_CPU_PERCENT),
         (Metric::InstanceCpu, PRESSURE_CPU_PERCENT),
@@ -48,8 +52,9 @@ fn admit_values(
             let reading = PressureReading { scope, metric, value, limit: Some(limit), sample_age_seconds: age };
             return Err(reading.refusal().into());
         }
+        passed.push(scope);
     }
-    Ok(())
+    Ok(passed)
 }
 
 /// The pool route checks the pool, never substitutes an idle anchor's database pressure.
@@ -65,9 +70,11 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadRes
         .zip(sampled)
         .filter(|(observed, sampled)| observed >= sampled)
         .map(|(observed, sampled)| (observed - sampled).num_seconds());
-    admit_values(Pool, age, |metric| {
+    let passed = admit_values(Pool, age, |metric| {
         sample.metric_for_column(metric.native_column()).map_or((Pool, None), |metric| (metric.scope, metric.value))
-    })
+    })?;
+    reader.passed_loads(&passed);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -13,10 +13,6 @@ mod tests {
     use culprit_protocol::read_metrics::ClientReadMetrics;
     use culprit_protocol::{CollectionBudget, NativeReadContext, ReadQueryMetrics, SourcePartition};
 
-    fn empty_client() -> ClientReadMetrics {
-        ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
-    }
-
     fn interval(session_id: &str, final_ordinal: u32) -> MssqlSessionReadInterval {
         let database = DatabaseIdentity::server(
             culprit_mssql::ID,
@@ -57,7 +53,7 @@ mod tests {
     #[test]
     fn captured_read_serializes_identically_to_bound_core_read_work() {
         let unqualified = SourceReadMetrics::unqualified(
-            empty_client(),
+            ClientReadMetrics::default(),
             Some(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Unconfirmed,
@@ -69,31 +65,31 @@ mod tests {
         assert_eq!(serde_json::to_value(&unqualified).unwrap(), serde_json::to_value(&bound_unqualified).unwrap());
 
         let qualified = SourceReadMetrics {
-            client: empty_client(),
+            client: ClientReadMetrics::default(),
             session: Some(MssqlSessionReadWork {
                 qualification_work: Some(Box::new(Qualification {
                     aggregate_budget: CollectionBudget::default(),
                     preparation: Phase {
                         queries: 2,
-                        client: empty_client(),
+                        client: ClientReadMetrics::default(),
                         session: Some(MssqlSessionReadWork {
                             qualification_work: None,
                             settlement: NativeReadSettlement::Quiescent,
                             issue: None,
                             interval: Some(Box::new(interval("51", 2))),
                         }),
-                        session_setup: empty_client(),
+                        session_setup: ClientReadMetrics::default(),
                     },
                     observer: Phase {
                         queries: 1,
-                        client: empty_client(),
+                        client: ClientReadMetrics::default(),
                         session: Some(MssqlSessionReadWork {
                             qualification_work: None,
                             settlement: NativeReadSettlement::Quiescent,
                             issue: None,
                             interval: Some(Box::new(interval("52", 1))),
                         }),
-                        session_setup: empty_client(),
+                        session_setup: ClientReadMetrics::default(),
                     },
                 })),
                 settlement: NativeReadSettlement::Quiescent,
@@ -124,12 +120,7 @@ mod tests {
             slowest: None,
         };
         let settled = ReadWorkMetrics::from(SourceReadMetrics {
-            client: ClientReadMetrics {
-                connection_work: None,
-                active_tasks: 0,
-                untracked_tasks: 0,
-                templates: vec![metric.clone()],
-            },
+            client: ClientReadMetrics { templates: vec![metric.clone()], ..Default::default() },
             session: None,
         });
         assert!(settled.is_valid());
@@ -141,12 +132,7 @@ mod tests {
         assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
 
         let unconfirmed_session = ReadWorkMetrics::from(SourceReadMetrics {
-            client: ClientReadMetrics {
-                connection_work: None,
-                active_tasks: 0,
-                untracked_tasks: 0,
-                templates: vec![metric],
-            },
+            client: ClientReadMetrics { templates: vec![metric], ..Default::default() },
             session: Some(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Unconfirmed,

@@ -1,7 +1,7 @@
 //! One slow answer would cost a catalog its whole period of six hours. A read with a long period that ended without its
 //! rows is tried again sooner, later each time, until its period is no longer than the wait.
 //!
-//! Such a retry is an extra read, so a pool gets one at a time and only while it has room.
+//! Such a retry is an extra read, so a pool gets one at a time. Like any other read it waits while a load is too high.
 use super::{Duration, MAX_FAILURE_DELAY, Outcome, OutcomeKind, ScheduledJob, Scheduler, spread};
 
 /// The reads with a shorter period have a backoff of their own, which never gets longer than this.
@@ -37,16 +37,12 @@ impl<N> ScheduledJob<N> {
 }
 
 impl<N: Clone + Eq> Scheduler<N> {
-    /// When its pool has a turn for this early retry. While the last answer of the pool was that it is full, that is
-    /// when the read would be due anyway.
+    /// When its pool has a turn for this early retry, which is never later than the read would be due anyway.
     pub(super) fn early_turn(&self, pending: &ScheduledJob<N>) -> Duration {
         if pending.early_by.is_zero() {
             return Duration::ZERO;
         }
         let regular = pending.due.saturating_add(pending.early_by);
-        match self.resources.get(&pending.job.resource) {
-            Some(pool) if pool.pressure_failures > 0 => regular,
-            pool => pool.map_or(Duration::ZERO, |pool| pool.retry_due).min(regular),
-        }
+        self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |pool| pool.retry_due).min(regular)
     }
 }

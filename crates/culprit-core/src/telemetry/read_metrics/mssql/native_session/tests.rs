@@ -130,6 +130,7 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![ReadQueryMetrics {
             template_id: digest(b"template"),
             statement: DefinitionPayload::Available {

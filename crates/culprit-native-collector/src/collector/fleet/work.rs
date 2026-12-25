@@ -4,7 +4,7 @@ use super::{
     history,
     journal::FleetJournal,
     schedule::{Job, recorded_cost},
-    scheduler::{HistoryLane, Outcome},
+    scheduler::{HistoryLane, LoadCheck, Outcome},
     storage::CaptureStorage,
     windows,
 };
@@ -51,9 +51,17 @@ pub(super) struct WorkResult {
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
+    /// The loads that the source measured before it let the read go on.
+    pub passed: Vec<culprit_model::MeasurementScope>,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
     pub changed: Option<Box<ChangedDatabase>>,
+}
+impl WorkResult {
+    pub fn load_check(&self) -> LoadCheck {
+        let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
+        LoadCheck { refused_by: pressure.map(|pressure| pressure.scope), passed: self.passed.clone() }
+    }
 }
 /// The connection leads to another database than the one that its checkpoint belongs to.
 #[derive(Debug)]
@@ -124,7 +132,14 @@ pub(super) async fn execute(
     journal.save(&job.key, &checkpoint).await?;
     let capture = match backend.capture(&job.connection, request, storage.outbox, cancellation).await {
         Ok(capture) => capture,
-        Err(error) => return capture_failure(job, error, gap, backend),
+        Err(error) => {
+            let mut failure = capture_failure(job, error, gap, backend)?;
+            if matches!(failure.outcome, Outcome::Pressure) && checkpoint.reopen_window() {
+                journal.save(&job.key, &checkpoint).await?;
+                failure.event.gap = None;
+            }
+            return Ok(failure);
+        }
     };
     let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
         Ok(progress) => progress,
@@ -195,6 +210,7 @@ pub(super) fn completed_for(
         CollectionStatus::Incomplete(stopped) => Outcome::after_stop(stopped, error_code, Some(source_work)),
     };
     let cost = recorded_cost(&manifest);
+    let passed = passed_loads(&manifest);
     let native_coverage = manifest
         .description
         .as_ref()
@@ -249,9 +265,15 @@ pub(super) fn completed_for(
         },
         outcome,
         cost,
+        passed,
         refused: None,
         changed: None,
     })
+}
+/// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
+fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasurementScope> {
+    let complete = manifest.read_metrics.as_ref().filter(|_| manifest.status == CollectionStatus::Complete);
+    complete.map(|metrics| metrics.passed_loads.clone()).unwrap_or_default()
 }
 pub(super) fn failure(job: &Job, work: FleetWork, error: Error, source_work: SourceWorkState) -> Result<WorkResult> {
     failure_for(job.into(), work, error, None, Some(source_work))
@@ -322,6 +344,7 @@ pub(super) fn failure_for(
         },
         outcome,
         cost: Default::default(),
+        passed: vec![],
         refused: refused.then_some(error),
         changed: None,
     })
@@ -387,6 +410,13 @@ mod tests {
         let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
         let full = failure_for(identity, FleetWork::Capture, full, None, Some(SourceWorkState::Quiescent)).unwrap();
         assert!(matches!(full.outcome, Outcome::Pressure));
+        assert_eq!(full.load_check(), LoadCheck::default(), "the server named no load");
+        let pool = culprit_model::error::PressureReading::without_sample(culprit_model::MeasurementScope::Pool, None);
+        let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+        let ended = Some(SourceWorkState::Quiescent);
+        let measured = failure_for(identity, FleetWork::Capture, pool.refusal(), None, ended).unwrap();
+        let expected = LoadCheck { refused_by: Some(culprit_model::MeasurementScope::Pool), passed: vec![] };
+        assert_eq!(measured.load_check(), expected);
         assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
         assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();

@@ -9,7 +9,6 @@ mod undelivered;
 use crate::delivery::recovery::EvidenceProblem;
 use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
 use chrono::{DateTime, Utc};
-use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{
@@ -17,6 +16,7 @@ use culprit_model::{
     error::{ErrorDiagnostic, FailureClass, SourceRefusal, StorageCode},
     parse_utc_instant, without_secrets,
 };
+use culprit_model::{MeasurementScope, SourceState};
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
     FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxHealthStatus,
@@ -75,8 +75,10 @@ struct State {
     waits: BTreeMap<String, ReportedWait>,
     /// By target.
     changed: BTreeMap<String, DatabaseChange>,
-    /// The groups that were too busy for a read, until one is complete there again. The fleet counts in the same way.
-    busy: BTreeMap<String, CollectionStop>,
+    /// The groups that were too busy for a read, until one that was refused is complete.
+    busy: BTreeMap<String, Busy>,
+    /// The same by target, for the load of one database.
+    busy_databases: BTreeMap<String, Busy>,
     /// Of any work of the fleet, also a follow-up.
     last_attempt: Option<Instant>,
     /// The end of the wait that the fleet last decided on.
@@ -86,6 +88,11 @@ struct State {
     /// Nothing of these connections is read until somebody corrects them and restarts the collector.
     unusable: BTreeSet<String>,
     synthesis: Option<synthesis::SynthesisHealth>,
+}
+#[derive(Clone)]
+struct Busy {
+    stopped: CollectionStop,
+    since: Instant,
 }
 #[derive(Clone)]
 struct ReportedWait {
@@ -293,6 +300,7 @@ impl CollectorHealth {
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
                 busy: BTreeMap::new(),
+                busy_databases: BTreeMap::new(),
                 last_attempt: None,
                 rests_until: None,
                 source_enabled: true,
@@ -418,14 +426,26 @@ impl CollectorHealth {
             };
             // What the archive already has says nothing about the source.
             let has_room = event.status == CollectionStatus::Complete && event.work != FleetWork::SkipCommitted;
-            if (pressure.is_some() || has_room && !state.busy.is_empty())
+            // An activity poll goes on while its server is busy, so its answer doesn't show that this is over.
+            let is_over = has_room && state.was_refused(event);
+            if (pressure.is_some() || is_over)
                 && let Some(group) = state.group(&event.target, &event.connection)
             {
+                let measured = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
+                let is_own = measured.is_some_and(|load| load.scope == MeasurementScope::Database);
                 if let Some(stopped) = pressure {
-                    state.rest(&group, rest_after(event, now));
-                    state.busy.insert(group, stopped);
+                    state.rest(rest_after(event, now), |target, schedule| match is_own {
+                        true => target == event.target,
+                        false => schedule.group == group,
+                    });
+                    let (busy, key) = match is_own {
+                        true => (&mut state.busy_databases, event.target.clone()),
+                        false => (&mut state.busy, group),
+                    };
+                    busy.entry(key).or_insert(Busy { stopped, since: now }).stopped = stopped;
                 } else {
                     state.busy.remove(&group);
+                    state.busy_databases.remove(&event.target);
                 }
             }
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
@@ -576,7 +596,7 @@ impl CollectorHealth {
                     .map_err(|_| locate_error!(metric_error()))?;
             }
             // A read that is held back has not been missed.
-            let waits = state.held_back(target, &schedule.group);
+            let waits = state.held_back(target, schedule);
             for stopped in schedule.stopped.into_iter().chain(waits.filter(|_| schedule.stopped != waits)) {
                 let reason = word(stopped)?;
                 writeln!(body, "culprit_collector_schedule_stopped{{{},reason=\"{reason}\"}} 1", schedule.labels)
@@ -734,11 +754,20 @@ impl State {
         };
         self.schedules.iter().find_map(of_target)
     }
-    /// Until then nobody expects an attempt in this group.
-    fn rest(&mut self, group: &str, until: Option<Instant>) {
-        for schedule in self.schedules.values_mut().filter(|schedule| schedule.group == group) {
-            schedule.rests_until = schedule.rests_until.max(until);
+    /// Until then nobody expects an attempt of these schedules.
+    fn rest(&mut self, until: Option<Instant>, is_resting: impl Fn(&str, &Schedule) -> bool) {
+        for ((target, _), schedule) in &mut self.schedules {
+            if is_resting(target, schedule) {
+                schedule.rests_until = schedule.rests_until.max(until);
+            }
         }
+    }
+    /// Whether the last attempt of the same schedule was refused because its server was busy.
+    fn was_refused(&self, event: &FleetCollectionEvent) -> bool {
+        let schedule = self.schedules.get(&(event.target.clone(), event.schedule.clone()));
+        schedule.is_some_and(|schedule| {
+            matches!(schedule.stopped, Some(CollectionStop::Pressure | CollectionStop::PressureUnavailable))
+        })
     }
     /// Each waiting group once: the seconds since its first lost read, and until the next check.
     fn waiting_groups(&self, now: Instant) -> BTreeMap<String, (u64, u64)> {

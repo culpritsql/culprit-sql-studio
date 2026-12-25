@@ -36,6 +36,9 @@ pub(super) fn looks_for<N>(schedule: &FleetSchedule<N>) -> Duration {
 impl<N> ScheduledJob<N> {
     /// A refused read held nobody up, but a refused poll has had its turn.
     pub(super) fn had_turn(&mut self, kind: OutcomeKind, started: Duration, elapsed: Duration) {
+        if matches!(kind, OutcomeKind::Pressure) {
+            self.refused_at = started.saturating_add(elapsed);
+        }
         let is_poll = ScheduleClass::for_schedule(&self.job.schedule) == ScheduleClass::Incident;
         let ran = match kind {
             OutcomeKind::NoRoom | OutcomeKind::NotStarted | OutcomeKind::Skipped { .. } => return,

@@ -41,6 +41,16 @@ enum Action {
 }
 
 impl Checkpoint {
+    /// A source that refused a read for its load has read nothing. So the window isn't bound to that request, and the next
+    /// one also covers the time since then. Says whether there was such a window.
+    pub(super) fn reopen_window(&mut self) -> bool {
+        let is_window = self.pending.as_ref().is_some_and(|request| history_window(request).is_some());
+        if is_window {
+            (self.pending, self.pending_gap) = (None, None);
+        }
+        is_window
+    }
+
     pub(super) fn after_capture(
         mut self,
         job: &Job,
@@ -53,6 +63,13 @@ impl Checkpoint {
             && let Some(other) = self.pin_target(&source.target).map_err(Refusal::Capture)?
         {
             return Err(Refusal::OtherDatabase(Box::new(other)));
+        }
+        let is_refused = matches!(
+            manifest.status,
+            CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
+        );
+        if is_refused && self.reopen_window() {
+            return Ok(Progress { next: self, event_gap: None, durable_gaps: vec![], expired: None });
         }
         let gap = |range: &TelemetryRange, reason| {
             record_gap(job, range, reason, Some(&manifest.capture), now).map_err(Refusal::Checkpoint)

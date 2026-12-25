@@ -26,3 +26,12 @@ fn the_error_of_a_read_without_a_capture_says_where_it_stopped_and_whether_that_
     assert!(unknown.diagnostic().is_none_or(|diagnostic| diagnostic.stopped_read.is_none()));
     assert_eq!(locate_stop(Ok(1), Some(read)).unwrap(), 1);
 }
+
+#[test]
+fn a_read_names_each_load_that_it_measured_once() {
+    use culprit_model::MeasurementScope::{Database, Server};
+    let mut state = State::default();
+    state.passed_loads(&[Database, Database, Server]);
+    state.passed_loads(&[Server]);
+    assert_eq!(state.passed_loads, [Database, Server]);
+}

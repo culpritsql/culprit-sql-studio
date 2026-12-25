@@ -31,6 +31,7 @@ fn empty_read_metrics() -> ReadWorkMetrics {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![],
         native_session_work: None,
     }
@@ -321,6 +322,7 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
+        passed_loads: vec![],
         templates: vec![],
         native_session_work: None,
     };

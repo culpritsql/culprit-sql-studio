@@ -63,6 +63,7 @@ fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exportin
             native_session_work: None,
             active_tasks: 1,
             untracked_tasks: 1,
+            passed_loads: vec![],
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"exact source template"),
                 statement: DefinitionPayload::Available {

@@ -2,7 +2,10 @@
 use super::*;
 use crate::collector::{
     capture::{SourceFactory, collect_diagnosed, test_capture_admission},
-    fleet::{schedule::Work, scheduler::Outcome},
+    fleet::{
+        schedule::Work,
+        scheduler::{LoadCheck, Outcome},
+    },
     outbox::{Outbox, UnsettledCapture},
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -442,7 +445,7 @@ pub(super) async fn simulate(
             _ => (1, result.cost),
         };
         now += Duration::from_secs(seconds);
-        scheduler.finish_with_cost(now, result.outcome, cost).unwrap();
+        scheduler.settle(now, result.outcome, cost, &LoadCheck::default()).unwrap();
     }
 }
 

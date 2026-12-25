@@ -7,7 +7,10 @@ use culprit_protocol::{
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 pub const MIN_RESOURCE_GAP_SECONDS: u32 = 60;
 
@@ -139,7 +142,7 @@ impl Delay {
         Ok(Self { observed_at: wall, remaining_ms: Self::remaining_ms(due, now)? })
     }
 
-    fn remaining_ms(due: Duration, now: Duration) -> Result<u64> {
+    pub(super) fn remaining_ms(due: Duration, now: Duration) -> Result<u64> {
         let remaining = due.saturating_sub(now);
         // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
         let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
@@ -187,6 +190,8 @@ pub struct JobState {
     pub failures: u32,
     pub early_by_ms: u64,
     pub turn: u64,
+    /// Whether the source of this read checks its load first, as far as its last answer shows.
+    pub has_load_check: bool,
 }
 impl JobState {
     pub fn restore_deadlines(
@@ -217,9 +222,39 @@ impl JobState {
 #[serde(deny_unknown_fields)]
 pub struct ResourceState {
     pub delays: ResourceDelays,
-    pub pressure_failures: u32,
+    pub rests: Vec<RestState>,
     pub attempts: u64,
     pub max_reservation_ms: u64,
+}
+
+/// A load that was too high for a read.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Load {
+    /// Of the database that this target reads.
+    Database(String),
+    Pool,
+    Server,
+    /// The source of this target refused a read and didn't say whose load it was, so it can be any of them.
+    Unmeasured(String),
+}
+
+impl Load {
+    pub fn concerns(&self, target: &str) -> bool {
+        !matches!(self, Self::Database(own) if own != target)
+    }
+}
+
+/// How long the reads that share a load wait. The time since `ResourceDelays::observed_at` counts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestState {
+    pub load: Load,
+    pub refusals: u32,
+    /// Whether not even the reads that ask for no load may start before the next try.
+    pub holds_all: bool,
+    pub next_try_ms: u64,
+    pub until_ms: u64,
 }
 
 /// One settlement establishes all delays. They must earn the same elapsed time on restart.
@@ -266,11 +301,7 @@ impl ResourceState {
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
         let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms, retry_ms } = self.delays;
-        if poll_ms > batch_ms
-            || batch_ms > focus_ms
-            || focus_ms > heavy_ms
-            || ((pending || self.pressure_failures > 0) && poll_ms != heavy_ms)
-        {
+        if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && poll_ms != heavy_ms) {
             return Err(locate_error!(state_failed()));
         }
         let restore = |remaining_ms| Delay { observed_at, remaining_ms }.restore(clock, now, wall, maximum, pending);
@@ -281,6 +312,25 @@ impl ResourceState {
             poll: restore(poll_ms)?,
             retry: restore(retry_ms)?,
         })
+    }
+
+    /// An interrupted read says nothing about the load, so the time since then counts as for any other wait.
+    pub fn restore_rest(
+        &self,
+        remaining_ms: u64,
+        clock: &ScheduleClock,
+        now: Duration,
+        wall: DateTime<Utc>,
+        maximum: Duration,
+    ) -> Result<Duration> {
+        Delay { observed_at: self.delays.observed_at, remaining_ms }.restore(clock, now, wall, maximum, false)
+    }
+
+    /// Each load once, and none that more reads were refused for than there were.
+    pub fn has_valid_rests(&self) -> bool {
+        let loads = self.rests.iter().map(|rest| &rest.load).collect::<BTreeSet<_>>();
+        loads.len() == self.rests.len()
+            && self.rests.iter().all(|rest| rest.refusals > 0 && u64::from(rest.refusals) <= self.attempts)
     }
 }
 

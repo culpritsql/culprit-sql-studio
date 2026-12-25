@@ -1,5 +1,6 @@
-//! Who goes first in a pool that was full and rests for minutes after every read.
+//! Who goes first in a pool that is or was full.
 use super::*;
+use culprit_model::MeasurementScope;
 
 const HOUR: u64 = 3_600;
 const FULL: std::ops::Range<u64> = HOUR..5 * HOUR;
@@ -20,7 +21,7 @@ fn short(id: impl Into<String>, every_seconds: u32, dataset: Option<SnapshotData
 }
 
 /// Every database of the pool has a poll and as many other reads.
-fn pool(databases: usize, other_reads: usize) -> FleetInventory {
+pub(super) fn pool(databases: usize, other_reads: usize) -> FleetInventory {
     let datasets = [SnapshotDataset::Operational, SnapshotDataset::Settings, SnapshotDataset::Statistics];
     let mut fleet = single_target(300);
     let first = fleet.targets.remove(0);
@@ -40,49 +41,58 @@ fn is_poll(work: &Work) -> bool {
     matches!(work, Work::Scheduled(job) if job.schedule.id == "poll")
 }
 
+/// What the server measured before it let a read go on.
+fn measured() -> LoadCheck {
+    LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database, MeasurementScope::Server] }
+}
+
 /// How long it takes from the last refusal for lack of room until the first read that nobody refuses.
 fn back_after(databases: usize, other_reads: usize, polls_refused: bool, restarts: bool) -> Duration {
     let case = format!("{databases} databases, polls refused: {polls_refused}, restarts: {restarts}");
     let fleet = pool(databases, other_reads);
     let (mut scheduler, mut state) = initialize(&fleet);
-    let (mut now, mut after_another) = (0, false);
+    let (mut now, mut tries) = (0, Vec::new());
     loop {
         assert!(now < 12 * HOUR, "{case}: not back after {} hours", (now - FULL.end) / HOUR);
         let wait = scheduler.wait(seconds(now)).as_secs();
-        if restarts && after_another && wait > 60 {
+        if restarts && wait > 30 {
             now += wait / 2;
             scheduler = Scheduler::new(&fleet, "one").unwrap();
             scheduler.restore(state.clone(), seconds(now), wall(now as i64)).unwrap();
         }
         now += scheduler.wait(seconds(now)).as_secs();
-        let poll_due = scheduler
-            .jobs
-            .iter()
-            .any(|job| job.job.schedule.id == "poll" && scheduler.periodic_ready_at(job) <= seconds(now));
         let work = reserve(&mut scheduler, &mut state, now);
-        if restarts && FULL.start + HOUR < now && after_another && poll_due {
-            assert!(is_poll(&work), "{case}: two other reads in a row at {now} s");
-        }
-        after_another = !is_poll(&work);
-        let outcome = match (FULL.contains(&now), is_poll(&work) == polls_refused) {
+        let is_full = FULL.contains(&now);
+        let outcome = match (is_full, is_poll(&work) == polls_refused) {
             (true, _) => Outcome::Pressure,
             (false, true) => Outcome::ReadUnavailable,
-            (false, false) if now >= FULL.end => return seconds(now - FULL.end),
+            (false, false) if now >= FULL.end => {
+                let gaps = tries.windows(2).map(|pair: &[u64]| pair[1] - pair[0]);
+                assert!(gaps.clone().all(|gap| (60..=62).contains(&gap)), "{case}: {:?}", gaps.collect::<Vec<_>>());
+                return seconds(now - FULL.end);
+            }
             (false, false) => Outcome::Complete,
         };
+        if is_full {
+            tries.push(now);
+        }
         now += 1;
-        finish(&mut scheduler, &mut state, now, outcome);
+        // An activity poll asks for no load.
+        let is_measured = matches!(outcome, Outcome::Complete) && !is_poll(&work);
+        let load = if is_measured { measured() } else { LoadCheck::default() };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
     }
 }
 
-/// The login has rights in its database only, or it can't even read the activity.
+/// The login has rights in its database only, or it can't even read the activity. Without a good poll the other reads
+/// end their rest first.
 #[test]
-fn a_pool_that_was_full_is_back_at_its_second_turn_whichever_reads_are_refused() {
-    let turns = MAX_FAILURE_DELAY * 2 + seconds(2);
+fn a_pool_that_was_full_is_asked_once_a_minute_and_is_back_whichever_reads_are_refused() {
     for (databases, other_reads) in [(2, 1), (5, 3)] {
-        for (polls_refused, restarts) in [(false, false), (false, true), (true, false)] {
+        for (polls_refused, restarts) in [(false, false), (false, true), (true, false), (true, true)] {
             let back = back_after(databases, other_reads, polls_refused, restarts);
-            assert!(back <= turns, "{databases} databases were back after {back:?}, polls refused: {polls_refused}");
+            let limit = if polls_refused { MAX_FAILURE_DELAY } else { RESOURCE_GAP } + seconds(2);
+            assert!(back <= limit, "{databases} databases were back after {back:?}, polls refused: {polls_refused}");
         }
     }
 }
@@ -94,7 +104,7 @@ fn an_investigation_and_another_read_do_not_both_go_before_the_poll_of_a_resting
     fleet.targets[0].schedules[1].every_seconds = 2_500;
     let (mut scheduler, mut state) = initialize(&fleet);
     let now = std::cell::Cell::new(0);
-    let turns = |count: usize, outcome: fn() -> Outcome, scheduler: &mut Scheduler, state: &mut ScheduleState| {
+    let turns = |count: usize, other: fn() -> Outcome, scheduler: &mut Scheduler, state: &mut ScheduleState| {
         let turn = |_| {
             let at = now.get() + scheduler.wait(seconds(now.get())).as_secs();
             now.set(at + 1);
@@ -103,8 +113,8 @@ fn an_investigation_and_another_read_do_not_both_go_before_the_poll_of_a_resting
             let pressed = Outcome::FocusedRetry { reason, attempt: None, source_work };
             let (turn, outcome) = match &work {
                 Work::Focused(_) => ("investigation", pressed),
-                work if is_poll(work) => ("poll", outcome()),
-                _ => ("other", outcome()),
+                work if is_poll(work) => ("poll", Outcome::Complete),
+                _ => ("other", other()),
             };
             finish(scheduler, state, at + 1, outcome);
             turn
@@ -114,12 +124,16 @@ fn an_investigation_and_another_read_do_not_both_go_before_the_poll_of_a_resting
     assert_eq!(turns(3, || Outcome::Complete, &mut scheduler, &mut state), ["poll", "other", "poll"]);
     enqueue(&mut scheduler, &mut state, job(&fleet, "waits", "page-target"), now.get());
     // From now on the pool rests for 15 minutes after each refusal.
-    scheduler.resources.get_mut("shared").unwrap().pressure_failures = 10;
-    // The poll isn't due before the third turn. The other read is due then as well, and has waited longer than it may.
+    for _ in 0..10 {
+        let pool = scheduler.resources.get_mut("shared").unwrap();
+        pool.learn(OutcomeKind::Pressure, &LoadCheck::default(), background("db-0"), seconds(now.get()));
+    }
+    // Each rest ends once between two polls. A refused question gives way to a read that the pool owes a turn, and only
+    // once.
     let full = turns(9, || Outcome::Pressure, &mut scheduler, &mut state);
-    assert_eq!(full[..3], ["investigation", "investigation", "poll"]);
-    // A refused question gives way to a read that the pool owes a turn, and only once.
-    assert_eq!(full[3..], ["other", "poll", "investigation", "poll", "other", "poll"]);
+    let expected =
+        ["investigation", "poll", "other", "poll", "investigation", "poll", "other", "poll", "investigation"];
+    assert_eq!(full, expected);
 }
 
 /// What a pool has no room for. It always has some for the polls.
@@ -166,7 +180,9 @@ fn beside_refused_questions(databases: usize, refused: Refused, is_new: bool, re
         };
         turns.entry(kind).or_default().push(now);
         now += 1;
-        finish(&mut scheduler, &mut state, now, outcome);
+        // The polls stand for those of deadlocks, whose source looks at the load first.
+        let load = if matches!(outcome, Outcome::Complete) { measured() } else { LoadCheck::default() };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
         if is_new && kind == "poll" {
             let update = scheduler.cancel_focused(&open.key, seconds(now), wall(now as i64)).unwrap();
             persist(&mut scheduler, &mut state, update);
@@ -183,8 +199,8 @@ fn beside_refused_questions(databases: usize, refused: Refused, is_new: bool, re
 type Turns = BTreeMap<&'static str, Vec<u64>>;
 
 /// Twelve minutes, because the pool owes a kind of read a turn after eight of them, and the polls, the refusals and the
-/// rests are in between. A read that is refused too waits longer after each time, up to 15 minutes. A restart forgets
-/// how long a kind has waited.
+/// rests are in between. A read that is refused too takes turns with the others. A restart forgets how long a kind has
+/// waited.
 #[test]
 fn questions_that_are_always_refused_leave_every_kind_of_read_its_turns() {
     for databases in [1, 2] {

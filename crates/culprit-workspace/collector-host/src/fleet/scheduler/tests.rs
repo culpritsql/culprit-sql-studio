@@ -107,7 +107,9 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
         scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
         let is_late = stop == Stop::SourceNotReady && source_work == Some(SourceWorkState::Quiescent);
-        assert_eq!(scheduler.jobs[0].failures, if is_late { 0 } else { 1 }, "{stop:?}");
+        // The refusal of a busy server is no failure of the read.
+        let has_failed = !is_late && !busy.contains(&stop);
+        assert_eq!(scheduler.jobs[0].failures, u32::from(has_failed), "{stop:?}");
         scheduler.wait(Duration::ZERO)
     };
     let failed = Some(ErrorCode::QueryFailed);
@@ -363,40 +365,53 @@ fn an_expired_history_is_read_again_soon_and_never_counts_as_a_failure() {
     }
 }
 
-#[test]
-fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
+/// Two databases of one pool, and each has an activity poll.
+fn two_polls() -> FleetInventory {
     let mut value = inventory();
     value.targets.truncate(2);
+    for target in &mut value.targets {
+        let budget = &mut target.schedules[0].budget;
+        (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
+    }
+    value
+}
+
+/// The server refuses even the activity polls, first those of one database and then those of the other.
+#[test]
+fn a_full_pool_is_asked_once_a_minute_and_its_other_reads_rest_longer_each_time() {
+    let value = two_polls();
     let mut scheduler = Scheduler::new(&value, "one").unwrap();
-    for time in [0, 60, 180, 420] {
+    for (time, rest) in [(0, 60), (60, 120), (120, 240), (180, 480), (240, 900), (300, 900)] {
+        assert!(time == 0 || scheduler.take(seconds(time - 1)).unwrap().is_none(), "{time}");
         scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
         scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
+        for target in ["a", "b"] {
+            assert_eq!(scheduler.resources["shared"].pressure.rests_until(target), seconds(time + rest));
+        }
     }
-    assert!(scheduler.take(seconds(899)).unwrap().is_none());
-    assert!(scheduler.take(seconds(900)).unwrap().is_some());
 }
 
 /// A timeout doesn't show that a full pool has room again. A read whose end is unknown holds its pool anyway.
 #[test]
 fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
-    for (source_work, rest) in [(Some(SourceWorkState::Quiescent), 240), (None, 60)] {
-        let mut value = inventory();
-        value.targets.truncate(2);
+    for source_work in [Some(SourceWorkState::Quiescent), None] {
+        let value = two_polls();
         let mut scheduler = Scheduler::new(&value, "one").unwrap();
-        for time in [0, 60, 180] {
+        for time in [0, 60, 120] {
             scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
             scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
         }
-        scheduler.take(seconds(420)).unwrap().map(scheduled).unwrap();
-        scheduler.finish(seconds(420), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
-        assert!(scheduler.take(seconds(419 + rest)).unwrap().is_none(), "{source_work:?}");
-        assert!(scheduler.take(seconds(420 + rest)).unwrap().is_some(), "{source_work:?}");
+        scheduler.take(seconds(180)).unwrap().map(scheduled).unwrap();
+        scheduler.finish(seconds(180), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
+        assert_eq!(scheduler.resources["shared"].pressure.rests_until("a"), seconds(360), "{source_work:?}");
+        assert!(scheduler.take(seconds(239)).unwrap().is_none(), "{source_work:?}");
+        assert!(scheduler.take(seconds(240)).unwrap().is_some(), "{source_work:?}");
     }
 }
 
-/// A pool with two databases next to one database outside any pool, each of them full in turn.
+/// A pool with two databases next to one database outside any pool. Each of them refuses everything for 45 minutes.
 #[test]
-fn whatever_is_full_waits_alone_and_longer_each_time_until_a_read_succeeds() {
+fn whatever_is_full_waits_alone_and_is_asked_once_a_minute_until_a_read_succeeds() {
     for (full, databases) in [("shared", 2), ("separate", 1)] {
         let mut fleet = inventory();
         for target in &mut fleet.targets {
@@ -406,24 +421,29 @@ fn whatever_is_full_waits_alone_and_longer_each_time_until_a_read_succeeds() {
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         let mut attempts = Vec::new();
         let mut polls = BTreeMap::<_, Vec<_>>::new();
-        for second in 0..2_900 {
+        for second in 0..3_600 {
             let Some(work) = scheduler.take(seconds(second)).unwrap() else { continue };
             let job = scheduled(work);
-            let outcome = if job.resource != full {
-                polls.entry(job.target).or_default().push(second);
-                Outcome::Complete
-            } else {
+            let outcome = if job.resource == full && second < 2_700 {
                 attempts.push(second);
-                if attempts.len() == 7 { Outcome::Complete } else { Outcome::Pressure }
+                Outcome::Pressure
+            } else {
+                polls.entry((job.resource, job.target)).or_default().push(second);
+                Outcome::Complete
             };
             scheduler.finish(seconds(second), outcome).unwrap();
         }
-        let waits: Vec<_> = attempts.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        assert_eq!(waits[..6], [60, 120, 240, 480, 900, 900]);
-        assert_eq!(waits[7], 60, "a success ends the longer waits: {waits:?}");
-        assert_eq!(polls.len(), 3 - databases);
-        for times in polls.values() {
-            assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{full}: {times:?}");
+        // At the start every read is due, and this loop starts one a second.
+        assert!(attempts[0] <= 1);
+        assert_eq!(attempts, (0..45).map(|minute| attempts[0] + minute * 60).collect::<Vec<_>>());
+        assert_eq!(polls.len(), 3);
+        for ((resource, target), times) in polls {
+            // Once one read has succeeded, the next one follows after the usual two seconds.
+            assert!(
+                resource != full || times[0] <= attempts[0] + 2_700 + 2 * (databases - 1),
+                "{full}: {target} {times:?}"
+            );
+            assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{full}: {target} {times:?}");
         }
     }
 }

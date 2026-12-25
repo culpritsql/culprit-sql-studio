@@ -79,6 +79,7 @@ async fn missing_and_recorded_empty_metrics_preserve_the_independent_original_qu
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![],
         }),
     ] {

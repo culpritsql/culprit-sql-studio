@@ -1,0 +1,434 @@
+//! A server that is too busy for 18 minutes: who asks whether that is over, how often, and who goes first afterwards.
+use super::super::pressure::Pressure;
+use super::super::tests::pools;
+use super::*;
+use crate::fleet::admission_state::{Load, RestState};
+use culprit_model::MeasurementScope::{self as Scope, Database, Pool, Server};
+
+const BUSY: std::ops::Range<u64> = 1_200..1_200 + 18 * 60;
+const END: u64 = BUSY.end + 1_800;
+const LONGEST_GAP: u64 = 75;
+
+fn refused_by(scope: Option<Scope>) -> LoadCheck {
+    LoadCheck { refused_by: scope, passed: vec![] }
+}
+fn passed(scopes: &[Scope]) -> LoadCheck {
+    LoadCheck { refused_by: None, passed: scopes.to_vec() }
+}
+
+/// One turn of a read.
+#[derive(Clone, Debug)]
+struct Turn {
+    at: u64,
+    pool: String,
+    target: String,
+    schedule: String,
+    refused: bool,
+}
+
+/// Which databases a load concerns, and what the refusal says about it.
+#[derive(Clone, Copy)]
+struct Busy {
+    targets: &'static [&'static str],
+    says: Option<Scope>,
+}
+
+/// The second in which the next read can start. An opening can end before the next full second.
+fn next_start(scheduler: &Scheduler, mut now: u64) -> u64 {
+    loop {
+        match scheduler.wait(seconds(now)) {
+            Duration::ZERO => return now,
+            wait => now += wait.as_secs_f64().ceil() as u64,
+        }
+    }
+}
+
+/// Five databases in three pools, "west" with 0 and 1, "north" with 2 and "east" with 3 and 4. Every read but the
+/// activity polls asks for the load first. The collector can stop in the middle of a read and start again.
+fn replay(busy: Busy, restarts: &[u64]) -> Vec<Turn> {
+    let fleet = pools::busy_shard();
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let (mut now, mut turns, mut restarts) = (0, Vec::new(), restarts.iter().copied().peekable());
+    loop {
+        now = next_start(&scheduler, now);
+        if now >= END {
+            return turns;
+        }
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        if restarts.next_if(|at| *at <= now).is_some() {
+            now += 20;
+            scheduler = Scheduler::new(&fleet, "one").unwrap();
+            scheduler.restore(state.clone(), seconds(now), wall(now as i64)).unwrap();
+            let resumed = scheduler.resumed_admission_checkpoint(seconds(now), wall(now as i64)).unwrap();
+            persist(&mut scheduler, &mut state, resumed.unwrap());
+            continue;
+        }
+        let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+        let refused = measures && BUSY.contains(&now) && busy.targets.contains(&&*job.target);
+        turns.push(Turn { at: now, pool: job.resource, target: job.target, schedule: job.schedule.id, refused });
+        let (elapsed, outcome, load) = match refused {
+            true => (1, Outcome::Pressure, refused_by(busy.says)),
+            false if measures => (3, Outcome::Complete, passed(&[Database, Server])),
+            false => (2, Outcome::Complete, LoadCheck::default()),
+        };
+        now += elapsed;
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+    }
+}
+
+fn starts(turns: &[Turn], is: impl Fn(&Turn) -> bool) -> Vec<u64> {
+    turns.iter().filter(|turn| is(turn)).map(|turn| turn.at).collect()
+}
+fn gaps(times: &[u64]) -> impl Iterator<Item = u64> {
+    times.windows(2).map(|pair| pair[1] - pair[0])
+}
+fn is_poll(turn: &Turn) -> bool {
+    ["live", "deadlocks"].contains(&&*turn.schedule)
+}
+
+#[test]
+fn a_busy_server_is_asked_once_a_minute_and_its_pool_catches_up_as_soon_as_it_has_room() {
+    let west = Busy { targets: &["0", "1"], says: Some(Server) };
+    // With a restart in the middle, two, and one right before the end.
+    for restarts in [vec![], vec![BUSY.start + 400], vec![BUSY.start + 90, BUSY.start + 700], vec![BUSY.end - 30]] {
+        let turns = replay(west, &restarts);
+        let case = format!("restarts at {restarts:?}");
+
+        // One try a minute in the whole pool, and only by a poll once the first one was refused.
+        let refused = turns.iter().filter(|turn| turn.refused).collect::<Vec<_>>();
+        let tries = refused.iter().map(|turn| turn.at).collect::<Vec<_>>();
+        assert!(tries.len() >= 14, "{case}: {tries:?}");
+        assert!(gaps(&tries).all(|gap| gap >= 60), "{case}: {tries:?}");
+        assert!(refused[1..].iter().all(|turn| turn.schedule == "deadlocks"), "{case}: {refused:?}");
+
+        // An activity poll keeps its minute, and it's never an extra one.
+        for target in ["0", "1", "2", "3", "4"] {
+            let activity = starts(&turns, |turn| turn.target == target && turn.schedule == "live");
+            assert!(gaps(&activity).all(|gap| gap >= 60), "{case}: {target} {activity:?}");
+            let longest = gaps(&activity).max().unwrap();
+            // After a restart the pool of the interrupted read waits until that has ended for sure.
+            assert!(longest <= if restarts.is_empty() { LONGEST_GAP } else { 200 }, "{case}: {target} {longest}");
+        }
+        for target in ["2", "3", "4"] {
+            let deadlocks = starts(&turns, |turn| turn.target == target && turn.schedule == "deadlocks");
+            let longest = gaps(&deadlocks).max().unwrap();
+            assert!(longest <= if restarts.is_empty() { LONGEST_GAP } else { 200 }, "{case}: {target} {longest}");
+        }
+
+        // Both deadlock polls are back within a minute, one after the other, and before anything else of their pool.
+        let after = turns.iter().filter(|turn| turn.pool == "west" && turn.at >= BUSY.end).collect::<Vec<_>>();
+        let back = |target| after.iter().find(|turn| turn.schedule == "deadlocks" && turn.target == target).unwrap().at;
+        let (first, second) = (back("0").min(back("1")), back("0").max(back("1")));
+        assert!(first < BUSY.end + 60 + 15, "{case}: {first}");
+        assert!(second <= first + 15, "{case}: {second} after {first}");
+        let others = after.iter().filter(|turn| !is_poll(turn)).collect::<Vec<_>>();
+        assert!(others[0].at > second, "{case}: {:?} before {second}", others[0]);
+        // No burst: a read of the pool ends, the pool rests, and then comes the next one.
+        assert!(after.windows(2).all(|pair| pair[1].at - pair[0].at >= 4), "{case}: {after:?}");
+        for target in ["0", "1"] {
+            let history = others.iter().find(|turn| turn.schedule == "history" && turn.target == target).unwrap();
+            assert!(history.at <= second + 300, "{case}: {history:?}");
+            let polls =
+                starts(&turns, |turn| turn.target == target && turn.at >= first && turn.schedule == "deadlocks");
+            assert!(gaps(&polls).all(|gap| gap <= LONGEST_GAP), "{case}: {polls:?}");
+        }
+    }
+}
+
+#[test]
+fn a_busy_database_is_asked_once_a_minute_and_its_neighbour_does_not_wait() {
+    let turns = replay(Busy { targets: &["0"], says: Some(Database) }, &[]);
+    let tries = starts(&turns, |turn| turn.refused);
+    assert!(gaps(&tries).all(|gap| (60..=LONGEST_GAP).contains(&gap)), "{tries:?}");
+    let calm = replay(Busy { targets: &[], says: None }, &[]);
+    let neighbours = |turns: &[Turn]| starts(turns, |turn| turn.target == "1" && BUSY.contains(&turn.at)).len();
+    // One of its polls less, because the tries of the other one also take their time.
+    assert!(neighbours(&turns) + 2 >= neighbours(&calm), "{} instead of {}", neighbours(&turns), neighbours(&calm));
+    let polls = starts(&turns, |turn| turn.target == "1" && turn.schedule == "deadlocks");
+    assert!(gaps(&polls).all(|gap| gap <= LONGEST_GAP), "{polls:?}");
+}
+
+/// The first refusal can concern everybody. A neighbour that can be read shows that it doesn't.
+#[test]
+fn a_refusal_without_a_measurement_holds_the_whole_pool_only_until_another_database_can_be_read() {
+    let turns = replay(Busy { targets: &["0"], says: None }, &[]);
+    let refused = starts(&turns, |turn| turn.refused);
+    let other = |turn: &Turn| turn.target == "1" && turn.schedule != "live" && turn.at > refused[0];
+    let others = starts(&turns, other);
+    // Perhaps the same database has the next try as well, and the neighbour has the one after that.
+    assert!((60..=2 * LONGEST_GAP).contains(&(others[0] - refused[0])), "{others:?} after {}", refused[0]);
+    let calm = starts(&replay(Busy { targets: &[], says: None }, &[]), other);
+    let during = |starts: &[u64]| starts.iter().filter(|at| BUSY.contains(at)).count();
+    assert!(during(&others) + 5 >= during(&calm), "{others:?} and without a load {calm:?}");
+    assert!(gaps(&refused).all(|gap| (60..=LONGEST_GAP).contains(&gap)), "{refused:?}");
+}
+
+/// The server is at 90 %. The activity poll is fine, and that says nothing about the load.
+#[test]
+fn a_good_activity_poll_ends_no_rest_and_a_measured_load_ends_only_its_own() {
+    let rests = |pressure: &Pressure| pressure.refusals().into_iter().map(|(load, _)| load.clone()).collect::<Vec<_>>();
+    let mut fleet = FleetInventory { targets: (0..2).map(|index| pools::pool_member(index, "west")).collect() };
+    fleet.targets.iter_mut().for_each(|target| target.schedules.truncate(3));
+    let own = || Load::Database("0".into());
+    for (says, measured, left) in [
+        (Some(Server), vec![], vec![Load::Server]),
+        (Some(Server), vec![Pool], vec![Load::Server]),
+        (Some(Server), vec![Database, Server], vec![]),
+        (Some(Pool), vec![Database, Server], vec![Load::Pool]),
+        (Some(Pool), vec![Pool, Server], vec![]),
+        (Some(Database), vec![Pool, Server], vec![own()]),
+        (Some(Database), vec![Database, Server], vec![]),
+        (None, vec![], vec![Load::Unmeasured("0".into())]),
+        (None, vec![Server], vec![]),
+        (Some(Scope::Node), vec![Server], vec![]),
+    ] {
+        let mut resource = ResourceAdmission::default();
+        resource.learn(OutcomeKind::Pressure, &refused_by(says), background("0"), seconds(10));
+        resource.learn(OutcomeKind::Complete, &passed(&measured), background("0"), seconds(20));
+        assert_eq!(rests(&resource.pressure), left, "{says:?} {measured:?}");
+    }
+    // What another database measured says nothing about this one, but a refusal without a number is its own then.
+    for says in [Some(Database), None] {
+        let mut resource = ResourceAdmission::default();
+        resource.learn(OutcomeKind::Pressure, &refused_by(says), background("0"), seconds(10));
+        resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("1"), seconds(20));
+        assert_eq!(rests(&resource.pressure), [own()], "{says:?}");
+        assert_eq!((resource.pressure.rests_until("0"), resource.pressure.rests_until("1")), (seconds(70), seconds(0)));
+        resource.learn(OutcomeKind::Pressure, &refused_by(None), background("0"), seconds(70));
+        assert_eq!(resource.pressure.refusals(), [(&own(), 2)], "{says:?}");
+    }
+
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let (mut now, mut activity) = (0, 0);
+    while now < 1_000 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        assert_ne!((&*job.schedule.id, now > 300), ("history", true), "a background read at {now}");
+        now += 1;
+        if job.schedule.id == "live" {
+            activity += 1;
+            settle(&mut scheduler, &mut state, now, Outcome::Complete, &LoadCheck::default());
+        } else {
+            settle(&mut scheduler, &mut state, now, Outcome::Pressure, &refused_by(Some(Server)));
+        }
+    }
+    assert!(activity >= 30, "{activity}");
+}
+
+#[test]
+fn a_refused_read_has_not_failed_and_stays_due_since_then() {
+    let fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
+    let (mut scheduler, mut state) = initialize(&fleet);
+    for at in 0..3 {
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, at * 100) else { panic!("no question") };
+        let index = scheduler.static_index(&job.key).unwrap();
+        let before = scheduler.jobs[index].clone();
+        settle(&mut scheduler, &mut state, at * 100 + 1, Outcome::Pressure, &refused_by(Some(Server)));
+        let after = &scheduler.jobs[index];
+        assert_eq!((after.failures, after.due, after.protected_deadline), (0, before.due, before.protected_deadline));
+        assert_eq!(after.attempts, before.attempts + 1);
+        assert_eq!(state.jobs[&job.key].failures, 0);
+    }
+}
+
+/// Perhaps the source refuses only one of them.
+#[test]
+fn a_refused_read_lets_the_others_of_its_pool_go_first() {
+    let mut fleet = full_pool::pool(2, 1);
+    fleet.targets.iter_mut().for_each(|target| drop(target.schedules.remove(0)));
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let (mut now, mut turns) = (100, Vec::new());
+    // They are first not late yet, then late, and after the long rests their pool owes them a turn.
+    for _ in 0..10 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        turns.push(job.target);
+        now += 1;
+        settle(&mut scheduler, &mut state, now, Outcome::Pressure, &refused_by(None));
+    }
+    assert!(turns.windows(2).all(|pair| pair[0] != pair[1]), "{turns:?}");
+}
+
+#[test]
+fn every_load_rests_longer_after_each_refusal_and_a_failed_try_is_repeated_in_a_minute() {
+    let mut resource = ResourceAdmission::default();
+    let mut now = 0;
+    for rest in [60, 120, 240, 480, 900, 900] {
+        resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(now));
+        assert_eq!(resource.pressure.rests_until("1"), seconds(now + rest));
+        now += rest;
+    }
+    let poll = |pool: &ResourceAdmission, has_load_check| {
+        let fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
+        let mut poll = Scheduler::new(&fleet, "one").unwrap().jobs.remove(1);
+        poll.has_load_check = has_load_check;
+        poll.load_allows_at(&pool.pressure)
+    };
+    // A poll that failed shows nothing. One that asks for no load has nothing to do with it, and neither has a read that
+    // never started.
+    let until = resource.pressure.rests_until("0");
+    let failures = [OutcomeKind::LocalFailure, OutcomeKind::NotReady, OutcomeKind::Stopped];
+    for kind in failures {
+        now += 100;
+        resource.learn(kind, &LoadCheck::default(), AskedRead { is_poll: true, ..background("0") }, seconds(now));
+        assert_eq!((poll(&resource, true), poll(&resource, false)), (seconds(now + 60), Duration::ZERO));
+        let unchecked = AskedRead { target: "0", is_poll: true, has_check: false };
+        resource.learn(kind, &LoadCheck::default(), unchecked, seconds(now + 10));
+        resource.learn(OutcomeKind::NotStarted, &LoadCheck::default(), background("0"), seconds(now + 10));
+        assert_eq!(poll(&resource, true), seconds(now + 60));
+        assert_eq!(resource.pressure.rests_until("0"), until);
+    }
+    // After any other read that failed, the next one rests as long as after the last refusal.
+    for kind in failures {
+        now += 2_000;
+        resource.learn(kind, &LoadCheck::default(), background("0"), seconds(now));
+        assert_eq!(resource.pressure.rests_until("1"), seconds(now + 900));
+        assert_eq!(poll(&resource, true), seconds(now + 60));
+        assert_eq!(resource.pressure.refusals(), [(&Load::Server, 6)]);
+    }
+}
+
+/// The pool takes no more reads at all, which is no load that somebody measured.
+#[test]
+fn a_refused_activity_poll_holds_the_others_too_until_one_is_answered() {
+    let poll = |target| AskedRead { target, is_poll: true, has_check: false };
+    let mut resource = ResourceAdmission::default();
+    resource.learn(OutcomeKind::Pressure, &refused_by(None), poll("0"), seconds(10));
+    let next = |resource: &ResourceAdmission, target| resource.pressure.next_poll(target, false);
+    assert_eq!((next(&resource, "0"), next(&resource, "1")), (seconds(70), seconds(70)));
+    // Another database of the same pool is refused, and that counts as the second time.
+    resource.learn(OutcomeKind::Pressure, &refused_by(None), poll("1"), seconds(70));
+    assert_eq!((next(&resource, "0"), resource.pressure.rests_until("0")), (seconds(130), seconds(190)));
+    // The load of one database is counted by itself.
+    resource.learn(OutcomeKind::Pressure, &refused_by(Some(Database)), background("2"), seconds(80));
+    let own = Load::Database("2".into());
+    assert!(resource.pressure.refusals().contains(&(&own, 1)), "{:?}", resource.pressure.refusals());
+    resource.learn(OutcomeKind::Complete, &LoadCheck::default(), poll("0"), seconds(130));
+    assert_eq!((next(&resource, "0"), next(&resource, "1")), (seconds(0), seconds(0)));
+    assert_eq!(resource.pressure.next_poll("0", true), seconds(140));
+    assert_eq!(resource.pressure.rests_until("0"), seconds(190), "a good activity poll measured no load");
+}
+
+#[test]
+fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
+    let fleet = FleetInventory { targets: (0..2).map(|index| pools::pool_member(index, "west")).collect() };
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let mut now = 0;
+    for says in [Some(Server), Some(Database), None, Some(Pool), Some(Server)] {
+        now += scheduler.wait(seconds(now)).as_secs();
+        while matches!(reserve(&mut scheduler, &mut state, now), Work::Scheduled(job) if job.schedule.id == "live") {
+            settle(&mut scheduler, &mut state, now + 1, Outcome::Complete, &LoadCheck::default());
+            now += 1 + scheduler.wait(seconds(now + 1)).as_secs();
+        }
+        now += 1;
+        settle(&mut scheduler, &mut state, now, Outcome::Pressure, &refused_by(says));
+    }
+    let rests = |scheduler: &Scheduler, since: u64| {
+        let pool = &scheduler.resources["west"].pressure;
+        let of =
+            |job: &ScheduledJob<_>| (job.has_load_check, scheduler.load_allows_at(job).saturating_sub(seconds(since)));
+        (
+            pool.refusals().into_iter().map(|(load, count)| (load.clone(), count)).collect::<Vec<_>>(),
+            scheduler.jobs.iter().map(of).collect::<Vec<_>>(),
+        )
+    };
+    let before = rests(&scheduler, now + 25);
+    assert!(before.0.len() >= 3 && before.0.contains(&(Load::Server, 2)), "{:?}", before.0);
+    // The process was away for 25 seconds, and its own clock starts again.
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state.clone(), Duration::ZERO, wall(now as i64 + 25)).unwrap();
+    assert_eq!(rests(&resumed, 0), before);
+    // Nobody expects these reads earlier.
+    let mut shown = BTreeMap::new();
+    resumed
+        .visit_restored_retries(Duration::ZERO, |retry| {
+            shown.insert((retry.target.to_owned(), retry.schedule.to_owned()), retry.remaining);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(shown[&("0".to_owned(), "history".to_owned())], resumed.resources["west"].pressure.rests_until("0"));
+    assert!(!shown.contains_key(&("0".to_owned(), "live".to_owned())), "{shown:?}");
+
+    // A read that was interrupted says nothing about the load.
+    let at = now + scheduler.wait(seconds(now)).as_secs();
+    reserve(&mut scheduler, &mut state, at);
+    let before = rests(&scheduler, at);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state.clone(), Duration::ZERO, wall(at as i64)).unwrap();
+    assert_eq!(rests(&resumed, 0), before);
+
+    // A load twice, no refusal, more refusals than reads, and a rest that is longer than any.
+    let west = |change: fn(&mut Vec<RestState>)| {
+        let mut state = state.clone();
+        change(&mut state.resources.get_mut("west").unwrap().rests);
+        Scheduler::new(&fleet, "one").unwrap().restore(state, Duration::ZERO, wall(at as i64))
+    };
+    assert!(west(|_| {}).is_ok());
+    let invalid: [fn(&mut Vec<RestState>); 5] = [
+        |rests| rests.push(rests[0].clone()),
+        |rests| rests[0].refusals = 0,
+        |rests| rests[0].refusals = 1_000,
+        |rests| rests[0].next_try_ms = 60_001,
+        |rests| rests[0].until_ms = 900_001,
+    ];
+    for change in invalid {
+        assert!(west(change).is_err());
+    }
+}
+
+#[test]
+fn a_read_that_may_still_run_stops_even_the_activity_polls_of_a_busy_pool() {
+    let fleet = pools::busy_shard();
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let mut now = 0;
+    for _ in 0..12 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        now += 1;
+        let (outcome, load) = match job.resource == "west" && job.schedule.id != "live" {
+            true => (Outcome::Pressure, refused_by(Some(Server))),
+            false => (Outcome::Complete, LoadCheck::default()),
+        };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+    }
+    scheduler.hold(["west".to_owned()].into());
+    let mut others = 0;
+    while now < 2_000 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        assert_ne!(job.resource, "west", "{} at {now}", job.schedule.id);
+        others += 1;
+        now += 1;
+        settle(&mut scheduler, &mut state, now, Outcome::Complete, &passed(&[Database, Server]));
+    }
+    assert!(others > 100, "{others}");
+}
+
+/// A pool owes its reads a turn after eight minutes, and after ten they go before the polls. A rest alone never makes
+/// that much.
+#[test]
+fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
+    let mut resource = ResourceAdmission { last_reads: LastReads::none_since(seconds(100)), ..Default::default() };
+    let history = pools::history();
+    let last = |resource: &ResourceAdmission| resource.last_reads.query_history;
+    // The rest of one database doesn't stop the others.
+    resource.learn(OutcomeKind::Pressure, &refused_by(Some(Database)), background("0"), seconds(200));
+    resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("0"), seconds(300));
+    assert_eq!(last(&resource), seconds(100));
+    resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(400));
+    resource.learn(OutcomeKind::Pressure, &refused_by(Some(Pool)), background("0"), seconds(460));
+    resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("0"), seconds(700));
+    assert_eq!(last(&resource), seconds(100), "the pool still rests");
+    resource.learn(OutcomeKind::Complete, &passed(&[Pool]), background("0"), seconds(1_000));
+    assert_eq!(last(&resource), seconds(1_000 - 480));
+    let mut rest = |last_read, from, until| {
+        resource.last_reads.record(&history, seconds(last_read));
+        resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(from));
+        resource.learn(OutcomeKind::Complete, &passed(&[Server]), background("0"), seconds(until));
+        until - last(&resource).as_secs()
+    };
+    assert_eq!(rest(1_100, 1_110, 1_200), 100, "a short rest changes nothing");
+    assert_eq!(rest(1_200, 1_679, 3_000), 480);
+    assert_eq!(rest(3_000, 3_500, 4_500), 500, "what it had waited before");
+    assert_eq!(rest(5_100, 5_000, 5_200), 100, "a turn during the rest counts");
+}

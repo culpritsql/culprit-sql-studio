@@ -69,6 +69,7 @@ impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
             native_session_work: None,
             active_tasks: u32::from(self.unconfirmed),
             untracked_tasks: 1,
+            passed_loads: vec![],
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"controlled exact native template"),
                 statement: DefinitionPayload::Available {

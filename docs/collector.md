@@ -1408,7 +1408,7 @@ written its newest load samples yet, which is no failure. A timeout, a failed st
 connection or a table that changed during the read can also come from a server in trouble. After a poll that
 ended this way, or that the collector couldn't write to its own disk, the whole pool waits a minute. After any
 other read only the reads beside the polls wait that long: a poll is short, and the first poll that ends this
-way too lets the whole pool wait. Pressure and any read that may still run hold up the polls of the pool too.
+way too lets the whole pool wait. Any read that may still run holds up the polls of the pool too.
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
 and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
 holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A
@@ -1429,13 +1429,25 @@ has changed, or when the investigation was answered in between. `culprit_collect
 An investigation that is refused doesn't hold up the next question about the same incident. A failed login, a timeout or
 a busy server doesn't start this wait.
 
-SQL Server can refuse a login or a statement because the database, or its elastic pool, is at its limit: errors 10928,
-10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each
-further refusal, up to 15 minutes. A successful read ends the longer waits; a restart doesn't. Error 40613 is about one
-database that isn't available, so it counts as an ordinary failure.
-While a group waits like that, polls and all other reads take turns, and a restart begins with a poll. So after a pool
-was full for a long time, its first poll can take two waits, about 30 minutes: one until the next read, and one more if
-that read was refused because the login lacks a right. Such a refusal doesn't show that the pool has room again.
+Before every read but an activity poll, the collector asks a SQL Server for its load. A read that finds the load too
+high ends there. That isn't a failure of the read: it stays due and waits only for this load. The answer says whose load
+it is: of one database, of its elastic pool or of the server. Only the databases that share it wait.
+
+- One poll a minute, usually for deadlocks, asks whether the load is lower again. It sends five short questions and
+  stops at the answer. A load of one database is asked for by that database alone, and any other load once for the whole
+  group.
+- All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
+- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
+
+Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
+couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first
+deadlock read covers the time since the last one as far as its window reaches, and the next ones read the rest. A
+restart neither shortens nor extends the waits.
+
+SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
+10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits in the same way. If an
+activity poll was refused like that, the other activity polls of the group wait for the next try as well, until one is
+answered. Error 40613 is about one database that isn't available, so it counts as an ordinary failure.
 
 SQL Server lets small, cheap statements take their memory from a queue of their own. A statement that asks for more, or
 that the optimizer prices higher, waits in the other queue, together with the requests of a memory incident, and reaches
@@ -2867,8 +2879,9 @@ asks the archive whether it has them already. When the archive doesn't answer, t
 
 A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
 
-- `pressure`: its pool was busy, and rests as a whole until one of its reads is complete again. After a restart during
-  such a rest the reason is back with the next attempt.
+- `pressure`: the load of its server, its pool or its database was too high for a read, until one that was refused is
+  complete. A schedule that was read since then, for example an activity poll, doesn't have the reason. After a restart
+  during such a rest the reason is back with the next attempt.
 - `cancellation-unconfirmed`: an earlier read of its admission group may still run, so the whole group is held.
 - `source-changed`: its connection leads to another database than before, so this database is held.
 

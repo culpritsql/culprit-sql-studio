@@ -28,6 +28,13 @@ impl SqlServerSession for ReconnectingRead {
     }
 }
 
+#[test]
+fn the_load_that_a_read_measured_is_told_to_the_session_below() {
+    let mut reader = Reader::new(FakeRead::new(vec![]));
+    reader.passed_loads(&[culprit_model::MeasurementScope::Server]);
+    assert_eq!(reader.session().passed_loads, [culprit_model::MeasurementScope::Server]);
+}
+
 #[tokio::test]
 async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_population_or_payload_proof() {
     let definition = definition_row("SELECT 1");

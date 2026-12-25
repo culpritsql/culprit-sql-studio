@@ -140,6 +140,7 @@ fn scenario() -> Scenario {
             native_session_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
+            passed_loads: vec![],
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"bounded-native-metadata-template"),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },

@@ -111,7 +111,7 @@ fn a_pool_under_pressure_makes_a_new_incident_wait_too() {
     finish(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") });
     // Nothing was asked about the older one, so it is still a first question and rests no longer than one.
     let refused = &state.focused[&job(&fleet, "older", "blocker").key];
-    assert_eq!((refused.asked, refused.failures), (false, 1));
+    assert_eq!((refused.asked, refused.failures), (false, 0));
     assert_eq!(started(scheduler.take(seconds(66)).unwrap().unwrap()).key, job(&fleet, "older", "blocker").key);
 }
 

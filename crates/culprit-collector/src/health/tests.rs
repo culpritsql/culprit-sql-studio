@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use culprit_model::error::PressureReading;
 use culprit_protocol::FleetHealthSchedule;
 #[cfg(test)]
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
@@ -232,7 +234,8 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             template.attempts = u64::MAX;
             template.complete = u64::MAX;
             template.incomplete = u64::MAX;
-            state.busy.insert(template.group.clone(), CollectionStop::PressureUnavailable);
+            let since = observed + Duration::from_secs(1);
+            state.busy.insert(template.group.clone(), Busy { stopped: CollectionStop::PressureUnavailable, since });
             state.schedules.clear();
             for ordinal in 0..schedules {
                 let mut schedule = template.clone();
@@ -347,6 +350,54 @@ async fn a_missed_poll_a_source_that_refuses_a_busy_pool_and_a_hold_look_differe
     health.source_notice(&SourceNotice::Changed(super::readiness::tests::changed("busy"))).unwrap();
     let [.., busy, waits] = shown();
     assert_eq!((busy, waits), (is(true, "source-changed"), is(true, "invalid-page")));
+}
+
+/// A good activity poll says nothing about the load, and the load of one database says nothing about its neighbours.
+#[tokio::test(start_paused = true)]
+async fn a_load_that_was_too_high_is_shown_wherever_it_counts_until_a_refused_read_is_complete() {
+    const WEST: Inventory = Inventory(&[("refused", "west"), ("answers", "west"), ("waits", "west")]);
+    for (scope, reason) in [(MeasurementScope::Server, Some("pressure")), (MeasurementScope::Database, None)] {
+        let health = CollectorHealth::new(&WEST, "alpha").unwrap();
+        let (metric, value) = (Some("avg_cpu_percent".to_owned()), Some(90.0));
+        let load = PressureReading { scope, metric, value, limit: Some(70.0), sample_age_seconds: Some(12) };
+        let diagnostic = load.refusal().diagnostic().cloned();
+        let report = |database: &str, status| {
+            let (target, connection) = (database.into(), database.into());
+            let diagnostic = diagnostic.clone().filter(|_| status != CollectionStatus::Complete);
+            let next_allowed_seconds = Some(900);
+            let event = FleetCollectionEvent { target, connection, diagnostic, next_allowed_seconds, ..event(status) };
+            health.collection(&event).unwrap();
+        };
+        let shown = || {
+            let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+            ["refused", "answers", "waits"].map(|database| {
+                let start = format!("culprit_collector_schedule_stopped{{connection=\"{database}\"");
+                let line = metrics.lines().find(|line| line.starts_with(&start))?;
+                Some(line.rsplit('"').nth(1).unwrap().to_owned())
+            })
+        };
+        let is = |reasons: [Option<&str>; 3]| reasons.map(|reason| reason.map(str::to_owned));
+        for database in ["refused", "answers", "waits"] {
+            report(database, CollectionStatus::Complete);
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        // Longer than any complete read of before has announced.
+        let before = Instant::now() + Duration::from_secs(840);
+        report("refused", CollectionStatus::Incomplete(CollectionStop::Pressure));
+        assert_eq!(shown(), is([Some("pressure"), reason, reason]), "{scope:?}");
+        let mut resting = 0;
+        health
+            .with(|state| resting = state.schedules.values().filter(|one| one.rests_until > Some(before)).count())
+            .unwrap();
+        assert_eq!(resting, if reason.is_some() { 3 } else { 1 }, "{scope:?}");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        report("answers", CollectionStatus::Complete);
+        report("refused", CollectionStatus::Incomplete(CollectionStop::PressureUnavailable));
+        let unavailable = reason.map(|_| "pressure-unavailable");
+        assert_eq!(shown(), is([Some("pressure-unavailable"), None, unavailable]), "{scope:?}");
+        report("refused", CollectionStatus::Complete);
+        assert_eq!(shown(), is([None, None, None]), "{scope:?}");
+    }
 }
 
 #[test]

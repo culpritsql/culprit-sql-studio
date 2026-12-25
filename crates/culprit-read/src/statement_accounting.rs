@@ -1,7 +1,7 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
 use crate::ReadProgress;
 use culprit_model::{
-    Result,
+    MeasurementScope, Result,
     dialect::GrammarProfile,
     error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -39,7 +39,18 @@ struct State {
     untracked: u32,
     shortest: Option<Duration>,
     last: Option<LastStatement>,
+    passed_loads: Vec<MeasurementScope>,
     templates: BTreeMap<String, Accumulator>,
+}
+impl State {
+    /// Each page asks again, and each load is named once.
+    fn passed_loads(&mut self, loads: &[MeasurementScope]) {
+        for load in loads {
+            if !self.passed_loads.contains(load) {
+                self.passed_loads.push(*load);
+            }
+        }
+    }
 }
 #[derive(Clone)]
 struct LastStatement {
@@ -167,6 +178,12 @@ impl ReadMetricsRecorder {
             metric.slowest = Some((elapsed, timing));
         }
     }
+    /// The source measured these loads, and they were low enough to go on.
+    pub fn passed_loads(&self, loads: &[MeasurementScope]) {
+        if let Ok(mut state) = self.state.lock() {
+            state.passed_loads(loads);
+        }
+    }
     /// The last statement, if it failed, and the stop that its reader asked for. Without one the server ended it.
     pub fn stopped(&self) -> Option<(StoppedStatement, Option<CollectionStop>)> {
         self.last().filter(|last| last.failed).map(|last| (last.account, last.asked))
@@ -222,6 +239,7 @@ impl ReadMetricsRecorder {
             connection_work: None,
             active_tasks: state.active,
             untracked_tasks: state.untracked,
+            passed_loads: state.passed_loads.clone(),
             templates,
         })
     }

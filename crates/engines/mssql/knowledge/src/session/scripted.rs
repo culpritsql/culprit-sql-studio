@@ -67,6 +67,8 @@ impl Held {
 pub struct FakeRead {
     replies: VecDeque<ReadResult<Vec<NativeRow>>>,
     pub calls: Vec<Call>,
+    /// What the load checks of this read told its session.
+    pub passed_loads: Vec<culprit_model::MeasurementScope>,
     pub closed: u32,
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
@@ -90,6 +92,7 @@ impl FakeRead {
         Self {
             replies: replies.into(),
             calls: Vec::new(),
+            passed_loads: Vec::new(),
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
@@ -131,6 +134,9 @@ impl SqlServerSession for FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         self.binding.as_deref()
     }
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        self.passed_loads.extend(loads);
+    }
 
     fn engine(&self) -> culprit_model::Engine {
         let roster = culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap();
@@ -170,6 +176,9 @@ impl SqlServerSession for FakeRead {
 impl SqlServerSession for &mut FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         <FakeRead as SqlServerSession>::read_binding(self)
+    }
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        <FakeRead as SqlServerSession>::passed_loads(self, loads);
     }
     fn engine(&self) -> culprit_model::Engine {
         <FakeRead as SqlServerSession>::engine(self)

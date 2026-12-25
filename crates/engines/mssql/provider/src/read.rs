@@ -643,6 +643,10 @@ impl SqlServerSession for ReadSession {
         self.native_work.observe(observation);
     }
 
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        self.metrics.passed_loads(loads);
+    }
+
     fn engine(&self) -> culprit_model::Engine {
         self.pool.engine()
     }
@@ -891,6 +895,9 @@ mod tests {
         let mut ordinary = ReadSession::new(pool, budget);
         assert!(ordinary.admit().is_ok());
         assert_eq!(ordinary.queries(), 1, "ordinary reader-only allowances remain explicit");
+        ordinary.passed_loads(&[culprit_model::MeasurementScope::Server]);
+        let recorded = ordinary.source_metrics().unwrap().client.passed_loads;
+        assert_eq!(recorded, [culprit_model::MeasurementScope::Server], "its load check says what it measured");
     }
 
     #[test]

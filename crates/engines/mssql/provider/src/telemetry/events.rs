@@ -260,6 +260,29 @@ pub(super) mod tests {
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         captured(read, "a database", &source.read.session().calls)
     }
+    /// While a server is too busy, one deadlock poll a minute asks whether that is over.
+    #[tokio::test]
+    async fn a_busy_server_answers_five_short_questions_and_none_about_deadlocks() {
+        let mut replies = ring_script(server(), vec![]);
+        replies.truncate(4);
+        replies.push(Ok(vec![replace(&pressure(), &[("avg_instance_cpu_percent", Val::Float(90.0))])]));
+        let subject = CollectionSubject::Database;
+        let mut source =
+            fixture(FakeRead::new(replies), &subject, FROM, UNTIL, &budget(), "host".into(), 1433).unwrap();
+        source.observe().await.unwrap();
+        let refused = source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
+        assert_eq!(refused.diagnostic().unwrap().pressure.as_ref().unwrap().value, Some(90.0));
+        assert_eq!(source.read.session().passed_loads, []);
+        let calls = &source.read.session().calls;
+        assert_eq!(calls.len(), 5);
+        // One row each. The ring with the events is another statement.
+        for call in calls {
+            assert!(call.limit <= 2 && !call.sql.contains("target_data"), "{} rows of {}", call.limit, call.sql);
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+
     #[tokio::test]
     async fn ambiguous_database_clock_cannot_authorize_an_event_read() {
         let io = FakeRead::new(vec![Ok(vec![server()]), Ok(vec![identity()]), Ok(vec![server(), server()])]);

@@ -198,7 +198,7 @@ impl QualificationSession for ReadSession {
             session: self.native_work.snapshot(),
             session_setup: match &self.session_setup {
                 Some(setup) => setup.metrics.snapshot()?,
-                None => empty_client_metrics(),
+                None => ClientReadMetrics::default(),
             },
         })
     }
@@ -371,9 +371,6 @@ impl<R: QualificationSession> QualificationRead<R> {
         self.boundary(&after, self.queries())
     }
 }
-fn empty_client_metrics() -> ClientReadMetrics {
-    ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
-}
 #[async_trait::async_trait]
 impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
@@ -381,6 +378,12 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
             && let Some(owner) = &mut self.owner
         {
             owner.observe_session_work(observation);
+        }
+    }
+
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+        if let Some(owner) = &mut self.owner {
+            owner.passed_loads(loads);
         }
     }
 
@@ -435,7 +438,7 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         let mut metrics = if self.preparation.is_some() {
             self.owner.as_ref()?.source_metrics()?
         } else {
-            crate::SourceReadMetrics::unqualified(empty_client_metrics(), None)
+            crate::SourceReadMetrics::unqualified(ClientReadMetrics::default(), None)
         };
         let work = metrics.session.get_or_insert(MssqlSessionReadWork {
             qualification_work: None,

@@ -304,14 +304,14 @@ impl<N: Clone + Eq> Scheduler<N> {
         let first = pending.hurries();
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(
-                Duration::ZERO,
-                |state| match ScheduleClass::bounded(&pending.job.budget) {
+            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+                match ScheduleClass::bounded(&pending.job.budget) {
                     true if first => state.batch_due,
                     true => state.focus_due,
                     false => state.due,
-                },
-            ))
+                }
+                .max(state.pressure.rests_until(&pending.job.target))
+            }))
             .max(
                 self.focused_families
                     .get(&pending.job.family)
@@ -324,6 +324,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         now: Duration,
         outcome: &Outcome,
         cost: ReadCost,
+        load: &LoadCheck,
     ) -> Result<FocusCompletion> {
         let mut pending = self.focused.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         match outcome {
@@ -370,9 +371,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.has_expired = matches!(kind, OutcomeKind::AdmissionExpired);
         pending.asked |= reached;
         match kind {
-            OutcomeKind::NoRoom => {}
-            // The whole pool waits, so the database owes no rest of its own and the question stays a first one.
-            OutcomeKind::Pressure if live => pending.due = now,
+            // It waits for room or for the load, so its database owes no rest of its own and it stays a first question.
+            OutcomeKind::NoRoom | OutcomeKind::Pressure => {}
             OutcomeKind::AdmissionExpired if !expires_again => pending.due = now,
             // The request may still be there in a minute, but hardly in fifteen.
             _ if live || matches!(kind, OutcomeKind::Withheld | OutcomeKind::AdmissionExpired) => {
@@ -398,10 +398,19 @@ impl<N: Clone + Eq> Scheduler<N> {
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;
         }
+        let read = AskedRead { target: &pending.job.target, is_poll: false, has_check: true };
+        resource.learn(kind, load, read, now);
         Ok(FocusCompletion { pending, resource, family })
     }
-    pub(super) fn finish_focus(&mut self, key: &str, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<()> {
-        let completion = self.focus_completion(key, now, outcome, cost)?;
+    pub(super) fn finish_focus(
+        &mut self,
+        key: &str,
+        now: Duration,
+        outcome: &Outcome,
+        cost: ReadCost,
+        load: &LoadCheck,
+    ) -> Result<()> {
+        let completion = self.focus_completion(key, now, outcome, cost, load)?;
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

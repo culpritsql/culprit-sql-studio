@@ -48,7 +48,7 @@ fn a_read_that_could_not_start_comes_back_at_once_and_then_later_each_time_withi
                 assert_eq!(scheduler.wait(seconds(now)), seconds(wait), "round {round}, every {period} s");
                 // Nothing failed on the server, so neither the read nor its pool backs off.
                 let pool = state.resources.values().next().unwrap();
-                assert_eq!((scheduler.jobs[0].failures, pool.pressure_failures), (0, 0));
+                assert_eq!((scheduler.jobs[0].failures, pool.rests.len()), (0, 0));
                 now += wait;
             }
             reserve(&mut scheduler, &mut state, now);

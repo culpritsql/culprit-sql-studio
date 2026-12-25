@@ -129,6 +129,8 @@ async fn a_read_of_one_frame_names_the_part_in_which_its_declaration_was() {
     use culprit_mssql_knowledge::session::scripted::FakeRead;
     let mut io = Stepped::new(FakeRead::new(vec![Ok(vec![]), Ok(vec![])]).with_generation(3));
     assert_eq!((io.stopped_read().step, io.connection_generation()), (None, Some(3)));
+    io.passed_loads(&[culprit_model::MeasurementScope::Pool]);
+    assert_eq!(io.session.passed_loads, [culprit_model::MeasurementScope::Pool]);
     for (step, took) in [(ReadStep::Describe, 100), (ReadStep::Page, 200)] {
         io.begin_step(step);
         tokio::time::advance(ms(took)).await;

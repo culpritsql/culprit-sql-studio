@@ -114,7 +114,6 @@ fn only_a_failure_that_may_pass_brings_a_long_read_back_early() {
         (unavailable, Some(Code::PermissionDenied), Work::Quiescent),
         (unavailable, Some(Code::Unsupported), Work::Quiescent),
         (CollectionStop::RowLimit, None, Work::Quiescent),
-        (CollectionStop::Pressure, None, Work::Quiescent),
         (CollectionStop::TimedOut, None, Work::NotStarted),
         (CollectionStop::TimedOut, None, Work::Unconfirmed),
         (CollectionStop::CancellationUnconfirmed, None, Work::Unconfirmed),
@@ -135,6 +134,8 @@ fn only_a_failure_that_may_pass_brings_a_long_read_back_early() {
     for failure in regular {
         assert_eq!(waits(PERIOD, failure), u64::from(PERIOD), "{failure:?}");
     }
+    // A busy server refused it before it asked anything. That is no failure, so it stays due.
+    assert_eq!(waits(PERIOD, (CollectionStop::Pressure, None, Work::Quiescent)), 60);
 }
 
 /// Every catalog stops once. Returns when each pool was asked again before `end`.
@@ -247,7 +248,7 @@ fn first_catalog(ran: &[(u64, String)]) -> Option<u64> {
 }
 
 #[test]
-fn an_early_retry_waits_until_a_full_pool_has_room_again_but_not_past_its_period() {
+fn an_early_retry_waits_until_a_full_pool_has_room_again() {
     for (room_at, restart) in [(3_000, false), (3_000, true), (u64::MAX, false)] {
         let (fleet, mut scheduler, mut state) = waiting_retry();
         let at = 10 + wait(&scheduler, 10);
@@ -258,12 +259,14 @@ fn an_early_retry_waits_until_a_full_pool_has_room_again_but_not_past_its_period
         }
         let poll = |now| if now < room_at { Outcome::Pressure } else { Outcome::Complete };
         let ran = follow((&mut scheduler, &mut state), at, 2 * u64::from(PERIOD), poll);
-        let retried = first_catalog(&ran).unwrap();
+        let retried = first_catalog(&ran);
         if room_at == u64::MAX {
-            assert!(retried >= u64::from(PERIOD), "{retried}");
+            assert_eq!(retried, None, "every poll was refused");
         } else {
-            let room = ran.iter().find(|(at, id)| id == "live" && *at >= room_at).unwrap().0;
-            assert!(retried > room && retried < room + 300, "{retried} after {room}");
+            // The good activity poll measured no load, so the catalog waits for the end of its rest.
+            let refused = ran.iter().rfind(|(at, _)| *at < room_at).unwrap().0;
+            let retried = retried.unwrap();
+            assert!((refused + 900..refused + 1_000).contains(&retried), "{retried} after {refused}");
         }
     }
 }

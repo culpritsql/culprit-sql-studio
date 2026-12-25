@@ -50,6 +50,86 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
     }
 }
 
+/// The server was too busy, so the window that was asked for is as open as before, and the time since then belongs to it.
+#[tokio::test]
+async fn a_window_that_a_busy_server_refused_grows_and_one_that_failed_is_asked_for_again() {
+    let root = tempfile::tempdir().unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let [_, mut job] = subject_jobs(&database_and_pool_inventory());
+    job.schedule.collection = ScheduledCollection::ResourceHistory { window_seconds: 3_600, overlap_seconds: 0 };
+    let read = |checkpoint: &Checkpoint, now| windows::request(&job.schedule, &job.subject, checkpoint, now).unwrap();
+    let before = || Checkpoint { last_until: Some("2026-11-10T11:50:00Z".into()), ..Default::default() };
+    let (request, _) = read(&before(), now());
+    let mut manifest = admitted(&Backend::new())
+        .capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new())
+        .await
+        .unwrap()
+        .manifest;
+    manifest.description = None;
+    let lost = TelemetryRange::TimeWindow { from: "2026-11-10T11:00:00Z".into(), until: "2026-11-10T11:50:00Z".into() };
+    let later = now() + chrono::TimeDelta::minutes(30);
+    let (from, until) = history_window(&request);
+    for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable, CollectionStop::TimedOut] {
+        manifest.status = CollectionStatus::Incomplete(stop);
+        let (pending, pending_gap) = (Some(request.clone()), Some(lost.clone()));
+        let asked = Checkpoint { pending, pending_gap, ..before() };
+        let progress = asked.after_capture(&job, &manifest, now()).unwrap();
+        let (next, _) = read(&progress.next, later);
+        let (next_from, next_until) = history_window(&next);
+        assert_eq!(next_from, from, "{stop:?}");
+        if stop == CollectionStop::TimedOut {
+            assert_eq!((next_until, progress.durable_gaps.len()), (until.clone(), 1));
+        } else {
+            let grown = parse_time(&next_until).unwrap() - parse_time(&until).unwrap();
+            assert_eq!(grown, chrono::TimeDelta::minutes(30), "{stop:?}");
+            assert!(progress.durable_gaps.is_empty() && progress.event_gap.is_none(), "it is named once it is read");
+        }
+    }
+}
+
+/// A server has room again once a read that measured its load came to its end.
+#[tokio::test]
+async fn only_a_complete_read_shows_that_a_load_has_room() {
+    use culprit_model::MeasurementScope::{Database, Server};
+    let root = tempfile::tempdir().unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let [_, job] = subject_jobs(&database_and_pool_inventory());
+    let (request, _) = windows::request(&job.schedule, &job.subject, &Checkpoint::default(), now()).unwrap();
+    let capture = admitted(&Backend::new())
+        .capture(&job.connection, request, &mut outbox, &CancellationToken::new())
+        .await
+        .unwrap();
+    let mut manifest = capture.manifest;
+    manifest.read_metrics = Some(ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        passed_loads: vec![Database, Server],
+        templates: vec![],
+        native_session_work: None,
+    });
+    let passed = |status| {
+        let capture = CaptureResult { manifest: CollectionManifest { status, ..manifest.clone() }, diagnostic: None };
+        let ended = SourceWorkState::Quiescent;
+        completed_for((&job).into(), capture, ended, None, Outcome::Complete).unwrap().load_check().passed
+    };
+    assert_eq!(passed(CollectionStatus::Complete), [Database, Server]);
+    for stop in [CollectionStop::TimedOut, CollectionStop::Pressure] {
+        assert_eq!(passed(CollectionStatus::Incomplete(stop)), [], "{stop:?}");
+    }
+    manifest.read_metrics = None;
+    let capture = CaptureResult { manifest, diagnostic: None };
+    let unmeasured = completed_for((&job).into(), capture, SourceWorkState::Quiescent, None, Outcome::Complete);
+    assert_eq!(unmeasured.unwrap().load_check(), LoadCheck::default());
+}
+
+fn history_window(request: &CollectionRequest) -> (String, String) {
+    match &request.selection {
+        CollectionSelection::ResourceHistory { from, until } => (from.clone(), until.clone()),
+        other => panic!("no window: {other:?}"),
+    }
+}
+
 /// Retire the caller as the native owner returns its settled answer. A cancellation
 /// cannot manufacture success or undo a successfully observed gap.
 struct RetiringSource<'a> {
