@@ -30,7 +30,7 @@ pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;
-pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome};
+pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome, locate_stop};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, PendingDescription, PendingPage, invalid_source};

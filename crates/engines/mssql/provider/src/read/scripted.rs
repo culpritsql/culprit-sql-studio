@@ -8,6 +8,7 @@ use culprit_mssql_knowledge::session::{
     scripted::{FakeRead, Held, refused_only_this_statement, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::ReadTaskOutcome;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 enum Reader {
@@ -113,6 +114,8 @@ impl Slot {
     }
 
     pub(super) fn claim(&self) -> Session {
+        // A server that answers by what it is asked is measured like a real one.
+        let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
             SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
@@ -122,7 +125,15 @@ impl Slot {
                 held: Held::new(1),
             }))),
         };
-        Session { reader, retired_reader: None, active: None, active_generation: None, pending: false, shutdown: None }
+        Session {
+            reader,
+            measured,
+            retired_reader: None,
+            active: None,
+            active_generation: None,
+            pending: false,
+            shutdown: None,
+        }
     }
 }
 
@@ -169,6 +180,7 @@ type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
 
 pub(super) struct Session {
     reader: Option<Reader>,
+    measured: bool,
     retired_reader: Option<Reader>,
     active: Option<ScriptedActive>,
     active_generation: Option<u64>,
@@ -244,11 +256,25 @@ impl ReadSession {
         let timeout = self.admit()?;
         let script = self.script.as_mut().unwrap();
         script.pending = true;
-        let result = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit))
-            .await
-            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
-        script.pending = false;
-        if script.generation().is_none() {
+        let template = if script.measured { self.metrics.begin(sql) } else { None };
+        let started = std::time::Instant::now();
+        let answer = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit)).await;
+        script.pending = answer.is_err();
+        let result = answer.unwrap_or(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+        if let Some(template) = &template {
+            let progress = crate::read_metrics::Progress::default();
+            let outcome = match &result {
+                Ok(rows) => {
+                    rows.iter().for_each(|_| progress.row_arrived());
+                    progress.drained.store(true, Ordering::Relaxed);
+                    Default::default()
+                }
+                Err(ReadError::Stopped(reason)) => ReadTaskOutcome::stopped(*reason),
+                Err(ReadError::Source(_)) => ReadTaskOutcome { failed: true, ..Default::default() },
+            };
+            self.metrics.finish(Some(template), started.elapsed(), &progress, &outcome);
+        }
+        if !script.pending && script.generation().is_none() {
             self.session_ended(&result);
         }
         let rows = result?;

@@ -32,7 +32,17 @@ impl OwnedRead for Read {
         None
     }
     fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
-        None
+        let (sql, ..) = self.queries.last()?;
+        let statement = culprit_model::error::StoppedStatement {
+            template_id: culprit_model::plan::digest(sql.as_bytes()),
+            elapsed_ms: 1.0,
+            first_row_ms: None,
+            round_trip_ms: None,
+        };
+        Some(culprit_model::error::StoppedRead {
+            statement: Some(statement),
+            ..culprit_model::error::StoppedRead::ended()
+        })
     }
     async fn close(&mut self) -> SourceShutdown {
         self.finish()

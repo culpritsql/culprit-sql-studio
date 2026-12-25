@@ -1,6 +1,7 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
 use crate::ReadProgress;
 use culprit_model::{
+    Result,
     dialect::GrammarProfile,
     error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -22,6 +23,14 @@ fn ms(time: Duration) -> f64 {
 /// A statement that ran out of time before its own limit was cut off by the limit of the whole read.
 fn reached_limit(elapsed_ms: f64, statement_timeout: Option<Duration>) -> TimeLimit {
     if statement_timeout.is_some_and(|most| elapsed_ms >= ms(most)) { TimeLimit::Statement } else { TimeLimit::Capture }
+}
+
+/// For a read that no capture belongs to: its own error says where it stopped, and whether the stop was confirmed.
+pub fn locate_stop<T>(result: Result<T>, read: Option<StoppedRead>) -> Result<T> {
+    result.map_err(|error| {
+        let stop_confirmed = CollectionStop::from_error(&error) != CollectionStop::CancellationUnconfirmed;
+        error.with_stopped_read(read.map(|read| StoppedRead { stop_confirmed, ..read }))
+    })
 }
 
 #[derive(Default)]

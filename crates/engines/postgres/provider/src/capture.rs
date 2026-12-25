@@ -11,9 +11,7 @@ pub use crate::{
 };
 use culprit_model::Result;
 pub use culprit_postgres_knowledge::{paged_capture::PageRead, request_work::acquisition::FocusedProgress};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown, request_work::NativeRequestOrigin,
-};
+use culprit_protocol::{CollectionBudget, CollectionSubject, request_work::NativeRequestOrigin};
 use culprit_read::NativeProfileGuard;
 
 pub use crate::native::activity::blocking::capture::pid as blocking_pid;
@@ -67,10 +65,11 @@ impl PostgresProvider {
             native::instance::read(&mut reader, metadata.version).await
         }
         .await;
-        if reader.close().await == SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        let result = culprit_read::confirm_shutdown(reader.close().await, result);
+        culprit_read::locate_stop(result, reader.stopped_read())
     }
 }
+
+#[cfg(test)]
+mod tests;
 pub use crate::telemetry::snapshot_io::SnapshotIo;

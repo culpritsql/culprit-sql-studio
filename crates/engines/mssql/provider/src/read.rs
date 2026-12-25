@@ -24,7 +24,7 @@ use culprit_driver_stream::{RetentionControl, next_stream_batch, session::Stream
 use culprit_model::ErrorCode;
 use culprit_model::{
     Error, Result,
-    error::{DatabaseFailure, StoppedStatement, TimeLimit},
+    error::{DatabaseFailure, StoppedRead, StoppedStatement, TimeLimit},
 };
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -606,6 +606,15 @@ impl ReadSession {
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
         culprit_mssql_knowledge::session::finish(self, result).await
+    }
+
+    /// For a read that no capture belongs to. `asked` is what its caller knows, and the session adds the statement.
+    pub(crate) async fn finish_located<T>(&mut self, result: Result<T>, asked: StoppedRead) -> Result<T> {
+        let result = self.finish(result).await;
+        let SessionEnd { statement, answered, limit, .. } = self.end();
+        let refused = result.as_ref().err().is_some_and(|error| error.refused_answer().is_some());
+        let statement = statement.or(answered.filter(|_| refused));
+        culprit_read::locate_stop(result, Some(StoppedRead { statement, limit, ..asked }))
     }
 }
 

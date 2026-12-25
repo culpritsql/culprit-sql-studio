@@ -29,7 +29,8 @@ async fn discover_from<R: OwnedRead, T: Send>(
     bind: impl FnOnce(DiscoveredInstance) -> Result<T> + Send,
 ) -> Result<T> {
     let result = culprit_mysql_knowledge::reads::capture::resources::discover(reader).await.and_then(bind);
-    confirmed_result(reader, result).await
+    let result = confirmed_result(reader, result).await;
+    culprit_read::locate_stop(result, reader.stopped_read())
 }
 #[cfg(test)]
 mod tests;
