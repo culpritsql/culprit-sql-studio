@@ -5,6 +5,7 @@ use culprit_checks::blocking::{
     Candidate, OpenCase, OpenRuns, SameWork, SharedWait, WaitCase, Waiting, Waits, asks_about_another_run, asks_again,
     is_same_trouble, may_ask_again, same_work, seen_again, shared_waits, too_long_again, worth_opening,
 };
+use culprit_model::UtcInstant;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
@@ -24,6 +25,7 @@ pub(super) type Seen<'a> = SharedWait<'a, DiagnosticSignal, ActivityObservation>
 
 /// One case for everything that others wait for behind the same session.
 pub(super) fn behind_sessions<'a, 'e>(
+    frame: &ActivityFrameEvidence<'a>,
     waits: &LockWaits<'a>,
     ongoing: impl Iterator<Item = &'e DiagnosticEpisode>,
 ) -> Vec<Seen<'a>> {
@@ -34,7 +36,7 @@ pub(super) fn behind_sessions<'a, 'e>(
         };
         Seen { wait: signal, shown_by: case.shown_by, waiting: case.waiting }
     };
-    waits.cases(ongoing.filter_map(open_case)).into_iter().map(signal).collect()
+    waits.cases(ongoing.filter_map(|episode| open_case(episode, frame))).into_iter().map(signal).collect()
 }
 
 /// One case for everybody who waits for the same resource, and one for all runs of the same work that take too long. It
@@ -95,6 +97,17 @@ pub(super) fn points_worth_a_case<T>(
 }
 
 impl DiagnosticEpisode {
+    /// Only a poll with everybody who waits can show that nobody waits behind the session any more.
+    pub(in crate::telemetry) fn has_ended(&self, frame: &ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+        if let Some(case) = self.repeated_runs() {
+            return case.runs.iter().all(|run| frame.proves_absence(&run.request));
+        }
+        match open_case(self, frame).filter(|case| case.head.is_some()) {
+            Some(case) => waits.exclude(&case),
+            None => self.signal.has_ended(frame),
+        }
+    }
+
     /// One more poll saw somebody wait for the resource of this case, or a request that this case is about take too long.
     pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
         if self.signal.is_only_slow() {
@@ -121,11 +134,17 @@ impl DiagnosticEpisode {
     }
 }
 
-fn open_case(episode: &DiagnosticEpisode) -> Option<OpenCase<'_, &DiagnosticEpisode>> {
+fn open_case<'e>(
+    episode: &'e DiagnosticEpisode,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Option<OpenCase<'e, &'e DiagnosticEpisode>> {
     let DiagnosticSignal::LockWait { key, head } = &episode.signal else { return None };
     let last_shown_by = match &episode.latest.native_key {
         NativeRecordIdentity::Activity(key) => Some(key),
         _ => None,
     };
-    Some(OpenCase { id: episode, request: key, head: head.as_ref(), last_shown_by })
+    // If the server's clock went back, this read says nothing about how long ago it was. Everybody then counts.
+    let ago = UtcInstant::parse(&frame.native().at).ok().map(|at| at.datetime() - episode.last_seen_at.datetime());
+    let last_shown_ms_ago = ago.and_then(|ago| u64::try_from(ago.num_milliseconds()).ok()).unwrap_or(0);
+    Some(OpenCase { id: episode, request: key, head: head.as_ref(), last_shown_by, last_shown_ms_ago })
 }

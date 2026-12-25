@@ -4,7 +4,7 @@ use super::{
     DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
     after_fifteen_quiet_minutes, frame, frame_for, lock_wait_actor, observe, observe_again,
 };
-use crate::telemetry::{ActivityBlockingFocusResult, activity::tests::native_session_context};
+use crate::telemetry::{ActivityBlockingFocusResult, ActivityFrameEvidence, activity::tests::native_session_context};
 use culprit_checks::blocking::remember_texts;
 use culprit_model::{Counter, EngineId, plan::DefinitionPayload};
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
@@ -263,13 +263,17 @@ fn a_poll_that_stopped_at_its_limit_ends_a_case_if_it_has_everybody_who_could_ke
 
 /// A login with rights in one database sees that database whole. Of a session in another one it only learns the number.
 #[test]
-fn a_case_behind_a_session_out_of_sight_ends_when_its_request_stops_waiting() {
+fn a_case_behind_a_session_out_of_sight_goes_on_until_nobody_waits_there_who_did_before() {
     let hidden = |id: &str, waited_ms: u64| {
         waiter(id, Some(ActivityWaitOwner::Session { id: "77".into(), generation: None }), waited_ms)
     };
     let first = observe(&frame(1, vec![hidden("60", 1_000), hidden("61", 900)], true), None);
     let opened = only(&first.checkpoint.episodes);
-    assert_eq!((head(opened), opened.signal.activity_key().unwrap().session.id.as_str()), (None, "60"));
+    let number = ActivityWaitOwner::Session { id: "77".into(), generation: None };
+    assert_eq!(
+        (head(opened), opened.signal.activity_key().unwrap().session.id.as_str()),
+        (Some((&number, None)), "60")
+    );
     let after = |rows: Vec<ActivityObservation>, complete: bool| {
         let next = observe(&frame(2, rows, complete), Some(&first.checkpoint));
         next.revisions.iter().find(|revision| revision.episode.id == opened.id).unwrap().episode.lifecycle
@@ -278,11 +282,31 @@ fn a_case_behind_a_session_out_of_sight_ends_when_its_request_stops_waiting() {
     let mut runs_on = waiter("60", None, 10);
     (runs_on.waiting_on_lock, runs_on.wait) = (None, None);
     assert_eq!(after(vec![hidden("60", 61_000)], true), Active);
+    assert_eq!(after(vec![runs_on.clone(), hidden("61", 60_900)], true), Active, "the other one still waits");
     assert_eq!(after(vec![runs_on.clone()], true), Resolved, "the request can go on as long as it doesn't wait");
     assert_eq!(after(vec![], true), Resolved);
     assert_eq!(after(vec![runs_on.clone()], false), Uncertain);
     runs_on.blocking_status = ActivityBlockingStatus::Unknown;
     assert_eq!(after(vec![runs_on], true), Uncertain, "the poll doesn't know whether it waits");
+}
+
+/// The first blocker is gone, and the next login got its number. Those who wait now began after the last poll.
+#[test]
+fn another_session_that_gets_the_number_of_the_first_one_is_another_case() {
+    let number = || Some(ActivityWaitOwner::Session { id: "77".into(), generation: None });
+    let first = observe(&frame(1, vec![waiter("60", number(), 1_000)], true), None);
+    let opened = only(&first.checkpoint.episodes);
+    let second = frame(2, vec![waiter("61", number(), 20_000), waiter("62", number(), 19_000)], true);
+    let next = observe(&second, Some(&first.checkpoint));
+    let [ended, other] = next.revisions.as_slice() else { panic!("one ends and one begins") };
+    let (ended, other) = if ended.episode.id == opened.id { (ended, other) } else { (other, ended) };
+    assert_eq!((&ended.episode.id, ended.episode.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+    assert_eq!((head(&other.episode), other.episode.lifecycle), (head(opened), DiagnosticLifecycle::Active));
+    assert_ne!(other.episode.id, opened.id);
+    let (source, input, rows) = &second;
+    let frame = ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|(at, row)| (at, row))).unwrap();
+    let proof = ended.episode.recovery.as_ref().unwrap();
+    assert!(ended.episode.accepts_activity_recovery(proof, &frame), "whoever stores it comes to the same result");
 }
 
 #[test]

@@ -45,16 +45,24 @@ impl Case {
     }
 }
 
-/// Continues the cases of the last read, and gives new ones the next number.
-fn read(rows: &[Point], open: &[Case]) -> Vec<Case> {
-    let index = index(rows);
-    let cases = Waits::for_locks(&index, true).cases(open.iter().map(|case| OpenCase {
+/// The time between two reads.
+const A_MINUTE_MS: u64 = 60_000;
+
+fn open(case: &Case) -> OpenCase<'_, &Case> {
+    OpenCase {
         id: case,
         request: &case.request,
         head: case.head.as_ref(),
         last_shown_by: Some(&case.shown_by),
-    }));
-    let mut last = open.iter().map(|case| case.id).max().unwrap_or(0);
+        last_shown_ms_ago: A_MINUTE_MS,
+    }
+}
+
+/// Continues the cases of the last read, and gives new ones the next number.
+fn read(rows: &[Point], before: &[Case]) -> Vec<Case> {
+    let index = index(rows);
+    let cases = Waits::for_locks(&index, true).cases(before.iter().map(open));
+    let mut last = before.iter().map(|case| case.id).max().unwrap_or(0);
     let mut kept = Vec::new();
     for case in cases {
         let shown_by = case.shown_by.key.clone();
@@ -104,8 +112,8 @@ fn a_new_transaction_of_the_same_session_is_a_new_case() {
 #[test]
 fn a_case_ends_only_when_a_complete_read_shows_that_nobody_waits_behind_its_head() {
     let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
-    let head = only(&first).head.as_ref().unwrap();
-    let ended = |rows: &[Point], complete: bool| Waits::for_locks(&index(rows), complete).exclude(head);
+    let case = open(only(&first));
+    let ended = |rows: &[Point], complete: bool| Waits::for_locks(&index(rows), complete).exclude(&case);
     assert!(ended(&[idle("51", "9001")], true), "the head can stay as long as nobody waits for it");
     assert!(ended(&[], true) && !ended(&[], false));
     assert!(ended(&[behind("61", "40"), idle("40", "9003")], true), "they wait for somebody else");
@@ -135,15 +143,59 @@ fn a_case_without_a_known_head_ends_with_its_request() {
     assert_eq!(only(&gone).told(), (2, "61", Some("9001"), "61"));
 }
 
-/// Nobody can say of a session out of sight that others stopped waiting for it. They can say it themselves.
+/// The server says the number of a session out of sight, and nothing else about it.
+fn out_of_sight(number: &str) -> Option<ActivityWaitOwner> {
+    Some(ActivityWaitOwner::Session { id: number.into(), generation: None })
+}
+
 #[test]
-fn a_request_behind_a_session_out_of_sight_stops_waiting_when_a_complete_read_shows_it() {
-    let hidden = ActivityWaitOwner::Session { id: "77".into(), generation: None };
-    let first = read(&[waiter("60", Some(hidden.clone()), 1_000), waiter("61", Some(hidden.clone()), 900)], &[]);
+fn a_case_behind_a_session_out_of_sight_goes_on_with_whoever_waited_before() {
+    let first = read(&[waiter("60", out_of_sight("77"), 1_000), waiter("61", out_of_sight("77"), 900)], &[]);
     let case = only(&first);
-    assert_eq!(case.told(), (1, "60", None, "60"));
-    let over = |rows: &[Point], complete: bool| stopped_waiting(&index(rows), complete, &case.request);
-    assert!(!over(&[waiter("60", Some(hidden), 61_000)], true));
+    assert_eq!((case.told(), case.head.as_ref().unwrap().number()), ((1, "60", None, "60"), Some("77")));
+    assert!(case.head.as_ref().unwrap().is_valid());
+    let rows = [waiter("61", out_of_sight("77"), 60_900), waiter("62", out_of_sight("77"), 5_000)];
+    let next = read(&rows, &first);
+    assert_eq!(only(&next).told(), (1, "60", None, "61"), "the request that opened it is gone");
+    let seen = read(&[waiter("61", Some(session("77")), 120_900)], &next);
+    assert_eq!(only(&seen).id, 1, "the server says more about the session now");
+}
+
+#[test]
+fn another_session_with_the_same_number_is_another_case() {
+    let first = read(&[waiter("60", out_of_sight("77"), 1_000)], &[]);
+    let rows = [waiter("61", out_of_sight("77"), 5_000), waiter("62", out_of_sight("77"), 4_000)];
+    assert_eq!(only(&read(&rows, &first)).told(), (2, "61", None, "61"), "nobody of them waited a minute ago");
+    assert!(Waits::for_locks(&index(&rows), true).exclude(&open(only(&first))));
+}
+
+#[test]
+fn a_case_behind_a_session_out_of_sight_ends_when_nobody_waits_who_did_before() {
+    let first = read(&[waiter("60", out_of_sight("77"), 1_000)], &[]);
+    let case = open(only(&first));
+    let ended = |rows: &[Point], complete: bool| Waits::for_locks(&index(rows), complete).exclude(&case);
+    assert!(ended(&[request("60")], true), "it runs on");
+    assert!(ended(&[], true) && !ended(&[], false) && !ended(&[request("60")], false));
+    assert!(ended(&[waiter("60", Some(session("51")), 61_000), idle("51", "9001")], true), "for somebody else now");
+    assert!(!ended(&[waiter("61", out_of_sight("77"), 61_000)], true));
+    assert!(!ended(&[waiter("61", unnamed(), 61_000)], true), "nobody says for whom");
+    let untimed = |id: &str| {
+        let mut row = waiter(id, out_of_sight("77"), 0);
+        row.wait.as_mut().unwrap().elapsed_ms = None;
+        row
+    };
+    assert!(!ended(&[untimed("60")], true) && ended(&[untimed("61")], true), "only the first one waited before");
+    let mut unknown = request("60");
+    unknown.blocking_status = ActivityBlockingStatus::Unknown;
+    assert!(!ended(&[unknown], true));
+}
+
+/// If nobody said for whom a request waits, only the request itself can show that it stopped.
+#[test]
+fn a_request_that_waits_for_somebody_unknown_stops_waiting_when_a_complete_read_shows_it() {
+    let key = request::<std::convert::Infallible>("60").key;
+    let over = |rows: &[Point], complete: bool| stopped_waiting(&index(rows), complete, &key);
+    assert!(!over(&[waiter("60", unnamed(), 61_000)], true));
     assert!(over(&[request("60")], true), "it runs on");
     assert!(over(&[], true) && !over(&[], false) && !over(&[request("60")], false));
     let mut unknown = request("60");

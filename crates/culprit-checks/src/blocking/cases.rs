@@ -1,8 +1,8 @@
 //! One case for everybody who waits behind the same session, whoever of them a read sees.
-use super::waits::{WaitGroup, Waits, is_still, waits_for_lock};
+use super::waits::{WaitEdge, WaitGroup, Waits, is_still, waited_ms, waits_for_lock};
 use culprit_model::ActivityKey;
 use culprit_protocol::{
-    ActivityCondition,
+    ActivityCondition, ActivityWaitOwner,
     activity::{ActivityLock, ActivityPoint, ActivitySession},
     blocking::WaitHead,
 };
@@ -17,6 +17,18 @@ pub struct OpenCase<'c, Id> {
     pub head: Option<&'c WaitHead>,
     /// The request that showed it last.
     pub last_shown_by: Option<&'c ActivityKey>,
+    /// How long before this read that was.
+    pub last_shown_ms_ago: u64,
+}
+
+impl<Id> OpenCase<'_, Id> {
+    /// Whether this request already waited when the case was shown last, because it showed the case itself or has waited
+    /// at least since then.
+    fn has_waited_before<S, L>(&self, row: &ActivityPoint<S, L>) -> bool {
+        *self.request == row.key
+            || self.last_shown_by == Some(&row.key)
+            || waited_ms(row).is_some_and(|waited| waited.get() >= self.last_shown_ms_ago)
+    }
 }
 
 /// A group of waits, and the request that shows it in this read.
@@ -29,9 +41,27 @@ pub struct WaitCase<'a, Id, Row> {
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
-    /// Whether this read shows that nobody waits behind `head` any more.
-    pub fn exclude(&self, head: &WaitHead) -> bool {
-        self.complete && !self.groups.iter().any(|group| group.may_wait_for(head))
+    /// Whether this read shows that nobody waits behind the head of this case any more.
+    ///
+    /// Of a session out of sight the server says only the number, and another session can have the same one by now. So
+    /// only those count who already waited when the case was shown last.
+    pub fn exclude<Id>(&self, case: &OpenCase<'_, Id>) -> bool {
+        let Some(head) = case.head else { return false };
+        let may_go_on = |group: &WaitGroup<'_, ActivityPoint<S, L>>| match head.number() {
+            Some(number) => group.edges.iter().any(|edge| {
+                let is_unnamed = !edge.owner.is_some_and(ActivityWaitOwner::is_blocker);
+                (is_unnamed || is_behind(edge, number)) && case.has_waited_before(edge.waiter)
+            }),
+            None => group.may_wait_for(head),
+        };
+        self.complete && !self.groups.iter().any(may_go_on)
+    }
+
+    /// The group in which somebody still waits behind the session with this number.
+    fn behind<Id>(&self, number: &str, case: &OpenCase<'_, Id>) -> Option<(usize, &'a ActivityPoint<S, L>)> {
+        let goes_on = |edge: &WaitEdge<'_, _>| is_behind(edge, number) && case.has_waited_before(edge.waiter);
+        let at = self.groups.iter().position(|group| group.edges.iter().any(goes_on))?;
+        Some((at, *self.groups[at].affected.first()?))
     }
 
     /// Continues the case of each group, and opens one for a group that has none.
@@ -48,17 +78,20 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         let mut cases = Vec::new();
         let mut continued = BTreeSet::new();
         for case in open {
-            let shown = match case.head.map(|head| (head, blockers.get(&head.owner))) {
-                Some((head, Some((at, now)))) => {
-                    let first = self.groups[*at].affected.first().filter(|_| is_still(head, now));
-                    first.map(|row| (*at, *row))
-                }
-                // This read doesn't know whom they wait for. The request that showed the case last still waits.
-                Some((_, None)) => {
-                    let last = case.last_shown_by.and_then(|key| waiters.get(key)).copied();
-                    last.filter(|(at, _)| self.groups[*at].heads().is_empty())
-                }
+            let shown = match case.head {
                 None => waiters.get(case.request).copied(),
+                Some(head) => match (head.number(), blockers.get(&head.owner)) {
+                    (Some(number), _) => self.behind(number, &case),
+                    (None, Some((at, now))) => {
+                        let first = self.groups[*at].affected.first().filter(|_| is_still(head, now));
+                        first.map(|row| (*at, *row))
+                    }
+                    // This read doesn't know whom they wait for. The request that showed the case last still waits.
+                    (None, None) => {
+                        let last = case.last_shown_by.and_then(|key| waiters.get(key)).copied();
+                        last.filter(|(at, _)| self.groups[*at].heads().is_empty())
+                    }
+                },
             };
             if let Some((at, shown_by)) = shown {
                 continued.insert(at);
@@ -68,7 +101,7 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         }
         for (_, group) in self.groups.iter().enumerate().filter(|(at, _)| !continued.contains(at)) {
             if let Some(&shown_by) = group.affected.first() {
-                let head = group.heads().first().copied().cloned();
+                let head = group.heads().first().copied().cloned().or_else(|| group.out_of_sight());
                 cases.push(WaitCase { continues: None, head, shown_by, waiting: group.affected.clone() });
             }
         }
@@ -96,6 +129,10 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             }
         }
     }
+}
+
+fn is_behind<Row>(edge: &WaitEdge<'_, Row>, number: &str) -> bool {
+    matches!(edge.owner, Some(ActivityWaitOwner::Session { id, .. }) if id == number)
 }
 
 #[cfg(test)]

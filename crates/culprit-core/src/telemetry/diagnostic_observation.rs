@@ -31,7 +31,7 @@ pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 pub use replication_pressure::ReplicationHistoryFrame;
 pub(in crate::telemetry) use replication_pressure::{authenticates_member_interval, contains_member_interval};
-pub(in crate::telemetry) use waits::{LockWaits, lock_waits};
+pub(in crate::telemetry) use waits::lock_waits;
 
 /// What one authenticated capture says about the incidents that it opens, continues or ends.
 pub trait OriginalEvidence {
@@ -104,7 +104,7 @@ pub fn observe_diagnostic_activity<'l>(
     // Without an actual native member/generation, these are private capture-local points only. Keeping one
     // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
     if scope.partition.continuity_gap().is_none() {
-        let mut cases = waits::behind_sessions(&waits, batch.ongoing());
+        let mut cases = waits::behind_sessions(&frame, &waits, batch.ongoing());
         let mut of_requests = Vec::new();
         let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
             key: key.clone(),

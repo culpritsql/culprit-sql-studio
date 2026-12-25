@@ -19,8 +19,16 @@ pub struct WaitHead {
 impl WaitHead {
     pub fn is_valid(&self) -> bool {
         self.owner.is_valid()
-            && self.owner.has_causal_identity()
+            && (self.owner.has_causal_identity() || self.number().is_some() && self.transaction.is_none())
             && self.transaction.as_deref().is_none_or(valid_activity_label)
+    }
+
+    /// The number of a session, if the server said nothing else about it. Another session can have the same one later.
+    pub fn number(&self) -> Option<&str> {
+        match &self.owner {
+            ActivityWaitOwner::Session { id, generation: None } => Some(id),
+            _ => None,
+        }
     }
 }
 

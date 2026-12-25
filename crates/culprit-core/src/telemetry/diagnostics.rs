@@ -99,7 +99,7 @@ impl CollectionDescription {
     }
 }
 
-use super::diagnostic_observation::{LockWaits, lock_waits};
+use super::diagnostic_observation::lock_waits;
 use culprit_protocol::{
     DiagnosticAnalysisStatus,
     diagnostic_revision::{EpisodeHistory, RecoveryInventory, RevisionEpisode},
@@ -125,7 +125,7 @@ impl DiagnosticEpisode {
     ) -> bool {
         matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
             && frame.belongs_to(proof.capture())
-            && self.signal.has_ended(frame, &lock_waits(frame))
+            && self.has_ended(frame, &lock_waits(frame))
     }
 
     /// Check only header, receipt and lifecycle compatibility. Original and activity
@@ -209,8 +209,8 @@ pub enum DiagnosticSignal {
     LockWait {
         /// The request that waited longest when the case was opened. Others can carry the case on.
         key: ActivityKey,
-        /// Whom they waited for. The case goes on as long as somebody waits behind it. `None` if the poll didn't know,
-        /// and then the case ends when its request stops waiting.
+        /// Whom they waited for. The case goes on as long as somebody waits behind it. It can be the number alone if the
+        /// session is out of sight. `None` if the poll didn't know, and then the case ends when its request stops waiting.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         head: Option<WaitHead>,
@@ -246,9 +246,11 @@ impl Trouble for DiagnosticSignal {
 
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         match self {
-            // A poll that doesn't say whom they wait for can't say either that they wait for the same thing.
+            // A poll that doesn't say whom they wait for can't say either that they wait for the same thing. The number of
+            // a session alone doesn't: in the next poll it can be another one's.
             Self::LockWait { head, .. } => {
-                head.as_ref().and_then(|head| serde_json::to_string(head).ok()).map(Cow::Owned)
+                let head = head.as_ref().filter(|head| head.number().is_none())?;
+                serde_json::to_string(head).ok().map(Cow::Owned)
             }
             _ => self.of_its_engine()?.shared_trouble(),
         }
@@ -334,16 +336,14 @@ impl DiagnosticSignal {
             _ => self.activity_key() == Some(request),
         }
     }
-    /// Only a poll with everybody who waits can show that nobody waits behind the session any more, and only one with
-    /// everybody who runs something that the request is gone. If nobody knows the session, the request itself has to stop
-    /// waiting.
-    fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
+    /// Only a poll with everybody who runs something can show that the request is gone. If nobody knew whom it waited for,
+    /// it is enough that it stopped waiting. A case behind a session is judged by [`DiagnosticEpisode::has_ended`].
+    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>) -> bool {
         if let Some(resource) = self.contended_resource() {
             return nobody_waits_for(frame.index(), frame.sees_all(SessionKind::Waits), resource);
         }
         match self {
-            Self::LockWait { head: Some(head), .. } => waits.exclude(head),
-            Self::LockWait { head: None, key } => {
+            Self::LockWait { key, .. } => {
                 stopped_waiting(frame.index(), frame.sees_all(SessionKind::WaitsForLock), key)
             }
             _ => self.activity_key().is_some_and(|key| frame.proves_absence(key)),
@@ -391,15 +391,8 @@ impl DiagnosticEpisode {
         self.repeated_runs().is_some() && request.request.is_some() || self.signal.can_be_shown_by(request)
     }
 
-    pub(super) fn has_ended(&self, frame: &super::ActivityFrameEvidence<'_>, waits: &LockWaits<'_>) -> bool {
-        match self.repeated_runs() {
-            Some(case) => case.runs.iter().all(|run| frame.proves_absence(&run.request)),
-            None => self.signal.has_ended(frame, waits),
-        }
-    }
-
     /// `None` as well for a case about one request that nobody can recognize.
-    fn repeated_runs(&self) -> Option<&LongRuns> {
+    pub(super) fn repeated_runs(&self) -> Option<&LongRuns> {
         self.long_runs().filter(|case| !case.keys.is_empty())
     }
 

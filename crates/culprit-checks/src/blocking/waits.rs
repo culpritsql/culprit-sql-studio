@@ -223,6 +223,13 @@ impl<'a, Row> WaitGroup<'a, Row> {
         ends.into_iter().filter_map(|node| node.identity.as_ref()).collect()
     }
 
+    /// The session at the end of which the server said only the number. The one with the most direct waiters counts.
+    pub(super) fn out_of_sight(&self) -> Option<WaitHead> {
+        let ends = self.ends().filter(|node| node.identity.is_none());
+        let heads = ends.map(|node| (node.waiters, WaitHead { owner: node.party.clone(), transaction: None }));
+        heads.filter(|(_, head)| head.number().is_some()).max_by_key(|(waiters, _)| *waiters).map(|(_, head)| head)
+    }
+
     /// Everybody whom others in this group wait for. They can wait too.
     pub(super) fn blockers(&self) -> impl Iterator<Item = &WaitHead> {
         self.nodes.iter().filter(|node| node.waiters > 0).filter_map(|node| node.identity.as_ref())
