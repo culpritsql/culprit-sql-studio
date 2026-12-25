@@ -12,7 +12,7 @@ fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
     let syntax = profile.dialect().advice_syntax();
     DeadlockPolicy {
         owner: Some(profile.id.clone()),
-        key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
+        key_lookup_avoided_by_row_versions: profile.deadlock_key_lookup_avoided_by_row_versions(),
         write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
         rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
         retry_detail: profile.deadlock_retry_detail_message(),

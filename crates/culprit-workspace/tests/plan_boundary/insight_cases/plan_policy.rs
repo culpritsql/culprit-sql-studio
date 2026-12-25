@@ -559,7 +559,7 @@ fn fixture_policy(
         plans_may_be_generic: base.plan.plans_may_be_generic,
         plan_omits_filter_predicates: base.plan.plan_omits_filter_predicates,
         supports_plan_trigger_timings: base.plan.supports_plan_trigger_timings,
-        deadlock_key_lookup_uses_rcsi: base.plan.deadlock_key_lookup_uses_rcsi,
+        deadlock_key_lookup_avoided_by_row_versions: base.plan.deadlock_key_lookup_avoided_by_row_versions,
         deadlock_write_lock_hint_sql: base.plan.deadlock_write_lock_hint_sql,
         has_uncosted_plan_sort_and_temp_steps: base.plan.has_uncosted_plan_sort_and_temp_steps,
         nested_loop_conditions_support_cross_join_inference: base

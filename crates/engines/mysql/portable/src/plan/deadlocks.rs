@@ -10,7 +10,7 @@ fn deadlock_policy() -> DeadlockPolicy {
     let syntax = &crate::advice_fragments::ADVICE_SYNTAX;
     DeadlockPolicy {
         owner: Some(crate::ID),
-        key_lookup_uses_rcsi: values.deadlock_key_lookup_uses_rcsi,
+        key_lookup_avoided_by_row_versions: values.deadlock_key_lookup_avoided_by_row_versions,
         write_lock_hint_sql: syntax.deadlock_write_lock_hint,
         rcsi_sql: syntax.deadlock_rcsi,
         retry_detail: values.deadlock_retry_detail.map(|detail| detail.to_message()),

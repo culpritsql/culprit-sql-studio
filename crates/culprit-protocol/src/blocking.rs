@@ -104,7 +104,7 @@ impl BlockingClassifier for Profile {
     }
 
     fn reader_lock_advice(&self) -> Option<String> {
-        self.reader_lock_rcsi_advice()
+        Profile::reader_lock_advice(self)
     }
 }
 

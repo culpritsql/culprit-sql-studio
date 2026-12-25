@@ -615,7 +615,7 @@ fn fnv(text: &str) -> u64 {
 /// Presentation facts selected by the owner at the deadlock boundary.
 pub struct DeadlockPolicy {
     pub owner: Option<crate::EngineId>,
-    pub key_lookup_uses_rcsi: bool,
+    pub key_lookup_avoided_by_row_versions: bool,
     pub write_lock_hint_sql: Option<crate::AdviceFragment>,
     pub rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
     pub retry_detail: Option<Message>,

@@ -278,7 +278,7 @@ pub struct PlanProfile {
     pub plans_may_be_generic: bool,
     pub plan_omits_filter_predicates: bool,
     pub supports_plan_trigger_timings: bool,
-    pub deadlock_key_lookup_uses_rcsi: bool,
+    pub deadlock_key_lookup_avoided_by_row_versions: bool,
     pub deadlock_write_lock_hint_sql: &'static str,
     pub has_uncosted_plan_sort_and_temp_steps: bool,
     pub nested_loop_conditions_support_cross_join_inference: bool,
@@ -660,7 +660,7 @@ pub struct ReportingProfile {
     pub connection_slot_uses_processes: Option<bool>,
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
-    pub reader_lock_rcsi_advice: Option<TextSpec>,
+    pub reader_lock_advice: Option<TextSpec>,
     /// Interpret native session status once for Live, blocking and the dashboard.
     pub session_activity: fn(&str, bool) -> SessionActivity,
     pub blocking_lock_kind: BlockingLockKind,
@@ -1206,8 +1206,8 @@ impl Profile {
         self.plan.supports_plan_trigger_timings
     }
 
-    pub fn deadlock_key_lookup_uses_rcsi(&self) -> bool {
-        self.plan.deadlock_key_lookup_uses_rcsi
+    pub fn deadlock_key_lookup_avoided_by_row_versions(&self) -> bool {
+        self.plan.deadlock_key_lookup_avoided_by_row_versions
     }
 
     pub fn deadlock_write_lock_hint_sql(&self) -> &'static str {
@@ -1590,8 +1590,8 @@ impl Profile {
         self.reporting.idle_in_transaction_prevention_advice.render()
     }
 
-    pub fn reader_lock_rcsi_advice(&self) -> Option<String> {
-        self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
+    pub fn reader_lock_advice(&self) -> Option<String> {
+        self.reporting.reader_lock_advice.as_ref().map(TextSpec::render)
     }
 
     pub fn session_activity(&self, state: &str, has_transaction_ms: bool) -> SessionActivity {
