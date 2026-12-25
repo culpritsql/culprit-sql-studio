@@ -333,3 +333,17 @@ async fn a_view_of_more_sessions_than_fit_shows_the_most_useful_ones_and_counts_
         assert_eq!(live.blocking_is_complete, complete, "{waiting:?} wait");
     }
 }
+
+#[test]
+fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
+    let said = |asked, not_asked| {
+        let status = culprit_protocol::activity::BlockingClosureStatus::LookupLimit;
+        limited_walk(&native::activity::BlockingWalk { status, asked, not_asked }).as_str().to_owned()
+    };
+    assert_eq!(
+        said(64, 1_137),
+        "Asked whom 64 of the 1201 waiting sessions wait for. The longest wait for each lock came first, and the others \
+         usually stand behind it."
+    );
+    assert_eq!(said(1, 0), "A session here waits for more sessions than this view can show. It names 64 of them.");
+}

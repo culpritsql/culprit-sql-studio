@@ -1037,6 +1037,8 @@ keys = [
   "provider.postgres.plans.track_all_hint",
   "provider.postgres.plans.without_table_sizes",
   "provider.postgres.session.own",
+  "provider.postgres.sessions.blockers_missing",
+  "provider.postgres.sessions.waits_not_followed",
 ]
 
 [owners."engine.sqlite.knowledge"]

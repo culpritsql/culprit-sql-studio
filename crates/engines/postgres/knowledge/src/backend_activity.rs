@@ -18,7 +18,7 @@ use family_knowledge::{
     activity::{self, ActivityRow},
     activity_point::BackendSample,
 };
-use std::{collections::BTreeSet, future::Future};
+use std::{cmp::Reverse, collections::BTreeSet, future::Future};
 
 pub type BackendPoint = ActivityPoint<BackendSample, PostgresLockPoint>;
 /// Extract an original backend from a captured family session without accepting a foreign arm.
@@ -286,6 +286,22 @@ impl LiveSessions {
             })
             .collect()
     }
+}
+
+/// Those that wait, split by their place in line: the longest wait for each lock, and the others, which stand behind it.
+/// Both begin with the longest wait. If the server doesn't say which lock it is, each session counts as the first.
+pub fn by_place_in_line<'a, T, Lock: 'a>(
+    waiting: impl IntoIterator<Item = (T, &'a ActivityPoint<BackendSample, Lock>)>,
+) -> (Vec<T>, Vec<T>) {
+    let mut waiting: Vec<_> = waiting.into_iter().collect();
+    waiting.sort_by_key(|(_, row)| Reverse(row.wait.as_ref().and_then(|wait| wait.elapsed_ms)));
+    let mut locks = BTreeSet::new();
+    let (first, behind): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(_, row)| {
+        let lock = row.wait.as_ref().and_then(|wait| wait.identified_resources.first());
+        lock.is_none_or(|lock| locks.insert(&lock.native.id))
+    });
+    let entries = |rows: Vec<(T, _)>| rows.into_iter().map(|(entry, _)| entry).collect();
+    (entries(first), entries(behind))
 }
 
 pub const BLOCKING_SOURCE: &str = "postgres-blocking";

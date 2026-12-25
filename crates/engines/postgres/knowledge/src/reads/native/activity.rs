@@ -21,7 +21,7 @@ pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub mod blocking;
 pub mod transaction_metadata;
-pub use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unresolved_owners};
+pub use blocking::{BlockingReadOptions, BlockingWalk, LockProjection, observe_blocking, unresolved_owners};
 
 /// The commands of PostgreSQL. `pg_stat_activity` gives the application's text, whose first word can be anything.
 const COMMANDS: &[&str] = &[
@@ -118,12 +118,8 @@ pub async fn observe_limited_array<R: QueryRead>(
     database_oid: &str,
     limit: usize,
 ) -> Result<ActivityFrame> {
-    shared::observe(
-        database_oid,
-        limit,
-        move |cap| async move { reader.query_array_rows(sql, values, cap).await },
-    )
-    .await
+    shared::observe(database_oid, limit, move |cap| async move { reader.query_array_rows(sql, values, cap).await })
+        .await
 }
 
 /// The actor selector shared by the focused readers and the declared safety templates.

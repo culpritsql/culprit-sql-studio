@@ -207,7 +207,7 @@ impl Fixture {
         let initial = healthy.records[0].facts.as_ref().unwrap().key.session.clone();
         assert_eq!(initial.id, waiter_pid.to_string());
         let count = observer.inner.queries();
-        blockers(
+        observe_blocking(
             observer,
             &mut healthy,
             BlockingReadOptions {
@@ -253,7 +253,7 @@ impl Fixture {
         assert_eq!(waiting.key.session, initial);
         assert!(waiting.key.request.is_some());
         let request_key = waiting.key.clone();
-        blockers(
+        observe_blocking(
             observer,
             &mut blocked,
             BlockingReadOptions {

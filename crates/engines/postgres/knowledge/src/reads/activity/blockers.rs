@@ -13,7 +13,7 @@
 //! | 501 | 1.3 ms | 20 ms | 1.5 ms | 2.0 ms |
 //! | 2,001 | 5.8 ms | 1,732 ms | | |
 use crate::{
-    backend_activity::poll_blockers_sql,
+    backend_activity::{by_place_in_line, poll_blockers_sql},
     family::{
         activity::{ActivityRow, DetailTarget, detail_target, target_params},
         activity_point::BackendPoint,
@@ -27,7 +27,7 @@ use culprit_protocol::{
     activity::{ActivityBlockingStatus, ActivityFrame, MAX_ACTIVITY_NATIVE_ROWS},
     text_query::{ArrayParameter, QueryRead, Row},
 };
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::collections::BTreeSet;
 
 /// So many locks at most, each with the session that has waited for it longest.
 const MAX_ASKED: usize = 12;
@@ -92,18 +92,9 @@ impl Polled {
             || WaitLimit::WAIT.is_crowd(sessions)
     }
 
-    /// The session that has waited longest for each lock, because the others stand behind it. If the server doesn't say
-    /// which lock it is, each session counts as one of its own.
     fn first_in_line(&self) -> Vec<BackendPoint> {
-        let mut waiting: Vec<_> = self.waiting().collect();
-        waiting.sort_by_key(|row| Reverse(row.wait.as_ref().and_then(|wait| wait.elapsed_ms)));
-        let mut locks = BTreeSet::new();
-        waiting.retain(|row| {
-            let lock = row.wait.as_ref().and_then(|wait| wait.identified_resources.first());
-            lock.is_none_or(|lock| locks.insert(&lock.native.id))
-        });
-        waiting.truncate(MAX_ASKED);
-        waiting.into_iter().cloned().collect()
+        let (first, _) = by_place_in_line(self.waiting().map(|row| (row, row)));
+        first.into_iter().take(MAX_ASKED).cloned().collect()
     }
 
     async fn read<R: QueryRead>(&self, reader: &mut R, asked: &[BackendPoint]) -> Result<Option<Answer>> {

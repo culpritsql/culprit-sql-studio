@@ -80,7 +80,8 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
                     lock_projection: native_activity::LockProjection::FocusedRelations,
                 },
             )
-            .await?;
+            .await?
+            .status;
         } else {
             for row in &mut frame.records {
                 if let Some(facts) = &mut row.facts {

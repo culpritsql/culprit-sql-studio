@@ -5,9 +5,13 @@ use crate::{
     backend_activity::LiveSessions,
     family::{activity::left_out, session::actions},
 };
-use culprit_model::{Engine, Environment, Error, Result, SessionAction, session_number, t};
+use culprit_model::{
+    Engine, Environment, Error, Result, SessionAction,
+    i18n::{MessageValue, ReportText},
+    message, session_number, t,
+};
 use culprit_protocol::{
-    CollectionBudget, Session, SessionActionOutcome, SessionActionTarget,
+    CollectionBudget, MAX_BLOCKING_LOOKUPS, Session, SessionActionOutcome, SessionActionTarget,
     text_query::{ArrayParameter, QueryRead},
 };
 
@@ -25,20 +29,24 @@ pub async fn live(
     let meta = native::metadata::read(reader, host, port).await?;
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
-    let notes = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
-    let blocking_is_complete = frame.has_every_wait();
-    native::activity::blockers(
+    let mut notes: Vec<_> = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
+    let has_every_wait = frame.has_every_wait();
+    let walk = native::activity::observe_blocking(
         reader,
         &mut frame,
         native::activity::BlockingReadOptions {
             minimum_request_age_ms: 0,
             version: meta.version,
             database_oid: &meta.database_oid,
-            max_snapshot_rows: budget.max_snapshot_rows as usize,
+            // The blockers get places of their own. They can be in another database, or among those left out.
+            max_snapshot_rows: (budget.max_snapshot_rows + MAX_BLOCKING_LOOKUPS) as usize,
             lock_projection: native::activity::LockProjection::Labels,
         },
     )
     .await?;
+    if walk.status.is_limited() {
+        notes.push(limited_walk(&walk));
+    }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();
     let cap = (budget.page_bytes as usize / frame.records.len().max(1))
         .saturating_sub(SESSION_OVERHEAD_BYTES)
@@ -65,12 +73,23 @@ pub async fn live(
     Ok(LiveSessions {
         taken_at: frame.at,
         notes,
-        blocking_is_complete,
+        blocking_is_complete: has_every_wait && !walk.status.is_limited(),
         sessions,
         unresolved_owners,
         locks: frame.locks,
         session_actions,
     })
+}
+
+/// What a view can't say about the waiting sessions, because they wait for too many others.
+fn limited_walk(walk: &native::activity::BlockingWalk) -> ReportText {
+    let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
+    if walk.not_asked > 0 {
+        let waiting = count(walk.asked + walk.not_asked);
+        message!("provider.postgres.sessions.waits_not_followed", asked = count(walk.asked), waiting = waiting).into()
+    } else {
+        message!("provider.postgres.sessions.blockers_missing", limit = count(MAX_BLOCKING_LOOKUPS as usize)).into()
+    }
 }
 
 pub async fn interrupt_from<R: QueryRead>(
