@@ -68,6 +68,20 @@ class BudgetHistory(unittest.TestCase):
         self.clocks(1)
         self.assertRefused("guard-lines: 11 now, and the limit is 10.", "clock-files: down to 1.")
 
+    def test_a_deleted_guard_leaves_some_room_for_the_next_one(self):
+        with patch.dict(budgets.ROOM, {"guard-lines": 3}):
+            self.guard(7)
+            self.assertFalse(self.check()[0])
+            self.guard(6)
+            self.assertRefused("guard-lines: down to 6. Lower the limit from 10")
+
+    def test_trials_and_the_tests_of_guards_count_as_guards(self):
+        for name in ("test_check_boundaries.py", "test_budgets.py", "oak_trial.py", "warehouse-read-boundary.py"):
+            (self.root / "dev" / name).write_text("#\n" * 5)
+        for name in ("refresh-demo.py", "smoke-oak.py", "test_smoke_oak.py"):
+            (self.root / "dev" / name).write_text("#\n" * 5)
+        self.assertRefused("guard-lines: 30 now, and the limit is 10.")
+
     def test_a_new_file_counts_before_it_is_committed(self):
         (self.root / "crates/clock/src/another.rs").write_text("Time::parse_from_str(text)\n")
         self.assertRefused("clock-files: 3 now")

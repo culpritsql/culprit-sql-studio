@@ -18,7 +18,13 @@ import boundary_rust as rust
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
-GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
+# The guards, the trials that forget a step on purpose, and the tests of both. Generators and smoke tests aren't here.
+GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boundary|check-source-catalog|check-tiberius"
+                   r"|driver_safety_inputs|signature_probes|budgets|gated_tests|rule_mutation|\w+_trial)"
+                   r"|test_(?:check_boundaries|boundary_\w+|check_source_catalog|signature_probes|budgets|gated_tests"
+                   r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
+# How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
+ROOM = {"guard-lines": 300}
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 # A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
 # of another isn't dropped.
@@ -246,7 +252,7 @@ def problems(budget, counts, lowest):
             yield f"{name}: the limit is {limit}, but it was {ceiling} before. Limits only go down."
         elif counts[name] > limit:
             yield f"{name}: {counts[name]} now, and the limit is {limit}."
-        elif counts[name] < limit:
+        elif counts[name] < limit - ROOM.get(name, 0):
             yield f"{name}: down to {counts[name]}. Lower the limit from {limit} to keep the improvement."
 
 
