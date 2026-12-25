@@ -208,6 +208,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::ErrorDiagnostic::export(&config)?;
     crate::error::PressureReading::export(&config)?;
     crate::error::StoppedRead::export(&config)?;
+    crate::error::ReadInterval::export(&config)?;
     crate::error::RefusedAnswer::export(&config)?;
     crate::error::ExpectedValue::export(&config)?;
     crate::error::FoundValue::export(&config)?;

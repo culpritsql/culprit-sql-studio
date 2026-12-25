@@ -600,6 +600,27 @@ mod tests {
         assert!(request.validate().is_err());
     }
     #[test]
+    fn only_a_history_asks_for_an_interval() {
+        use super::{BuiltinCaptureFiles, SnapshotDataset};
+        use culprit_model::error::ReadInterval;
+        let (from, until) = ("2026-11-09T06:00:00Z", "2026-11-09T07:00:00Z");
+        let interval = |selection| {
+            <BuiltinCaptureFiles as culprit_protocol::SourceDomain>::interval(&CollectionRequest {
+                subject: culprit_protocol::CollectionSubject::Database,
+                selection,
+                budget: CollectionBudget::default(),
+            })
+        };
+        for selection in [
+            CollectionSelection::QueryHistory { from: from.into(), until: until.into() },
+            CollectionSelection::ResourceHistory { from: from.into(), until: until.into() },
+            CollectionSelection::DeadlockHistory { from: from.into(), until: until.into() },
+        ] {
+            assert_eq!(interval(selection), Some(ReadInterval { from: from.into(), until: until.into() }));
+        }
+        assert_eq!(interval(CollectionSelection::plain_snapshot(SnapshotDataset::Operational)), None);
+    }
+    #[test]
     fn wait_categories_are_part_of_native_record_identity() {
         let key = NativeMeasurementKey {
             cohort: None,

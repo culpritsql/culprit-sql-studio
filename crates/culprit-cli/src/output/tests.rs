@@ -668,7 +668,7 @@ fn cli_error_diagnostics_render_a_typed_retry_delay() {
 
 #[test]
 fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
-    use culprit_model::error::{ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
+    use culprit_model::error::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
     let statement = StoppedStatement {
         template_id: "sample-template".into(),
         elapsed_ms: 1_000.0,
@@ -678,6 +678,8 @@ fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
     let read = StoppedRead {
         step: Some(ReadStep::Page),
         page: Some(2),
+        stream: None,
+        interval: None,
         statement: Some(statement.clone()),
         limit: Some(TimeLimit::Statement),
         refused: None,
@@ -709,6 +711,17 @@ fn a_read_that_ended_early_says_where_it_was_and_what_took_the_time() {
             "Statement sample-template ran for 1.0 s. Its first row came after 30 ms.",
         ]
     );
+    let interval = ReadInterval { from: "2026-07-01T09:00:00Z".into(), until: "2026-07-01T10:00:00Z".into() };
+    let history = StoppedRead { stream: Some("query-runtime".into()), interval: Some(interval), ..read.clone() };
+    assert_eq!(
+        lines(history)[..2],
+        [
+            "The read stopped at page 2 of query-runtime.",
+            "The read asked for the history from 2026-07-01T09:00:00Z until 2026-07-01T10:00:00Z.",
+        ]
+    );
+    let recheck = StoppedRead { step: Some(ReadStep::Recheck), stream: Some("query-runtime".into()), ..read };
+    assert_eq!(lines(recheck)[0], "The read stopped at its last check, after all pages.");
     // Without a word from the provider only what the collector saw itself is left.
     let silent = StoppedRead { stop_confirmed: false, ..StoppedRead::at_limit(TimeLimit::Capture) };
     assert_eq!(

@@ -58,6 +58,16 @@ pub struct StoppedStatement {
     pub round_trip_ms: Option<f64>,
 }
 
+/// The time that a read of retained history asked for.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct ReadInterval {
+    pub from: String,
+    pub until: String,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -67,15 +77,23 @@ pub struct StoppedRead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub step: Option<ReadStep>,
-    /// Which page it was, from 1.
+    /// Which page it was, from 1. With a stream, it is that stream's own page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page: Option<u32>,
+    /// The stream that the page belongs to, by the name that the manifest gives its file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stream: Option<String>,
+    /// None when the read didn't ask for history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub interval: Option<ReadInterval>,
     /// None when none was running, or when the provider doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement: Option<StoppedStatement>,
-    /// None when something else than time ended it.
+    /// None when something else than time ended it, or when the provider doesn't say which limit it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<TimeLimit>,
@@ -95,6 +113,8 @@ impl StoppedRead {
         Self {
             step: None,
             page: None,
+            stream: None,
+            interval: None,
             statement: None,
             limit: None,
             refused: None,

@@ -8,7 +8,7 @@ use crate::{
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
     Result,
-    error::{ReadStep, StoppedRead},
+    error::{ReadInterval, ReadStep, StoppedRead},
     error_detail::CollectionStop,
 };
 use culprit_protocol::{
@@ -174,6 +174,9 @@ impl SourceDomain for TestDomain {
         request.budget.validate()
     }
 
+    fn interval(_: &Self::Request) -> Option<ReadInterval> {
+        None
+    }
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream] {
         request.streams
     }

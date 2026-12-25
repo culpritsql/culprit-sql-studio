@@ -13,7 +13,7 @@ pub use pressure::PressureReading;
 pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-pub use stopped_read::{ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
+pub use stopped_read::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

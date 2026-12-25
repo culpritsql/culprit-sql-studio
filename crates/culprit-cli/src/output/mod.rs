@@ -96,13 +96,22 @@ fn stopped_lines(read: &StoppedRead) -> impl Iterator<Item = String> + use<> {
     };
     let parts = read.steps.iter().map(part).collect::<Vec<_>>().join(" · ");
     let page = read.page.map(|page| page.to_string()).unwrap_or_default();
+    let stopped_in = |known| match (known, &read.stream) {
+        (ReadStep::Page, Some(stream)) => {
+            t!("cli.error.stopped.step", step = "stream", page = page, stream = stream.as_str())
+        }
+        _ => t!("cli.error.stopped.step", step = step(known), page = page, stream = ""),
+    };
     let limit = |limit| match limit {
         TimeLimit::Statement => "statement",
         TimeLimit::Capture => "capture",
     };
     let confirmed = if read.stop_confirmed { "yes" } else { "no" };
     [
-        read.step.map(|known| t!("cli.error.stopped.step", step = step(known), page = page)),
+        read.step.map(stopped_in),
+        read.interval
+            .as_ref()
+            .map(|asked| t!("cli.error.stopped.interval", from = asked.from.as_str(), until = asked.until.as_str())),
         read.limit.map(|known| t!("cli.error.stopped.limit", limit = limit(known))),
         read.refused.as_ref().map(|answer| answer.message().render()),
         read.statement.as_ref().map(|statement| {

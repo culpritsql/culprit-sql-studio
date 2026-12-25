@@ -48,11 +48,8 @@ fn stopped_at_a_page() -> StoppedRead {
     StoppedRead {
         step: Some(ReadStep::Page),
         page: Some(3),
-        statement: None,
-        limit: None,
-        refused: None,
-        stop_confirmed: true,
         steps: vec![StepTime { step: ReadStep::Page, elapsed_ms: 250.0 }],
+        ..StoppedRead::ended()
     }
 }
 struct ActiveRead(Arc<Probe>);
@@ -283,6 +280,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
             capture.await.unwrap().manifest
         };
         assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+        assert_eq!(manifest.stopped_read, None, "nothing was asked, so nothing stopped, whatever the source says");
         assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);
         assert!(probe.close_finished.load(Ordering::SeqCst));
         assert_no_native(&probe);

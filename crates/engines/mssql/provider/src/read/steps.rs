@@ -71,6 +71,9 @@ impl Steps {
         StoppedRead {
             step: stopped,
             page: (stopped == Some(ReadStep::Page)).then_some(self.pages),
+            // The collector asked for them.
+            stream: None,
+            interval: None,
             statement: statement.or(answered.filter(|_| self.refused)),
             limit,
             // The error itself says which answer it was.

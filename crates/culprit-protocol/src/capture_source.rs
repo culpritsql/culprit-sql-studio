@@ -6,7 +6,11 @@ use crate::{
     source_read::SharedReadAuthority,
 };
 use async_trait::async_trait;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, error::StoppedRead, t};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, Result,
+    error::{ReadInterval, StoppedRead},
+    t,
+};
 use serde::Serialize;
 
 pub fn invalid_source() -> Error {
@@ -25,6 +29,8 @@ pub trait SourceDomain: Sized + 'static {
     fn budget(request: &Self::Request) -> &CollectionBudget;
     fn validate_request(request: &Self::Request) -> Result<()>;
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
+    /// The retained history that the request asks for, if it asks for any.
+    fn interval(request: &Self::Request) -> Option<ReadInterval>;
     fn describe(request: &Self::Request, description: &Self::Description) -> Result<()>;
 }
 

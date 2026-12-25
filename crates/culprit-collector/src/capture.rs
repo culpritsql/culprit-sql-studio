@@ -156,6 +156,7 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         .and_then(|()| window.map(|window| window.check_start()).transpose())
         .and_then(|_| factory.authorize_observation());
     let mut out_of_time = false;
+    let mut place = observation::Place::default();
     let result = match ready {
         Err(error) => Err(error),
         Ok(()) => tokio::select! {
@@ -165,7 +166,7 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
                 out_of_time = true;
                 Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline"))
             },
-            result=observation::observe(source.as_mut(),&files,&request)=>result,
+            result=observation::observe(source.as_mut(),&files,&request,&mut place)=>result,
         },
     };
     let collector_stops = async {
@@ -187,14 +188,15 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         lease.source_closed(shutdown).await?;
     }
     let queries = source.query_count();
-    // The source knows where its read was, and the error knows which answer it couldn't use.
+    // The source knows its statement, the collector what it had asked for, and the error which answer was no use.
     let first = result.as_ref().map_or_else(Some, Option::as_ref);
     let refused = first.and_then(Error::refused_answer).cloned();
-    let mut stopped = source
-        .stopped_read()
+    let mut stopped = place
+        .complete(source.stopped_read())
         .or_else(|| out_of_time.then(|| StoppedRead::at_limit(TimeLimit::Capture)))
         .or_else(|| refused.is_some().then(StoppedRead::ended));
     if let Some(read) = &mut stopped {
+        read.interval = D::interval(&request);
         read.refused = refused;
         // The read's own end came after this one, so it can't say why.
         read.limit = if out_of_time { Some(TimeLimit::Capture) } else { read.limit };
