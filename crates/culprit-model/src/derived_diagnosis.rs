@@ -300,17 +300,108 @@ pub enum DerivedGuidance {
     HistoricalRequiresFreshVerification,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+/// How far the cause of a case is known, from the least to the most.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum DerivedAttributionStatus {
-    /// No culprit is established. This is unknown, not proof that no cause exists.
+    /// Nobody is known to be responsible. This is unknown, not proof that there is no cause.
     Unestablished,
-    /// Retained candidates remain unproved and are never relabeled victims or culprits.
+    /// The responsible session, transaction or task is known, its statement isn't.
+    ActorOnly,
+    /// Statements that may be responsible, each with a reason. None of them is confirmed.
     CandidatesOnly,
-    /// Listed culprits have original evidence; this does not claim exclusivity or global coverage.
-    Established,
+    /// What is responsible is known, and it is no statement: a job, a setting, a change, maintenance or a limit.
+    PartConfirmed,
+    /// Evidence links a statement itself to the cause. It doesn't say that nothing else took part.
+    StatementConfirmed,
+}
+
+/// What a participant was in a case. One session can be several of these.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedParticipantRole {
+    /// It waited, failed or was slow.
+    Affected,
+    /// Others waited for it while it waited itself.
+    IntermediateBlocker,
+    /// Others waited for it, and a complete reading shows that it waited for nobody.
+    HeadBlocker,
+    /// Others waited for it, and nobody could see whether it waited too. The chain may go on behind it.
+    LastKnownBlocker,
+    /// It held what the affected needed, such as a lock or a latch, without a chain of waits.
+    Holder,
+    /// It used part of what ran short, such as memory, workers or the database's time.
+    Contributor,
+    /// It was there. Nothing says that it had a part in the cause.
+    Context,
+}
+
+/// What can be responsible without being a statement or a session.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedPartKind {
+    Job,
+    Setting,
+    SchemaChange,
+    /// Work that the server does by itself or on a schedule, such as a vacuum, a merge or a checkpoint.
+    Maintenance,
+    /// What the service or the machine allows at most.
+    ServiceLimit,
+}
+
+/// What a session did when it was read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedSessionState {
+    Running,
+    Waiting,
+    /// It was committing. Only a commit counts, not a request that can also begin or roll back a transaction.
+    Committing,
+    /// It was beginning, committing or rolling back a transaction, and the server doesn't say which.
+    TransactionRequest,
+    Idle,
+    IdleInTransaction,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedTransactionStart {
+    BeforeRequest,
+    DuringRequest,
+}
+
+/// How it is known that one participant waited for another.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedWaitBasis {
+    /// The server named the blocker of this wait.
+    EngineReported,
+    /// One held the lock that the other asked for, in the same reading of the locks.
+    LockPair,
+}
+
+/// Whether a plan from the query history is the one that ran.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedPlanLink {
+    /// The plan that was running has the same hash.
+    Running,
+    /// The query used it at some time. Nothing says that it did then.
+    Historical,
 }
 
 /// The established native role is narrower than an exclusive cause or the statement that acquired a resource.

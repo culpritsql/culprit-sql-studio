@@ -129,7 +129,7 @@ async fn aggregate_conflicts_snapshot_wait_empty_limited_ended_and_reused_points
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
         assert!(incident.culprit_queries.is_empty(), "{case:?}");
-        assert_ne!(incident.attribution_status, DerivedAttributionStatus::Established, "{case:?}");
+        assert_ne!(incident.attribution_status, DerivedAttributionStatus::ActorOnly, "{case:?}");
         assert_eq!(incident.affected_queries.len(), 1);
         assert!(incident.mechanism.is_some());
     }
@@ -365,7 +365,7 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert_eq!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Established);
+        assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
         assert_eq!(incident.culprit_queries.len(), 1);
         assert!(!incident.culprit_queries[0].sql.is_available());
     }

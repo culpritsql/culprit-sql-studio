@@ -997,7 +997,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
     let [both_inc] = both_out.incidents.as_slice() else { panic!() };
     assert_eq!(both_inc.culprit_queries.len(), 1);
     assert_eq!(both_inc.candidate_queries.len(), 1);
-    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::Established);
+    assert_eq!(both_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(
         both_inc.culprit_queries[0].causal_role.as_ref().unwrap().kind,
         DerivedCausalRoleKind::NativeReportedTaskHolder
@@ -1018,7 +1018,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let out = synthesize_holders(case, 9_100_520 + (idx as u64) * 10).await;
         let [inc] = out.incidents.as_slice() else { panic!() };
         assert!(inc.culprit_queries.is_empty(), "{case:?}");
-        assert_ne!(inc.attribution_status, DerivedAttributionStatus::Established, "{case:?}");
+        assert_ne!(inc.attribution_status, DerivedAttributionStatus::ActorOnly, "{case:?}");
         if expect_empty_candidates {
             assert!(inc.candidate_queries.is_empty(), "{case:?}");
         }

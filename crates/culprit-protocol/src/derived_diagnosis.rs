@@ -20,6 +20,8 @@ pub use findings::{DerivedFinding, RecordedFinding};
 mod incidents;
 pub use incidents::DerivedIncident;
 pub mod messages;
+pub mod participants;
+pub use participants::DerivedParticipants;
 mod queries;
 pub use queries::{CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 pub mod validation;

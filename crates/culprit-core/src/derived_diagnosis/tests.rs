@@ -34,6 +34,7 @@ use culprit_protocol::{
 };
 
 mod incident_wording;
+mod participants;
 
 fn capture(id: &str) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
@@ -168,6 +169,7 @@ pub(crate) fn incident() -> DerivedIncident {
         affected_queries: vec![],
         culprit_queries: vec![],
         candidate_queries: vec![],
+        participants: Default::default(),
         attribution_status: DerivedAttributionStatus::Unestablished,
         mechanism: None,
         developer_action: messages.developer_action.render(),
@@ -303,7 +305,7 @@ fn decimal_predecessor_lifecycle_and_enrichment_survive_without_a_false_culprit(
     row.entry.previous_revision = Some(row.entry.revision);
     assert!(!row.is_valid());
     row = incident();
-    row.attribution_status = DerivedAttributionStatus::Established;
+    row.attribution_status = DerivedAttributionStatus::ActorOnly;
     assert!(!row.is_valid());
     row = incident();
     row.entry.lifecycle = DiagnosticLifecycle::Resolved;
@@ -597,7 +599,7 @@ fn established_actor_roles_require_their_typed_native_identity_and_never_promote
     };
     assert!(culprit.is_valid());
     let mut row = incident();
-    row.attribution_status = DerivedAttributionStatus::Established;
+    row.attribution_status = DerivedAttributionStatus::ActorOnly;
     row.culprit_queries = vec![culprit.clone()];
     assert!(row.is_valid());
     let encoded = serde_json::to_value(&row).unwrap();

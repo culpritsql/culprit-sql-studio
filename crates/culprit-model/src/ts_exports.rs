@@ -496,6 +496,12 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::derived_diagnosis::DerivedDisplayContext::export(&config)?;
     crate::derived_diagnosis::DerivedGuidance::export(&config)?;
     crate::derived_diagnosis::DerivedAttributionStatus::export(&config)?;
+    crate::derived_diagnosis::DerivedParticipantRole::export(&config)?;
+    crate::derived_diagnosis::DerivedPartKind::export(&config)?;
+    crate::derived_diagnosis::DerivedSessionState::export(&config)?;
+    crate::derived_diagnosis::DerivedTransactionStart::export(&config)?;
+    crate::derived_diagnosis::DerivedWaitBasis::export(&config)?;
+    crate::derived_diagnosis::DerivedPlanLink::export(&config)?;
     crate::derived_diagnosis::DerivedCausalRoleKind::export(&config)?;
     crate::derived_diagnosis::DerivedCausalRole::export(&config)?;
     crate::blocking::MetadataQueueIssue::export(&config)?;

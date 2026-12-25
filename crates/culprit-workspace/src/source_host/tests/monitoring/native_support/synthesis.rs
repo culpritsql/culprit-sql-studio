@@ -255,7 +255,7 @@ pub(in crate::source_host::tests::monitoring) fn verify_incident(
     );
     assert!(incident.affected_queries[0].causal_role.is_none());
     assert!(incident.affected_queries[0].evidence.contains(&episode.first));
-    assert_eq!(incident.attribution_status, DerivedAttributionStatus::Established);
+    assert_eq!(incident.attribution_status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(incident.culprit_queries.len(), 1);
     let culprit = &incident.culprit_queries[0];
     assert_eq!(culprit.causal_role.as_ref().unwrap().kind, DerivedCausalRoleKind::NativeBlockingOwner);

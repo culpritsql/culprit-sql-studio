@@ -268,6 +268,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
             affected_queries: vec![query.clone()],
             culprit_queries: vec![],
             candidate_queries: vec![query],
+            participants: Default::default(),
             attribution_status: DerivedAttributionStatus::CandidatesOnly,
             mechanism: None,
             developer_action: messages.developer_action.render(),

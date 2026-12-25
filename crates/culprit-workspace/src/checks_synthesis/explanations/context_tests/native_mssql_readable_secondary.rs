@@ -5,7 +5,7 @@
 //! 2. Phase 2 (positive AG redo block): `ALTER TABLE` on the async-commit primary blocks secondary redo
 //!    (`DB STARTUP` / `PARALLEL REDO TASK`) on `LCK_M_SCH_M` behind the exact secondary reader session ->
 //!    `SourceRead(ReadableSecondaryRecovery)` (`14` dispatches, `Quiescent`) proves `RecoveryReaderRole::NativeRedoBlocker`
-//!    and Gold emits `DerivedAttributionStatus::Established` (`NativeWaitOwner::Session`, `NativeBlockingOwner`,
+//!    and Gold emits `DerivedAttributionStatus::ActorOnly` (`NativeWaitOwner::Session`, `NativeBlockingOwner`,
 //!    `!sql.is_available()`).
 //! 3. Phase 3 (intervention & resolution): draining and retiring the secondary reader immediately unblocks redo
 //!    (`redo_col` visible on secondary) -> ended `ReadableSecondaryRecovery` (`NotObserved`) + post-recovery
@@ -132,7 +132,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     let active_gold = synthesize(&reopened, &[&active_hist], &[r_basis, r_blocked])?;
     active_gold.validate()?;
     let [active_inc] = active_gold.incidents.as_slice() else { panic!() };
-    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::Established);
+    assert_eq!(active_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(active_inc.affected_queries.len(), 1);
     assert_eq!(active_inc.culprit_queries.len(), 1);
     let culprit = &active_inc.culprit_queries[0];
@@ -158,7 +158,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CancellationT
     resolved_gold.validate()?;
     let [resolved_inc] = resolved_gold.incidents.as_slice() else { panic!() };
     assert_eq!(resolved_inc.entry.lifecycle, DiagnosticLifecycle::Resolved);
-    assert_eq!(resolved_inc.attribution_status, DerivedAttributionStatus::Established);
+    assert_eq!(resolved_inc.attribution_status, DerivedAttributionStatus::ActorOnly);
     assert_eq!(resolved_inc.culprit_queries.len(), 1);
     assert!(!resolved_inc.culprit_queries[0].sql.is_available());
 

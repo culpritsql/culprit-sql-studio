@@ -1161,6 +1161,7 @@ impl SweepWarehouse {
                 affected_queries: vec![query.clone()],
                 culprit_queries: vec![],
                 candidate_queries: vec![query],
+                participants: Default::default(),
                 attribution_status: DerivedAttributionStatus::CandidatesOnly,
                 mechanism: None,
                 developer_action: messages.developer_action.render(),

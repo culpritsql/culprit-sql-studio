@@ -151,6 +151,7 @@ pub(super) async fn scenario() -> Scenario {
             affected_queries: vec![],
             culprit_queries: vec![],
             candidate_queries: vec![],
+            participants: Default::default(),
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
             developer_action: entry.next_step.to_string(),

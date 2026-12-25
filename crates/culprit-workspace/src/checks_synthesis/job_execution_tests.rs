@@ -521,7 +521,7 @@ async fn sql_agent_tsql_step_caller_correlates_blocking_query_without_blaming_un
     let blocking_capture = blocking_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = blocking_capture.verified_original().unwrap();
     let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
+    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::ActorOnly);
     assert_eq!(explanation.culprits.len(), 1);
     let culprit = &explanation.culprits[0];
     assert_eq!(

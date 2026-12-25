@@ -3,7 +3,7 @@ use super::{
     DerivedChangeEvaluation, DerivedFindingEvaluations, DerivedInputReference, MAX_DERIVED_ROWS,
     valid_derived_utc as utc,
 };
-use crate::{DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES};
 use culprit_model::{
     AnalysisOrigin, CheckStatus, ComponentVersion, ObservationBounds, Result,
     derived_diagnosis::{
@@ -111,5 +111,9 @@ impl DerivedDiagnosisDescription {
     /// Structural capture membership only. The verified input/resolver owns exact row ordinal/digest authentication.
     pub fn contains_capture_for(&self, reference: &DiagnosticEvidenceRef) -> bool {
         self.inputs.iter().any(|input| reference.belongs_to(&input.capture))
+    }
+
+    pub fn contains_capture(&self, capture: &DiagnosticCaptureRef) -> bool {
+        self.inputs.iter().any(|input| input.capture == *capture)
     }
 }

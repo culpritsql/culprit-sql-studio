@@ -1890,6 +1890,7 @@ mod tests {
                 affected_queries: vec![unredacted_query.clone()],
                 culprit_queries: vec![],
                 candidate_queries: vec![unredacted_query],
+                participants: Default::default(),
                 attribution_status: DerivedAttributionStatus::CandidatesOnly,
                 mechanism: None,
                 developer_action: messages.developer_action.render(),

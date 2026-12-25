@@ -1,7 +1,7 @@
 //! Compose the explanations supplied by the selected owners. A follow-up may add
 //! historical context, but cannot confer causality or claim a different original.
 use super::{
-    CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery,
+    CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery, DerivedParticipants,
     messages::DerivedIncidentMessages,
 };
 use crate::{
@@ -182,6 +182,7 @@ impl<Session: serde::Serialize + Clone, Cached: CachedStatementEvidence>
             culprit_queries: self.culprits,
             attribution_status,
             candidate_queries: self.candidates,
+            participants: DerivedParticipants::default(),
             mechanism: messages.mechanism.as_ref().map(Message::render),
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),

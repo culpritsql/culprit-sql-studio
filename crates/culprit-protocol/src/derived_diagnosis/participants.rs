@@ -1,0 +1,557 @@
+//! Who and what took part in one case, what each participant did and ran, and who waited for whom.
+//!
+//! A participant is a session, a transaction, or a statement that only the query history knows. A session that is known
+//! to block never lends the SQL it runs now to the cause: what is known of a statement has a type of its own. What is
+//! responsible without being a statement or a session, such as a job or a limit, is a [`ResponsiblePart`].
+//!
+//! Every engine uses these types. Its owner decides when its evidence is one of the proofs, and `culprit-checks` decides
+//! who has which role, what two readings amount to and what is confirmed. Nothing here does.
+use super::{
+    valid_derived_utc as utc,
+    validation::{leave_long_sql_in_original, valid_receipts},
+};
+use crate::{ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, UnknownWaitOwner, activity::RequestPoint};
+use culprit_model::{
+    ActivityKey, ClientName, Counter, Result,
+    derived_diagnosis::{
+        DerivedAttributionStatus as Status, DerivedParticipantRole as Role, DerivedSessionState,
+        DerivedTransactionStart, DerivedWaitBasis,
+    },
+    dialect::grammar::GrammarProfile,
+    error_detail::DeliveryProblem,
+    identity::{NativeActivityIdentity, SharedResourceKind},
+    locate_error,
+    plan::ActivityClient,
+    valid_digest,
+    wait_resources::ObservedWaitResource,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use ts_rs::TS;
+
+mod limits;
+mod parts;
+mod statements;
+#[cfg(test)]
+mod tests;
+
+pub use limits::{MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
+pub use parts::{DerivedPartProof, ResponsiblePart};
+pub use statements::{
+    DerivedHistoryMatch, DerivedHistoryPlan, DerivedParticipantStatement, DerivedStatement, DerivedStatementIdentity,
+    DerivedStatementProof, DerivedStatementSupport, DerivedTransactionBasis, ResponsibleStatement,
+};
+
+/// The description of a resource can have thousands of characters.
+const MAX_TEXT_BYTES: usize = 16 * 1024;
+
+fn bounded(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_TEXT_BYTES
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedParticipants {
+    pub entries: Vec<DerivedParticipant>,
+    pub edges: Vec<DerivedWaitEdge>,
+    pub shared_waits: Vec<DerivedSharedWait>,
+    /// What is responsible without being a statement or a session.
+    pub parts: Vec<ResponsiblePart>,
+    /// At least this many more took part, waited for each other or were waited for, and aren't listed.
+    pub omitted_entries: u32,
+    pub omitted_edges: u32,
+    pub omitted_shared_waits: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedParticipant {
+    /// Short, and unique within the case: "61", or "61/0" for a second request of the same session.
+    id: String,
+    /// `None` for a statement that only the query history knows.
+    pub actor: Option<DerivedActor>,
+    pub roles: BTreeSet<Role>,
+    /// What each reading saw of it. Empty if others only named it.
+    pub sightings: Vec<DerivedSighting>,
+    pub statements: Vec<DerivedParticipantStatement>,
+    pub client: Option<ActivityClient>,
+    pub client_library: Option<ClientName>,
+    pub client_process_id: Option<String>,
+    /// The rows of others that name it, such as the row of a session that waited for it.
+    pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DerivedActor {
+    Activity(ActivityKey),
+    /// A session of a server that several databases share, read there and not in the case's database.
+    Shared {
+        member_id: String,
+        member_kind: SharedResourceKind,
+        key: ActivityKey,
+    },
+    /// Only a waiting session named it.
+    WaitOwner(ActivityWaitOwner),
+}
+
+/// One participant at one moment.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedSighting {
+    pub observed_at: String,
+    /// Whether it waited for another session. `None` if the reading was partial or couldn't tell.
+    pub waited: Option<bool>,
+    pub state: Option<DerivedSessionState>,
+    /// The state in the server's own word.
+    pub native_state: Option<String>,
+    pub command: Option<String>,
+    pub database: Option<String>,
+    /// How long its request had run.
+    pub elapsed_ms: Option<Counter>,
+    /// What it waited for, with or without somebody who held it.
+    pub wait: Option<DerivedSightingWait>,
+    pub transaction: Option<DerivedTransaction>,
+    pub evidence: DiagnosticEvidenceRef,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedSightingWait {
+    pub wait_type: Option<String>,
+    /// Empty if the server didn't say what it was.
+    pub resources: Vec<ObservedWaitResource>,
+    pub elapsed_ms: Option<Counter>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedTransaction {
+    pub id: Option<String>,
+    pub began: Option<DerivedTransactionStart>,
+    pub open_count: Option<u32>,
+    pub age_ms: Option<Counter>,
+}
+
+/// One participant waited for another at one moment.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedWaitEdge {
+    /// The ID of a participant.
+    pub waiter: String,
+    pub blocker: DerivedWaitBlocker,
+    pub observed_at: String,
+    pub wait_type: Option<String>,
+    pub mode: Option<String>,
+    /// Only a reading of the locks knows it. It is never concluded from the mode that was asked for.
+    pub held_mode: Option<String>,
+    pub resource: Option<String>,
+    pub object: Option<String>,
+    pub elapsed_ms: Option<Counter>,
+    pub basis: DerivedWaitBasis,
+    pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DerivedWaitBlocker {
+    Participant {
+        id: String,
+    },
+    /// The server says that it doesn't know who holds it.
+    Unknown {
+        native_id: String,
+        reason: UnknownWaitOwner,
+    },
+}
+
+/// Many sessions that waited for one thing at one moment. The numbers count all of them, listed here or not.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedSharedWait {
+    pub observed_at: String,
+    pub resource: String,
+    pub object: Option<String>,
+    /// When the object had this resource. Another one can have it at another time.
+    pub object_seen_at: Option<String>,
+    pub by_type: Vec<DerivedWaitCount>,
+    pub longest_ms: Option<Counter>,
+    pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedWaitCount {
+    pub wait_type: String,
+    pub waiters: u32,
+}
+
+impl DerivedActor {
+    /// `None` without the generation of the session, because its number alone can be used again.
+    pub fn session(&self) -> Option<NativeActivityIdentity> {
+        match self {
+            Self::Activity(key) | Self::Shared { key, .. } => Some(key.session.clone()),
+            Self::WaitOwner(owner) => owner.session(),
+        }
+    }
+
+    pub fn request(&self) -> Option<&NativeActivityIdentity> {
+        self.key().and_then(|key| key.request.as_ref())
+    }
+
+    pub fn key(&self) -> Option<&ActivityKey> {
+        match self {
+            Self::Activity(key) | Self::Shared { key, .. } => Some(key),
+            Self::WaitOwner(_) => None,
+        }
+    }
+
+    /// Whether it names one session or transaction, and not only a number that can be used again.
+    pub fn is_identified(&self) -> bool {
+        match self {
+            Self::Activity(_) | Self::Shared { .. } => true,
+            Self::WaitOwner(owner) => owner.has_causal_identity(),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Activity(key) => key.is_valid(),
+            Self::Shared { member_id, member_kind, key } => {
+                valid_digest(member_id)
+                    && matches!(member_kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                    && key.is_valid()
+            }
+            Self::WaitOwner(owner) => owner.is_valid() && owner.is_blocker(),
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::Activity(key) | Self::Shared { key, .. } => &key.session.id,
+            Self::WaitOwner(ActivityWaitOwner::Session { id, .. }) => id,
+            Self::WaitOwner(
+                ActivityWaitOwner::Transaction { native_id, .. } | ActivityWaitOwner::Unknown { native_id, .. },
+            ) => native_id,
+        }
+    }
+}
+
+impl DerivedParticipant {
+    /// The case gives it its ID when it is added.
+    pub fn new(actor: Option<DerivedActor>, roles: impl IntoIterator<Item = Role>) -> Self {
+        Self {
+            id: String::new(),
+            actor,
+            roles: roles.into_iter().collect(),
+            sightings: Vec::new(),
+            statements: Vec::new(),
+            client: None,
+            client_library: None,
+            client_process_id: None,
+            evidence: Vec::new(),
+        }
+    }
+
+    /// A session as its own row shows it. `waited` is `None` if the reading was partial. Only an affected session's
+    /// statement is the one that waited. For every other it is what the session ran then, which proves nothing.
+    pub fn from_activity<N, L>(
+        row: &RequestPoint<N, L>,
+        roles: impl IntoIterator<Item = Role>,
+        observed_at: &str,
+        waited: Option<bool>,
+        evidence: DiagnosticEvidenceRef,
+    ) -> Self {
+        let mut participant = Self::new(Some(DerivedActor::Activity(row.key.clone())), roles);
+        let ran = row.query_hash.is_some() || row.code.is_some() || row.statement.is_available();
+        if row.key.request.is_some() || ran {
+            let statement = DerivedStatement::from_activity(row, observed_at);
+            participant.statements.push(if participant.is(Role::Affected) {
+                DerivedParticipantStatement::Suffered { statement }
+            } else if row.idle {
+                DerivedParticipantStatement::Previous { statement }
+            } else {
+                DerivedParticipantStatement::Current { statement }
+            });
+        }
+        participant.sightings.push(DerivedSighting {
+            observed_at: observed_at.into(),
+            waited,
+            state: Some(match (row.idle, row.open_transactions) {
+                (true, Some(1..)) => DerivedSessionState::IdleInTransaction,
+                (true, _) => DerivedSessionState::Idle,
+                (false, _) if row.request_wait().is_some() => DerivedSessionState::Waiting,
+                (false, _) => DerivedSessionState::Running,
+            }),
+            native_state: text(Some(&row.state)),
+            command: text(row.command.as_ref()),
+            database: text(row.database.as_ref()),
+            elapsed_ms: row.elapsed_ms,
+            wait: row.request_wait().map(|wait| DerivedSightingWait {
+                wait_type: text(wait.native_type.as_ref()),
+                resources: wait.identified_resources.clone(),
+                elapsed_ms: wait.elapsed_ms,
+            }),
+            transaction: (row.open_transactions.is_some() || row.transaction_age_ms.is_some()).then(|| {
+                DerivedTransaction {
+                    open_count: row.open_transactions,
+                    age_ms: row.transaction_age_ms,
+                    ..DerivedTransaction::default()
+                }
+            }),
+            evidence,
+        });
+        participant.client.clone_from(&row.client);
+        if let Some(session) = &row.session_context {
+            participant.client_library.clone_from(&session.client_library);
+            participant.client_process_id = text(session.client_process_id.as_ref());
+        }
+        participant.hide_secrets();
+        participant
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn is(&self, role: Role) -> bool {
+        self.roles.contains(&role)
+    }
+
+    pub fn receipts(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.sightings
+            .iter()
+            .map(|sighting| &sighting.evidence)
+            .chain(&self.evidence)
+            .chain(self.statements.iter().flat_map(DerivedParticipantStatement::evidence))
+    }
+
+    fn hide_secrets(&mut self) {
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
+        if let Some(library) = &mut self.client_library {
+            library.hide_secrets();
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.roles.is_empty()
+            && !(self.is(Role::HeadBlocker) && self.is(Role::LastKnownBlocker))
+            && self.actor.as_ref().is_none_or(DerivedActor::is_valid)
+            && self.sightings.iter().all(DerivedSighting::is_valid)
+            && self.statements.iter().all(DerivedParticipantStatement::is_valid)
+            && self.client.as_ref().is_none_or(ActivityClient::is_valid)
+            && self.client_library.as_deref().is_none_or(|library| library.len() <= MAX_TEXT_BYTES)
+            && self.client_process_id.as_deref().is_none_or(bounded)
+            && valid_receipts(&self.evidence)
+            && self.receipts().next().is_some()
+    }
+}
+
+impl DerivedSighting {
+    fn is_valid(&self) -> bool {
+        utc(&self.observed_at)
+            && [&self.native_state, &self.command, &self.database].into_iter().flatten().all(|value| bounded(value))
+            && self.wait.as_ref().is_none_or(|wait| {
+                wait.wait_type.as_deref().is_none_or(bounded)
+                    && wait.resources.iter().all(ObservedWaitResource::is_valid)
+            })
+            && self.transaction.as_ref().is_none_or(|transaction| transaction.id.as_deref().is_none_or(bounded))
+            && self.evidence.is_valid()
+    }
+}
+
+impl DerivedWaitEdge {
+    fn is_valid(&self) -> bool {
+        utc(&self.observed_at)
+            && [&self.wait_type, &self.mode, &self.held_mode, &self.resource, &self.object]
+                .into_iter()
+                .flatten()
+                .all(|value| bounded(value))
+            && statements::cited(&self.evidence)
+    }
+
+    /// `None` if the server doesn't know who it is.
+    pub fn blocker_id(&self) -> Option<&str> {
+        match &self.blocker {
+            DerivedWaitBlocker::Participant { id } => Some(id),
+            DerivedWaitBlocker::Unknown { .. } => None,
+        }
+    }
+}
+
+impl DerivedSharedWait {
+    fn is_valid(&self) -> bool {
+        utc(&self.observed_at)
+            && bounded(&self.resource)
+            && self.object.as_deref().is_none_or(bounded)
+            && self.object_seen_at.as_deref().is_none_or(utc)
+            && !self.by_type.is_empty()
+            && self.by_type.iter().all(|count| bounded(&count.wait_type) && count.waiters > 0)
+            && statements::cited(&self.evidence)
+    }
+}
+
+impl DerivedParticipants {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn get(&self, id: &str) -> Option<&DerivedParticipant> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// Adds a participant under an ID of its own, which the edges use. A text that is too long stays in its row.
+    pub fn add(&mut self, mut participant: DerivedParticipant) -> Result<String> {
+        let texts = participant.statements.iter_mut().flat_map(DerivedParticipantStatement::texts_mut);
+        texts.for_each(leave_long_sql_in_original);
+        if !participant.is_valid() {
+            return Err(invalid());
+        }
+        participant.id = self.free_id(&participant);
+        let id = participant.id.clone();
+        self.entries.push(participant);
+        Ok(id)
+    }
+
+    fn free_id(&self, participant: &DerivedParticipant) -> String {
+        let identity = participant.statements.first().and_then(|statement| statement.statement().identity.as_ref());
+        let label = match (&participant.actor, identity) {
+            (Some(actor), _) => actor.label(),
+            (None, Some(identity)) => identity.label(),
+            (None, None) => "statement",
+        };
+        let request = participant.actor.as_ref().and_then(DerivedActor::request).map(|request| request.id.as_str());
+        std::iter::once(label.to_owned())
+            .chain(request.map(|request| format!("{label}/{request}")))
+            .chain((2..).map(|number| format!("{label}#{number}")))
+            .find(|id| self.get(id).is_none())
+            .unwrap_or_default()
+    }
+
+    /// Both ends have to be participants, unless the server says that it doesn't know the blocker.
+    pub fn connect(&mut self, edge: DerivedWaitEdge) -> Result<()> {
+        if !edge.is_valid() || !self.has_ends_of(&edge) {
+            return Err(invalid());
+        }
+        self.edges.push(edge);
+        Ok(())
+    }
+
+    pub fn share(&mut self, wait: DerivedSharedWait) -> Result<()> {
+        if !wait.is_valid() {
+            return Err(invalid());
+        }
+        self.shared_waits.push(wait);
+        Ok(())
+    }
+
+    /// Something other than a statement or a session is responsible.
+    pub fn blame(&mut self, part: ResponsiblePart) -> Result<()> {
+        if !self.has_worker_of(&part) {
+            return Err(invalid());
+        }
+        self.parts.push(part);
+        Ok(())
+    }
+
+    /// Whether anything here can carry this status. How much is really known is decided where the case is judged. A
+    /// stored row can come from anywhere, so it is refused if it claims more than it holds.
+    pub fn allows(&self, status: Status) -> bool {
+        let mut statements = self.entries.iter().flat_map(|entry| &entry.statements);
+        match status {
+            Status::Unestablished => true,
+            Status::ActorOnly => self.entries.iter().any(|entry| {
+                entry.actor.as_ref().is_some_and(DerivedActor::is_identified)
+                    && entry.roles.iter().any(|role| !matches!(role, Role::Affected | Role::Context))
+            }),
+            Status::CandidatesOnly => {
+                statements.any(|statement| matches!(statement, DerivedParticipantStatement::Supported { .. }))
+            }
+            Status::PartConfirmed => !self.parts.is_empty(),
+            Status::StatementConfirmed => {
+                statements.any(|statement| matches!(statement, DerivedParticipantStatement::Responsible { .. }))
+            }
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.within_limits()
+            && self.entries.iter().map(|entry| entry.id.as_str()).collect::<HashSet<_>>().len() == self.entries.len()
+            && self.entries.iter().all(|entry| bounded(&entry.id) && entry.is_valid())
+            && self.edges.iter().all(|edge| edge.is_valid() && self.has_ends_of(edge))
+            && self.shared_waits.iter().all(DerivedSharedWait::is_valid)
+            && self.parts.iter().all(|part| self.has_worker_of(part))
+    }
+
+    fn has_ends_of(&self, edge: &DerivedWaitEdge) -> bool {
+        self.get(&edge.waiter).is_some()
+            && match &edge.blocker {
+                DerivedWaitBlocker::Participant { id } => *id != edge.waiter && self.get(id).is_some(),
+                DerivedWaitBlocker::Unknown { native_id, .. } => bounded(native_id),
+            }
+    }
+
+    fn has_worker_of(&self, part: &ResponsiblePart) -> bool {
+        part.worker().is_none_or(|id| self.get(id).is_some())
+    }
+
+    pub fn evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.entries
+            .iter()
+            .flat_map(DerivedParticipant::receipts)
+            .chain(self.edges.iter().flat_map(|edge| &edge.evidence))
+            .chain(self.shared_waits.iter().flat_map(|wait| &wait.evidence))
+            .chain(self.parts.iter().flat_map(ResponsiblePart::evidence))
+    }
+
+    /// The captures in which a statement was looked for and not found.
+    pub fn searched(&self) -> impl Iterator<Item = &DiagnosticCaptureRef> {
+        self.entries.iter().flat_map(|entry| &entry.statements).flat_map(|statement| {
+            match &statement.statement().history {
+                Some(DerivedHistoryMatch::NoMatch { captures }) => captures.as_slice(),
+                _ => &[],
+            }
+        })
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
+        for statement in self.entries.iter_mut().flat_map(|entry| &mut entry.statements) {
+            statement.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
+        }
+        self.hide_secrets();
+    }
+
+    pub fn hide_secrets(&mut self) {
+        self.entries.iter_mut().for_each(DerivedParticipant::hide_secrets);
+    }
+}
+
+fn text(value: Option<&String>) -> Option<String> {
+    value.filter(|value| bounded(value)).cloned()
+}
+
+fn invalid() -> culprit_model::Error {
+    locate_error!(DeliveryProblem::InvalidContract.error())
+}

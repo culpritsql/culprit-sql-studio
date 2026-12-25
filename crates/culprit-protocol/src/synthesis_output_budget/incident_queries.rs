@@ -27,10 +27,11 @@ fn valid_roles<Session, Cached: CachedStatementEvidence>(
         && culprits.iter().all(|query| query.is_valid() && query.causal_role.is_some())
 }
 
-/// The retained roles determine the only supported attribution, including on replay.
+/// The retained roles determine the only supported attribution, including on replay. A listed culprit has no proof for its
+/// statement, so it says only who it was.
 pub fn attribution<Q>(culprits: &[Q], candidates: &[Q]) -> DerivedAttributionStatus {
     if !culprits.is_empty() {
-        DerivedAttributionStatus::Established
+        DerivedAttributionStatus::ActorOnly
     } else if !candidates.is_empty() {
         DerivedAttributionStatus::CandidatesOnly
     } else {

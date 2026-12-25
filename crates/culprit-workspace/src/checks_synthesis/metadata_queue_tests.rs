@@ -33,7 +33,7 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(proof.holders[0].granted_modes, ["AccessShareLock"]);
         assert_eq!(proof.requested_mode, "AccessExclusiveLock");
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
+        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::ActorOnly);
         assert_eq!(explanation.culprits.len(), 2, "no duplicate generic gate owner");
         let gate = explanation
             .culprits

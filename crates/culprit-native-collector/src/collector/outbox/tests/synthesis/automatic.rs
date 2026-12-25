@@ -280,6 +280,7 @@ impl Synthesizer for IncidentCallerAnalysis {
             }],
             culprit_queries: vec![],
             candidate_queries: vec![],
+            participants: Default::default(),
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
             developer_action: messages.developer_action.render(),

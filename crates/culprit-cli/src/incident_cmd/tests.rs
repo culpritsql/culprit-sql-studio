@@ -87,6 +87,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
             caller: None,
             evidence: vec![history.entries[0].evidence[0].reference.clone().unwrap()],
         }],
+        participants: Default::default(),
         attribution_status: DerivedAttributionStatus::CandidatesOnly,
         mechanism: None,
         developer_action: messages.developer_action.render(),
@@ -230,7 +231,7 @@ fn native_owner(report: &culprit_core::IncidentReadReport) -> culprit_core::Deri
 fn human_incidents_keep_native_role_and_db_caller_separate_from_sql_and_render_catalog_authority_for_the_reader() {
     let mut report = incident_report();
     report.incidents[0].culprit_queries = vec![native_owner(&report)];
-    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
+    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::ActorOnly;
     let before = serde_json::to_value(&report).unwrap();
     culprit_model::i18n::scope("fr", || {
         let text = native::incidents(&report);
@@ -265,7 +266,7 @@ fn human_native_role_and_caller_fields_escape_controls_and_truncate_unicode_with
     caller.client.as_mut().unwrap().host = Some("host\n\u{1b}label".into());
     caller.session_context.as_deref_mut().unwrap().client_library = None;
     report.incidents[0].culprit_queries = vec![query];
-    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::Established;
+    report.incidents[0].attribution_status = culprit_model::derived_diagnosis::DerivedAttributionStatus::ActorOnly;
     let text = native::incidents(&report);
     assert!(text.contains(&culprit_model::format::escaped_preview(&role, 1024).text));
     assert!(text.contains(&culprit_model::format::escaped_preview(&application, 100).text));

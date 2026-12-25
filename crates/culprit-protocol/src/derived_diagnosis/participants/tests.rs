@@ -1,0 +1,580 @@
+use super::*;
+use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference};
+use crate::synthesis_output_budget::incident_queries::attribution;
+use crate::{
+    NativeRecordIdentity, TelemetryStream,
+    activity::{ActivityWait, CodeContent, CodeIdentity, RequestCode},
+    batch_id,
+    custody::REPRESENTATION_VERSION,
+};
+use culprit_model::{
+    ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
+    derived_diagnosis::{DerivedPartKind, DerivedPlanLink},
+    identity::{CaptureIdentity, CaptureRevision},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use std::convert::Infallible;
+
+type Row = RequestPoint<(), Infallible>;
+const FIRST: &str = "2027-01-10T08:00:00Z";
+const LATER: &str = "2027-01-10T08:01:00Z";
+
+fn key(session: &str) -> ActivityKey {
+    let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "g1".into() };
+    ActivityKey { session: named(session), request: Some(named("0")), transaction: None }
+}
+
+fn receipt(name: &str) -> DiagnosticEvidenceRef {
+    let observation_id = format!("reading-{name}");
+    let receipt = DiagnosticEvidenceRef {
+        batch_id: batch_id(&observation_id, TelemetryStream::ActivityObservations).unwrap(),
+        capture: CaptureIdentity {
+            observation_id,
+            revision: Some(CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() }),
+        },
+        manifest_sha256: digest(b"manifest"),
+        source_scope_id: digest(b"scope"),
+        stream: TelemetryStream::ActivityObservations,
+        native_key: NativeRecordIdentity::Activity(key(name)),
+        record_id: digest(name.as_bytes()),
+        payload_sha256: digest(b"payload"),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    };
+    assert!(receipt.is_valid());
+    receipt
+}
+
+fn sql(text: &str) -> DefinitionPayload {
+    DefinitionPayload::from_redacted_text(text.into())
+}
+
+fn row(session: &str) -> Row {
+    Row {
+        session_context: None,
+        blocking_status: crate::ActivityBlockingStatus::Known,
+        waiting_on_lock: None,
+        key: key(session),
+        idle: false,
+        scope: ActivityScopeBasis::RequestDatabase,
+        state: "running".into(),
+        database: Some("shop".into()),
+        command: Some("UPDATE".into()),
+        last_request_age_ms: None,
+        open_transactions: Some(1),
+        elapsed_ms: None,
+        transaction_age_ms: None,
+        session_counters: Default::default(),
+        request_counters: None,
+        wait: None,
+        query_hash: Some("0x01".into()),
+        statement_identity: Some(NativeIdentity::new(format!("handle-{session}"))),
+        client: None,
+        statement: sql("UPDATE orders SET state = ?"),
+        code: None,
+        statement_maintenance: None,
+    }
+}
+
+fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) -> DerivedParticipant {
+    DerivedParticipant::from_activity(&row(session), [role], at, waited, receipt(session))
+}
+
+fn head(session: &str) -> DerivedParticipant {
+    seen(session, Role::HeadBlocker, FIRST, Some(false))
+}
+
+fn affected(session: &str) -> DerivedParticipant {
+    seen(session, Role::Affected, FIRST, Some(true))
+}
+
+fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
+    DerivedWaitEdge {
+        waiter: waiter.into(),
+        blocker: DerivedWaitBlocker::Participant { id: blocker.into() },
+        observed_at: FIRST.into(),
+        wait_type: Some("LOCK".into()),
+        mode: None,
+        held_mode: None,
+        resource: None,
+        object: None,
+        elapsed_ms: Some(Counter::new(elapsed_ms)),
+        basis: DerivedWaitBasis::EngineReported,
+        evidence: vec![receipt(waiter)],
+    }
+}
+
+fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> DerivedParticipants {
+    let mut case = DerivedParticipants::default();
+    for entry in entries {
+        case.add(entry).unwrap();
+    }
+    case
+}
+
+fn query(id: &str) -> NativeQueryIdentity {
+    NativeQueryIdentity { query_id: id.into(), qualifiers: Default::default() }
+}
+
+fn native(id: &str) -> DerivedStatementIdentity {
+    DerivedStatementIdentity::Native(NativeIdentity::new(id))
+}
+
+fn responsible(identity: DerivedStatementIdentity, proof: DerivedStatementProof) -> DerivedParticipantStatement {
+    let statement = DerivedStatement::new(sql("INSERT INTO totals SELECT ?"));
+    DerivedParticipantStatement::Responsible {
+        statement: ResponsibleStatement::new(identity, statement, proof, vec![receipt("proof")]).unwrap(),
+    }
+}
+
+fn supported(id: &str) -> DerivedParticipantStatement {
+    DerivedParticipantStatement::Supported {
+        statement: DerivedStatement { identity: Some(native(id)), ..DerivedStatement::new(sql("UPDATE a SET b = ?")) },
+        support: vec![DerivedStatementSupport::WritesBlockedObject],
+    }
+}
+
+fn with(mut entry: DerivedParticipant, statement: DerivedParticipantStatement) -> DerivedParticipant {
+    entry.statements.push(statement);
+    entry
+}
+
+fn history(statement: &mut DerivedParticipantStatement, found: DerivedHistoryMatch) {
+    match statement {
+        DerivedParticipantStatement::Supported { statement, .. } => statement.history = Some(found),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn exact(id: &str, plan: &str, link: DerivedPlanLink) -> DerivedHistoryMatch {
+    DerivedHistoryMatch::Exact {
+        query: query(id),
+        plans: vec![DerivedHistoryPlan {
+            identity: NativePlanIdentity { plan_id: plan.into(), query: query(id), qualifiers: Default::default() },
+            plan_hash: None,
+            link,
+        }],
+        evidence: vec![receipt(plan)],
+    }
+}
+
+fn read_back(case: &DerivedParticipants) -> DerivedParticipants {
+    serde_json::from_value(serde_json::to_value(case).unwrap()).unwrap()
+}
+
+#[test]
+fn a_known_head_shows_what_it_runs_now_as_context() {
+    let case = case([head("61")]);
+    assert!(matches!(case.entries[0].statements[..], [DerivedParticipantStatement::Current { .. }]));
+    assert!(case.is_valid());
+    assert_eq!(read_back(&case), case);
+}
+
+#[test]
+fn an_idle_head_shows_its_last_statement_as_context() {
+    let idle = |open_transactions| Row { idle: true, open_transactions, ..row("61") };
+    let of = |row: &Row| DerivedParticipant::from_activity(row, [Role::HeadBlocker], FIRST, Some(false), receipt("61"));
+    let open = of(&idle(Some(1)));
+    assert!(matches!(open.statements[..], [DerivedParticipantStatement::Previous { .. }]));
+    assert_eq!(open.sightings[0].state, Some(DerivedSessionState::IdleInTransaction));
+    assert_eq!(of(&idle(Some(0))).sightings[0].state, Some(DerivedSessionState::Idle));
+    let unknown = of(&idle(None));
+    assert_eq!(unknown.sightings[0].state, Some(DerivedSessionState::Idle));
+    assert_eq!(unknown.sightings[0].transaction, None);
+}
+
+#[test]
+fn an_affected_session_suffered_its_statement() {
+    let waiting = Row {
+        wait: Some(ActivityWait {
+            class: None,
+            identified_resources: vec![],
+            native_type: Some("LOCK".into()),
+            elapsed_ms: Some(Counter::new(40)),
+            owners: vec![],
+            resources: None,
+        }),
+        ..row("75")
+    };
+    let entry = DerivedParticipant::from_activity(&waiting, [Role::Affected], FIRST, Some(true), receipt("75"));
+    assert!(matches!(entry.statements[..], [DerivedParticipantStatement::Suffered { .. }]));
+    assert_eq!(entry.sightings[0].state, Some(DerivedSessionState::Waiting));
+    // Nobody is known to hold what it waits for, so only the sighting can say what it is.
+    let wait = entry.sightings[0].wait.clone().unwrap();
+    assert_eq!((wait.wait_type.as_deref(), wait.elapsed_ms), (Some("LOCK"), Some(Counter::new(40))));
+    assert_eq!(affected("75").sightings[0].state, Some(DerivedSessionState::Running));
+    assert_eq!(affected("75").sightings[0].wait, None);
+}
+
+#[test]
+fn each_participant_gets_an_id_of_its_own() {
+    let request = |id: &str| {
+        let mut entry = head("61");
+        entry.actor = Some(DerivedActor::Activity(ActivityKey {
+            request: Some(NativeActivityIdentity { id: id.into(), generation: "g1".into() }),
+            ..key("61")
+        }));
+        entry
+    };
+    let mut recorded = DerivedParticipant::new(None, [Role::Contributor]);
+    recorded
+        .statements
+        .push(responsible(DerivedStatementIdentity::QueryHistory(query("41")), DerivedStatementProof::MeasuredWork));
+    let case = case([request("0"), request("1"), request("1"), recorded]);
+    assert_eq!(case.entries.iter().map(DerivedParticipant::id).collect::<Vec<_>>(), ["61", "61/1", "61#2", "41"]);
+    assert!(case.is_valid());
+    let mut twice = case.clone();
+    twice.entries.push(case.entries[0].clone());
+    assert!(!twice.is_valid());
+}
+
+#[test]
+fn a_participant_needs_a_role_and_a_receipt_and_cannot_be_both_ends_of_a_guess() {
+    let add = |entry: DerivedParticipant| DerivedParticipants::default().add(entry);
+    let named =
+        |roles: &[Role]| DerivedParticipant::new(Some(DerivedActor::Activity(key("61"))), roles.iter().copied());
+    assert!(add(named(&[Role::Holder])).is_err());
+    let cited = |roles: &[Role]| DerivedParticipant { evidence: vec![receipt("75")], ..named(roles) };
+    assert!(add(cited(&[])).is_err());
+    assert!(add(cited(&[Role::Holder])).is_ok());
+    assert!(add(cited(&[Role::HeadBlocker])).is_ok());
+    assert!(add(cited(&[Role::LastKnownBlocker])).is_ok());
+    assert!(add(cited(&[Role::HeadBlocker, Role::LastKnownBlocker])).is_err());
+}
+
+#[test]
+fn a_session_number_without_its_generation_identifies_nobody() {
+    let owner = |generation: Option<&str>| {
+        DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: "61".into(), generation: generation.map(Into::into) })
+    };
+    assert!(owner(Some("g1")).is_identified() && !owner(None).is_identified());
+    assert!(DerivedActor::Activity(key("61")).is_identified());
+}
+
+#[test]
+fn a_candidate_needs_a_reason_and_running_is_none() {
+    assert!(DerivedParticipants::default().add(with(head("61"), supported("s"))).is_ok());
+    let with_support = |support| DerivedParticipantStatement::Supported {
+        statement: DerivedStatement::new(sql("UPDATE a SET b = ?")),
+        support,
+    };
+    let add = |support| DerivedParticipants::default().add(with(head("61"), with_support(support)));
+    assert!(add(vec![]).is_err());
+    let several = |statements| vec![DerivedStatementSupport::OneOfSeveralOnObject { statements }];
+    assert!(add(several(1)).is_err());
+    assert!(add(several(2)).is_ok());
+    let on_object = |observed_at: &str, evidence| {
+        vec![DerivedStatementSupport::SeenOnObject { observed_at: observed_at.into(), evidence }]
+    };
+    assert!(add(on_object(FIRST, vec![])).is_err());
+    assert!(add(on_object("yesterday", vec![receipt("61")])).is_err());
+    assert!(add(on_object(FIRST, vec![receipt("61")])).is_ok());
+}
+
+#[test]
+fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
+    let statement = || DerivedStatement::new(sql("DELETE FROM a"));
+    let proof = DerivedStatementProof::RunningTask;
+    let good = ResponsibleStatement::new(native("s"), statement(), proof.clone(), vec![receipt("61")]).unwrap();
+    assert!(ResponsibleStatement::new(native("s"), statement(), proof.clone(), vec![]).is_err());
+    // Only a statement that ran has a task, a request or a transaction.
+    let recorded = DerivedStatementIdentity::QueryHistory(query("41"));
+    assert!(ResponsibleStatement::new(recorded, statement(), proof, vec![receipt("61")]).is_err());
+    let stored = serde_json::to_value(&good).unwrap();
+    assert_eq!(serde_json::from_value::<ResponsibleStatement>(stored.clone()).unwrap(), good);
+    for path in ["/statement/identity", "/evidence"] {
+        let mut broken = stored.clone();
+        let empty = if path == "/evidence" { serde_json::json!([]) } else { serde_json::Value::Null };
+        *broken.pointer_mut(path).unwrap() = empty;
+        assert!(serde_json::from_value::<ResponsibleStatement>(broken).is_err(), "{path}");
+    }
+    let mut claimed = stored;
+    claimed["proof"] = serde_json::json!({"kind": "statement-transaction", "basis": "autocommit"});
+    assert!(serde_json::from_value::<ResponsibleStatement>(claimed).is_err());
+}
+
+#[test]
+fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
+    let part = |kind, proof| ResponsiblePart::new(kind, "nightly", proof, vec![receipt("part")]);
+    assert!(part(DerivedPartKind::Setting, DerivedPartProof::ReachedLimit).is_ok());
+    for kind in [DerivedPartKind::Job, DerivedPartKind::SchemaChange, DerivedPartKind::Maintenance] {
+        assert!(part(kind, DerivedPartProof::ReachedLimit).is_err(), "{kind:?}");
+        assert!(part(kind, DerivedPartProof::EngineReported).is_ok(), "{kind:?}");
+    }
+    assert!(
+        ResponsiblePart::new(DerivedPartKind::Job, "", DerivedPartProof::EngineReported, vec![receipt("a")]).is_err()
+    );
+    assert!(ResponsiblePart::new(DerivedPartKind::Job, "a", DerivedPartProof::EngineReported, vec![]).is_err());
+
+    let job = |participant: &str| {
+        let proof = DerivedPartProof::RanAsParticipant { participant: participant.into() };
+        part(DerivedPartKind::Job, proof).unwrap()
+    };
+    let mut blocked = case([head("61"), affected("75")]);
+    assert!(blocked.blame(job("99")).is_err());
+    blocked.blame(job("61")).unwrap();
+    assert_eq!(blocked.parts[0].worker(), Some("61"));
+    assert!(blocked.is_valid());
+    assert_eq!(read_back(&blocked), blocked);
+    blocked.entries.remove(0);
+    assert!(!blocked.is_valid());
+}
+
+#[test]
+fn an_edge_needs_two_participants_or_an_owner_that_the_server_does_not_know() {
+    let mut case = case([head("61"), affected("75")]);
+    for (waiter, blocker) in [("75", "99"), ("99", "61"), ("75", "75")] {
+        assert!(case.connect(edge(waiter, blocker, 5)).is_err(), "{waiter} {blocker}");
+    }
+    assert!(case.connect(DerivedWaitEdge { evidence: vec![], ..edge("75", "61", 5) }).is_err());
+    case.connect(edge("75", "61", 5)).unwrap();
+    let unknown = DerivedWaitBlocker::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch };
+    case.connect(DerivedWaitEdge { blocker: unknown, ..edge("75", "61", 5) }).unwrap();
+    assert_eq!(case.edges.iter().map(DerivedWaitEdge::blocker_id).collect::<Vec<_>>(), [Some("61"), None]);
+    assert!(case.is_valid());
+    case.entries.remove(0);
+    assert!(!case.is_valid());
+}
+
+#[test]
+fn a_shared_wait_counts_everyone_even_without_a_participant() {
+    let count = |wait_type: &str, waiters| DerivedWaitCount { wait_type: wait_type.into(), waiters };
+    let wait = |by_type| DerivedSharedWait {
+        observed_at: FIRST.into(),
+        resource: "page 7".into(),
+        object: None,
+        object_seen_at: None,
+        by_type,
+        longest_ms: None,
+        evidence: vec![receipt("75")],
+    };
+    let mut case = DerivedParticipants::default();
+    assert!(case.share(wait(vec![])).is_err());
+    assert!(case.share(wait(vec![count("shared", 0)])).is_err());
+    let burst = wait(vec![count("shared", 11), count("exclusive", 7)]);
+    case.share(burst).unwrap();
+    assert!(!case.is_empty());
+    assert!(case.is_valid());
+}
+
+#[test]
+fn a_match_needs_what_it_claims() {
+    let add = |found| {
+        let mut statement = supported("s");
+        history(&mut statement, found);
+        DerivedParticipants::default().add(with(head("61"), statement))
+    };
+    let evidence = || vec![receipt("a")];
+    assert!(add(DerivedHistoryMatch::NoMatch { captures: vec![] }).is_err());
+    assert!(add(DerivedHistoryMatch::NoMatch { captures: vec![receipt("a").capture_ref()] }).is_ok());
+    assert!(add(DerivedHistoryMatch::Ambiguous { queries: vec![query("41")], evidence: evidence() }).is_err());
+    assert!(
+        add(DerivedHistoryMatch::Ambiguous { queries: vec![query("41"), query("42")], evidence: evidence() }).is_ok()
+    );
+    assert!(add(DerivedHistoryMatch::Family { queries: vec![], evidence: evidence() }).is_err());
+    assert!(add(DerivedHistoryMatch::Family { queries: vec![query("41")], evidence: vec![] }).is_err());
+    assert!(add(exact("41", "7", DerivedPlanLink::Running)).is_ok());
+    let DerivedHistoryMatch::Exact { plans, evidence, .. } = exact("41", "7", DerivedPlanLink::Running) else {
+        unreachable!()
+    };
+    assert!(add(DerivedHistoryMatch::Exact { query: query("42"), plans, evidence }).is_err());
+}
+
+fn code(content: CodeContent) -> RequestCode {
+    RequestCode { identity: CodeIdentity::new(NativeIdentity::new("batch-61")), content }
+}
+
+fn in_code(content: CodeContent) -> DerivedParticipants {
+    let row = Row {
+        code: Some(code(content)),
+        statement_identity: None,
+        query_hash: None,
+        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        ..row("61")
+    };
+    case([DerivedParticipant::from_activity(&row, [Role::HeadBlocker], FIRST, Some(false), receipt("61"))])
+}
+
+#[test]
+fn a_batch_without_a_current_statement_is_shown_as_a_batch() {
+    let seen = in_code(CodeContent::Batch { text: sql("BEGIN; UPDATE orders SET state = ?") });
+    let [DerivedParticipantStatement::Current { statement }] = &seen.entries[0].statements[..] else {
+        panic!("{:?}", seen.entries[0].statements)
+    };
+    assert!(statement.identity.is_none() && !statement.sql.is_available());
+    assert_eq!(statement.code.as_ref().and_then(RequestCode::batch), Some(&sql("BEGIN; UPDATE orders SET state = ?")));
+    assert!(seen.is_valid());
+    // An idle session keeps its last batch even if it has no request any more.
+    let mut idle = row("61");
+    idle.idle = true;
+    idle.key.request = None;
+    idle.query_hash = None;
+    idle.statement_identity = None;
+    idle.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let last = |row: &Row| {
+        DerivedParticipant::from_activity(row, [Role::HeadBlocker], FIRST, Some(false), receipt("61")).statements
+    };
+    assert!(last(&idle).is_empty());
+    idle.code = Some(code(CodeContent::Unknown));
+    assert!(matches!(last(&idle)[..], [DerivedParticipantStatement::Previous { .. }]));
+}
+
+#[test]
+fn a_case_has_a_fixed_size() {
+    let crowd = |participants: usize| case((0..participants).map(|at| affected(&format!("w{at}"))));
+    assert!(crowd(MAX_PARTICIPANTS).is_valid() && !crowd(MAX_PARTICIPANTS + 1).is_valid());
+    let waits = |edges: usize| {
+        let mut case = case([head("61"), affected("75")]);
+        case.edges = vec![edge("75", "61", 5); edges];
+        case
+    };
+    assert!(waits(MAX_WAIT_EDGES).is_valid() && !waits(MAX_WAIT_EDGES + 1).is_valid());
+    let shared = |waits: usize| {
+        let mut case = DerivedParticipants::default();
+        case.shared_waits = vec![
+            DerivedSharedWait {
+                observed_at: FIRST.into(),
+                resource: "page 7".into(),
+                object: None,
+                object_seen_at: None,
+                by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 2 }],
+                longest_ms: None,
+                evidence: vec![receipt("75")],
+            };
+            waits
+        ];
+        case
+    };
+    assert!(shared(MAX_SHARED_WAITS).is_valid() && !shared(MAX_SHARED_WAITS + 1).is_valid());
+
+    // All texts together share what one case has.
+    let texts = |sessions: usize| {
+        let long = |at: usize| {
+            let mut entry = affected(&at.to_string());
+            entry.statements =
+                in_code(CodeContent::Batch { text: sql(&"x".repeat(60_000)) }).entries.remove(0).statements;
+            entry
+        };
+        case((0..sessions).map(long))
+    };
+    assert!(texts(2).is_valid() && !texts(3).is_valid());
+}
+
+#[test]
+fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
+    let limit = crate::derived_diagnosis::MAX_DERIVED_SQL_BYTES;
+    let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+    for (length, stays) in [(limit, true), (limit + 1, false)] {
+        let text = sql(&"x".repeat(length));
+        let kept = if stays { text.clone() } else { gone.clone() };
+        let batch = in_code(CodeContent::Batch { text: text.clone() });
+        let code = batch.entries[0].statements[0].statement().code.clone().unwrap();
+        assert_eq!(code.batch(), Some(&kept));
+        let ran = case([DerivedParticipant::from_activity(
+            &Row { statement: text.clone(), ..row("61") },
+            [Role::Affected],
+            FIRST,
+            Some(true),
+            receipt("61"),
+        )]);
+        assert_eq!(ran.entries[0].statements[0].statement().sql, kept);
+        let proof = DerivedStatementProof::RunningTask;
+        let statement = DerivedStatement::new(text.clone());
+        let proven = ResponsibleStatement::new(native("s"), statement, proof, vec![receipt("61")]).unwrap();
+        assert_eq!(DerivedParticipantStatement::Responsible { statement: proven }.statement().sql, kept);
+        // A stored row that is longer was never written by this version.
+        let mut stored = batch;
+        *stored.entries[0].statements[0].texts_mut().last().unwrap() = text.clone();
+        assert_eq!(stored.is_valid(), stays);
+    }
+}
+
+#[test]
+fn a_status_needs_somebody_who_can_carry_it() {
+    let can_carry = |case: &DerivedParticipants| {
+        [
+            Status::Unestablished,
+            Status::ActorOnly,
+            Status::CandidatesOnly,
+            Status::PartConfirmed,
+            Status::StatementConfirmed,
+        ]
+        .into_iter()
+        .filter(|status| case.allows(*status))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(can_carry(&DerivedParticipants::default()), [Status::Unestablished]);
+    // Who only waited, or was only there, is nobody's cause.
+    let bystanders = case([affected("75"), seen("80", Role::Context, FIRST, None)]);
+    assert_eq!(can_carry(&bystanders), [Status::Unestablished]);
+    assert_eq!(can_carry(&case([head("61")])), [Status::Unestablished, Status::ActorOnly]);
+    let mut unknown = head("61");
+    let owner = ActivityWaitOwner::Session { id: "61".into(), generation: None };
+    unknown.actor = Some(DerivedActor::WaitOwner(owner));
+    assert_eq!(can_carry(&case([unknown])), [Status::Unestablished]);
+    let candidate = case([with(head("61"), supported("s"))]);
+    assert_eq!(can_carry(&candidate), [Status::Unestablished, Status::ActorOnly, Status::CandidatesOnly]);
+    let proven = case([with(head("61"), responsible(native("s"), DerivedStatementProof::RunningTask))]);
+    assert_eq!(can_carry(&proven), [Status::Unestablished, Status::ActorOnly, Status::StatementConfirmed]);
+    let mut limited = DerivedParticipants::default();
+    let limit = ResponsiblePart::new(
+        DerivedPartKind::ServiceLimit,
+        "workers",
+        DerivedPartProof::ReachedLimit,
+        vec![receipt("part")],
+    );
+    limited.blame(limit.unwrap()).unwrap();
+    assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
+}
+
+#[test]
+fn passwords_in_client_names_are_hidden() {
+    let mut entry = head("61");
+    entry.client_library = Some(serde_json::from_value("lib;Password=hunter2".into()).unwrap());
+    let mut case = case([entry]);
+    assert!(serde_json::to_string(&case).unwrap().contains("hunter2"));
+    case.hide_secrets();
+    assert!(!serde_json::to_string(&case).unwrap().contains("hunter2"));
+}
+
+#[test]
+fn a_query_in_the_old_lists_says_only_who_it_was() {
+    assert_eq!(attribution::<()>(&[], &[]), Status::Unestablished);
+    assert_eq!(attribution(&[], &[()]), Status::CandidatesOnly);
+    assert_eq!(attribution(&[()], &[()]), Status::ActorOnly);
+}
+
+#[test]
+fn a_search_counts_only_in_a_capture_that_the_analysis_read() {
+    let searched = receipt("a").capture_ref();
+    let mut statement = supported("s");
+    history(&mut statement, DerivedHistoryMatch::NoMatch { captures: vec![searched.clone()] });
+    assert_eq!(case([with(head("61"), statement)]).searched().collect::<Vec<_>>(), [&searched]);
+    let description: DerivedDiagnosisDescription = serde_json::from_value(serde_json::json!({
+        "analysis_id": digest(b"analysis"),
+        "analyzer": {"component": "analyzer", "version": "1", "revision": null},
+        "rules_version": "1",
+        "language": "en",
+        "display": {"connection_alias": "shop", "environment": null, "database_name": null},
+        "recorded_at": LATER,
+        "observed_from": FIRST,
+        "observed_until": LATER,
+        "inputs": [DerivedInputReference {
+            capture: searched.clone(),
+            role: culprit_model::derived_diagnosis::DerivedInputRole::Observation,
+            catalog: None,
+        }],
+        "origin": culprit_model::AnalysisOrigin::Collected,
+        "input_read_complete": true,
+        "counts": {"incidents": 0, "findings": 0, "changes": 0},
+        "output_coverage": {
+            "incidents": {"state": "evaluated"}, "findings": {"state": "evaluated"}, "changes": {"state": "evaluated"}
+        },
+        "finding_evaluations": crate::derived_diagnosis::DerivedFindingEvaluations::default(),
+        "change_evaluations": [],
+        "context_issues": []
+    }))
+    .unwrap();
+    assert!(description.contains_capture(&searched));
+    assert!(!description.contains_capture(&receipt("b").capture_ref()));
+}

@@ -40,7 +40,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(queue.affected[0].actor.session.id, "42");
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
+        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::ActorOnly);
         assert_eq!(explanation.culprits.len(), 2);
         let gate = explanation
             .culprits
@@ -183,7 +183,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{label}");
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{label}");
+        assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::ActorOnly, "{label}");
         assert_eq!(explanation.culprits.len(), 2, "{label}");
         assert!(
             !explanation

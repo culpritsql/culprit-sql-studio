@@ -1,7 +1,7 @@
 //! An incident carries the exact controller revision and the native action receipts.
 //! A reader can rerender its language only after matching the complete saved rendering.
 use super::{
-    CachedStatementEvidence, DerivedCaller, DerivedDiagnosisDescription, DerivedIncidentQuery,
+    CachedStatementEvidence, DerivedCaller, DerivedDiagnosisDescription, DerivedIncidentQuery, DerivedParticipants,
     messages::DerivedIncidentMessages,
     valid_derived_utc as utc,
     validation::{valid_context, valid_prose, within_record_limit},
@@ -41,6 +41,8 @@ pub struct DerivedIncident<Session, Cached> {
     pub affected_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
     pub culprit_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
     pub candidate_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
+    /// Who and what took part, and who waited for whom.
+    pub participants: DerivedParticipants,
     pub attribution_status: DerivedAttributionStatus,
     pub mechanism: Option<String>,
     pub developer_action: String,
@@ -63,6 +65,7 @@ struct DerivedIncidentWire<Session, Cached> {
     affected_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
     culprit_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
     candidate_queries: Vec<DerivedIncidentQuery<Session, Cached>>,
+    participants: DerivedParticipants,
     attribution_status: DerivedAttributionStatus,
     mechanism: Option<String>,
     developer_action: String,
@@ -87,6 +90,7 @@ impl<Session: Serialize, Cached: CachedStatementEvidence> TryFrom<DerivedInciden
             affected_queries: wire.affected_queries,
             culprit_queries: wire.culprit_queries,
             candidate_queries: wire.candidate_queries,
+            participants: wire.participants,
             attribution_status: wire.attribution_status,
             mechanism: wire.mechanism,
             developer_action: wire.developer_action,
@@ -113,6 +117,7 @@ impl<Session, Cached> DerivedIncident<Session, Cached> {
         std::iter::once(&self.revision_reference)
             .chain(self.queries().flat_map(|query| &query.evidence))
             .chain(self.callers().map(|caller| &caller.evidence))
+            .chain(self.participants.evidence())
     }
 }
 
@@ -129,7 +134,8 @@ impl<Session: Serialize, Cached: CachedStatementEvidence> DerivedIncident<Sessio
             && self.mechanism.as_deref().is_none_or(valid_prose)
             && self.has_recorded_wording()
             && valid_saved_details(&self.affected_queries, &self.culprit_queries, &self.candidate_queries)
-            && self.attribution_status == attribution(&self.culprit_queries, &self.candidate_queries)
+            && self.participants.is_valid()
+            && self.has_content_for_its_status()
             && self.caller.as_ref().is_none_or(DerivedCaller::is_valid)
             && self.original_interval.as_ref().is_none_or(|interval| {
                 label(&interval.native_id)
@@ -144,6 +150,7 @@ impl<Session: Serialize, Cached: CachedStatementEvidence> DerivedIncident<Sessio
             && self.analysis_id == description.analysis_id
             && self.display == description.display
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+            && self.participants.searched().all(|capture| description.contains_capture(capture))
     }
 }
 
@@ -172,6 +179,7 @@ impl<Session, Cached> DerivedIncident<Session, Cached> {
         {
             query.sql.redact_for_grammar(grammar);
         }
+        self.participants.redact_for_grammar(grammar);
         self.hide_secrets();
         Ok(())
     }
@@ -186,6 +194,14 @@ impl<Session, Cached> DerivedIncident<Session, Cached> {
         for caller in callers.chain([&mut self.caller]).flatten() {
             caller.hide_secrets();
         }
+        self.participants.hide_secrets();
+    }
+
+    /// The lists say how much is known at least. A higher status needs a participant that can carry it.
+    fn has_content_for_its_status(&self) -> bool {
+        let listed = attribution(&self.culprit_queries, &self.candidate_queries);
+        self.attribution_status == listed
+            || (self.attribution_status > listed && self.participants.allows(self.attribution_status))
     }
 
     /// Make a stored incident ready for its reader: in the reader's language, and without the passwords that a client
