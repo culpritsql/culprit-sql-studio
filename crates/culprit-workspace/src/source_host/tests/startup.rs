@@ -16,6 +16,8 @@ mod first_minutes;
 mod full_queue;
 mod late_rows;
 mod lost_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_server;
 mod server_clock;
 mod shard;
 #[cfg(all(feature = "mssql", debug_assertions))]

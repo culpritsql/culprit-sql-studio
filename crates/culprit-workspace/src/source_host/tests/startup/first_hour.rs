@@ -2,8 +2,9 @@
 //! for a page for a few milliseconds, an hour of Query Store that closes while it is still in parts, a warehouse that
 //! shows the rows of one database minutes late, and a restart while all of that is in the queue.
 
+use super::scripted_server::{Collector, Delivered, Owner, Row, Server, Wait, parsed, string};
 use super::shard::{self, Accepted, Held, Samples};
-use super::short_waits::{Collector, Delivered, Owner, PAGES, Recorded, Row, Server, Wait, parsed, settled, string};
+use super::short_waits::{PAGES, Recorded, settled};
 use super::*;
 use crate::registry::mssql::telemetry_routes::query_history::closing_hour::ClosingHour;
 use culprit_collector::clock;
