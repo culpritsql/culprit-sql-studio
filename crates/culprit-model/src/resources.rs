@@ -3,12 +3,14 @@
 mod connection_outcomes;
 mod file_identity;
 mod file_io;
+mod unlisted_files;
 pub use connection_outcomes::{
     ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
     ConnectionOutcomeObservation, ConnectionOutcomeProfile, ConnectionOutcomeProperties, native_connection_rate,
 };
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;
+pub use unlisted_files::UnlistedFiles;
 
 use crate::ClientName;
 use std::collections::BTreeMap;
@@ -607,8 +609,12 @@ pub struct Pressure {
     pub uptime_hours: Option<f64>,
     pub signals: Vec<Signal>,
     pub oldest_transaction: Option<OpenTransaction>,
-    /// Read and write latency per database file (or kind of I/O), since startup.
+    /// Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
     pub files: Vec<FileIo>,
+    /// The other files that were read, added up. An average over all files needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnlistedFiles>>", optional)]
+    pub unlisted_files: Vec<UnlistedFiles>,
     /// Replicas and replication slots, and how far behind they are.
     pub replicas: Vec<Replica>,
     /// Logical processors the server schedules work on (SQL Server `cpu_count`), when the engine says.

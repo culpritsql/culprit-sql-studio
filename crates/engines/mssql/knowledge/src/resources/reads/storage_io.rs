@@ -13,7 +13,6 @@ pub mod fixture;
 pub mod sql;
 
 pub const MAX_NATIVE_FILES: usize = 10_000;
-const MAX_DISPLAY_FILES: usize = 24;
 const BYTES_PER_FILE_PAGE: u64 = 8192;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
@@ -146,10 +145,10 @@ fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     let pages = crate::row::narrow::<u64>(crate::row::narrow::<i32>(pages)?)?;
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
 }
+/// The files that were used, as a scan keeps them.
 pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
     let number = |value: Counter| value.get() as f64;
-    let mut files: Vec<_> = rows
-        .iter()
+    rows.iter()
         .filter(|row| row.reads.get() != 0 || row.writes.get() != 0)
         .map(|row| FileIo {
             context: row.context.clone(),
@@ -170,13 +169,7 @@ pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
             stats_reset: None,
             write_operation: None,
         })
-        .collect();
-    let stall = |file: &FileIo| file.read_ms.unwrap_or_default() + file.write_ms.unwrap_or_default();
-    files.sort_by(|a, b| {
-        stall(b).total_cmp(&stall(a)).then_with(|| a.database.cmp(&b.database)).then_with(|| a.name.cmp(&b.name))
-    });
-    files.truncate(MAX_DISPLAY_FILES);
-    files
+        .collect()
 }
 
 #[cfg(test)]

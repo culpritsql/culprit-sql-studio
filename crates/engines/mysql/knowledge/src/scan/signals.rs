@@ -43,13 +43,17 @@ pub fn history_errors_sql(table: &str, digest_count: usize) -> String {
     )
 }
 
-pub const FILE_IO_SQL: &str =
-    "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name, COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps,
+/// The files that took longest, up to `limit`.
+pub fn file_io_sql(limit: usize) -> String {
+    format!(
+        "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name, COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps,
             SUM_NUMBER_OF_BYTES_READ AS read_bytes, COUNT_WRITE AS write_count, SUM_TIMER_WRITE AS write_ps,
             SUM_NUMBER_OF_BYTES_WRITE AS write_bytes
        FROM performance_schema.file_summary_by_instance
       WHERE COUNT_READ + COUNT_WRITE > 0
-      ORDER BY SUM_TIMER_READ + SUM_TIMER_WRITE DESC LIMIT 24";
+      ORDER BY SUM_TIMER_READ + SUM_TIMER_WRITE DESC LIMIT {limit}"
+    )
+}
 
 pub const SERVER_VARIABLE_NAMES: &[&str] = &["read_only", "thread_cache_size"];
 

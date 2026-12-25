@@ -10,13 +10,14 @@ use crate::reads::session::Value;
 use crate::scan::{
     ScanOperations, ScanOriginals, needs_replica_privilege,
     signals::{
-        self as declared, FILE_IO_SQL, HISTORY_ERROR_TABLES, SERVER_VARIABLE_NAMES, TABLE_PARTITIONS_SQL,
-        TABLE_TRIGGERS_SQL, UNENCRYPTED_TCP_SESSIONS_SQL,
+        self as declared, HISTORY_ERROR_TABLES, SERVER_VARIABLE_NAMES, TABLE_PARTITIONS_SQL, TABLE_TRIGGERS_SQL,
+        UNENCRYPTED_TCP_SESSIONS_SQL,
     },
 };
 use culprit_model::{
-    Coverage, Result, SnapshotBaseFields,
+    Bounded, Coverage, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat},
+    limits::MAX_RESULT_ROWS,
     resources::FileIo,
     workload::{QueryStat, Workload},
 };
@@ -77,9 +78,9 @@ pub async fn collect(
     }
     attach_table_metadata(conn, &probe.database, &mut base.tables, &mut coverage).await;
     if probe.performance_schema
-        && let Some(files) = coverage.read(&sources::FILE_LATENCY, files(conn).await)
+        && let Some(files) = coverage.read_bounded(&sources::FILE_LATENCY, files(conn).await)
     {
-        base.pressure.get_or_insert_default().files = files;
+        base.pressure.get_or_insert_default().keep_files(files);
     }
     let unencrypted_sessions = if probe.performance_schema {
         let sessions = unencrypted_tcp_sessions(conn, &probe.database).await;
@@ -144,9 +145,10 @@ async fn attach_errors(
     Ok(())
 }
 
-async fn files(conn: &mut impl crate::reads::session::QueryRead) -> culprit_model::Result<Vec<FileIo>> {
-    let rows = query(conn, FILE_IO_SQL).await?;
-    Ok(declared::decode_file_io(&rows))
+/// Every file, as far as one read can carry them.
+async fn files(conn: &mut impl crate::reads::session::QueryRead) -> culprit_model::Result<Bounded<FileIo>> {
+    let rows = query(conn, &declared::file_io_sql(MAX_RESULT_ROWS)).await?;
+    Ok(Bounded::of(declared::decode_file_io(&rows), MAX_RESULT_ROWS - 1))
 }
 
 async fn server_variables(
@@ -203,6 +205,27 @@ mod tests {
     use crate::reads::testing::{Read, complete};
     use culprit_model::coverage::{SourceState, source_outcome};
     use culprit_protocol::CollectionStop;
+
+    #[test]
+    fn every_file_is_read_and_a_server_with_more_than_one_read_can_carry_says_so() {
+        let row = |at: usize| {
+            crate::reads::session::Rec::from_values(vec![
+                ("file_name", Value::Bytes(format!("./shop/orders{at}.ibd").into_bytes())),
+                ("event_name", Value::Bytes(b"wait/io/file/innodb/innodb_data_file".to_vec())),
+                ("read_count", Value::UInt(10)),
+                ("read_ps", Value::UInt(1_000_000_000)),
+            ])
+        };
+        let read = |rows: usize| {
+            let mut session = Read::with(vec![Ok((0..rows).map(row).collect())]);
+            let read = complete(files(&mut session)).unwrap().into_parts();
+            assert!(session.queries[0].0.ends_with("LIMIT 10000"), "{}", session.queries[0].0);
+            (read.0.len(), read.1)
+        };
+        assert_eq!(read(30), (30, false));
+        assert_eq!(read(9_999), (9_999, false));
+        assert_eq!(read(10_000), (9_999, true));
+    }
 
     #[test]
     fn unread_triggers_and_partitions_are_recorded_apart() {

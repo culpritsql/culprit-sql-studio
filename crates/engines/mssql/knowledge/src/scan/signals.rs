@@ -93,7 +93,7 @@ pub async fn collect(
         let files =
             files(sessions, azure).await.map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
-            counters.base.files = files;
+            counters.base.keep_files(files);
         }
     }
     let replication = crate::scan::areas::replication::collect(sessions, probe, settings, pressure).await;

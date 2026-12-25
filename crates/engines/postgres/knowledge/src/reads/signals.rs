@@ -60,7 +60,7 @@ pub async fn collect(
     }
     let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
-        pressure.base.files = files;
+        pressure.base.keep_files(files);
     }
     let replication = crate::PostgresRead::Replication.source();
     if probe.version_num >= 100_000

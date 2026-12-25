@@ -80,6 +80,7 @@ impl ScanFixture {
                 signals: Vec::new(),
                 oldest_transaction: None,
                 files: Vec::new(),
+                unlisted_files: Vec::new(),
                 replicas: Vec::new(),
                 cpus: None,
                 numa_nodes: None,

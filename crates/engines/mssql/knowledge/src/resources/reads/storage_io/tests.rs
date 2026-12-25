@@ -332,3 +332,11 @@ async fn inconsistent_native_context_or_unqualified_special_rows_are_source_fail
         assert_eq!(reader.calls.len(), 1, "invalid metadata cannot start a broadened fallback read");
     }
 }
+
+/// The scan picks the files that it lists, after all of them were added up.
+#[tokio::test]
+async fn a_scan_gets_every_file_that_was_used() {
+    let rows = (0..30).map(|at| replace(&row(), &[("file_id", Val::Int(at + 1))])).collect();
+    let counters = read(&mut FakeRead::new(vec![Ok(rows)]), Selection::Database, 500).await.unwrap();
+    assert_eq!(display(&counters).len(), 30);
+}

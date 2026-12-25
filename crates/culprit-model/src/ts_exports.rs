@@ -145,6 +145,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::FileScope::export(&config)?;
     crate::resources::FileWriteOperation::export(&config)?;
     crate::resources::FileIoContext::export(&config)?;
+    crate::resources::UnlistedFiles::export(&config)?;
     crate::resources::IoAccounting::export(&config)?;
     crate::resources::CountBaseline::export(&config)?;
     crate::resources::SizeBaseline::export(&config)?;

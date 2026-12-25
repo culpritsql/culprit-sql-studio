@@ -17,6 +17,7 @@ import type { RetentionSnapshot } from "./RetentionSnapshot";
 import type { SessionNativeContext } from "./SessionNativeContext";
 import type { Signal } from "./Signal";
 import type { StatementGrantSnapshot } from "./StatementGrantSnapshot";
+import type { UnlistedFiles } from "./UnlistedFiles";
 import type { WaitCounterSnapshot } from "./WaitCounterSnapshot";
 
 /**
@@ -28,9 +29,13 @@ export type Pressure = {
  */
 uptime_hours: number | null, signals: Array<Signal>, oldest_transaction: OpenTransaction | null, 
 /**
- * Read and write latency per database file (or kind of I/O), since startup.
+ * Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
  */
 files: Array<FileIo>, 
+/**
+ * The other files that were read, added up. An average over all files needs them.
+ */
+unlisted_files?: Array<UnlistedFiles>, 
 /**
  * Replicas and replication slots, and how far behind they are.
  */
