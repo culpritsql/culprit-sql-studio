@@ -32,6 +32,7 @@ pub(super) fn binding() -> QueryHelperBinding {
             analyzer: ComponentVersion::package("culprit-checks", "1", Some("build-1")),
             rules_version: "rules-2".into(),
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: vec![culprit_model::CheckId::parse("slower").unwrap()],
         },
         &contract,
         &"b".repeat(64),

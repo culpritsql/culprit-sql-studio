@@ -90,6 +90,15 @@ pub fn is_builtin_check_id(id: &str) -> bool {
     BUILTIN_CHECK_IDS.contains(id)
 }
 
+/// The checks whose findings say that a query runs slower than before, or than its other runs.
+pub fn regression_checks() -> Vec<culprit_model::CheckId> {
+    let declared = checks::builtins().map(|check| check.declaration());
+    declared
+        .filter(|check| check.refine_role.is_some_and(culprit_model::finding::FindingRole::compares_runs))
+        .map(|check| check.id.clone())
+        .collect()
+}
+
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Pipeline {
     let engines = culprit_model::CheckEngines::Admitted(roster);
     extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))

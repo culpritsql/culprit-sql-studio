@@ -38,6 +38,7 @@ async fn install(server: &Server, catalog: &SchemaCatalog, read: &IntervalRead, 
         analyzer: output.description.analyzer.clone(),
         rules_version: output.description.rules_version.clone(),
         history_from: "2019-01-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
     };
     let records = output.into_records().collect();
     let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);

@@ -83,6 +83,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         analyzer: ComponentVersion::package("culprit-checks", "0.5.6", Some("6809956f")),
         rules_version: "/retained-diagnosis-13".into(),
         history_from: "2026-11-01T00:00:00Z".into(),
+        regression_checks: culprit_core::analysis::regression_checks(),
     };
     let adx_schema = culprit_store_adx::catalog::SchemaCatalog::new().unwrap();
     let ch_schema = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
@@ -126,6 +127,18 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         }
         assert!(script.contains("PublicationTimeKnown"));
         assert!(!script.contains("avg_cpu_percent >"), "warehouse helpers must not duplicate threshold detectors");
+    }
+
+    // The view of slower queries takes its checks from the list of checks, so a renamed one can't leave it empty.
+    let checks = culprit_core::analysis::regression_checks();
+    assert_eq!(checks, ["plan-regression", "regression", "unstable-query"]);
+    assert!(checks.iter().all(|check| culprit_core::analysis::is_builtin_check_id(check.as_str())));
+    let listed = |quote: char| checks.iter().map(|id| format!("{quote}{id}{quote}")).collect::<Vec<_>>().join(",");
+    for (script, selected) in
+        [(&adx.script, format!("CheckId in ({})", listed('"'))), (&ch.script, format!("CheckId IN ({})", listed('\'')))]
+    {
+        assert_eq!(script.to_lowercase().matches("checkid in (").count(), 1);
+        assert!(script.contains(&selected), "{selected}");
     }
 
     for (store, pack) in [("adx", &adx.operator), ("clickhouse", &ch.operator)] {

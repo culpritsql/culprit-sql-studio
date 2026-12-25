@@ -19,6 +19,7 @@ fn binding(range: &CommittedRange, analyzer: culprit_model::ComponentVersion, ru
             analyzer,
             rules_version: rules,
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         },
         &range.manifest().contract,
         range.store_id(),

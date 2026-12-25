@@ -191,7 +191,7 @@ WITH Marks AS (
 SELECT F.*,ifNull(M.ProximityMarks,emptyArrayString()) AS ProximityMarks,toBool(0) AS ProximityProof
 FROM $NFindings(resource={resource:String},from={from:DateTime64(9, 'UTC')},until={until:DateTime64(9, 'UTC')},asof={asof:DateTime64(9, 'UTC')}) AS F
 ALL LEFT JOIN Marks AS M ON F.ConnectionAlias=M.ConnectionAlias
-WHERE F.CheckId IN ('query-regression','plan-change','unstable-query') AND F.Actionability IN ('needs-attention','optional-improvement') AND NOT F.Inactive AND F.InputReadComplete AND JSONExtractString(F.OutputCoverage,'findings','state')='evaluated';
+WHERE F.CheckId IN ($REGRESSION_CHECKS) AND F.Actionability IN ('needs-attention','optional-improvement') AND NOT F.Inactive AND F.InputReadComplete AND JSONExtractString(F.OutputCoverage,'findings','state')='evaluated';
 
 CREATE OR REPLACE VIEW $NNewRegressionsDuring SQL SECURITY INVOKER AS
 SELECT *,toBool(0) AS PublicationTimeKnown FROM $NNewRegressions(resource={resource:String},from={window_from:DateTime64(9, 'UTC')},until={window_until:DateTime64(9, 'UTC')},asof=now64(9,'UTC'));

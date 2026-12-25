@@ -281,7 +281,7 @@ let Marks=$NChanges(resource,window_from,window_until,asof)
     | where ChangeKind in ("mark","index","setting","code","version")
     | summarize ProximityMarks=make_set(strcat(ChangeKind,": ",Title),8) by ConnectionAlias;
 $NFindings(resource,window_from,window_until,asof)
-| where CheckId in ("query-regression","plan-change","unstable-query") and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
+| where CheckId in ($REGRESSION_CHECKS) and Actionability in ("needs-attention","optional-improvement") and not(Inactive) and InputReadComplete and tostring(OutputCoverage.findings.state) == "evaluated"
 | join kind=leftouter Marks on ConnectionAlias
 | extend ProximityMarks=coalesce(ProximityMarks,dynamic([])),ProximityProof=false
 }

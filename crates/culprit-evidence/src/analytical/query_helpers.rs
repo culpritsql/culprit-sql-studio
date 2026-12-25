@@ -1,8 +1,8 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
 use crate::delivery::contract::Contract;
-use culprit_model::ComponentVersion;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::{CheckId, ComponentVersion};
 use culprit_model::{Result, valid_digest};
 use serde::{Deserialize, Serialize};
 pub mod operators;
@@ -15,6 +15,8 @@ pub struct QueryHelperPolicy {
     pub rules_version: String,
     /// Earliest retained publication admitted by these helpers, not a claim of complete native history.
     pub history_from: String,
+    /// The checks that the helpers for regressions select. The host takes them from its list of checks.
+    pub regression_checks: Vec<CheckId>,
 }
 impl QueryHelperPolicy {
     pub fn validate(&self) -> Result<()> {
@@ -28,6 +30,7 @@ impl QueryHelperPolicy {
             || self.analyzer.revision.as_deref().is_some_and(|revision| !label(revision))
             || !label(&self.rules_version)
             || !utc(&self.history_from)
+            || self.regression_checks.is_empty()
         {
             return Err(locate_error!(invalid()));
         }
@@ -74,6 +77,10 @@ pub struct QueryHelperAssets {
 pub struct QueryExample {
     pub name: &'static str,
     pub query: String,
+}
+/// The IDs as the values of a store's `in (...)`. `quoted` writes one text as the store does.
+pub fn listed(checks: &[CheckId], quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    Ok(checks.iter().map(|check| quoted(check.as_str())).collect::<Result<Vec<_>>>()?.join(","))
 }
 /// Substitute only markers in the original asset. Quoted policy text is never scanned for another marker.
 pub fn render_friendly_query(template: &str, values: &[(&str, String)]) -> Result<String> {

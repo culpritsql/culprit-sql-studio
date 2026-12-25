@@ -7,6 +7,7 @@ fn binding() -> QueryHelperBinding {
             analyzer: ComponentVersion::package("checks", "1", None),
             rules_version: "rules-1".into(),
             history_from: "2026-11-01T00:00:00Z".into(),
+            regression_checks: vec![culprit_model::CheckId::parse("slower").unwrap()],
         },
         &contract,
         &"b".repeat(64),

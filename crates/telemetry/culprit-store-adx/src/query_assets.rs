@@ -1,7 +1,7 @@
 //! Offline namespace-bound helpers consume published Gold; no KQL detector or native current-state inference.
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
-    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
+    query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query},
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
 use culprit_model::Result;
@@ -50,6 +50,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             ("$HEADER_ANALYZER_MATCH", analyzer("Header.analyzer")?),
             ("$ANALYZER_MATCH", analyzer("Analyzer")?),
             ("$RULES", string(&binding.policy.rules_version)?),
+            ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, string)?),
         ],
     )?;
     commands.extend(split(&text));

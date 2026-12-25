@@ -58,6 +58,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
             analyzer: output.description.analyzer.clone(),
             rules_version: output.description.rules_version.clone(),
             history_from: "2019-01-01T00:00:00Z".into(),
+            regression_checks: culprit_core::analysis::regression_checks(),
         },
         &first.range.manifest().contract,
         first.range.store_id(),

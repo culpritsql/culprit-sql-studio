@@ -5,6 +5,7 @@ fn policy() -> QueryHelperPolicy {
         analyzer: ComponentVersion::package("culprit-checks", "1", None),
         rules_version: "rules-2".into(),
         history_from: "2026-11-01T00:00:00Z".into(),
+        regression_checks: vec![CheckId::parse("slower").unwrap()],
     }
 }
 #[test]
@@ -24,6 +25,9 @@ fn configured_names_and_clocks_cannot_become_query_text_or_an_invented_version_o
     assert!(p.validate().is_err());
     let mut p = policy();
     p.rules_version.clear();
+    assert!(p.validate().is_err());
+    let mut p = policy();
+    p.regression_checks.clear();
     assert!(p.validate().is_err());
     let mut p = policy();
     p.rules_version = "package/v10\"'\\r".into();

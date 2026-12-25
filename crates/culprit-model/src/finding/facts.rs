@@ -469,6 +469,36 @@ pub enum FindingRole {
     LockEscalations,
 }
 
+impl FindingRole {
+    /// Whether the finding compares a query with how it ran before, or with other runs of it.
+    pub fn compares_runs(self) -> bool {
+        match self {
+            Self::Regression | Self::PlanRegression | Self::UnstableQuery => true,
+            Self::HeavyQuery
+            | Self::ChattyQuery
+            | Self::ParameterSensitive
+            | Self::LockTime
+            | Self::FilteredScan
+            | Self::MissingIndex
+            | Self::UnindexedForeignKey
+            | Self::MissingHistogram
+            | Self::StaleStats
+            | Self::TuningAdvice
+            | Self::PlanInsights
+            | Self::CompilePressure
+            | Self::HeldCleanup
+            | Self::ReplicaLag
+            | Self::TableBloat
+            | Self::LogVolume
+            | Self::TierLimit
+            | Self::ScanHeavy
+            | Self::HeapTable
+            | Self::OverIndexed
+            | Self::LockEscalations => false,
+        }
+    }
+}
+
 /// Typed action class of a finding's `fix.sql`.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
