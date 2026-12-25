@@ -146,7 +146,7 @@ pub struct FamilyMember {
     /// The procedure, function or trigger that has it.
     pub object: Option<String>,
     pub plans: Vec<NativePlanIdentity>,
-    pub periods: Vec<FamilyPeriod>,
+    pub periods: Vec<RecordedPeriod>,
 }
 
 /// The queries of the family that aren't listed.
@@ -155,13 +155,13 @@ pub struct FamilyMember {
 #[engine_owners(api = crate)]
 pub struct OmittedMembers {
     pub members: u32,
-    pub periods: Vec<FamilyPeriod>,
+    pub periods: Vec<RecordedPeriod>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
-pub struct FamilyPeriod {
+pub struct RecordedPeriod {
     /// The source's own interval, so the same hour never counts twice.
     pub interval: TelemetryInterval,
     pub work: RecordedWork,
@@ -195,7 +195,7 @@ impl StatementFamily {
     }
 }
 
-fn valid_periods(periods: &[FamilyPeriod]) -> bool {
+fn valid_periods(periods: &[RecordedPeriod]) -> bool {
     let mut intervals = BTreeSet::new();
     (1..=MAX_FAMILY_PERIODS).contains(&periods.len())
         && periods.iter().all(|period| intervals.insert(&period.interval.native_id) && period.work.is_valid())

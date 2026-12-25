@@ -8,7 +8,7 @@ use culprit_model::{
     TelemetryInterval,
     plan::digest,
     workload::family::{
-        FamilyBasis, FamilyMember, FamilyPeriod, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedQuery, RecordedWork,
+        FamilyBasis, FamilyMember, MAX_FAMILY_MEMBERS, OmittedMembers, RecordedPeriod, RecordedQuery, RecordedWork,
         StatementFamily,
     },
 };
@@ -86,7 +86,7 @@ fn family(
     for (difference, value) in records.iter().flat_map(|record| &record.identity.told_apart_by) {
         recorded.entry(*difference).or_default().insert(value);
     }
-    let period = |work| FamilyPeriod { interval: interval.clone(), work };
+    let period = |work| RecordedPeriod { interval: interval.clone(), work };
     let rest = records.split_off(records.len().min(MAX_FAMILY_MEMBERS));
     let omitted = (!rest.is_empty()).then(|| {
         let mut sum = RecordedWork::nothing();
