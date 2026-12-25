@@ -44,6 +44,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         self.connections().route_revision(connection).map(Some)
     }
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        Ok(Some(self.store.get(connection)?.id))
+    }
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.connections().telemetry_recipes(connection)
     }

@@ -430,6 +430,7 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
         DiagnosticAnalysisIssue::BudgetExhausted => "budget",
         DiagnosticAnalysisIssue::Unsupported => "unsupported",
         DiagnosticAnalysisIssue::EvidenceUnavailable => "evidence",
+        DiagnosticAnalysisIssue::ConnectionUnproven => "unproven",
         DiagnosticAnalysisIssue::Interrupted => "interrupted",
         DiagnosticAnalysisIssue::Capacity => "capacity",
     };

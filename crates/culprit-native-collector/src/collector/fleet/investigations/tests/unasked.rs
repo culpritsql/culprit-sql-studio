@@ -90,6 +90,27 @@ async fn an_incident_is_written_once_for_a_poll_whatever_the_search_for_its_ques
     }
 }
 
+/// The queue refuses a read about an original that another connection recorded, or that came back from the archive after
+/// a lost disk. So nobody tries, and the incident says why once.
+#[tokio::test]
+async fn a_question_whose_connection_nothing_proves_is_never_sent_and_says_so_once() {
+    use DiagnosticAnalysisIssue::{ConnectionUnproven, Queued};
+    let mut runtime = Runtime::new().await;
+    runtime.fixture.backend.saved_connection = Some("another");
+    let (before, calls) = (runtime.written().await, runtime.native_calls());
+    for _ in 0..5 {
+        assert!(!runtime.enroll().await);
+        assert_eq!(runtime.only_issue().await, Some(ConnectionUnproven));
+        assert_eq!(runtime.written().await, before + 1);
+    }
+    assert_eq!(runtime.native_calls(), calls);
+    assert!(runtime.fixture.journal.focused_intents().await.unwrap().is_empty());
+
+    runtime.fixture.backend.saved_connection = Some("saved-source");
+    assert!(runtime.enroll().await);
+    assert_eq!(runtime.only_issue().await, Some(Queued));
+}
+
 fn server(name: &str, start: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {

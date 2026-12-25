@@ -31,6 +31,7 @@ impl DiagnosticAnalysisIssue {
             | Self::BudgetExhausted
             | Self::Unsupported
             | Self::EvidenceUnavailable
+            | Self::ConnectionUnproven
             | Self::Interrupted
             | Self::Capacity => false,
         }
@@ -48,6 +49,7 @@ impl DiagnosticAnalysisIssue {
             | Self::SourceChanged
             | Self::Unsupported
             | Self::EvidenceUnavailable
+            | Self::ConnectionUnproven
             | Self::Capacity => true,
             Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),
             Self::Queued

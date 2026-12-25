@@ -156,6 +156,9 @@ impl Simulated for Shard {
 
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Shard {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     fn validate_target(&self, _: &str) -> Result<()> {
         Ok(())
     }

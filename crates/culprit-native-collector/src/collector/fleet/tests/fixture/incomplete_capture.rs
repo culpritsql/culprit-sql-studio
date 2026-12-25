@@ -81,6 +81,9 @@ impl CaptureSource<BuiltinCaptureFiles> for Reader {
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
         culprit_protocol::lost_read::ReadEnd::Ended
     }

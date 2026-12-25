@@ -294,6 +294,12 @@ fn a_question_that_nobody_asked_says_why_in_plain_words() {
             Issue::EvidenceUnavailable,
             "The original sample that this question needs was no longer stored or could not be read.",
         ),
+        (
+            Issue::ConnectionUnproven,
+            "This question was not asked. Nothing on the collector's own disk shows that this connection recorded the \
+             original sample, as after the loss of that disk. The collector asks as soon as a new poll sees the same \
+             again.",
+        ),
     ];
     for (issue, sentence) in sentences {
         assert_eq!(issue_message(&issue).render(), sentence);

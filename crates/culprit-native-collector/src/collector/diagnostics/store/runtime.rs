@@ -232,6 +232,17 @@ impl Outbox {
             .await
     }
 
+    /// Whether a read of this saved connection may ask about the originals of the request. See
+    /// [`crate::collector::outbox::CaptureStore::recorded_by`].
+    pub(crate) async fn recorded_by(&self, request: &CollectionRequest, saved_id: &str) -> Result<bool> {
+        self.files
+            .run(|| {
+                let (request, saved_id) = (request.clone(), saved_id.to_owned());
+                move |files| files.recorded_by(&request, &saved_id)
+            })
+            .await
+    }
+
     /// Select an authenticated positive native row; an empty shared baseline cannot establish owner evidence.
     pub async fn diagnostic_owner(
         &self,

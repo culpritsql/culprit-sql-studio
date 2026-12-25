@@ -190,6 +190,8 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) cancel: Option<CancellationToken>,
     pub(in crate::collector::fleet::investigations) changed: AtomicBool,
     pub(in crate::collector::fleet::investigations) route_error: Option<culprit_model::Error>,
+    /// The identity of the saved connection. Every poll is sealed with "saved-source".
+    pub(in crate::collector::fleet::investigations) saved_connection: Option<&'static str>,
     pub(in crate::collector::fleet::investigations) preflight_error: Option<culprit_model::Error>,
     pub(in crate::collector::fleet::investigations) activity: Frame,
     pub(in crate::collector::fleet::investigations) shared: Option<Frame>,
@@ -216,6 +218,9 @@ impl Backend {
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(self.saved_connection.map(str::to_owned))
+    }
     async fn check_lost_read(&self, _: &str) -> culprit_protocol::lost_read::ReadEnd {
         culprit_protocol::lost_read::ReadEnd::Ended
     }
@@ -801,6 +806,7 @@ impl Harness {
                 cancel: None,
                 changed: AtomicBool::new(false),
                 route_error: None,
+                saved_connection: None,
                 preflight_error: None,
                 activity,
                 shared,

@@ -2108,10 +2108,11 @@ share the existing resource budget and scheduler; adding a question does not gra
 allowance. Planning resumes within an incident when its per-pass work limit is reached.
 
 An open question that nobody can ask says why in its incident: its cost isn't approved, no recipe asks it, the settings
-changed, its original sample is lost, or the server refused it. The reason stays through later polls until the question
-can be asked, and then the incident says that it waits for its turn. After a restart of the server, or when the
-connection of an incident leads to another server and no other saved connection leads back to the first one, the
-incident says that its server no longer answers there. The collector doesn't ask the other server.
+changed, its original sample is lost, nothing on the collector's disk proves which connection recorded that sample, or
+the server refused it. The reason stays through later polls until the question can be asked, and then the incident says
+that it waits for its turn. After a restart of the server, or when the connection of an incident leads to another server
+and no other saved connection leads back to the first one, the incident says that its server no longer answers there.
+The collector doesn't ask the other server.
 
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned
 original. A token missing from the original remains missing. The native reader still checks the original request
@@ -2680,8 +2681,9 @@ it is about half full.
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
 verify the connection and the exact archived capture before a follow-up. If the journal is lost,
-recovery can restore the evidence, but it cannot grant permission to run that follow-up. The service
-reports unavailable evidence for that question and continues monitoring other databases.
+recovery can restore the evidence, but it cannot grant permission to run that follow-up. The incident says once that
+the proof of the connection is missing, and nobody tries to ask. When a later poll sees the same again, its sample has
+the proof, and the collector asks about that one.
 
 Incomplete captures do not advance native coverage. The archive gets a record of each failed read, together with what
 the read had fetched until then. After that the attempt leaves the outbox and its slot is free. Two kinds of capture stay

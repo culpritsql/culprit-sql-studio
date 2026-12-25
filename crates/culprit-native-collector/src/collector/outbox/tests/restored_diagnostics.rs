@@ -346,6 +346,49 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     assert!(resumed.diagnostic_evidence_for_saved(&reference, route.id).await.is_err());
 }
 
+/// The collector's own disk knows which connection recorded an original. The archive has the original and not that, so
+/// after a lost disk nobody may ask a server about it.
+#[tokio::test]
+async fn a_read_about_an_original_needs_the_proof_that_only_the_own_disk_has() {
+    use crate::collector::outbox::CaptureRoute;
+    let root = tempfile::tempdir().unwrap();
+    let (store, owner, contract, mut kept) = super::eviction::remote_box(root.path()).await;
+    let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
+    let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
+    let seen = Some(observation());
+    let native =
+        super::eviction::capture_activity(&mut kept, "2020-01-01T06:00:00Z", seen, partition, Some(route)).await;
+    archive_input_and_update(&mut kept, &store, &owner, &contract).await;
+    let archived = checkpoint(&store).await;
+    let [incident] = archived.checkpoint().episodes.as_slice() else { panic!("the poll starts one incident") };
+    let (source, row) = kept.diagnostic_evidence(&incident.first).await.unwrap();
+    let TelemetryRecord::Activity(original) = &row.record else { panic!() };
+    let DiagnosticFocusPlan::Ready(focus) = incident.plan_focus(&source, original, &incident.first).unwrap() else {
+        panic!("the original says enough for a question")
+    };
+    let selection = focus.activity_selection().unwrap();
+    let subject = culprit_protocol::CollectionSubject::Database;
+    let about = CollectionRequest { subject, selection, budget: Default::default() };
+
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut lost =
+        Outbox::create_remote(admission, &root.path().join("new"), OutboxLimits::default(), store.id()).unwrap();
+    lost.recover().await.unwrap();
+    let range = store.capture_manifest(&native.capture).await.unwrap();
+    let recovered = load_diagnostic_input(&store, &range.range_id).await.unwrap();
+    lost.cache_diagnostic_evidence("fixture", recovered).await.unwrap();
+    lost.begin_remote_epoch(&owner, 1).await.unwrap();
+
+    for (outbox, proven) in [(&mut kept, true), (&mut lost, false)] {
+        assert!(outbox.diagnostic_evidence(&incident.first).await.is_ok(), "both have the original itself");
+        assert_eq!(outbox.recorded_by(&about, route.id).await.unwrap(), proven);
+        assert!(!outbox.recorded_by(&about, "another").await.unwrap());
+        let refused = outbox.reserve_saved("fixture", &about, route).await.err();
+        let missing = culprit_model::error_detail::OutboxProblem::MissingCapture;
+        assert_eq!(refused.as_ref().map(kind), (!proven).then_some(missing), "{refused:?}");
+    }
+}
+
 /// The diagnosis takes a slot of its own. A read that took it would leave the queue full of captures that nothing
 /// can finish.
 #[tokio::test]

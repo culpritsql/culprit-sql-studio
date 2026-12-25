@@ -37,6 +37,9 @@ struct Busy<'a> {
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        self.source.saved_connection(connection)
+    }
     fn validate_target(&self, connection: &str) -> Result<()> {
         self.source.validate_target(connection)
     }

@@ -47,7 +47,8 @@ fn all() -> Vec<DiagnosticAnalysisIssue> {
             Issue::Refused { .. } => Issue::BudgetExhausted,
             Issue::BudgetExhausted => Issue::Unsupported,
             Issue::Unsupported => Issue::EvidenceUnavailable,
-            Issue::EvidenceUnavailable => Issue::Interrupted,
+            Issue::EvidenceUnavailable => Issue::ConnectionUnproven,
+            Issue::ConnectionUnproven => Issue::Interrupted,
             Issue::Interrupted => Issue::Capacity,
             Issue::Capacity => return None,
         })

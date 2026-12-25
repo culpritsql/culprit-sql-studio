@@ -651,10 +651,8 @@ impl Files {
             Some(binding)
                 if request.selection.requires_authenticated_parent() && !request.collection().is_local_output() =>
             {
+                self.require_recorded_by(request, &binding.id)?;
                 let parents = saved_binding::prerequisites(request);
-                for parent in &parents {
-                    self.require_parent_owner(parent, &binding.id)?;
-                }
                 saved_binding::intersection(Some(binding.clone()), self.inherited_binding(parents)?)
             }
             binding => binding.cloned(),

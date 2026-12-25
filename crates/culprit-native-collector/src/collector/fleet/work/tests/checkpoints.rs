@@ -140,6 +140,9 @@ struct RetiringSource<'a> {
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.source.check_lost_read(observation_id).await
     }

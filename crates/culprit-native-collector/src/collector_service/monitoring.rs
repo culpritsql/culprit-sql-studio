@@ -527,6 +527,12 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         }
         self.host.route_revision(connection)
     }
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>> {
+        if self.unusable.contains_key(connection) {
+            return Ok(None);
+        }
+        self.host.saved_connection(connection)
+    }
     fn investigation_budget(
         &self,
         connection: &str,

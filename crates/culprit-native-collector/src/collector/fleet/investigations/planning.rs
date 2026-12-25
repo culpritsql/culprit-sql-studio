@@ -584,6 +584,29 @@ impl EvidencePlanner<'_> {
         }
     }
 
+    /// Only the connection that recorded an original may ask about it. Without the proof the queue refuses the read, and
+    /// would refuse it every time.
+    async fn require_proof(
+        &self,
+        outbox: &Outbox,
+        target: &FleetTarget,
+        intent: &DiagnosticInvestigationIntent,
+    ) -> Planned<()> {
+        let Some(saved) = metadata(self.backend.saved_connection(&target.connection))?.flatten() else {
+            return Ok(());
+        };
+        let budget = intent.qualification.budget().clone();
+        let request = CollectionRequest { subject: intent.subject(), selection: intent.selection()?, budget };
+        match outbox.recorded_by(&request, &saved).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Unasked::Never(DiagnosticAnalysisIssue::ConnectionUnproven)),
+            Err(error) if evidence_unavailable(&error) => {
+                Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn question(
         &self,
         outbox: &mut Outbox,
@@ -631,7 +654,11 @@ impl EvidencePlanner<'_> {
         if !binding.matches_scope(intent.qualification.scope()) {
             return Err(Unasked::Never(SourceChanged));
         }
-        match self.journal.focused_stage(&intent.episode_stage_key()?).await? {
+        // Two files, so a slow disk needs no longer for both than for one.
+        let stage = intent.episode_stage_key()?;
+        let (stage, proof) =
+            tokio::join!(self.journal.focused_stage(&stage), self.require_proof(outbox, target, &intent));
+        match stage? {
             Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Err(Unasked::NotNow),
             // What the server refused may be asked again in the same words. The refusal itself decides when.
             Some(FocusedStage::Cancelled { key, refused: false }) if key == intent.key()? => {
@@ -642,6 +669,7 @@ impl EvidencePlanner<'_> {
         if self.round.stopped.is_cancelled() {
             return Err(Unasked::NotNow);
         }
+        proof?;
         let verified = verify_execution_admission(
             self.backend,
             outbox,

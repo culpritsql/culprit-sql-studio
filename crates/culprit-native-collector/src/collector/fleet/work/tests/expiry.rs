@@ -32,6 +32,9 @@ fn beginning(begins: impl Fn(DateTime<Utc>) -> DateTime<Utc> + Send + Sync + 'st
 
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Retaining {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn check_lost_read(&self, observation_id: &str) -> culprit_protocol::lost_read::ReadEnd {
         self.backend.check_lost_read(observation_id).await
     }

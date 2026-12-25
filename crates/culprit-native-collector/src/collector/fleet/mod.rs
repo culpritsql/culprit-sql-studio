@@ -112,6 +112,9 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
     fn route_revision(&self, _connection: &str) -> Result<Option<String>> {
         Ok(None)
     }
+    /// The identity of the saved connection behind this name, which every capture over it is sealed with. None only if
+    /// the host keeps no such identities.
+    fn saved_connection(&self, connection: &str) -> Result<Option<String>>;
     /// A host may retain the caller-selected ceiling for a separately admitted follow-up. The completed
     /// baseline's own source envelope stays unchanged. None preserves the existing explicit schedule limit.
     fn investigation_budget(

@@ -111,6 +111,9 @@ impl Backend {
 }
 #[async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for Backend {
+    fn saved_connection(&self, _: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     fn validate_target(&self, connection: &str) -> Result<()> {
         if self.wrong.lock().unwrap().contains(&connection) {
             return Err(culprit_model::Error::invalid(format!("{connection} is wrong")));
