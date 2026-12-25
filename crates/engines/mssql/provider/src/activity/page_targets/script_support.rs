@@ -285,34 +285,52 @@ pub fn holder_replies_of(task: NativeRow, owner: NativeRow) -> Vec<Reply> {
     wrap_azure_source(core)
 }
 
-pub fn writer_replies() -> Vec<Reply> {
+/// What a server answers when somebody asks which requests plan to write to a page. The last row is the request that
+/// waits for the page, and the others may write. A row without a session stands for a request that has ended. The plan
+/// of every other one inserts into the table of the page.
+pub fn writer_checks(rows: &[NativeRow], database: &str) -> Vec<Vec<NativeRow>> {
     const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
     let plan = format!(
-        "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[shop]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
+        "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
     );
+    let is_there = |row: &&NativeRow| !matches!(native(row, "session_id"), Val::Null);
+    let checks = rows.iter().enumerate().map(|(index, row)| participant_rec(index, row)).collect::<Vec<_>>();
+    let requests = rows.iter().zip(&checks).map(|(row, check)| merge_rec(row, check, &[])).collect();
+    let (waiter, candidates) = rows.split_last().unwrap();
+    if !is_there(&waiter) {
+        // Nobody asks for a plan when nobody waits any more.
+        return vec![requests];
+    }
+    let Val::Text(resource) = native(waiter, "wait_resource") else { panic!("{waiter:?}") };
+    let page = PageAddress::parse(resource).unwrap().page;
+    let payload = |ordinal: usize| {
+        NativeRow::of(&[
+            ("ordinal", Val::Int(ordinal as i64)),
+            ("statement_bytes", Val::Int((STATEMENT.encode_utf16().count() * 2) as i64)),
+            ("statement", Val::Text(STATEMENT.into())),
+            ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
+            ("plan", Val::Text(plan.clone())),
+            ("statement_changing", Val::Bool(false)),
+            ("plan_changing", Val::Bool(false)),
+            ("encrypted", Val::Bool(false)),
+        ])
+    };
+    let payloads = candidates.iter().enumerate().filter(|(_, row)| is_there(row)).map(|(ordinal, _)| payload(ordinal));
+    vec![
+        requests,
+        vec![healthy_resources_rec()],
+        payloads.collect(),
+        checks,
+        vec![healthy_resources_rec()],
+        vec![header(0, i64::from(page))],
+    ]
+}
+
+pub fn writer_replies() -> Vec<Reply> {
     let wait = page_wait(42, "PAGELATCH_EX", "7:1:4144");
-    let writer = activity_metadata(43);
     let mut core = successful_rec_replies(vec![wait.clone()]);
-    let healthy = core[3].clone();
-    let payload = NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("statement_bytes", Val::Int((STATEMENT.encode_utf16().count() * 2) as i64)),
-        ("statement", Val::Text(STATEMENT.into())),
-        ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
-        ("plan", Val::Text(plan)),
-        ("statement_changing", Val::Bool(false)),
-        ("plan_changing", Val::Bool(false)),
-        ("encrypted", Val::Bool(false)),
-    ]);
-    core.extend([
-        vec![merge_rec(&writer, &participant_rec(0, &writer), &[]), merge_rec(&wait, &participant_rec(1, &wait), &[])],
-        healthy.clone(),
-        vec![payload],
-        vec![participant_rec(0, &writer), participant_rec(1, &wait)],
-        healthy,
-        vec![header(0, 4144)],
-        vec![context()],
-    ]);
+    core.extend(writer_checks(&[activity_metadata(43), wait], "shop"));
+    core.push(vec![context()]);
     wrap_azure_source(core)
 }
 

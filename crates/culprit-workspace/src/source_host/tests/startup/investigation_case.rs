@@ -182,8 +182,16 @@ impl Case {
         let others = about.iter().map(|(session, rows)| (session, string(rows[0], "Title"))).collect::<Vec<_>>();
         assert!(others.is_empty(), "{others:?}");
         let beside = incidents(&delivered, STORE).into_iter().map(|(_, rows)| read(rows[0])).collect::<Vec<_>>();
-        for sentence in ["The current catalog mapped the page to dbo.orders", GENERAL_ANSWER] {
-            assert!(beside.iter().any(|text| text.contains(sentence)), "{beside:#?}");
+        // The request that waits wants to write to the page too, so it is one of those who may add to the wait.
+        let told = [
+            "The current catalog mapped the page to dbo.orders",
+            "The same original request had a selected native plan with a write operator for the mapped object or index. This \
+             is a candidate contributor, not proof that it held this page’s latch.",
+            "INSERT INTO dbo.orders(id) VALUES (?)",
+            GENERAL_ANSWER,
+        ];
+        for sentence in told {
+            assert!(beside.iter().any(|text| text.contains(sentence)), "nobody reads {sentence:?}: {beside:#?}");
         }
 
         let sorted = |mut recipes: Vec<&'static str>| {

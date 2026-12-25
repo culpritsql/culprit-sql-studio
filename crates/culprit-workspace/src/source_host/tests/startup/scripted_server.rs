@@ -237,6 +237,9 @@ impl Server {
             self.investigated.push((script.recipe, now));
             self.followup = (script.answers)(self, parameters, now).into();
         }
+        if sql.contains("/activity/row") && sql.contains("0 AS no_current_request") {
+            self.find_writers(parameters, now);
+        }
         if let Some(reply) = self.followup.pop_front() {
             if reply.is_err() {
                 // A refused statement ends its read.
@@ -290,6 +293,22 @@ impl Server {
                 focused
             }
             _ => panic!("nobody expected {sql}"),
+        }
+    }
+
+    /// The requests that may write to a page are those of the last poll. The reader asks in the middle of its question
+    /// about the page, so the answers about them come before the rest of that one.
+    fn find_writers(&mut self, parameters: &[SqlParameter], now: DateTime<Utc>) {
+        let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
+        let sessions = selected.split("session=\"").skip(1).map(|row| row.split('"').next().unwrap().parse().unwrap());
+        let ended = |session| {
+            let row = census_row(session, Some(0), "Running");
+            NativeRow::of(&row.columns().map(|(name, _)| (name, Val::Null)).collect::<Vec<_>>())
+        };
+        let requests = sessions.map(|session| self.found(session, now).unwrap_or_else(|| ended(session)));
+        let requests = requests.collect::<Vec<_>>();
+        for reply in page_targets::writer_checks(&requests, &self.database).into_iter().rev() {
+            self.followup.push_front(Ok(reply));
         }
     }
 
