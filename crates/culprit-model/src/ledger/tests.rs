@@ -33,7 +33,7 @@ fn a_month_has_all_hours_of_its_days() {
 
 #[test]
 fn the_hours_of_a_day_are_counted_once() {
-    assert_eq!(UtcDay(-1).hours().map(UtcHour::in_day).last(), Some((UtcDay(-1), 23)));
+    assert_eq!(UtcDay(-1).hours().map(UtcHour::in_day).next_back(), Some((UtcDay(-1), 23)));
     assert_eq!((UtcDay(3).hours().count(), UtcDay(3).earlier(2)), (24, UtcDay(1)));
     let of = |hours: &[u32]| {
         let mut read = HoursOfDay::default();

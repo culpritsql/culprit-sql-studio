@@ -34,6 +34,7 @@ pub trait SharedReadAuthority: Sized + PartialEq {
 #[serde(tag = "kind", content = "scope", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[expect(clippy::large_enum_variant, reason = "a request holds it in a box")]
 pub enum SourceReadExecutionScope<Shared> {
     Local(LocalResourceReadScope),
     Shared(Shared),
