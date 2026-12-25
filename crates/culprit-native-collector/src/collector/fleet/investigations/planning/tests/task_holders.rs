@@ -68,21 +68,18 @@ async fn missing_original_task_page_never_chooses_a_current_actor_or_opens_a_sou
         population_frames: BTreeMap::new(),
         execution_owners: BTreeMap::new(),
     };
-    assert!(
-        evidence
-            .focus(
-                &mut harness.outbox,
-                &harness.inventory.targets[0],
-                &episode,
-                harness.bindings.get("target").unwrap(),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
-                ))),
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let focus = evidence
+        .focus(
+            &mut harness.outbox,
+            &harness.inventory.targets[0],
+            &episode,
+            harness.bindings.get("target").unwrap(),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
+            ))),
+        )
+        .await;
+    assert!(matches!(focus, Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))));
     assert_eq!(harness.backend.calls.opened.load(Ordering::SeqCst), 0);
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0);
 }

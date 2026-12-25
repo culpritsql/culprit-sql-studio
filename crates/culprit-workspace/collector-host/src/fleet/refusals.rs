@@ -16,6 +16,7 @@ pub fn may_ask_again(issue: &DiagnosticAnalysisIssue) -> bool {
         }
         Issue::Queued
         | Issue::NoGapBetweenPolls
+        | Issue::NotPlanned { .. }
         | Issue::CostUnqualified
         | Issue::PolicyChanged
         | Issue::MissingNativeIdentity { .. }

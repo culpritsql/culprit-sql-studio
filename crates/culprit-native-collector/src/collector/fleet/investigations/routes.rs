@@ -189,6 +189,13 @@ impl RouteBindings {
         })
     }
 
+    /// Whether a poll found this server behind one of the saved connections.
+    pub(super) fn leads_to(&self, server: &SourcePartition) -> bool {
+        self.routes
+            .values()
+            .any(|binding| binding.source.diagnostic_scope().is_ok_and(|current| current.partition.same_member(server)))
+    }
+
     /// Whether this server refused the same follow-up the last time that it was asked.
     pub(super) fn was_refused(&self, job: &FocusedJob) -> bool {
         self.get(&job.target).is_some_and(|binding| self.refusals.has(&job.family, &binding.revision))

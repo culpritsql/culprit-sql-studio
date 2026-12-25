@@ -2,7 +2,7 @@
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 mod original_history;
 mod planning;
-pub(crate) use planning::continuation_due;
+pub(crate) use planning::{continuation_due, outlasts_polls};
 mod pages;
 mod source_reads;
 pub(crate) mod store;
@@ -10,7 +10,7 @@ use store::HistoryStep;
 mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
-pub(crate) use transition::{defer_question, record_investigation, set_source_read_issue};
+pub(crate) use transition::{defer_question, leave_unasked, record_investigation};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support;

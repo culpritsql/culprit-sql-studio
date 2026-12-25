@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use crate::collector::fleet::investigations::evidence::resolve_optional_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::error_detail::DeliveryProblem;

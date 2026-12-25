@@ -424,6 +424,9 @@ async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject
     let open = working_episode(&runtime).await;
     let question = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
     let focus = open.source_reads.get(question).unwrap().focus.clone();
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    let holds = |checkpoint: &&DiagnosticCheckpoint| checkpoint.episodes.iter().any(|episode| episode.id == open.id);
+    let sample = page.checkpoints.iter().find(holds).unwrap().input.clone();
 
     let mut ready = super::recovery::commit_ready(&runtime, &store, &owner, &contract).await;
     let closed = ready.pop().unwrap();
@@ -433,10 +436,11 @@ async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject
     }
     // Both wait on one first-in, first-out lock, so the acknowledgement runs as soon as the update releases it.
     let (updated, archived) = tokio::join!(
-        crate::collector::diagnostics::set_source_read_issue(
+        crate::collector::diagnostics::leave_unasked(
             &mut runtime.fixture.outbox,
-            &focus,
-            &open.id,
+            &sample,
+            &open,
+            Some(&focus),
             culprit_protocol::collector_fleet::DiagnosticAnalysisIssue::SourceChanged,
         ),
         delivery.mark_archived(&closed)

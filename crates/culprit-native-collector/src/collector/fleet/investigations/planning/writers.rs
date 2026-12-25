@@ -3,7 +3,7 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::{DiagnosticEvidenceRef, collector_diagnostics::PairedFocusRequirement};
+use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn focus(
@@ -13,7 +13,7 @@ impl EvidencePlanner<'_> {
         episode: &DiagnosticEpisode,
         binding: &RouteBinding,
         question: EpisodeQuestion<'_>,
-    ) -> Result<Option<Box<DiagnosticFocus>>> {
+    ) -> Planned<Box<DiagnosticFocus>> {
         if let EpisodeQuestion::Followup(stage) = question {
             return self.source_read(outbox, target, episode, binding, stage).await;
         }
@@ -33,19 +33,17 @@ impl EvidencePlanner<'_> {
         }
         let recorded = episode.signal.recorded_execution_selector() == Some(selector);
         let reference = if recorded { &episode.first } else { &episode.latest };
-        let Some((source, row)) =
-            resolve_optional_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await?
-        else {
-            return Ok(None);
-        };
+        let (source, row) = self.original(outbox, target, reference).await?;
         if recorded {
-            return Ok(RecordedExecutionFocus::from_record(&source, &row, reference)
-                .map(|focus| Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) })));
+            // The log names no execution that this server could be asked about.
+            let focus = RecordedExecutionFocus::from_record(&source, &row, reference)
+                .ok_or(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))?;
+            return Ok(Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) }));
         }
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
         };
-        Ok(ready(episode.plan_focus(&source, original, reference)?))
+        ready(episode.plan_focus(&source, original, reference)?)
     }
 
     async fn focused_followup(
@@ -54,36 +52,27 @@ impl EvidencePlanner<'_> {
         target: &FleetTarget,
         episode: &DiagnosticEpisode,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<Box<DiagnosticFocus>>> {
-        let Some((source, row)) =
-            resolve_optional_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await?
-        else {
-            return Ok(None);
-        };
+    ) -> Planned<Box<DiagnosticFocus>> {
+        let (source, row) = self.original(outbox, target, reference).await?;
         let Some(original) = source.focused_wait_participant() else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
         };
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.
-        if resolve_optional_evidence(outbox, &target.connection, &original.parent, self.recovery, self.cancellation)
-            .await?
-            .is_none()
-            || self.cancellation.is_cancelled()
-        {
-            return Ok(None);
-        }
+        self.original(outbox, target, &original.parent).await?;
         let parent =
             outbox.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
         if parent.parent != original.parent.capture_ref() {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
         }
         let frame = parent.activity_frame()?;
-        Ok(ready(episode.plan_focused_followup(&source, &row.record, reference, &parent.source, &frame)?))
+        ready(episode.plan_focused_followup(&source, &row.record, reference, &parent.source, &frame)?)
     }
 }
 
-pub(super) fn ready(plan: DiagnosticFocusPlan) -> Option<Box<DiagnosticFocus>> {
+pub(super) fn ready(plan: DiagnosticFocusPlan) -> Planned<Box<DiagnosticFocus>> {
     match plan {
-        DiagnosticFocusPlan::Ready(focus) => Some(focus),
-        DiagnosticFocusPlan::NotRequired | DiagnosticFocusPlan::Unavailable(_) => None,
+        DiagnosticFocusPlan::Ready(focus) => Ok(focus),
+        DiagnosticFocusPlan::NotRequired => Err(Unasked::NotNow),
+        DiagnosticFocusPlan::Unavailable(issue) => Err(Unasked::Never(issue)),
     }
 }

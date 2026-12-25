@@ -64,6 +64,29 @@ async fn unqualified_readonly_context_keeps_its_own_stage_without_suppressing_an
     assert_eq!(runtime.native_calls(), calls, "preparation/admission never performs source work");
     assert_eq!(episode(&runtime).await.source_reads, before.source_reads);
 }
+/// Both kinds of question can be open at a time, and each has a reason of its own.
+#[tokio::test]
+async fn a_general_question_beside_a_follow_up_says_why_it_has_no_answer() {
+    let mut runtime = runtime(false).await;
+    let before = episode(&runtime).await;
+    assert_eq!(before.issue, Some(DiagnosticAnalysisIssue::Queued));
+    runtime.fixture.backend.accept = false;
+    assert!(!runtime.enroll().await);
+    let unasked = episode(&runtime).await;
+    assert_eq!(unasked.issue, Some(DiagnosticAnalysisIssue::CostUnqualified));
+    assert_eq!(unasked.source_reads, before.source_reads);
+
+    runtime.fixture.backend.accept = true;
+    runtime.fixture.backend.focus_refusal = Some(culprit_model::ErrorCode::PermissionDenied);
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    let refused = episode(&runtime).await;
+    let refusal = crate::collector::fleet::investigations::tests::support::missing_right();
+    assert_eq!(refused.issue, Some(DiagnosticAnalysisIssue::Refused { refusal }));
+    assert_eq!(refused.source_reads, before.source_reads);
+}
 #[tokio::test]
 async fn builtin_source_question_runs_through_the_existing_owner_and_retains_answer_after_recovery_without_measured_cost()
  {

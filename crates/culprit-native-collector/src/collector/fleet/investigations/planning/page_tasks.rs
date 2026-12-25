@@ -3,7 +3,6 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::DiagnosticEvidenceRef;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn original_population_focus(
@@ -12,22 +11,17 @@ impl EvidencePlanner<'_> {
         target: &FleetTarget,
         episode: &DiagnosticEpisode,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<Box<DiagnosticFocus>>> {
+    ) -> Planned<Box<DiagnosticFocus>> {
         let capture = reference.capture_ref();
         let key = capture.key()?;
         if !self.population_frames.contains_key(&key) {
             if self.population_frames.len() == MAX_QUESTIONS_PER_PASS {
-                return Err(locate_error!(DeliveryProblem::Capacity.error()));
+                return Err(locate_error!(DeliveryProblem::Capacity.error()).into());
             }
-            let Some((source, _)) =
-                resolve_optional_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation)
-                    .await?
-            else {
-                return Ok(None);
-            };
+            let (source, _) = self.original(outbox, target, reference).await?;
             let input = outbox.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
             if input.parent != capture || input.source != source {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
             }
             input.activity_frame()?;
             self.population_frames.insert(key.clone(), input);
@@ -35,6 +29,6 @@ impl EvidencePlanner<'_> {
         let input =
             self.population_frames.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let frame = input.activity_frame()?;
-        Ok(writers::ready(episode.plan_original_population_focus(&frame)?))
+        writers::ready(episode.plan_original_population_focus(&frame)?)
     }
 }

@@ -152,8 +152,15 @@ fn belongs_to_episode<Focus: ReadFocus<Answer>, Answer>(focus: &Focus, episode: 
 
 impl<Answer> SourceReadStageState<Answer> {
     pub fn lacks_permission(&self) -> bool {
-        matches!(self, Self::Deferred { issue } | Self::Stopped { issue } | Self::Refused { issue }
-            if issue.lacks_permission())
+        self.issue().is_some_and(DiagnosticAnalysisIssue::lacks_permission)
+    }
+
+    /// Why the question has no answer.
+    pub fn issue(&self) -> Option<&DiagnosticAnalysisIssue> {
+        match self {
+            Self::Deferred { issue } | Self::Stopped { issue } | Self::Refused { issue } => Some(issue),
+            _ => None,
+        }
     }
 }
 

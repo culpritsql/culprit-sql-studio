@@ -210,9 +210,9 @@ async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() 
     }
 }
 
-/// A remembered refusal costs no read. Each new incident still says once what is missing and gets its general question.
-async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIssue {
-    let mut fixture = fixture(true, false).await;
+/// A remembered refusal costs no read. Each new incident of a poll still says once what is missing.
+async fn new_incidents_after_a_refusal(code: ErrorCode) -> Vec<DiagnosticAnalysisIssue> {
+    let mut fixture = fixture(true, true).await;
     fixture.inventory.targets[0].schedules[0].every_seconds = 30 * 60;
     also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
     fixture.backend.focus_refusal = Some(code);
@@ -223,39 +223,48 @@ async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIs
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
     runtime.follow_read().await;
-    let TelemetryRecord::Activity(request) = &mut later[0] else { panic!() };
-    request.key.request.as_mut().unwrap().generation = "2020-01-01T11:58:30.0000000".into();
-    let newer = request.key.clone();
+    let mut newer = Vec::new();
+    for (index, row) in later.iter_mut().enumerate() {
+        let TelemetryRecord::Activity(request) = row else { panic!() };
+        request.key.request.as_mut().unwrap().generation = format!("2020-01-01T11:58:{}.0000000", 30 + index);
+        newer.push(request.key.clone());
+    }
     let before = runtime.native_calls();
     runtime.next_baseline(later).await;
     runtime.follow_read().await;
     assert_eq!(runtime.native_calls(), before.map(|count| count + 1), "only the poll");
-    let episodes = long_running(&runtime).await;
-    let episode = episodes.iter().find(|episode| episode.signal.activity_key() == Some(&newer)).unwrap();
-    let transitions = runtime.transitions(&episode.first.capture).await;
-    let own = transitions.iter().flatten().filter(|revision| revision.episode.id == episode.id);
-    let [event] = own.filter_map(|revision| revision.investigation.as_ref()).collect::<Vec<_>>().try_into().unwrap();
-    assert_eq!(event.intent.focus.selector(), RecipeSelector::Focused(TASKS));
-    let DiagnosticInvestigationOutcome::Refused { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
-    assert!(episode.analysis.needs_work());
-    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
-    let general = intents.iter().find(|intent| intent.episode_id == episode.id).unwrap();
-    assert_eq!(general.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
-    issue.clone()
+    let mut issues = Vec::new();
+    for episode in long_running(&runtime).await {
+        if !newer.iter().any(|key| episode.signal.activity_key() == Some(key)) {
+            continue;
+        }
+        let transitions = runtime.transitions(&episode.first.capture).await;
+        let own = transitions.iter().flatten().filter(|revision| revision.episode.id == episode.id);
+        let events = own.filter_map(|revision| revision.investigation.as_ref()).collect::<Vec<_>>();
+        let [event] = events.try_into().unwrap();
+        assert_eq!(event.intent.focus.selector(), RecipeSelector::Focused(TASKS));
+        let DiagnosticInvestigationOutcome::Refused { issue } = &event.outcome else { panic!("{:?}", event.outcome) };
+        issues.push(issue.clone());
+        assert!(episode.analysis.needs_work());
+        let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+        let general = intents.iter().find(|intent| intent.episode_id == episode.id).unwrap();
+        assert_eq!(general.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
+    }
+    issues
 }
 #[tokio::test]
-async fn a_new_incident_says_which_right_the_question_about_its_tasks_needs() {
+async fn every_new_incident_says_which_right_the_question_about_its_tasks_needs() {
     let refusal = super::support::missing_right();
-    let issue = a_new_incident_after_a_refusal(ErrorCode::PermissionDenied).await;
-    assert_eq!(issue, DiagnosticAnalysisIssue::Refused { refusal });
+    let issues = new_incidents_after_a_refusal(ErrorCode::PermissionDenied).await;
+    assert!(issues.len() > 1);
+    assert_eq!(issues, vec![DiagnosticAnalysisIssue::Refused { refusal }; issues.len()]);
 }
 #[tokio::test]
-async fn a_new_incident_says_why_the_server_does_not_support_the_question_about_its_tasks() {
+async fn every_new_incident_says_why_the_server_does_not_support_the_question_about_its_tasks() {
     let refusal = super::support::unapproved_release();
-    assert_eq!(
-        a_new_incident_after_a_refusal(ErrorCode::Unsupported).await,
-        DiagnosticAnalysisIssue::Refused { refusal }
-    );
+    let issues = new_incidents_after_a_refusal(ErrorCode::Unsupported).await;
+    assert!(issues.len() > 1);
+    assert_eq!(issues, vec![DiagnosticAnalysisIssue::Refused { refusal }; issues.len()]);
 }
 
 #[tokio::test]

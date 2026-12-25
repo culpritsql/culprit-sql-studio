@@ -2,13 +2,13 @@
 
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
-    evidence::resolve_optional_evidence,
+    evidence::{ExecutionAdmissionStatus, evidence_unavailable, verify_execution_admission},
     refusals::without_answer,
     round_time::Round,
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
-use crate::collector::delivery::recovery::RecoveryStore;
-use crate::collector::diagnostics::{defer_question, record_investigation};
+use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
+use crate::collector::diagnostics::{leave_unasked, outlasts_polls, record_investigation, resolve_evidence};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusedJob;
@@ -19,10 +19,13 @@ use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_model::{ErrorCode, Result};
+use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{DiagnosticLifecycle, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, MAX_FLEET_TARGETS},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 mod page_tasks;
@@ -42,6 +45,24 @@ pub(super) struct PreparedInvestigation {
     pub job: FocusedJob,
     pub route_revision: String,
 }
+
+/// Why nobody asks a question now.
+#[derive(Clone, Debug)]
+enum Unasked {
+    /// There is nothing to ask, or a later round can tell more.
+    NotNow,
+    /// As things are, it can't be asked. Its incident says why.
+    Never(DiagnosticAnalysisIssue),
+    Failed(Error),
+}
+
+impl From<Error> for Unasked {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+type Planned<T> = std::result::Result<T, Unasked>;
 
 struct EvidencePlanner<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
@@ -66,6 +87,21 @@ enum EpisodeQuestion<'a> {
 }
 
 impl EpisodeQuestion<'_> {
+    /// What its incident says about it.
+    fn issue<'a>(&'a self, episode: &'a DiagnosticEpisode) -> Option<&'a DiagnosticAnalysisIssue> {
+        match self {
+            Self::Primary(_) => episode.issue.as_ref(),
+            Self::Followup(stage) => stage.state.issue(),
+        }
+    }
+
+    fn followup(&self) -> Option<&SourceReadFocus> {
+        match self {
+            Self::Primary(_) => None,
+            Self::Followup(stage) => Some(&stage.focus),
+        }
+    }
+
     fn selector(&self) -> RecipeSelector {
         match self {
             Self::Primary(selector) => selector.clone(),
@@ -105,15 +141,19 @@ pub(super) async fn after_read(
     checkpoint: &DiagnosticCheckpoint,
     queued: &BTreeSet<String>,
 ) -> Result<Vec<PreparedInvestigation>> {
+    let binding = round.targets.first().and_then(|target| round.bindings.get(&target.id));
     let live = |episode: &&DiagnosticEpisode| {
-        // A task that waits for a page was seen once, and nothing tells whether it still waits.
-        let current = episode.lifecycle == DiagnosticLifecycle::Active || episode.signal.task_point().is_some();
+        // A task that waits for a page was seen once, and nothing tells whether it still waits. An incident from before
+        // the server restarted says so.
+        let current = episode.lifecycle == DiagnosticLifecycle::Active
+            || episode.signal.task_point().is_some()
+            || binding.is_some_and(|binding| !binding.matches_episode(&episode.scope));
         episode.signal.activity_key().is_some() && current && episode.report.is_none() && !queued.contains(&episode.id)
     };
     let mut episodes = checkpoint.episodes.iter().filter(live).collect::<Vec<_>>();
     episodes.sort_by_key(|episode| std::cmp::Reverse(episode.first_seen_at.datetime()));
     for episode in episodes {
-        if round.is_over() || !round.ask(outbox, episode, None).await? {
+        if round.is_over() || !round.ask(outbox, &checkpoint.input, episode, None).await? {
             break;
         }
     }
@@ -139,7 +179,7 @@ async fn bounded(mut round: Questions<'_>, outbox: &mut Outbox) -> Result<Vec<Pr
             }
             scanned += 1;
             let episode = &checkpoint.episodes[place.episode];
-            if !round.ask(outbox, episode, Some(&mut place)).await? || round.is_stopped() {
+            if !round.ask(outbox, &checkpoint.input, episode, Some(&mut place)).await? || round.is_stopped() {
                 return Ok(round.prepared);
             }
             place = PlanningPosition::at_episode(place.checkpoint, place.episode + 1);
@@ -161,7 +201,7 @@ pub(super) struct Questions<'a> {
     evidence: EvidencePlanner<'a>,
     targets: &'a [FleetTarget],
     bindings: &'a RouteBindings,
-    routes: BTreeMap<(String, Vec<u8>), Option<SelectedRoute>>,
+    routes: BTreeMap<(String, Vec<u8>), Planned<SelectedRoute>>,
     populations: BTreeSet<String>,
     seen: BTreeSet<String>,
     questions: usize,
@@ -211,6 +251,7 @@ impl<'a> Questions<'a> {
     async fn ask(
         &mut self,
         outbox: &mut Outbox,
+        sample: &DiagnosticCaptureRef,
         episode: &DiagnosticEpisode,
         mut place: Option<&mut PlanningPosition>,
     ) -> Result<bool> {
@@ -228,11 +269,19 @@ impl<'a> Questions<'a> {
             if self.is_over() {
                 return Ok(false);
             }
-            let Some(binding) = bindings.get(&target.id).filter(|binding| {
-                binding.matches_episode(&episode.scope) && binding.observed_after(episode.last_seen_at.as_str())
-            }) else {
+            let Some(binding) =
+                bindings.get(&target.id).filter(|binding| binding.observed_after(episode.last_seen_at.as_str()))
+            else {
                 continue;
             };
+            if !binding.matches_episode(&episode.scope) {
+                if self.has_lost_its_server(outbox, target, episode, binding).await? {
+                    for question in &available {
+                        explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::SourceChanged).await?;
+                    }
+                }
+                continue;
+            }
             if binding.budget(self.evidence.backend, target)?.is_none() {
                 continue;
             }
@@ -257,17 +306,22 @@ impl<'a> Questions<'a> {
                     place.question = Some(PlanningQuestionCursor::after(episode, question.selector()));
                     bindings.set_planning_position(place.clone());
                 }
-                match self.can_ask(outbox, target, episode, binding, question).await? {
+                match self.can_ask(outbox, target, episode, binding, question).await {
                     // An incident has one question in work at a time, so its others go first.
-                    Some(candidate) if candidate.job.refused_before => {
+                    Ok(candidate) if candidate.job.refused_before => {
                         refused_before = refused_before.or(Some(candidate))
                     }
-                    Some(candidate) => {
+                    Ok(candidate) => {
+                        if question.issue(episode).is_some_and(outlasts_polls) {
+                            explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::Queued).await?;
+                        }
                         self.prepared.push(candidate);
                         self.round.finished_one();
                         return Ok(true);
                     }
-                    None => {}
+                    Err(Unasked::NotNow) => {}
+                    Err(Unasked::Never(issue)) => explain(outbox, sample, episode, question, issue).await?,
+                    Err(Unasked::Failed(error)) => return Err(error),
                 }
                 if self.is_stopped() {
                     if let (Some(place), Some(before)) = (place.as_deref_mut(), before) {
@@ -292,6 +346,34 @@ impl<'a> Questions<'a> {
         Ok(true)
     }
 
+    /// Whether the server run that this incident comes from can't be asked any more. After a restart nothing of it is
+    /// left. If another server answers on the incident's own connection, only that connection could have led back.
+    async fn has_lost_its_server(
+        &self,
+        outbox: &mut Outbox,
+        target: &FleetTarget,
+        episode: &DiagnosticEpisode,
+        binding: &RouteBinding,
+    ) -> Result<bool> {
+        let Ok(current) = binding.source.diagnostic_scope() else { return Ok(false) };
+        if episode.signal.activity_key().is_none()
+            || !current.partition.is_qualified()
+            || !current.target.same_resource(&episode.scope.target)
+        {
+            return Ok(false);
+        }
+        if current.partition.same_member(&episode.scope.partition) {
+            let (now, then) = (&current.native_epoch, &episode.scope.native_epoch);
+            return Ok(now.is_some() && then.is_some() && now != then);
+        }
+        if self.bindings.leads_to(&episode.scope.partition) {
+            return Ok(false);
+        }
+        let latest = episode.latest.capture_ref();
+        let seen = outbox.hold_diagnostic_input(&latest, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+        Ok(seen.is_some_and(|seen| seen.connection == target.connection))
+    }
+
     async fn can_ask(
         &mut self,
         outbox: &mut Outbox,
@@ -299,62 +381,52 @@ impl<'a> Questions<'a> {
         episode: &DiagnosticEpisode,
         binding: &RouteBinding,
         question: &EpisodeQuestion<'_>,
-    ) -> Result<Option<PreparedInvestigation>> {
+    ) -> Planned<PreparedInvestigation> {
         let journal = self.evidence.journal;
         let requested = question.selector();
-        if self.route(target, binding, &requested)?.is_none() {
-            return Ok(None);
-        }
+        self.route(target, binding, &requested)?;
         if let EpisodeQuestion::Followup(stage) = question
             && matches!(
                 journal.focused_stage(&stage.key(&episode.id)?).await?,
                 Some(FocusedStage::Outstanding | FocusedStage::Completed)
             )
         {
-            return Ok(None);
+            return Err(Unasked::NotNow);
         }
         let population_stage = if requested.requires_original_population() {
             let stage = requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
             // It gets one chance for all incidents of its poll, whatever comes of it. Their other questions follow.
             if self.populations.contains(&stage) || journal.focused_stage(&stage).await?.is_some() {
-                return Ok(None);
+                return Err(Unasked::NotNow);
             }
             Some(stage)
         } else {
             None
         };
-        let Some(focus) = self.evidence.focus(outbox, target, episode, binding, question.clone()).await? else {
-            return Ok(None);
-        };
-        // A trigger without its own original token cannot consume a valid sibling's population.
-        if let Some(stage) = population_stage {
-            self.populations.insert(stage);
-        }
-        let Some(route) = self.route(target, binding, &focus.selector())? else {
-            return Ok(None);
-        };
-        let Some(mut candidate) = self.evidence.question(outbox, target, &route, episode, binding, *focus).await?
-        else {
-            return Ok(None);
-        };
-        if !self.seen.insert(candidate.intent.episode_stage_key()?) {
-            return Ok(None);
-        }
+        let focus = self.evidence.focus(outbox, target, episode, binding, question.clone()).await?;
+        let route = self.route(target, binding, &focus.selector())?;
+        let mut candidate = self.evidence.question(outbox, target, &route, episode, binding, *focus).await?;
         if let Some(issue) = self.bindings.refusal(&candidate.job).cloned() {
-            if candidate.intent.focus.population_participant().is_none() {
-                defer_question(outbox, &candidate.intent, issue).await?;
-            } else if episode.investigation_event.is_none() {
+            if population_stage.is_none() {
+                return Err(Unasked::Never(issue));
+            }
+            if episode.investigation_event.is_none() {
                 // The incident's state belongs to its general question, so its history says once what is missing.
                 let outcome = without_answer(issue);
                 let event = candidate.intent.record_attempt(None, SourceWorkState::NotStarted, outcome)?;
                 record_investigation(outbox, event).await?;
             }
-            return Ok(None);
+            return Err(Unasked::NotNow);
+        }
+        // A trigger without its own original token cannot consume a valid sibling's population.
+        self.populations.extend(population_stage);
+        if !self.seen.insert(candidate.intent.episode_stage_key()?) {
+            return Err(Unasked::NotNow);
         }
         if self.bindings.was_refused(&candidate.job) {
             candidate.job = candidate.job.asked_again_after_a_refusal();
         }
-        Ok(Some(candidate))
+        Ok(candidate)
     }
 
     fn route(
@@ -362,15 +434,25 @@ impl<'a> Questions<'a> {
         target: &FleetTarget,
         binding: &RouteBinding,
         selector: &RecipeSelector,
-    ) -> Result<Option<SelectedRoute>> {
+    ) -> Planned<SelectedRoute> {
         let key = route_key(target, selector)?;
-        if let Some(known) = self.routes.get(&key) {
-            return Ok(known.clone());
-        }
-        let route = select_route(self.evidence.backend, target, &binding.revision, selector)?;
-        self.routes.insert(key, route.clone());
-        Ok(route)
+        let select = || select_route(self.evidence.backend, target, &binding.revision, selector);
+        self.routes.entry(key).or_insert_with(select).clone()
     }
+}
+
+async fn explain(
+    outbox: &mut Outbox,
+    sample: &DiagnosticCaptureRef,
+    episode: &DiagnosticEpisode,
+    question: &EpisodeQuestion<'_>,
+    issue: DiagnosticAnalysisIssue,
+) -> Result<()> {
+    // The state of the incident belongs to its general question, which goes on without the tasks of a whole poll.
+    if matches!(question, EpisodeQuestion::Primary(selector) if selector.requires_original_population()) {
+        return Ok(());
+    }
+    leave_unasked(outbox, sample, episode, question.followup(), issue).await
 }
 
 /// The general questions come first, except when a follow-up can't wait for them.
@@ -411,34 +493,52 @@ fn select_route(
     target: &FleetTarget,
     revision: &str,
     selector: &RecipeSelector,
-) -> Result<Option<SelectedRoute>> {
+) -> Planned<SelectedRoute> {
+    use DiagnosticAnalysisIssue::{CostUnqualified, Unsupported};
+    // The next poll finds out where a changed connection leads.
     if metadata(backend.route_revision(&target.connection))?.flatten().as_deref() != Some(revision) {
-        return Ok(None);
+        return Err(Unasked::NotNow);
     }
-    let Some(recipes) = metadata(backend.telemetry_recipes(&target.connection))? else {
-        return Ok(None);
-    };
+    let recipes = metadata(backend.telemetry_recipes(&target.connection))?.ok_or(Unasked::Never(Unsupported))?;
     if !recipe_catalog_is_valid(&recipes) {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(locate_error!(CollectionStop::InvalidPage.error()).into());
     }
-    let Some(recipe) = recipes.into_iter().find(|recipe| {
-        recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == *selector
-            && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
-            && !matches!(recipe.admission, RecipeAdmission::Unqualified)
-    }) else {
-        return Ok(None);
-    };
-    let Some(component) = metadata(backend.qualification_component(&target.connection))?.flatten() else {
-        return Ok(None);
-    };
-    if !recipe.admission.matches_component(&component) {
-        return Ok(None);
+    let (unapproved, mut approved): (Vec<_>, Vec<_>) = recipes
+        .into_iter()
+        .filter(|recipe| {
+            recipe.purpose == RecipePurpose::Investigation
+                && recipe.selector == *selector
+                && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
+        })
+        .partition(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified));
+    if approved.is_empty() {
+        return Err(Unasked::Never(if unapproved.is_empty() { Unsupported } else { CostUnqualified }));
     }
-    Ok(Some(SelectedRoute { recipe, component, revision: revision.into() }))
+    let recipe = approved.swap_remove(0);
+    let component = metadata(backend.qualification_component(&target.connection))?.flatten();
+    let component = component.filter(|component| recipe.admission.matches_component(component));
+    let component = component.ok_or(Unasked::Never(CostUnqualified))?;
+    Ok(SelectedRoute { recipe, component, revision: revision.into() })
 }
 
 impl EvidencePlanner<'_> {
+    /// The row that a question is about. An archive that doesn't answer is asked again in a later round.
+    async fn original(
+        &self,
+        outbox: &mut Outbox,
+        target: &FleetTarget,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Planned<(CollectionDescription, ExportedRecord)> {
+        match resolve_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await {
+            Ok(original) => original.ok_or(Unasked::NotNow),
+            Err(error) if unreachable(&error) => Err(Unasked::NotNow),
+            Err(error) if evidence_unavailable(&error) => {
+                Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))
+            }
+            Err(error) => Err(Unasked::Failed(error)),
+        }
+    }
+
     async fn question(
         &self,
         outbox: &mut Outbox,
@@ -447,10 +547,11 @@ impl EvidencePlanner<'_> {
         episode: &DiagnosticEpisode,
         binding: &RouteBinding,
         focus: DiagnosticFocus,
-    ) -> Result<Option<PreparedInvestigation>> {
-        let Some(budget) = binding.budget(self.backend, target)? else {
-            return Ok(None);
+    ) -> Planned<PreparedInvestigation> {
+        use DiagnosticAnalysisIssue::{
+            CostUnqualified, EvidenceUnavailable, PolicyChanged, SourceChanged, Unsupported,
         };
+        let budget = binding.budget(self.backend, target)?.ok_or(Unasked::Never(PolicyChanged))?;
         let proposed = if let DiagnosticFocus::SourceRead { focus } = focus {
             let execution = self
                 .execution_owners
@@ -465,13 +566,9 @@ impl EvidencePlanner<'_> {
                 &budget,
             )
         } else if let Some(owner) = &binding.shared_owner {
-            let Some((owner_source, owner_row)) =
-                resolve_optional_evidence(outbox, &target.connection, owner, self.recovery, self.cancellation).await?
-            else {
-                return Ok(None);
-            };
+            let (owner_source, owner_row) = self.original(outbox, target, owner).await?;
             if owner_source != binding.source {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+                return Err(locate_error!(DeliveryProblem::Integrity.error()).into());
             }
             DiagnosticInvestigationIntent::new_shared(
                 episode,
@@ -484,46 +581,48 @@ impl EvidencePlanner<'_> {
         } else {
             DiagnosticInvestigationIntent::new(episode, &route.recipe, focus, &route.component, &budget)
         };
-        let Ok(intent) = proposed else {
-            return Ok(None);
-        };
+        // The read is approved for other limits or for another kind of server.
+        let intent = proposed.map_err(|_| Unasked::Never(CostUnqualified))?;
         if !binding.matches_scope(intent.qualification.scope()) {
-            return Ok(None);
+            return Err(Unasked::Never(SourceChanged));
         }
         match self.journal.focused_stage(&intent.episode_stage_key()?).await? {
-            Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Ok(None),
+            Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Err(Unasked::NotNow),
             // What the server refused may be asked again in the same words. The refusal itself decides when.
-            Some(FocusedStage::Cancelled { key, refused: false }) if key == intent.key()? => return Ok(None),
+            Some(FocusedStage::Cancelled { key, refused: false }) if key == intent.key()? => {
+                return Err(Unasked::NotNow);
+            }
             _ => (),
         }
         if self.cancellation.is_cancelled() {
-            return Ok(None);
+            return Err(Unasked::NotNow);
         }
-        let authority = metadata(
-            super::evidence::verify_execution_admission(
-                self.backend,
-                outbox,
-                &target.connection,
-                &intent.qualification,
-                self.recovery,
-                self.cancellation,
-            )
-            .await,
-        )?
-        .is_some_and(|status| matches!(status, super::evidence::ExecutionAdmissionStatus::Verified(_)));
+        let verified = verify_execution_admission(
+            self.backend,
+            outbox,
+            &target.connection,
+            &intent.qualification,
+            self.recovery,
+            self.cancellation,
+        );
+        let verified = metadata(verified.await)?.ok_or(Unasked::Never(Unsupported))?;
         if self.cancellation.is_cancelled()
-            || !authority
             || metadata(self.backend.route_revision(&target.connection))?.flatten().as_deref()
                 != Some(route.revision.as_str())
         {
-            return Ok(None);
+            return Err(Unasked::NotNow);
+        }
+        match verified {
+            ExecutionAdmissionStatus::Verified(_) => {}
+            ExecutionAdmissionStatus::Refused(issue) => return Err(Unasked::Never(issue)),
+            ExecutionAdmissionStatus::EvidenceUnavailable => return Err(Unasked::Never(EvidenceUnavailable)),
         }
         // A question about recorded work, or a further one about a page that is already known, can wait its turn.
         let first_seen_at = (intent.focus.activity_participant().is_some() && episode.report.is_none())
             .then(|| episode.first_seen_at.datetime());
         let job =
             crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS, first_seen_at)?;
-        Ok(Some(PreparedInvestigation { intent, job, route_revision: route.revision.clone() }))
+        Ok(PreparedInvestigation { intent, job, route_revision: route.revision.clone() })
     }
 }
 

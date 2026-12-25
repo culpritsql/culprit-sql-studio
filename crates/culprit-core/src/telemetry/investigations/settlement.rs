@@ -1,6 +1,6 @@
 //! Settle an admitted question from its actual attempt. A later scheduling decision
 //! cannot replace the result of a reader which is already collecting.
-use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, Result, invalid};
+use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, Result, SourceReadFocus, invalid};
 use crate::telemetry::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome as Outcome, DiagnosticRevision, SourceReadStageState,
 };
@@ -32,7 +32,12 @@ impl DiagnosticEpisode {
     /// Whether the incident's own state tells how this question goes. The tasks of a whole poll are asked about beside
     /// the general question, so neither their refusal nor their answer may close it.
     fn is_state_of(&self, question: &DiagnosticFocus) -> bool {
-        self.source_reads.is_empty() && question.population_participant().is_none()
+        question.population_participant().is_none() && self.states_general_question()
+    }
+
+    /// An incident that has only follow-ups shows nothing about a general question.
+    fn states_general_question(&self) -> bool {
+        self.source_reads.is_empty() || self.owes_primary_analysis()
     }
 
     /// A new attempt keeps its own history even if it leaves the primary analysis unchanged.
@@ -69,7 +74,22 @@ impl DiagnosticEpisode {
         if !self.matches_focus(question) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let next = if let DiagnosticFocus::SourceRead { focus } = question {
+        if question.population_participant().is_some() {
+            return Ok(None);
+        }
+        let followup = if let DiagnosticFocus::SourceRead { focus } = question { Some(focus.as_ref()) } else { None };
+        self.leave_unasked(followup, issue, at)
+    }
+
+    /// Nobody asks this question as things are, and the incident says why. None is its general question. Both stay
+    /// open, because what keeps them from being asked can end.
+    pub fn leave_unasked(
+        &self,
+        followup: Option<&SourceReadFocus>,
+        issue: Issue,
+        at: &str,
+    ) -> Result<Option<DiagnosticRevision>> {
+        let next = if let Some(focus) = followup {
             let stage = self.source_reads.get_focus(focus).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             // The attempt has recorded this refusal already.
             let is_recorded = matches!(&stage.state, SourceReadStageState::Refused { issue: known } if *known == issue);
@@ -78,7 +98,7 @@ impl DiagnosticEpisode {
             }
             self.transition_source_read(focus, SourceReadStageState::Deferred { issue })?
         } else {
-            if !self.is_state_of(question) || !self.analysis.needs_work() {
+            if !self.states_general_question() || !self.analysis.needs_work() {
                 return Ok(None);
             }
             let mut next = self.clone();

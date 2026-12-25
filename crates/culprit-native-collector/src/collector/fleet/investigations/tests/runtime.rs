@@ -45,7 +45,7 @@ pub(super) struct Runtime {
     pub(super) crowded: bool,
 }
 impl Runtime {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let fixture = Harness::new(1).await;
         Self::from_fixture(fixture).await
     }
@@ -242,7 +242,7 @@ impl Runtime {
             .unwrap();
     }
 
-    async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
+    pub(super) async fn only_issue(&self) -> Option<DiagnosticAnalysisIssue> {
         let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
         let mut episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
         let episode = episodes.next().unwrap();

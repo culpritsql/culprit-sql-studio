@@ -49,7 +49,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
             ))),
         )
         .await;
-    assert!(result.is_err());
+    assert!(matches!(result, Err(Unasked::Failed(_))));
     assert_eq!(harness.backend.verified.load(Ordering::SeqCst), costs);
     assert_eq!(native_calls(&harness), before);
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
@@ -76,21 +76,18 @@ async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without
         execution_owners: BTreeMap::new(),
     };
     let before = native_calls(&harness);
-    assert!(
-        evidence
-            .focus(
-                &mut harness.outbox,
-                &harness.inventory.targets[0],
-                &episode,
-                harness.bindings.get("target").unwrap(),
-                EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters
-                ))),
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let focus = evidence
+        .focus(
+            &mut harness.outbox,
+            &harness.inventory.targets[0],
+            &episode,
+            harness.bindings.get("target").unwrap(),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
+            ))),
+        )
+        .await;
+    assert!(matches!(focus, Err(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))));
     assert_eq!(native_calls(&harness), before);
     assert!(harness.journal.focused_intents().await.unwrap().is_empty());
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::DiagnosticInputRow;
+use culprit_collector_host::fleet::refusals::may_ask_again;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::locate_error;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
@@ -13,6 +14,28 @@ use culprit_protocol::{
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
+
+/// Whether a reason stays when a poll sees the same incident again, until somebody plans the question anew. The others
+/// end by themselves, because the question's next turn may find what this one lacked.
+pub(crate) fn outlasts_polls(issue: &DiagnosticAnalysisIssue) -> bool {
+    use DiagnosticAnalysisIssue as Issue;
+    match issue {
+        Issue::CostUnqualified
+        | Issue::PolicyChanged
+        | Issue::MissingNativeIdentity { .. }
+        | Issue::NativeContextGone
+        | Issue::SourceChanged
+        | Issue::Unsupported
+        | Issue::EvidenceUnavailable => true,
+        Issue::Refused { .. } | Issue::SourceUnavailable { .. } => may_ask_again(issue),
+        Issue::Queued
+        | Issue::NoGapBetweenPolls
+        | Issue::NotPlanned { .. }
+        | Issue::BudgetExhausted
+        | Issue::Interrupted
+        | Issue::Capacity => false,
+    }
+}
 
 /// Catalog and subject order have no policy meaning. Keep every descriptor field in its replay fingerprint.
 pub(super) fn canonical_catalog(mut recipes: Vec<RecipeDescriptor>) -> Result<Vec<RecipeDescriptor>> {
@@ -148,6 +171,12 @@ fn general_question(
                 DiagnosticAnalysisIssue::Queued if assignment.crowded && waited => {
                     DiagnosticAnalysisIssue::NoGapBetweenPolls
                 }
+                // A reason that outlasts polls stays until somebody plans the question anew.
+                DiagnosticAnalysisIssue::Queued => episode
+                    .issue
+                    .clone()
+                    .filter(|known| episode.analysis == DiagnosticAnalysisStatus::Deferred && outlasts_polls(known))
+                    .unwrap_or(DiagnosticAnalysisIssue::Queued),
                 issue => issue,
             };
             Some((DiagnosticAnalysisStatus::Deferred, issue))

@@ -7,7 +7,8 @@ use culprit_model::locate_error;
 #[cfg(any(test, feature = "test-support"))]
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::{
-    CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef, capture_digest, collector_fleet::DiagnosticAnalysisIssue,
+    CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -41,14 +42,38 @@ pub(crate) async fn defer_question(
     .await
 }
 
-pub(crate) async fn set_source_read_issue(
+/// Say in its incident why nobody asks this question, once. None is the incident's general question. `sample` is the
+/// input that the incidents of this database were last changed with. What the question is about may be gone, so this
+/// doesn't read it.
+pub(crate) async fn leave_unasked(
     outbox: &mut Outbox,
-    focus: &SourceReadFocus,
-    episode_id: &str,
+    sample: &DiagnosticCaptureRef,
+    episode: &DiagnosticEpisode,
+    followup: Option<&SourceReadFocus>,
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
-    let question = Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) });
-    update_analysis(outbox, &focus.basis, episode_id, AnalysisChange::Deferred { question, issue }).await
+    let at = culprit_collector::clock::now().to_rfc3339();
+    if episode.leave_unasked(followup, issue.clone(), &at)?.is_none()
+        // The next poll brings another sample.
+        || outbox.hold_diagnostic_input(sample, DIAGNOSTIC_CONTROLLER_VERSION).await?.is_none()
+    {
+        return Ok(());
+    }
+    let refused = outbox
+        .files
+        .run(|| {
+            let (sample, episode_id, followup) = (sample.clone(), episode.id.clone(), followup.cloned());
+            move |files| {
+                files.finish_leftovers()?;
+                let input = files.diagnostic_input(&sample.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+                commit_revision(files, &input, &episode_id, |episode| {
+                    episode.leave_unasked(followup.as_ref(), issue, &at)
+                })
+            }
+        })
+        .await?;
+    report(outbox, refused);
+    Ok(())
 }
 
 enum AnalysisChange {
@@ -99,10 +124,14 @@ async fn update_analysis(
             move |files| change_incident(files, &parent, &episode_id, change)
         })
         .await?;
+    report(outbox, refused);
+    Ok(())
+}
+
+fn report(outbox: &mut Outbox, refused: Option<Refused>) {
     if let Some((connection, target, refusal)) = refused {
         outbox.refused_diagnosis(&connection, &target, refusal);
     }
-    Ok(())
 }
 
 /// The connection, its database and why nothing was saved.
@@ -124,10 +153,8 @@ fn change_incident(
         .iter()
         .find(|row| row.reference == *parent)
         .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
-    let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
-        return Ok(None);
-    };
+    let episodes = input.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let Some(episode) = episodes.into_iter().find(|episode| episode.id == episode_id) else { return Ok(None) };
     let task_question = if let Some(task) = episode.signal.task_point() {
         if task.parent != parent {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -176,10 +203,23 @@ fn change_incident(
     if !matches_parent {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let revision = change.revision(episode, &culprit_collector::clock::now().to_rfc3339())?;
-    let Some(revision) = revision else {
+    commit_revision(files, &input, episode_id, |episode| {
+        change.revision(episode, &culprit_collector::clock::now().to_rfc3339())
+    })
+}
+
+/// None when the incident is over, or says the same already.
+fn commit_revision(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    episode_id: &str,
+    revise: impl FnOnce(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
+) -> Result<Option<Refused>> {
+    let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
+    let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
         return Ok(None);
     };
+    let Some(revision) = revise(episode)? else { return Ok(None) };
     *episode = revision.episode.clone();
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
@@ -191,6 +231,6 @@ fn change_incident(
         revisions: vec![revision],
         checkpoint,
     };
-    let refused = files.commit_change(&input, update)?;
-    Ok(refused.map(|refusal| (input.connection, input.source.target, refusal)))
+    let refused = files.commit_change(input, update)?;
+    Ok(refused.map(|refusal| (input.connection.clone(), input.source.target.clone(), refusal)))
 }
