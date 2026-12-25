@@ -54,7 +54,7 @@ async fn live_ysql_question_about_a_cut_read_is_answered_for_a_login_without_ext
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_question_about_the_read_of_another_login_stays_open() {
     let read = async |port, journal| sleep(login(Admin, port), journal).await;
-    let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
+    let ask = async |who, sessions: &RecordedSessions| login(who, server()).check_lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
 }
 

@@ -606,6 +606,8 @@ def verify(image, provider_test, question_test, cli):
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
                 db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
+                # It's asked whether its own read has ended.
+                db.run("GRANT SELECT ON system.* TO other_reader")
                 verify_lost_read_question(question_test, env, password,
                                           "native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
                                           "native_tests::question_about_the_read_of_another_login_stays_open")

@@ -83,18 +83,23 @@ pub(crate) async fn a_cut_read_runs_until_its_server_says_that_it_ended(
     // The login of a lost connection has no name, so it waits for whatever the server shows as Culprit's own.
     let opening = RecordedSessions { opening: 1, ..Default::default() };
     assert_eq!(ask(&opening).await.end, ReadEnd::Running, "the statement carries Culprit's tag");
-    let ended = async {
+    until_ended(async || ask(&sessions).await).await;
+    assert!(started.elapsed() >= STATEMENT, "the statement was still running");
+    assert_eq!(ask(&opening).await.end, ReadEnd::Ended, "nothing of Culprit runs any more");
+}
+
+/// Ask until the server says that the statement has ended.
+async fn until_ended(ask: impl AsyncFn() -> ReadCheck) {
+    let answered = async {
         loop {
-            match ask(&sessions).await.end {
+            match ask().await.end {
                 ReadEnd::Running => tokio::time::sleep(Duration::from_millis(500)).await,
                 end => return end,
             }
         }
     };
-    let end = tokio::time::timeout(STATEMENT * 3, ended).await.expect("the statement ends");
+    let end = tokio::time::timeout(STATEMENT * 3, answered).await.expect("the statement ends");
     assert_eq!(end, ReadEnd::Ended);
-    assert!(started.elapsed() >= STATEMENT, "the statement was still running");
-    assert_eq!(ask(&opening).await.end, ReadEnd::Ended, "nothing of Culprit runs any more");
 }
 
 /// Restart the container of the owned server. Docker gives it another port, and this returns it.
@@ -136,11 +141,13 @@ pub(crate) async fn a_restart_ends_a_read(
     assert_eq!(end, ReadEnd::Ended);
 }
 
+/// The next test uses the same server and may count what runs there, so this one waits until its statement has ended.
 pub(crate) async fn a_login_that_cant_see_the_read_doesnt_end_it(
     server: u16,
     read: impl AsyncFnOnce(u16, Arc<dyn SessionJournal>) -> SourceShutdown,
-    ask: impl AsyncFn(&RecordedSessions) -> ReadCheck,
+    ask: impl AsyncFn(Login, &RecordedSessions) -> ReadCheck,
 ) {
     let (sessions, _) = cut(server, read).await;
-    assert_eq!(ask(&sessions).await, ReadCheck::unknown(EndUnknown::Hidden));
+    assert_eq!(ask(Login::Limited, &sessions).await, ReadCheck::unknown(EndUnknown::Hidden));
+    until_ended(async || ask(Login::Admin, &sessions).await).await;
 }

@@ -64,7 +64,7 @@ async fn question_about_a_cut_read_is_answered_for_a_login_without_extra_rights(
 #[ignore = "requires the owned ClickHouse fixture"]
 async fn question_about_the_read_of_another_login_stays_open() {
     let read = async |port, journal| sleep(login(Admin, port), journal).await;
-    let ask = async |sessions: &RecordedSessions| login(Limited, server()).lost_read(sessions).await;
+    let ask = async |who, sessions: &RecordedSessions| login(who, server()).lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
 }
 

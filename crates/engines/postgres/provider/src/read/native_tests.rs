@@ -382,10 +382,10 @@ async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn native_question_about_the_read_of_another_login_stays_open() {
-    use lost_read::Login::{Admin, Limited};
+    use lost_read::Login::Admin;
     let port = spec().port.unwrap();
     let read = async |port, journal| sleep(login(Admin, port), journal).await;
-    let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    let ask = async |who, sessions: &RecordedSessions| login(who, port).check_lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
 }
 #[tokio::test]
