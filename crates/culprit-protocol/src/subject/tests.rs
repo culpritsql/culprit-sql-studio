@@ -111,8 +111,34 @@ fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() 
         assert_eq!(local(owner.clone(), epoch).epoch_for_member(&owner), None);
     }
     let pool = resource(SharedResourceKind::Pool, "instance-a");
-    assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), None);
+    assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), Some("native-generation"));
+    let cluster = resource(SharedResourceKind::Cluster, "instance-a");
+    assert_eq!(local(cluster.clone(), Some("native-generation")).epoch_for_member(&cluster), None);
     assert_eq!(SourcePartition::Target.epoch_for_member(&owner), None);
+}
+
+#[test]
+fn the_process_of_a_pool_serves_what_the_pool_owns_and_no_database() {
+    let pool = resource(SharedResourceKind::Pool, "instance-a");
+    let process =
+        SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: Some("native-generation".into()) };
+    assert!(process.is_qualified_for(&CollectionTarget::Shared(pool.clone())));
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    for other in [
+        CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance-b")),
+        CollectionTarget::Shared(resource(SharedResourceKind::Instance, "instance-a")),
+        database.clone().into(),
+    ] {
+        assert!(!process.is_valid_for(&other), "{other:?}");
+    }
+    let mut server = resource(SharedResourceKind::Instance, "instance-a");
+    let serves = |member: &SharedResourceIdentity| {
+        SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: None }
+            .is_valid_for(&database.clone().into())
+    };
+    assert!(serves(&server));
+    server.engine = OTHER_ENGINE;
+    assert!(!serves(&server));
 }
 
 #[test]

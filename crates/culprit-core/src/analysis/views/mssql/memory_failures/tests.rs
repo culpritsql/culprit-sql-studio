@@ -134,7 +134,8 @@ fn empty_partial_and_unavailable_reads_never_establish_failure_absence_or_curren
         assert!(report.entries.is_empty());
         assert_eq!(report.source_state, Some(state));
         assert_eq!(report.source_reason.as_deref(), source.reason_text());
-        assert!(report.summary.contains("does not establish"));
+        let words = if state == SourceState::Empty { "doesn't record every one" } else { "does not establish" };
+        assert!(report.summary.contains(words), "{state:?}: {}", report.summary);
     }
     let retained = evidence(vec![observation(0, 11)]);
     let report = explain(&retained, Some(&source(&retained, SourceState::Partial))).expect("partial positive evidence");

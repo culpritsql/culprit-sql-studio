@@ -112,6 +112,14 @@ const POOL_READ: &str = azure_epoch_read!(
 
 pub(super) const UNAVAILABLE_COLUMNS: &str = "CAST(NULL AS bigint) AS local_process_id,CAST(NULL AS bigint) AS local_started_ticks,CAST(NULL AS bigint) AS local_now_ticks,CAST(NULL AS varchar(40)) AS local_started_without_offset,CAST(0 AS bit) AS local_epoch_visible";
 
+/// The start of the process that serves this database, for a caller that already knows whose process it is.
+pub(crate) fn start_query() -> String {
+    format!("{AZURE_READ} SELECT /* culprit */ {COLUMNS}")
+}
+pub(crate) async fn read_start(reader: &mut impl crate::session::SqlServerSession) -> Result<Option<ProcessEpoch>> {
+    ProcessEpoch::decode(&crate::session::one(reader, &start_query()).await?)
+}
+
 /// The pool checks its effective native permission and reuses the same startup body/decoder. No username grants scope.
 pub struct Observation {
     pub epoch: Option<ProcessEpoch>,

@@ -25,6 +25,9 @@ pub mod scripted {
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row()
     }
+    pub fn pool_process_start() -> NativeRow {
+        culprit_mssql_knowledge::resources::reads::history::pool::fixture::process_start(true)
+    }
     pub fn pool_pressure(at: &str) -> NativeRow {
         crate::resources::pool::test_support::pressure(at)
     }

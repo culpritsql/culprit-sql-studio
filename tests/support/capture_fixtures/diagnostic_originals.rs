@@ -25,6 +25,7 @@ pub enum DiagnosticOriginalCase {
     Memory,
     MemoryEmpty,
     MemoryChanged,
+    MemoryPool,
     MemoryAmbiguousPool,
     MysqlError,
     MysqlWarning,
@@ -157,9 +158,15 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         return history(case, &qualified);
     }
     let (mut source, rows) = match case {
-        Memory | MemoryEmpty | MemoryChanged | MemoryAmbiguousPool => {
+        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool => {
             let (mut source, mut rows) = memory_failure_evidence();
-            if case != MemoryAmbiguousPool {
+            if case == MemoryPool {
+                let CollectionTarget::Shared(pool) = &source.target else { unreachable!() };
+                source.partition = SourcePartition::InstanceLocal {
+                    member: Some(pool.clone()),
+                    epoch: qualified.partition.native_epoch().map(str::to_owned),
+                };
+            } else if case != MemoryAmbiguousPool {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &qualified.partition else {
                     unreachable!()
                 };
@@ -228,7 +235,7 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
     };
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
-    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryAmbiguousPool) {
+    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool) {
         snapshot.sources[0] =
             StateSourceCoverage::observed(culprit_core::source_id::MEMORY_FAILURES.into(), rows.len() as u32, true);
     }

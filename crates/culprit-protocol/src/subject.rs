@@ -262,7 +262,13 @@ impl SourcePartition {
                 Self::Target => true,
                 Self::InstanceLocal { member, .. } => {
                     !matches!(target, CollectionTarget::ConfiguredConnection(_))
-                        && member.as_ref().is_none_or(|member| member.engine == target.engine())
+                        && member.as_ref().is_none_or(|member| match member.kind {
+                            // A pool is a process only for what it owns. It never stands in for a database's server.
+                            SharedResourceKind::Pool => {
+                                matches!(target, CollectionTarget::Shared(owner) if owner == member)
+                            }
+                            _ => member.engine == target.engine(),
+                        })
                 }
             }
     }
@@ -271,9 +277,8 @@ impl SourcePartition {
         match self {
             Self::Target => true,
             Self::InstanceLocal { member, epoch } => {
-                member.as_ref().is_none_or(|member| {
-                    member.is_valid() && matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
-                }) && epoch.as_deref().is_none_or(valid_key)
+                member.as_ref().is_none_or(|member| member.is_valid() && member.kind != SharedResourceKind::Cluster)
+                    && epoch.as_deref().is_none_or(valid_key)
             }
         }
     }

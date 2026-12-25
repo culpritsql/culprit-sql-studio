@@ -87,6 +87,7 @@ fn source_at(source: &mut CollectionDescription, second: u32) {
 fn qualified_positive_source_conditions_keep_exact_originals_without_creating_a_focus_or_current_owner() {
     for (case, count) in [
         (Case::Memory, 2),
+        (Case::MemoryPool, 2),
         (Case::MysqlError, 4),
         (Case::PostgresFailure, 2),
         (Case::MssqlExtendedEvent, 3),
@@ -310,13 +311,13 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
 
 #[tokio::test]
 async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy_negatives_with_no_native_reopen() {
-    for (case, expected) in [(Case::Memory, 2), (Case::HistoryException, 1)] {
+    for (case, expected) in [(Case::Memory, 2), (Case::MemoryPool, 2), (Case::HistoryException, 1)] {
         let mut harness = Harness::new().await;
         let (source, records) = diagnostic_original_evidence(case);
         let first = harness.capture(Frame { source: source.clone(), records: records.clone() }).await;
         assert_eq!(harness.work(1).await, 1);
         let checkpoint = harness.checkpoint().await;
-        if case == Case::Memory {
+        if case != Case::HistoryException {
             assert!(checkpoint.episodes.is_empty())
         } else {
             assert_eq!(checkpoint.episodes.len(), expected);
@@ -328,7 +329,7 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
         let repeated = harness.capture(Frame { source: next, records }).await;
         assert_eq!(harness.work(1).await, 1);
         let checkpoint = harness.checkpoint().await;
-        if case == Case::Memory {
+        if case != Case::HistoryException {
             assert!(checkpoint.episodes.is_empty())
         } else {
             assert_eq!(checkpoint.episodes.len(), expected);
@@ -518,19 +519,23 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
 }
 
 #[test]
-fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_pool_rows_remain_explicitly_unqualified()
-{
-    let (source, rows) = diagnostic_original_evidence(Case::Memory);
-    assert!(source.target.database().is_none());
-    assert_eq!(
-        diagnostic_original_input_qualification(Some(&source)),
-        DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::MemoryFailures }
-    );
-    let original = observe(&source, &rows, None, "shared-instance-original");
-    for episode in &original.checkpoint.episodes {
-        assert_eq!(episode.scope.target, source.target);
-        assert_eq!(episode.scope.measurement_scope, culprit_model::MeasurementScope::Server);
+fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_without_that_start_opens_nothing() {
+    use culprit_model::MeasurementScope;
+    for (case, scope) in [(Case::Memory, MeasurementScope::Server), (Case::MemoryPool, MeasurementScope::Pool)] {
+        let (source, rows) = diagnostic_original_evidence(case);
+        assert!(source.target.database().is_none());
+        assert_eq!(
+            diagnostic_original_input_qualification(Some(&source)),
+            DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::MemoryFailures }
+        );
+        let original = observe(&source, &rows, None, "shared-original");
+        assert_eq!(original.checkpoint.episodes.len(), 2);
+        for episode in &original.checkpoint.episodes {
+            assert_eq!(episode.scope.target, source.target);
+            assert_eq!(episode.scope.measurement_scope, scope);
+        }
     }
+    let (source, rows) = diagnostic_original_evidence(Case::Memory);
     for case in ["target-only", "missing-epoch", "foreign-member", "foreign-target"] {
         let mut changed = source.clone();
         match case {
@@ -563,7 +568,7 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     assert_eq!(
         diagnostic_original_input_qualification(Some(&pool)),
         DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable
+            reason: culprit_protocol::DiagnosticInputIneligibility::NativeEpochUnavailable
         }
     );
     assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| !eligible));

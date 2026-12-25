@@ -529,7 +529,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.memory-failures",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(Native(MssqlDataset::MemoryFailures)),
         subjects: &[

@@ -89,9 +89,12 @@ impl Capture {
         held.admit(io).await?;
         let limit = self.max_rows.min(MAX_BUFFERED_FAMILY_ROWS);
         let result = match self.point {
-            CounterRead::MemoryFailures => {
-                crate::memory_failures::reads::read(io, limit).await.map(|rows| rows.map(CounterRows::MemoryFailures))
+            CounterRead::MemoryFailures => match owner {
+                // Only Azure SQL Database has elastic pools, so the edition is known.
+                Identity::PoolServed(_) => crate::memory_failures::reads::events(io, limit).await.map(Some),
+                _ => crate::memory_failures::reads::read(io, limit).await,
             }
+            .map(|rows| rows.map(CounterRows::MemoryFailures)),
             CounterRead::Waits => {
                 let scope = match owner {
                     Identity::PoolCurrent(_) => crate::activity::reads::waits::Scope::ElasticPool,

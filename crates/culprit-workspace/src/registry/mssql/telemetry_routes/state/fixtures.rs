@@ -10,7 +10,7 @@ use culprit_mssql::{
     },
     row::{NativeRow, Val},
 };
-pub(super) use culprit_mssql_provider::native_test_support::scripted::pool_pressure;
+pub(super) use culprit_mssql_provider::native_test_support::scripted::{pool_pressure, pool_process_start};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionSubject;
 

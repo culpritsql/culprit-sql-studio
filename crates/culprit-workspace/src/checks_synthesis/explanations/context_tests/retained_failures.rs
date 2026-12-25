@@ -79,29 +79,33 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
 
 #[tokio::test]
 async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_without_inventing_culprit_queries() {
-    let (source, records) = diagnostic_original_evidence(Case::Memory);
-    let basis = retained(source, records, 940_001).await;
-    let expected = crate::collected_resources::memory_failures(&basis).unwrap().report;
-    let episodes = observe_all(&basis, "2020-01-01T12:00:02Z");
-    assert_eq!(episodes.len(), 2);
-    let revisions = history_many(episodes, 940_002).await;
+    for (sequence, case) in [(940_001, Case::Memory), (940_003, Case::MemoryPool)] {
+        let (source, records) = diagnostic_original_evidence(case);
+        let basis = retained(source, records, sequence).await;
+        let expected = crate::collected_resources::memory_failures(&basis).unwrap().report;
+        let episodes = observe_all(&basis, "2020-01-01T12:00:02Z");
+        assert_eq!(episodes.len(), 2);
+        let revisions = history_many(episodes, sequence + 1).await;
 
-    let output = project(&[&revisions, &basis], vec![]).unwrap();
-    output.validate().unwrap();
-    assert_eq!(output.incidents.len(), 2);
-    for incident in &output.incidents {
-        assert!(expected.entries.iter().any(|entry| {
-            incident.victim_summary == entry.title.as_str()
-                && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
-                && incident.developer_action == entry.investigation.as_str()
-                && incident.verification == entry.verify.as_str()
-        }));
-        assert!(incident.affected_queries.is_empty());
-        assert!(incident.culprit_queries.is_empty());
-        assert!(incident.candidate_queries.is_empty());
-        assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-        for limitation in &expected.limitations {
-            assert!(incident.entry.reasons.contains(limitation), "missing OOM limitation: {limitation}");
+        let output = project(&[&revisions, &basis], vec![]).unwrap();
+        output.validate().unwrap();
+        assert_eq!(output.incidents.len(), 2);
+        for incident in &output.incidents {
+            assert!(expected.entries.iter().any(|entry| {
+                incident.victim_summary == entry.title.as_str()
+                    && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
+                    && incident.developer_action == entry.investigation.as_str()
+                    && incident.verification == entry.verify.as_str()
+            }));
+            let names_pool = incident.mechanism.as_ref().unwrap().contains("in the elastic pool fixture-native-pool");
+            assert_eq!(names_pool, case == Case::MemoryPool);
+            assert!(incident.affected_queries.is_empty());
+            assert!(incident.culprit_queries.is_empty());
+            assert!(incident.candidate_queries.is_empty());
+            assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
+            for limitation in &expected.limitations {
+                assert!(incident.entry.reasons.contains(limitation), "missing OOM limitation: {limitation}");
+            }
         }
     }
 }

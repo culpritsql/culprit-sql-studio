@@ -161,6 +161,15 @@ impl IncidentFamily {
             return Err(Issue::UnsupportedSource);
         }
         let measurement = match (self, target) {
+            // SQL Server withheld when the pool's process started. Then two reads can't be told to be of one process.
+            (Self::MemoryFailures, CollectionTarget::Shared(owner))
+                if owner.kind == SharedResourceKind::Pool && *partition == SourcePartition::Target =>
+            {
+                return Err(Issue::NativeEpochUnavailable);
+            }
+            (Self::MemoryFailures, CollectionTarget::Shared(owner)) if owner.kind == SharedResourceKind::Pool => {
+                MeasurementScope::Pool
+            }
             (Self::MemoryFailures, CollectionTarget::Shared(_))
             | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
                 MeasurementScope::Server
@@ -171,6 +180,7 @@ impl IncidentFamily {
         };
         partition.diagnostic_member(target, |kind| match kind {
             SharedResourceKind::Instance => true,
+            SharedResourceKind::Pool => self == Self::MemoryFailures,
             SharedResourceKind::Node if self == Self::WorkerQueues => true,
             SharedResourceKind::Node if self == Self::Cleanup => {
                 crate::replica::hyperscale_id(target, partition).is_some()
@@ -238,5 +248,41 @@ mod tests {
         for (member, epoch) in [(None, Some("start".into())), (Some(member(instance)), None)] {
             assert!(!measurement.accepts_partition(&database, &SourcePartition::InstanceLocal { member, epoch }));
         }
+    }
+
+    #[test]
+    fn memory_events_of_a_pool_belong_to_the_pool_and_the_start_of_its_process() {
+        use culprit_model::{NativeIdentity, SharedResourceIdentity};
+        let owner = |kind| SharedResourceIdentity {
+            engine: crate::ID,
+            kind,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        };
+        let pool = owner(SharedResourceKind::Pool);
+        let target = CollectionTarget::Shared(pool.clone());
+        let process = |epoch: Option<&str>| SourcePartition::InstanceLocal {
+            member: Some(pool.clone()),
+            epoch: epoch.map(str::to_owned),
+        };
+        let failures = IncidentFamily::MemoryFailures;
+        assert_eq!(failures.qualify(&target, &process(Some("start"))), Ok(MeasurementScope::Pool));
+        for hidden in [SourcePartition::Target, process(None)] {
+            let refused = failures.qualify(&target, &hidden);
+            assert_eq!(refused, Err(DiagnosticInputIneligibility::NativeEpochUnavailable), "{hidden:?}");
+        }
+        assert_eq!(
+            IncidentFamily::WorkerQueues.qualify(&target, &process(Some("start"))),
+            Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+        );
+
+        let server = owner(SharedResourceKind::Instance);
+        let served = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some("start".into()) };
+        let server = CollectionTarget::Shared(server);
+        assert_eq!(failures.qualify(&server, &served), Ok(MeasurementScope::Server));
+        assert_eq!(
+            failures.qualify(&server, &SourcePartition::Target),
+            Err(DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+        );
     }
 }

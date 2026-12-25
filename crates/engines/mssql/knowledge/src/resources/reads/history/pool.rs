@@ -9,7 +9,9 @@ use crate::session::one;
 
 pub mod current;
 pub mod native;
+mod served;
 pub use current::CurrentContext;
+pub use served::ServedPool;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod settings;

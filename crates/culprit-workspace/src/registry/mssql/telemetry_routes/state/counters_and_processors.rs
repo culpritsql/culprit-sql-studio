@@ -16,9 +16,9 @@ pub(in super::super) fn pool_memory_failure_replies(after: NativeRow) -> Replies
     vec![
         Ok(vec![edition(5)]),
         Ok(vec![pool_member()]),
+        Ok(vec![pool_process_start()]),
         Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![pool_pressure("2020-01-01T06:02:00Z")]),
-        Ok(vec![edition(5)]),
         Ok(vec![oom_row(), oom_row()]),
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![after]),

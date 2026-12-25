@@ -1000,6 +1000,7 @@ scan profiles never query the view. Both paths require final context verificatio
 Native signed memory values and opaque bounded JSON are retained without forcing a guessed schema. Event time has
 no established UTC offset, cause codes are heuristic classifications, and the buffer supplies neither complete
 history nor a query/database owner. The pure view words this evidence independently from current pressure findings.
+An event of an elastic pool belongs to the pool and the start of its process, never to the database that led to it.
 
 [The processor reader](../crates/engines/mssql/knowledge/src/resources/reads/processors.rs) reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
 

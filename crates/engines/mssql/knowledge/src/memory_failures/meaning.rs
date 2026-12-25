@@ -1,10 +1,16 @@
 use super::*;
 use culprit_model::i18n::ReportText;
-use culprit_model::{Error, SourceOutcome, format, key, locate_error, sections::RetainedFailureExplanation, t};
+use culprit_model::{
+    Error, SourceOutcome, SourceState, format, key, locate_error, sections::RetainedFailureExplanation, t,
+};
 use culprit_model::{i18n::Message, message};
 
+use crate::activity::reads::visibility::missing_right;
 use culprit_check_kit::sections::failures::FailureSource;
-use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
+use culprit_model::i18n::MessageValue;
+use culprit_protocol::{
+    DiagnosticInputIneligibility, DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport,
+};
 
 pub fn explain<Source>(
     evidence: &MemoryFailureSnapshot,
@@ -15,25 +21,39 @@ pub fn explain<Source>(
     if !evidence.is_valid() || !buffer.accepts(source) {
         return Err(locate_error!(Error::invalid(t!("view.memory_failures.invalid_capture"))));
     }
+    let pool = evidence.resource.as_ref().filter(|resource| resource.kind == SharedResourceKind::Pool);
+    let mut hidden = Vec::new();
+    if pool.is_some()
+        && matches!(
+            input,
+            DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::NativeEpochUnavailable }
+        )
+    {
+        let start = message!("view.memory_failures.limit.pool_start");
+        hidden.push(Message::paragraph(vec![start, missing_right()]).into());
+    }
     let limitations = buffer.limitations(
         vec![
             message!("view.memory_failures.limit.retention").into(),
             message!("view.memory_failures.limit.clock").into(),
             message!("view.memory_failures.limit.attribution").into(),
         ],
-        Vec::new(),
+        hidden,
         source,
     );
-    let summary = if buffer.count == 0 {
-        t!("view.memory_failures.summary.empty")
-    } else {
-        t!("view.memory_failures.summary.retained", n = buffer.count, count = format::count(buffer.count as f64))
+    let summary = match buffer.count {
+        // Only a finished read of the whole view knows what SQL Server recorded.
+        0 if source.is_some_and(|source| source.state == SourceState::Empty) => {
+            t!("view.memory_failures.summary.none_recorded")
+        }
+        0 => t!("view.memory_failures.summary.empty"),
+        count => t!("view.memory_failures.summary.retained", n = count, count = format::count(count as f64)),
     };
     let entries = evidence
         .observations
         .iter()
         .map(|observation| {
-            render(MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) })
+            render(MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) }, pool)
         })
         .collect();
     Ok(RetainedFailureReport::new(input, source, super::REPORT_TITLE.display(), summary, limitations, entries))
@@ -159,13 +179,34 @@ impl NativeMemoryCause {
     }
 }
 
-fn render(case: MemoryFailureCase<'_>) -> RetainedFailureExplanation {
+/// When it happened, SQL Server's own names for it, and the memory of the process if SQL Server gave the numbers.
+fn recorded(observation: &MssqlOutOfMemoryObservation) -> Message {
+    let (used, target) = (observation.process_memory_usage_mb, observation.committed_memory_target_mb);
+    message!(
+        "view.memory_failures.recorded",
+        time = MessageValue::Timestamp(observation.event_time_without_offset.clone()),
+        cause = MessageValue::state_word(&observation.oom_cause_desc),
+        factor = MessageValue::state_word(&observation.oom_factor_desc),
+        sized = MessageValue::keyword(if used > 0 && target > 0 { "yes" } else { "no" }),
+        used = MessageValue::Digits(used.to_string()),
+        target = MessageValue::Digits(target.to_string())
+    )
+}
+
+fn render(case: MemoryFailureCase<'_>, pool: Option<&SharedResourceIdentity>) -> RetainedFailureExplanation {
     let (title, explanation, investigation) = case.cause.messages();
+    let mut explanation = vec![Message::catalog(explanation, &[]), recorded(case.observation)];
+    let mut investigation = vec![Message::catalog(investigation, &[])];
+    if let Some(pool) = pool {
+        let pool = MessageValue::name(&pool.native.id);
+        explanation.push(message!("view.memory_failures.pool.scope", pool = pool));
+        investigation.extend([message!("view.memory_failures.pool.next_step"), missing_right()]);
+    }
     RetainedFailureExplanation {
         position: case.observation.position,
         title: ReportText::from(Message::catalog(title, &[])),
-        explanation: ReportText::from(Message::catalog(explanation, &[])),
-        investigation: ReportText::from(Message::catalog(investigation, &[])),
+        explanation: Message::paragraph(explanation).into(),
+        investigation: Message::paragraph(investigation).into(),
         verify: ReportText::from(message!("view.memory_failures.verify")),
         title_message: None,
     }

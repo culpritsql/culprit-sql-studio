@@ -3,7 +3,9 @@ use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
+    i18n::{Message, ReportText},
     identity::SharedResourceKind,
+    message,
     plan::digest,
 };
 use culprit_portable_roster::engine_ids;
@@ -62,6 +64,12 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
     scan
 }
 
+/// The saved source has a pool, but not when its process started. A scan has no such question.
+fn unknown_process_start() -> ReportText {
+    let words = [message!("view.memory_failures.limit.pool_start"), message!("view.mssql_rights.server_state")];
+    Message::paragraph(words.into()).into()
+}
+
 #[tokio::test]
 async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing_a_database_or_owner() {
     let (source, records) = memory_failure_evidence();
@@ -82,6 +90,7 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
         }
     );
     expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
+    expected.limitations.push(unknown_process_start());
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
@@ -213,6 +222,7 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
     .cloned()
     .unwrap();
     expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
+    expected.limitations.push(unknown_process_start());
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::memory_failures(&capture).unwrap();
@@ -358,7 +368,11 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
  {
     use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
     use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
-    for case in [DiagnosticOriginalCase::Memory, DiagnosticOriginalCase::MemoryAmbiguousPool] {
+    for case in [
+        DiagnosticOriginalCase::Memory,
+        DiagnosticOriginalCase::MemoryPool,
+        DiagnosticOriginalCase::MemoryAmbiguousPool,
+    ] {
         let (source, records) = diagnostic_original_evidence(case);
         let fixture = Fixture::new(source.clone(), records).await;
         let opened = fixture.recovery_object_reads();
@@ -374,7 +388,7 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
             assert_eq!(
                 expected,
                 DiagnosticInputQualification::Ineligible {
-                    reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable
+                    reason: culprit_protocol::DiagnosticInputIneligibility::NativeEpochUnavailable
                 }
             );
             assert_eq!(analysis.report.source_state, Some(SourceState::Collected));
