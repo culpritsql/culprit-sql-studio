@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     UnknownWaitOwner,
     activity::{ActivitySessionContext, ActivityWait},
-    blocking::{BlockNode, BlockingChain, HeadKind},
+    blocking::{BlockNode, HeadKind},
 };
 
 fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> MssqlActivityPoint {
@@ -327,6 +327,106 @@ fn an_idle_blocker_without_its_own_chain_names_nobody_else() {
         assert!(said.victim.is_empty(), "{}", said.victim);
         assert!(said.mechanism.unwrap().contains("Session 52 ran nothing at that moment"));
     }
+}
+
+/// Session 61 waits for session 60, and session 60 waits for session 71, which has left its transaction open.
+fn queue() -> [MssqlActivityPoint; 3] {
+    let head = idle("71", "7001");
+    let mut middle = waits("60", "LCK_M_X", Some(20_000), vec![blocked_by(&head)]);
+    middle.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });
+    [waits("61", "LCK_M_S", Some(5_000), vec![blocked_by(&middle)]), middle, head]
+}
+
+#[test]
+fn a_blocker_that_waits_itself_leads_to_the_head_of_the_chain() {
+    let rows = queue();
+    let [victim, middle, head] = &rows;
+    let direct = chains(vec![node(head, vec![node(middle, vec![node(victim, vec![])])])]);
+    let said = words_of_chain(BLOCKED, &rows, &direct, true);
+    assert_eq!(
+        said.mechanism.unwrap(),
+        "SQL Server named session 60 as the one that blocked it. Session 60 was itself waiting for session 71. Session \
+         60 came from application Reports, an unknown login and an unknown host. The chain begins with session 71. \
+         Session 71 ran nothing at that moment, but it still had an open transaction. It isn't known yet which table \
+         or row is locked and which statement locked it."
+    );
+    let action = said.action.unwrap();
+    assert!(action.contains("session 71") && action.contains("why it left its transaction open"), "{action}");
+
+    let mut first = request("71");
+    first.client.clone_from(&victim.client);
+    let between = waits("65", "LCK_M_X", None, vec![blocked_by(&first)]);
+    let middle = waits("60", "LCK_M_X", None, vec![blocked_by(&between)]);
+    let line = node(&first, vec![node(&between, vec![node(&middle, vec![node(victim, vec![])])])]);
+    let said = words_of_chain(BLOCKED, &[victim.clone(), middle, between, first], &chains(vec![line]), true);
+    let mechanism = said.mechanism.unwrap();
+    assert!(mechanism.contains("Session 60 was itself waiting for session 65."), "{mechanism}");
+    assert!(
+        mechanism.contains(
+            "The chain begins with session 71. Session 71 was running a request at that moment. Session 71 came from \
+             application Orders"
+        ),
+        "{mechanism}"
+    );
+    assert!(said.action.unwrap().contains("what session 71 does in its transaction"));
+}
+
+#[test]
+fn a_chain_without_a_proven_head_names_only_what_sql_server_named() {
+    let rows = queue();
+    let line = |rows: &[MssqlActivityPoint; 3]| {
+        let [victim, middle, head] = rows;
+        node(head, vec![node(middle, vec![node(victim, vec![])])])
+    };
+    let one = |rows: &[MssqlActivityPoint; 3]| chains(vec![line(rows)]);
+    let (mut circle, mut unsure, mut reused) = (rows.clone(), rows.clone(), rows.clone());
+    circle[2] = waits("71", "LCK_M_X", Some(1_000), vec![blocked_by(&rows[0])]);
+    unsure[2].blocking_status = ActivityBlockingStatus::Unknown;
+    reused[2].session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::PoolResetPrelogin,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    }));
+    let second = node(&idle("72", "7002"), vec![node(&rows[1], vec![])]);
+    let unseen = rows[..2].to_vec();
+    for (case, polled, chains) in [
+        ("not recorded", unseen, one(&rows)),
+        ("a circle", circle.to_vec(), one(&circle)),
+        ("an unknown wait", unsure.to_vec(), one(&unsure)),
+        ("a reused session", reused.to_vec(), one(&reused)),
+        ("two chains", rows.to_vec(), chains(vec![line(&rows), second])),
+        ("no chain", rows.to_vec(), chains(vec![])),
+    ] {
+        let said = words_of_chain(BLOCKED, &polled, &chains, true);
+        let mechanism = said.mechanism.unwrap();
+        assert!(mechanism.contains("Session 60 was itself waiting for session 71."), "{case}: {mechanism}");
+        assert!(!mechanism.contains("chain") && !mechanism.contains("Session 71"), "{case}: {mechanism}");
+        assert!(said.action.unwrap().contains("sys.dm_tran_locks"), "{case}");
+    }
+}
+
+#[test]
+fn a_blocker_that_waits_for_no_single_session_says_only_that_it_waited() {
+    let orphaned = ActivityWaitOwner::Transaction { native_id: "-2".into(), owner: TransactionWaitOwner::Orphaned };
+    let [victim, middle, head] = queue();
+    let waited = |owners: Vec<ActivityWaitOwner>| {
+        let mut middle = middle.clone();
+        middle.wait.as_mut().unwrap().owners = owners;
+        let said = words_of_chain(BLOCKED, &[victim.clone(), middle, head.clone()], &chains(vec![]), true);
+        (said.mechanism.unwrap(), said.action.unwrap())
+    };
+    let (mechanism, action) = waited(vec![orphaned.clone()]);
+    let named = "Session 60 was itself waiting. An orphaned distributed transaction blocked it.";
+    assert!(mechanism.contains(named) && action.contains("sys.dm_tran_locks"), "{mechanism}");
+    let (mechanism, _) = waited(vec![blocked_by(&head), orphaned]);
+    assert!(mechanism.contains("Session 60 was itself waiting. Session 60 came from"), "{mechanism}");
+    // The workers of its parallel request wait for each other.
+    let (mechanism, action) = waited(vec![blocked_by(&middle)]);
+    assert!(mechanism.contains("Session 60 was running a request at that moment."), "{mechanism}");
+    assert!(action.contains("what session 60 does in its transaction"), "{action}");
 }
 
 #[test]

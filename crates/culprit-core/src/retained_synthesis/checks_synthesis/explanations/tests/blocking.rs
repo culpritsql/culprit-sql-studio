@@ -2,15 +2,19 @@
 use super::super::{Explanation, IncidentExplanations};
 use crate::{
     evidence::EvidenceCapture,
-    telemetry::{DiagnosticEpisode, DiagnosticSignal, SourceObservation, TelemetryRecord},
+    telemetry::{ActivityObservation, DiagnosticEpisode, DiagnosticSignal, SourceObservation, TelemetryRecord},
     test_support::captures::{self, ReadOnlyFixture},
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_model::{Counter, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UtcInstant};
-use culprit_protocol::{ActivityCondition, ActivityWaitOwner, SourcePartition, collector_fleet::ActivityPolicy};
+use culprit_model::{
+    Counter, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UtcInstant,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, SourcePartition, collector_fleet::ActivityPolicy,
+};
 
-/// Session 61 waits for session 64, which runs nothing and has a transaction open.
-async fn idle_transaction() -> EvidenceCapture {
+/// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
+async fn idle_transaction(between: bool) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let snapshot = source.observation.activity().unwrap().clone();
     source.partition = SourcePartition::InstanceLocal {
@@ -24,13 +28,21 @@ async fn idle_transaction() -> EvidenceCapture {
     };
     let at = snapshot.at.clone();
     source.observation = SourceObservation::plain_activity(snapshot);
-    let [TelemetryRecord::Activity(waiter), _, TelemetryRecord::Activity(blocker)] = rows.as_mut_slice() else {
+    let [TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(middle), TelemetryRecord::Activity(blocker)] =
+        rows.as_mut_slice()
+    else {
         panic!("expected three sessions")
     };
     blocker.transaction_age_ms = Some(Counter::new(300_000));
-    let session = blocker.key.session.clone();
-    waiter.wait.as_mut().unwrap().owners =
-        vec![ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) }];
+    let waits_for = |row: &mut ActivityObservation, session: &NativeActivityIdentity| {
+        let (id, generation) = (session.id.clone(), Some(session.generation.clone()));
+        row.blocking_status = ActivityBlockingStatus::Known;
+        row.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session { id, generation }];
+    };
+    waits_for(waiter, if between { &middle.key.session } else { &blocker.key.session });
+    if between {
+        waits_for(middle, &blocker.key.session);
+    }
     ReadOnlyFixture::capture_selected(source, rows, 1, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
@@ -49,7 +61,7 @@ fn incident(poll: &EvidenceCapture, position: usize, condition: ActivityConditio
 
 #[tokio::test]
 async fn an_idle_transaction_that_blocks_others_says_who_waited() {
-    let said = incident(&idle_transaction().await, 2, ActivityCondition::IdleBlocker);
+    let said = incident(&idle_transaction(false).await, 2, ActivityCondition::IdleBlocker);
     let victims = said.victim_summary.expect("the session that waited").render();
     assert!(
         victims.starts_with(
@@ -59,5 +71,18 @@ async fn an_idle_transaction_that_blocks_others_says_who_waited() {
     );
     let mechanism = said.mechanism.expect("the open transaction").render();
     assert!(mechanism.contains("it still had an open transaction, which had begun 5 min earlier"), "{mechanism}");
+    assert!(said.action.expect("the next step").render().contains("session 64"));
+}
+
+#[tokio::test]
+async fn a_blocked_blocker_leads_to_the_session_where_the_chain_begins() {
+    let said = incident(&idle_transaction(true).await, 0, ActivityCondition::Blocked);
+    let mechanism = said.mechanism.expect("the blocking session").render();
+    for expected in [
+        "named session 63 as the one that blocked it. Session 63 was itself waiting for session 64.",
+        "The chain begins with session 64. Session 64 ran nothing at that moment, but it still had an open transaction.",
+    ] {
+        assert!(mechanism.contains(expected), "{mechanism}");
+    }
     assert!(said.action.expect("the next step").render().contains("session 64"));
 }

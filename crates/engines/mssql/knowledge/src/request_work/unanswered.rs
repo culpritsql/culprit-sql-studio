@@ -9,9 +9,9 @@ use culprit_model::{
     plan::ActivityClient,
 };
 use culprit_protocol::{
-    ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
+    ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
     activity::{ActivityFrameEvidence, ActivityLock, NativeSessionDetails, RequestPoint},
-    blocking::Blocking,
+    blocking::{Blocking, BlockingChain},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
 };
@@ -44,7 +44,8 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source, Lock>(
         Trouble::Condition(Some(ActivityCondition::IdleBlocker)) => return Ok(idle_blocker(frame, chains, request)),
         Trouble::Condition(None) => return Ok(IncidentExplanation::default()),
     };
-    Ok(sought.words(wait_end(issue, lifecycle), frame, request))
+    let blocker = Blocker::of(frame, chains, request);
+    Ok(sought.words(wait_end(issue, lifecycle), blocker, request))
 }
 
 /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
@@ -97,8 +98,7 @@ fn waiting_for<N: NativeSessionDetails, L: ActivityLock, Source, Lock>(
         .tree
         .descendants()
         .into_iter()
-        .filter_map(|waiter| waiter.owner.as_ref()?.session())
-        .flat_map(|waiter| frame.index().by_session().get(&waiter).into_iter().flatten().copied())
+        .flat_map(|waiter| waiter.owner.as_ref().map_or(&[][..], |owner| recorded(frame, owner)))
         .filter(|row| blockers(row).next().is_some())
         .filter_map(|row| Some((row.request_wait()?.elapsed_ms?.get(), row)))
         .max_by_key(|(elapsed, _)| *elapsed);
@@ -126,16 +126,15 @@ enum Sought {
 }
 
 impl Sought {
-    fn words<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
+    fn words<Q, N, L>(
         self,
         end: MessageValue,
-        frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+        blocker: Option<Blocker<'_, RequestPoint<N, L>>>,
         request: &RequestPoint<N, L>,
     ) -> IncidentExplanation<Q> {
         let who = client(&request.key.session.id, request.client.as_ref());
         let affected: Vec<_> = self.waited(request).into_iter().chain(who).collect();
         let victim_summary = (!affected.is_empty()).then(|| Message::paragraph(affected));
-        let blocker = Blocker::of(frame, request);
         let mut details = Vec::new();
         if self == Self::End {
             details.extend(current_wait(request));
@@ -182,12 +181,11 @@ impl Sought {
     }
 
     fn next_step<N, L>(self, blocker: Option<&Blocker<'_, RequestPoint<N, L>>>) -> Message {
-        if let Some(Blocker::Session { id, seen }) = blocker {
-            let id = *id;
+        if let Some((session, seen)) = blocker.and_then(Blocker::place_to_look) {
             return if seen.is_some_and(left_open) {
-                message!("view.unanswered.action.idle_blocker", session = id)
+                message!("view.unanswered.action.idle_blocker", session = session)
             } else {
-                message!("view.unanswered.action.blocker", session = id)
+                message!("view.unanswered.action.blocker", session = session)
             };
         }
         match self {
@@ -203,53 +201,144 @@ impl Sought {
 
 /// What SQL Server named as the blocker, with the row of the same poll that shows this session.
 enum Blocker<'a, Row> {
-    Session { id: &'a str, seen: Option<&'a Row> },
+    Session { id: &'a str, seen: Option<&'a Row>, queued: Option<Queued<'a, Row>> },
     Transaction(TransactionWaitOwner),
 }
 
+/// The blocker was itself waiting, so the trouble doesn't begin with it.
+struct Queued<'a, Row> {
+    /// What it waited for, if SQL Server named only one.
+    behind: Option<&'a ActivityWaitOwner>,
+    /// The session where the chain begins, if the poll shows one that waited for nobody.
+    head: Option<&'a Row>,
+}
+
 impl<'a, N: NativeSessionDetails, L: ActivityLock> Blocker<'a, RequestPoint<N, L>> {
-    fn of<Source>(
+    fn of<Source, Lock>(
         frame: &ActivityFrameEvidence<'a, RequestPoint<N, L>, Source>,
+        chains: Option<&Blocking<Lock>>,
         request: &'a RequestPoint<N, L>,
     ) -> Option<Self> {
         blockers(request).find_map(|owner| match owner {
             ActivityWaitOwner::Session { id, .. } => {
-                let session = owner.session().filter(|session| !frame.session_generation_is_disqualified(session));
-                let rows = session.and_then(|session| frame.index().by_session().get(&session));
-                let seen = rows.and_then(|rows| rows.iter().find(|row| row.key.request.is_some()).or(rows.first()));
-                Some(Self::Session { id, seen: seen.copied() })
+                let rows = recorded(frame, owner);
+                Some(Self::Session { id, seen: shown(rows), queued: Queued::of(frame, chains, owner, rows) })
             }
             ActivityWaitOwner::Transaction { owner, .. } => Some(Self::Transaction(*owner)),
             ActivityWaitOwner::Unknown { .. } => None,
         })
     }
+}
 
+impl<'a, N: NativeSessionDetails, L: ActivityLock> Queued<'a, RequestPoint<N, L>> {
+    fn of<Source, Lock>(
+        frame: &ActivityFrameEvidence<'a, RequestPoint<N, L>, Source>,
+        chains: Option<&Blocking<Lock>>,
+        blocker: &ActivityWaitOwner,
+        rows: &[&'a RequestPoint<N, L>],
+    ) -> Option<Self> {
+        let first = rows.iter().find_map(|row| blockers(row).next())?;
+        let only = rows.iter().flat_map(|row| blockers(row)).all(|owner| owner == first);
+        let waits = |chain: &&BlockingChain<Lock>| {
+            chain.tree.descendants().iter().any(|waiter| waiter.owner.as_ref() == Some(blocker))
+        };
+        let mut chains = chains.into_iter().flat_map(|chains| &chains.chains).filter(waits);
+        // Sessions that wait for each other in a circle have no head, and the chain then starts with one of them.
+        let head = chains.next().filter(|_| chains.next().is_none()).and_then(|chain| {
+            let rows = recorded(frame, chain.tree.owner.as_ref()?);
+            let free = |row: &&RequestPoint<N, L>| {
+                row.blocking_status == ActivityBlockingStatus::Known && blockers(row).next().is_none()
+            };
+            shown(rows).filter(|_| rows.iter().all(free))
+        });
+        Some(Self { behind: only.then_some(first), head })
+    }
+}
+
+impl<'a, N, L> Blocker<'a, RequestPoint<N, L>> {
     fn words(&self) -> Vec<Message> {
         match self {
-            Self::Session { id, seen: None } => vec![message!("view.unanswered.blocker", session = *id)],
-            Self::Session { id, seen: Some(row) } => {
-                let state = match (left_open(row), row.key.request.is_some()) {
-                    (true, _) => "open",
-                    (_, true) => "running",
-                    _ => "idle",
-                };
-                let state =
-                    message!("view.unanswered.blocker_state", session = *id, state = MessageValue::keyword(state));
-                [message!("view.unanswered.blocker", session = *id), state]
-                    .into_iter()
-                    .chain(client(id, row.client.as_ref()))
-                    .collect()
+            Self::Session { id, seen, queued } => {
+                let mut words = vec![message!("view.unanswered.blocker", session = *id)];
+                match queued {
+                    Some(queued) => words.extend(queued.words(id)),
+                    None => words.extend(seen.map(state)),
+                }
+                words.extend(client(id, seen.and_then(|row| row.client.as_ref())));
+                if let Some(head) = queued.as_ref().and_then(|queued| queued.head) {
+                    let session = head.key.session.id.as_str();
+                    words.extend([message!("view.unanswered.chain_head", session = session), state(head)]);
+                    words.extend(client(session, head.client.as_ref()));
+                }
+                words
             }
-            Self::Transaction(owner) => {
-                let owner = MessageValue::keyword(match owner {
-                    TransactionWaitOwner::Orphaned => "orphaned",
-                    TransactionWaitOwner::Recovery => "recovery",
-                    TransactionWaitOwner::Active | TransactionWaitOwner::Prepared => "other",
-                });
-                vec![message!("view.unanswered.blocker_transaction", owner = owner)]
-            }
+            Self::Transaction(owner) => vec![transaction(*owner)],
         }
     }
+
+    /// The session that has to change something, and its row. A session that only waited isn't the place to look.
+    fn place_to_look(&self) -> Option<(&'a str, Option<&'a RequestPoint<N, L>>)> {
+        match self {
+            Self::Session { id, seen, queued: None } => Some((*id, *seen)),
+            Self::Session { queued: Some(queued), .. } => {
+                queued.head.map(|head| (head.key.session.id.as_str(), Some(head)))
+            }
+            Self::Transaction(_) => None,
+        }
+    }
+}
+
+impl<Row> Queued<'_, Row> {
+    fn words(&self, session: &str) -> Vec<Message> {
+        let (named, blocker) = match self.behind {
+            Some(ActivityWaitOwner::Session { id, .. }) => ("yes", id.as_str()),
+            _ => ("no", ""),
+        };
+        let mut words = vec![message!(
+            "view.unanswered.blocker_waited",
+            session = session,
+            named = MessageValue::keyword(named),
+            blocker = blocker
+        )];
+        if let Some(ActivityWaitOwner::Transaction { owner, .. }) = self.behind {
+            words.push(transaction(*owner));
+        }
+        words
+    }
+}
+
+/// What a session did at the moment of the poll.
+fn state<N, L>(row: &RequestPoint<N, L>) -> Message {
+    let state = match (left_open(row), row.key.request.is_some()) {
+        (true, _) => "open",
+        (_, true) => "running",
+        _ => "idle",
+    };
+    let session = row.key.session.id.as_str();
+    message!("view.unanswered.blocker_state", session = session, state = MessageValue::keyword(state))
+}
+
+fn transaction(owner: TransactionWaitOwner) -> Message {
+    let owner = MessageValue::keyword(match owner {
+        TransactionWaitOwner::Orphaned => "orphaned",
+        TransactionWaitOwner::Recovery => "recovery",
+        TransactionWaitOwner::Active | TransactionWaitOwner::Prepared => "other",
+    });
+    message!("view.unanswered.blocker_transaction", owner = owner)
+}
+
+/// The rows of a session in this poll. There is none if the poll can't tell the session from an earlier one.
+fn recorded<'f, 'a, N: NativeSessionDetails, L: ActivityLock, Source>(
+    frame: &'f ActivityFrameEvidence<'a, RequestPoint<N, L>, Source>,
+    owner: &ActivityWaitOwner,
+) -> &'f [&'a RequestPoint<N, L>] {
+    let session = owner.session().filter(|session| !frame.session_generation_is_disqualified(session));
+    session.and_then(|session| frame.index().by_session().get(&session)).map_or(&[], Vec::as_slice)
+}
+
+/// The row that says what a session did: that of its request, if it had one.
+fn shown<'a, N, L>(rows: &[&'a RequestPoint<N, L>]) -> Option<&'a RequestPoint<N, L>> {
+    rows.iter().find(|row| row.key.request.is_some()).or(rows.first()).copied()
 }
 
 /// The sessions and transactions that made this request wait. The workers of a parallel request wait for each other, and
