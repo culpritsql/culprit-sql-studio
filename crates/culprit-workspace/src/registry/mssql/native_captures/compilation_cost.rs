@@ -16,9 +16,11 @@ use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, Co
 
 const FIRST: &str = "2020-01-01T08:01:00Z";
 const LAST: &str = "2020-01-01T08:01:01Z";
+/// All queries of the read, the last one proves that it still is the same database.
+const QUERIES: u32 = 9;
 
 async fn capture_measurement(fixture: CompilationCostFixture) -> CollectionManifest {
-    capture_source(fixture, CollectionBudget { max_queries: 8, ..Default::default() }).await
+    capture_source(fixture, CollectionBudget { max_queries: QUERIES, ..Default::default() }).await
 }
 
 async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudget) -> CollectionManifest {
@@ -39,10 +41,10 @@ async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudge
 }
 
 #[tokio::test]
-async fn measurement_capture_uses_eight_original_queries_and_real_same_reader_counters_without_incident_lineage() {
+async fn measurement_capture_uses_nine_original_queries_and_real_same_reader_counters_without_incident_lineage() {
     let manifest = capture_measurement(CompilationCostFixture::SelfCounters).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    assert_eq!(manifest.source_queries, 8);
+    assert_eq!(manifest.source_queries, QUERIES);
     assert!(manifest.investigation.is_none());
     let source = manifest.description.as_ref().unwrap();
     assert_eq!(source.partition, SourcePartition::Target);
@@ -60,7 +62,7 @@ async fn measurement_capture_uses_eight_original_queries_and_real_same_reader_co
     let interval = work.interval.as_ref().unwrap();
     assert!(interval.context.has_qualified_local_owner());
     assert_eq!(interval.initial.query_ordinal, 2);
-    assert_eq!(interval.latest.as_ref().unwrap().query_ordinal, 8);
+    assert_eq!(interval.latest.as_ref().unwrap().query_ordinal, QUERIES);
     assert_eq!(interval.initial.cpu_ms, Some(culprit_model::Counter::new(10)));
     assert_eq!(interval.latest.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(17)));
     let RecipeQualificationAssessment::Refuse(gaps) =
@@ -109,7 +111,7 @@ fn qualification_gaps(manifest: &CollectionManifest, source: &CollectionDescript
 async fn relabelled_endpoints_without_paid_phase_accounting_remain_a_partial_window() {
     let manifest = capture_measurement(CompilationCostFixture::SelfCounters).await;
     let source = manifest.description.as_ref().unwrap();
-    for (first, last, partial) in [(0, 8, true), (1, 8, true), (2, 8, true), (0, 7, true), (0, 9, true)] {
+    for (first, last, partial) in [(0, 9, true), (1, 9, true), (2, 9, true), (0, 8, true), (0, 10, true)] {
         let mut changed = manifest.clone();
         let interval = native_interval(&mut changed);
         interval.initial.query_ordinal = first;
@@ -117,7 +119,7 @@ async fn relabelled_endpoints_without_paid_phase_accounting_remain_a_partial_win
         assert_eq!(
             qualification_gaps(&changed, source).contains(&RecipeQualificationGap::PartialNativeMeasurementWindow),
             partial,
-            "{first} to {last} versus eight original capture queries"
+            "{first} to {last} versus nine original capture queries"
         );
     }
 }
@@ -222,7 +224,7 @@ async fn native_counter_clocks_must_bracket_the_original_acquisition() {
 async fn optional_self_counters_never_break_source_data_or_mint_native_measurements() {
     let manifest = capture_measurement(CompilationCostFixture::MissingSelfCounters).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    assert_eq!(manifest.source_queries, 8);
+    assert_eq!(manifest.source_queries, QUERIES);
     let source = manifest.description.as_ref().unwrap();
     assert_eq!(source.observation.snapshot().unwrap().records, 1);
     let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -253,7 +255,7 @@ async fn optional_self_counters_never_break_source_data_or_mint_native_measureme
 async fn independent_original_boundaries_and_paid_phases_remove_only_the_partial_window_gap() {
     let manifest = capture_source(CompilationCostFixture::IndependentObserver, CollectionBudget::default()).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
-    assert_eq!(manifest.source_queries, 8);
+    assert_eq!(manifest.source_queries, QUERIES);
     let original = manifest.description.as_ref().unwrap();
     assert_eq!(
         qualification_gaps(&manifest, original),
@@ -269,7 +271,7 @@ async fn independent_original_boundaries_and_paid_phases_remove_only_the_partial
     assert_eq!(paid.preparation.queries, 3);
     assert_eq!(paid.observer.queries, 6);
     assert_eq!(work.interval.as_ref().unwrap().initial.query_ordinal, 0);
-    assert_eq!(work.interval.as_ref().unwrap().latest.as_ref().unwrap().query_ordinal, 8);
+    assert_eq!(work.interval.as_ref().unwrap().latest.as_ref().unwrap().query_ordinal, QUERIES);
     let public =
         serde_json::to_string(&manifest.read_metrics.as_ref().unwrap().summary(Some(original)).unwrap()).unwrap();
     assert!(!public.contains("qualification_work"));
@@ -288,7 +290,7 @@ async fn changed_original_session_with_independent_observer_cannot_supply_a_comp
 async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows_the_source_allowance() {
     let manifest = capture_source(
         CompilationCostFixture::IndependentObserver,
-        CollectionBudget { max_queries: 16, ..Default::default() },
+        CollectionBudget { max_queries: 17, ..Default::default() },
     )
     .await;
     assert_ne!(manifest.status, CollectionStatus::Complete);
@@ -300,7 +302,7 @@ async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows
         panic!()
     };
     let paid = work.qualification_work.as_ref().unwrap();
-    assert_eq!(paid.aggregate_budget.max_queries, 16);
+    assert_eq!(paid.aggregate_budget.max_queries, 17);
     assert!(!paid.covers_source(metrics, manifest.source_queries));
     assert!(
         qualification_gaps(&manifest, manifest.description.as_ref().unwrap())

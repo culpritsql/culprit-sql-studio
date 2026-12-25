@@ -23,6 +23,9 @@ pub(super) fn authority(at: &str) -> Rec {
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
     with_authority(before, after, shutdown, true, "READ_WRITE")
 }
+fn recorded_state(state: &str) -> Rec {
+    Rec::of(&[("actual_state_desc", Val::Text(state.into()))])
+}
 /// `recording` is what Query Store says of itself after the read.
 pub(super) fn with_authority(
     before: Rec,
@@ -38,7 +41,7 @@ pub(super) fn with_authority(
         Ok(vec![clock(FIRST)]),
         Ok(vec![pressure()]),
         Ok(vec![pressure()]),
-        Ok(vec![Rec::of(&[("actual_state_desc", Val::Text(recording.into()))])]),
+        Ok(vec![recorded_state(recording)]),
         Ok(vec![first_proof]),
         Ok(vec![last_proof]),
     ];
@@ -154,6 +157,7 @@ pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &Collectio
                     Ok(vec![clock(FIRST)]),
                     Ok(vec![pressure()]),
                     Ok(vec![pressure()]),
+                    Ok(vec![recorded_state("READ_WRITE")]),
                     Ok(vec![clock(LAST)]),
                     Ok(vec![after]),
                 ],
