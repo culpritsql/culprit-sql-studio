@@ -4,10 +4,11 @@ import { nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationReadQualifications } from "../../components/ObservationList";
 import { ArchiveLookupPanels } from "../../components/ProviderEvidencePanels";
 import { ResourceFailure } from "../../components/ResourceFailure";
+import { Pager } from "../../components/ui/Pager";
 import type { PublishedDatabaseResource } from "../../gen/PublishedDatabaseResource";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WarehouseWindowView } from "../../gen/WarehouseWindowView";
-import type { ArtifactSelection } from "../../lib/archive-artifacts";
+import { type ArtifactSelection, ORIGINALS_PER_READ, selectedOriginals } from "../../lib/archive-artifacts";
 import {
   type ArchiveSource, type ArchiveTarget, type BrowsePage, type Investigation, type RangeInputs,
   archiveBounds, investigate, readArtifacts, readWindow,
@@ -143,8 +144,9 @@ type AnswerProps = Scope & { answer: Awaited<ReturnType<typeof investigate>>; on
 /** Artifact identity is scoped to the verified answer. Changing the parent read
  * unmounts this owner before the next answer can be shown. */
 function ArchiveAnswer({ source, target, page, answer, onNext }: AnswerProps) {
-  const [selection, select] = useState<ArtifactSelection | null>(null);
-  const artifacts = useResource(selection, (request, signal) => readArtifacts(source, target.selector, request, signal));
+  const [opened, open] = useState<{ selection: ArtifactSelection; first: number } | null>(null);
+  const select = (selection: ArtifactSelection) => open({ selection, first: 0 });
+  const artifacts = useResource(opened, ({ selection, first }, signal) => readArtifacts(source, target.selector, selection, first, signal));
   return (
     <>
       {answer.kind === "incident"
@@ -161,6 +163,8 @@ function ArchiveAnswer({ source, target, page, answer, onNext }: AnswerProps) {
             />
             {answer.window.next && <button type="button" className="btn" onClick={onNext}>{t("ui.window.next")}</button>}
           </EngineBoundary>}
+      {opened && <Pager first={opened.first} total={selectedOriginals(opened.selection).length} size={ORIGINALS_PER_READ}
+        onPage={(first) => open({ ...opened, first })} />}
       {artifacts.status === "loading" && <p role="status">{t("ui.archives.reading")}</p>}
       {artifacts.status === "error" && <ResourceFailure error={artifacts.error} retry={artifacts.reload} />}
       {artifacts.status === "ready" && <ArchiveArtifacts value={artifacts.value} />}

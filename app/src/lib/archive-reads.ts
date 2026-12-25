@@ -172,8 +172,8 @@ export async function investigate(source: ArchiveSource, selector: PublishedReso
 }
 
 export async function readArtifacts({ load, connection }: ArchiveSource, selector: PublishedResourceSelector,
-  selection: ArtifactSelection, signal: AbortSignal) {
-  const request = artifactRequest(selector, selection);
+  selection: ArtifactSelection, first: number, signal: AbortSignal) {
+  const request = artifactRequest(selector, selection, first);
   const client = await load(signal);
   signal.throwIfAborted();
   const result = await client.warehouseArtifacts(connection, request, signal);

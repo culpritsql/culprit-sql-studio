@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { artifactRequest, matchesArtifactRequest } from "./archive-artifacts";
+import { artifactRequest, matchesArtifactRequest, selectedOriginals } from "./archive-artifacts";
 import { ArchiveArtifacts } from "../views/archives/ArchiveArtifacts";
 import { warehouseArtifactCase } from "../test/warehouse-artifacts";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
@@ -13,6 +13,17 @@ test("artifact selection preserves original roles and makes complete recovery au
   const payload = selection().sql;
   expect(query.expected_sql_sha256).toBe(payload.state === "available" ? payload.sha256 : null);
   expect(() => artifactRequest(resource, { references: [], sql: null })).toThrow();
+});
+test("a selection of more originals than one read opens is read in pages, each original once", () => {
+  const [original] = selection().references;
+  const originals = Array.from({ length: 33 }, (_, row_ordinal) => ({ ...original!, row_ordinal }));
+  const selected = { references: [...originals, originals[0]!, originals[20]!], sql: null };
+  expect(selectedOriginals(selected)).toEqual(originals);
+  const page = (first: number) => artifactRequest(resource, selected, first).references.map((row) => row.row_ordinal);
+  expect([page(0).length, page(0)[0], page(0)[15]]).toEqual([16, 0, 15]);
+  expect([page(16).length, page(16)[0], page(16)[15]]).toEqual([16, 16, 31]);
+  expect(page(32)).toEqual([32]);
+  expect(() => page(33)).toThrow();
 });
 test("a cloned reordered IPC query matches but another namespace native ref or payload mode cannot replace the selection", () => {
   const request = artifactRequest(resource, selection()), report = warehouseArtifactCase(request);
