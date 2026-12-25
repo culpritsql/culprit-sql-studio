@@ -330,7 +330,7 @@ mod tests {
                 ("orders", "customer_id".into(), "customers", 2, false, vec!["11", "14"]),
             ]
         );
-        assert_eq!(base.source_outcome("foreign_key_check").unwrap().state, SourceState::Collected);
+        assert_eq!(base.source_outcome("foreign-key-check").unwrap().state, SourceState::Collected);
     }
 
     #[test]
@@ -347,7 +347,7 @@ mod tests {
         .unwrap();
         let (base, keys) = broken_keys(&mut conn);
         assert_eq!(keys.iter().map(|key| key.table.as_str()).collect::<Vec<_>>(), ["orders"]);
-        assert_eq!(base.source_outcome("foreign_key_check").unwrap().state, SourceState::Partial);
+        assert_eq!(base.source_outcome("foreign-key-check").unwrap().state, SourceState::Partial);
         let about = |note: &&culprit_model::CollectorNote| note.table.as_deref() == Some("main.deliveries");
         assert_eq!(base.fields().notes.iter().filter(about).count(), 1);
     }

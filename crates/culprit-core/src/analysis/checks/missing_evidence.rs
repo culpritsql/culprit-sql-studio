@@ -98,7 +98,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         | "checksum_failures"
         | "cluster_health"
         | "file_capacity"
-        | "foreign_key_check"
+        | "foreign-key-check"
         | "log_capacity"
         | "multixacts"
         | "posture"
