@@ -114,9 +114,10 @@ mod tests {
     use super::*;
     use crate::test_support::profile;
 
-    /// A statement with this many characters.
+    /// A statement with this many characters. Its names are short, because a very long one is masked itself.
     fn statement(length: usize) -> String {
-        format!("SELECT {}", "x".repeat(length - 7))
+        let names = "a+".repeat(length);
+        format!("SELECT {}a", &names[..length - 8])
     }
 
     #[test]
