@@ -1,5 +1,6 @@
 //! The facts of a snapshot, its tables, indexes and statements that only its own engine has. Core sees every engine's
 //! package, so the choice between them lives here; each engine owns the facts themselves.
+use crate::retained_synthesis::collected_evidence::own::RecordInScan;
 use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
 use culprit_mssql::{
     catalog::{
@@ -24,10 +25,9 @@ pub enum NativeSnapshotFacts {
     Mssql(Box<MssqlSnapshotFacts>),
 }
 
-/// For an engine that records nothing once for a whole scan.
-impl From<std::convert::Infallible> for NativeSnapshotFacts {
-    fn from(nothing: std::convert::Infallible) -> Self {
-        match nothing {}
+impl RecordInScan for MssqlSnapshotFacts {
+    fn record(self, snapshot: &mut crate::SnapshotDraft) {
+        snapshot.native = Some(self.into());
     }
 }
 

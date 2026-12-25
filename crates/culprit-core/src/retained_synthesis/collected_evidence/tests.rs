@@ -1648,10 +1648,10 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
         CollectionTarget::Database(database)
     };
     let (postgres_target, mssql_target) = (target(postgres.id(), 5432), target(mssql.id(), 1433));
-    for (sequence, target, name) in [
-        (470, &postgres_target, "native-storage"),
-        (471, &postgres_target, source_id::FILE_CAPACITY),
-        (472, &mssql_target, source_id::FILE_CAPACITY),
+    for (sequence, target, owner, name) in [
+        (470, &postgres_target, postgres, "native-storage"),
+        (471, &postgres_target, postgres, source_id::FILE_CAPACITY),
+        (472, &mssql_target, mssql, source_id::FILE_CAPACITY),
     ] {
         let mut source = snapshot_source(target.clone(), "native-operation", SnapshotDataset::Operational, 0);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
@@ -1665,19 +1665,18 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
         )
         .await;
         let mut original = capture.verified_original().unwrap();
+        let report = analyze(&original, owner).unwrap().report;
+        assert_eq!(report.snapshot.server.engine, owner.id());
+        // The same label brings SQL Server's storage projection only into SQL Server's own capture.
+        let own_storage = owner.id() == mssql.id();
+        assert_eq!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_some(), own_storage);
+        assert!(own_storage || report.sections.database_properties().is_none());
+
         let refused = DeliveryProblem::Integrity.error().detail;
-        assert_eq!(analyze(&original, postgres).err().unwrap().detail, refused);
-        if target == &postgres_target {
-            // No check reads a saved operational capture of another engine than SQL Server today. So PostgreSQL's is
-            // refused under either label, and SQL Server as its owner doesn't open it either.
-            assert_eq!(analyze(&original, mssql).err().unwrap().detail, refused);
-            continue;
-        }
-        let report = analyze(&original, mssql).unwrap().report;
-        assert_eq!(report.snapshot.server.engine, mssql.id());
-        assert!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_some());
+        let other = if own_storage { postgres } else { mssql };
+        assert_eq!(analyze(&original, other).err().unwrap().detail, refused);
         original.receipt.source_scope_id = digest(b"foreign scope");
-        assert_eq!(analyze(&original, mssql).err().unwrap().detail, refused);
+        assert_eq!(analyze(&original, owner).err().unwrap().detail, refused);
     }
 }
 

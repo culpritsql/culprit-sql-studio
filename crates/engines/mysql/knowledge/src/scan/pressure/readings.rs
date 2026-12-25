@@ -1,8 +1,10 @@
 //! Interpret each MySQL or MariaDB pressure signal using only the readings it needs.
 use std::collections::HashMap;
 
+use crate::operations::INNODB_HISTORY_LENGTH;
 use culprit_model::{
     SignalScope, message,
+    native_counters::{NativeCounterSet, counter_number},
     resources::{OpenTransaction, Pressure, Signal, SignalThresholds, SignalUnit, signal_id},
 };
 
@@ -30,6 +32,28 @@ pub(crate) struct ConnectionLimit {
 }
 
 impl PressureReadings {
+    /// From a saved read of the status and the InnoDB metrics. How many connections were Culprit's own isn't saved, so
+    /// the connections of the applications stay unknown.
+    pub(crate) fn from_saved<'a>(
+        status: impl Iterator<Item = &'a NativeCounterSet>,
+        mut metrics: impl Iterator<Item = &'a NativeCounterSet>,
+    ) -> Self {
+        let mut status: HashMap<_, _> =
+            status.filter_map(|set| Some((set.identity.id.clone(), counter_number(set, &set.identity.id)?))).collect();
+        // The server works out its average the same way. Only the time and the waits are saved.
+        if let (Some(time), Some(waits)) = (status.get("Innodb_row_lock_time"), status.get("Innodb_row_lock_waits"))
+            && *waits > 0.0
+        {
+            status.insert("Innodb_row_lock_time_avg".into(), time / waits);
+        }
+        let history = metrics.find(|set| set.identity.id == INNODB_HISTORY_LENGTH);
+        Self {
+            history_length: history.and_then(|set| counter_number(set, INNODB_HISTORY_LENGTH)),
+            status: (!status.is_empty()).then_some(status),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn into_pressure(self) -> Pressure {
         let uptime_seconds = self.positive("Uptime");
         let uptime_hours = uptime_seconds.map(|seconds| seconds / SECONDS_PER_HOUR);

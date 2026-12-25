@@ -3,6 +3,7 @@
 use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::redact::SourceLabels;
+use crate::retained_synthesis::collected_evidence::own::RecordInScan;
 use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::Result;
@@ -24,8 +25,9 @@ use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_postgres_knowledge::own_scans::MaintenanceRead;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
-use culprit_postgres_knowledge::retention::cleanup::CleanupRow;
+use culprit_postgres_knowledge::retention::cleanup::{CleanupRow, RetentionRow};
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
@@ -44,8 +46,20 @@ impl EngineFact {
     }
 }
 
-impl Observation {
-    pub(crate) fn retention_row(&self) -> Option<CleanupRow<'_>> {
+impl RecordInScan for MaintenanceRead {
+    fn record(self, snapshot: &mut Snapshot) {
+        let Self { retention, freeze_age } = self;
+        if let Some(retention) = retention {
+            snapshot.pressure.get_or_insert_with(Default::default).native.retention = Some(retention);
+        }
+        if let Some(age) = freeze_age {
+            push_multixact(snapshot, age);
+        }
+    }
+}
+
+impl RetentionRow for Observation {
+    fn retention_row(&self) -> Option<CleanupRow<'_>> {
         let ObservationBody::Engine(EngineFact::Postgres(fact)) = &self.body else { return None };
         let source = &self.source;
         let key = &self.key;
@@ -260,7 +274,6 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     })
 }
 
-#[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
         crate::source_id::MULTIXACTS,

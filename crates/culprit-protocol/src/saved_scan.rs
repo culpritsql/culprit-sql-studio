@@ -4,16 +4,18 @@
 //! one value for each place in the scan, and the host alone writes there.
 
 use crate::{
-    DatasetFields, TelemetryCollection,
+    DatasetFields, ObservedSample, TelemetryCollection,
     own_rows::FactOwner,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
     CheckId, Result, SourceOutcome,
+    catalog::Setting,
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
+    native_counters::NativeCounterSet,
     posture::UpkeepReading,
-    resources::{OpenTransaction, SpaceUsage},
+    resources::{Pressure, SpaceUsage},
     waits::NamedWait,
 };
 
@@ -87,11 +89,19 @@ impl<Read> ScanUse<Read> {
     }
 }
 
+/// A host's row, as an engine reads its counters.
+pub trait SavedRow {
+    fn sample(&self) -> ObservedSample<'_>;
+    fn counters(&self) -> Option<&NativeCounterSet>;
+}
+
 /// One saved capture whose rows were checked together.
 pub struct SavedCapture<'a, Own, Source, Row> {
     pub source: &'a Source,
     /// What the engine recorded about the read itself.
     pub scope: Option<&'a Own>,
+    /// The settings of the same database, as they were last read before this capture.
+    pub settings: &'a [Setting],
     /// Each row, with its position in the capture.
     pub rows: Vec<(usize, &'a Row)>,
     pub complete: bool,
@@ -100,6 +110,20 @@ pub struct SavedCapture<'a, Own, Source, Row> {
 impl<'a, Own, Source, Row> SavedCapture<'a, Own, Source, Row> {
     pub fn rows(&self) -> impl Iterator<Item = &'a Row> {
         self.rows.iter().map(|&(_, row)| row)
+    }
+
+    /// The counters that came from this source.
+    pub fn counters_of(&self, source: &'static str) -> impl Iterator<Item = &'a NativeCounterSet>
+    where
+        Row: SavedRow,
+    {
+        self.rows().filter(move |row| row.sample().source.as_str() == source).filter_map(SavedRow::counters)
+    }
+
+    /// A setting that holds a number.
+    pub fn numeric_setting(&self, name: &str) -> Option<f64> {
+        let setting = self.settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))?;
+        setting.value.trim().parse().ok().filter(|value: &f64| value.is_finite())
     }
 }
 
@@ -114,7 +138,9 @@ pub enum ScanSources {
 /// What one capture adds to a scan. Each field is one place there.
 pub struct ScanParts<Own, Recorded> {
     pub sources: ScanSources,
-    pub oldest_transaction: Option<OpenTransaction>,
+    pub pressure: Option<Pressure>,
+    /// The rows count the connections of the database. The host keeps them with their clock and their last reset.
+    pub counts_connections: bool,
     /// `None` means that the capture didn't read them. An empty list means that it found none.
     pub spaces: Option<Vec<SpaceUsage>>,
     pub upkeep: Option<UpkeepReading>,
@@ -131,7 +157,8 @@ impl<Own, Recorded> ScanParts<Own, Recorded> {
     pub fn new(sources: ScanSources) -> Self {
         Self {
             sources,
-            oldest_transaction: None,
+            pressure: None,
+            counts_connections: false,
             spaces: None,
             upkeep: None,
             facts: Vec::new(),

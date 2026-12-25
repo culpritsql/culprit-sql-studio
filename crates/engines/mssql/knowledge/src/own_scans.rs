@@ -18,6 +18,7 @@ use crate::{
 use culprit_check_kit::{ListedCheck, SharedCheck};
 use culprit_model::{
     Error, Result, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, finding::FindingCause, locate_error,
+    resources::Pressure,
 };
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
@@ -96,7 +97,7 @@ where
     Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
 {
     let mut parts = ScanParts::new(ScanSources::Explained(Vec::new()));
-    parts.oldest_transaction = RetainedCleanup::from_rows(capture.source, capture.rows())?.oldest();
+    parts.pressure = oldest_transaction(capture)?;
     if header(capture.source)?.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
         let storage = StorageRead::from_source(capture.source, capture.rows(), capture.complete)?;
         parts.sources = ScanSources::Explained(storage.source_outcomes()?);
@@ -123,8 +124,21 @@ where
     Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
 {
     let mut parts = ScanParts::new(ScanSources::AsRead);
-    parts.oldest_transaction = RetainedCleanup::from_rows(capture.source, capture.rows())?.oldest();
+    parts.pressure = oldest_transaction(capture)?;
     Ok(parts)
+}
+
+fn oldest_transaction<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Result<Option<Pressure>>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let oldest = RetainedCleanup::from_rows(capture.source, capture.rows())?.oldest();
+    Ok(oldest.map(|oldest| Pressure { oldest_transaction: Some(oldest), ..Default::default() }))
 }
 
 fn plan_cache<Session, Lock, Source, Row>(

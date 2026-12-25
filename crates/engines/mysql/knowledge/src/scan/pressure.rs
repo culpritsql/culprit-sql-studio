@@ -15,6 +15,7 @@ use culprit_model::{
     ClientName, Result, SignalScope,
     i18n::{MessageValue, ReportText},
     message,
+    native_counters::{NativeCounterSet, counter_number},
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
@@ -131,6 +132,26 @@ pub fn decode_oldest_transaction(row: &impl ScanRow) -> Result<OpenTransaction> 
         database: row.text("db").filter(|d| !d.is_empty()),
         ..OpenTransaction::default()
     })
+}
+
+/// The oldest of the saved transactions that surely keep a read view, and so hold InnoDB's purge back (`oldest_sql`).
+/// A READ COMMITTED transaction keeps one only while a statement runs, and the saved row doesn't say whether one did.
+pub fn oldest_saved_transaction<'a>(rows: impl Iterator<Item = &'a NativeCounterSet>) -> Option<OpenTransaction> {
+    rows.filter_map(|row| {
+        let isolation = row.properties.get("isolation_level")?;
+        if !matches!(isolation.replace('-', " ").to_ascii_uppercase().as_str(), "REPEATABLE READ" | "SERIALIZABLE") {
+            return None;
+        }
+        Some(OpenTransaction {
+            session: row.properties.get("session_id")?.clone(),
+            seconds: counter_number(row, "age_ms")? / 1000.0,
+            activity: TransactionActivity::Reported,
+            holder: CleanupHolder::Session,
+            wrote: counter_number(row, "rows_modified").map(|rows| rows > 0.0),
+            ..OpenTransaction::default()
+        })
+    })
+    .max_by(|a, b| a.seconds.total_cmp(&b.seconds))
 }
 
 /// The shared category for a process-list state (`Waiting for table metadata lock`, `Sending to client`, …).
@@ -352,6 +373,68 @@ mod tests {
         let row = |seconds| Rec::from_values(vec![("session", Value::from("42")), ("seconds", seconds)]);
         assert_eq!(decode_oldest_transaction(&row(Value::Int(7_200))).unwrap().seconds, 7_200.0);
         assert!(decode_oldest_transaction(&row(Value::Null)).is_err());
+    }
+
+    /// One saved row with these measurements.
+    fn saved(id: &str, counters: &[(&str, u64)], properties: &[(&str, &str)]) -> NativeCounterSet {
+        use culprit_model::{MeasurementScope, NativeIdentity, native_counters::CounterUnit};
+        let scope = MeasurementScope::Server;
+        let gauge = |&(name, value): &(&str, u64)| {
+            culprit_model::native_counters::NativeCounterSample::gauge(name, value, CounterUnit::Count, scope, id, name)
+        };
+        NativeCounterSet {
+            identity: NativeIdentity::new(id),
+            scope,
+            counters: counters.iter().map(gauge).collect(),
+            properties: properties.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
+            ratios: vec![],
+            ratio_gaps: vec![],
+        }
+    }
+
+    #[test]
+    fn the_oldest_saved_transaction_that_surely_keeps_a_read_view_is_the_holder() {
+        let transaction = |session: &str, isolation: &str, age_ms| {
+            saved(session, &[("age_ms", age_ms)], &[("session_id", session), ("isolation_level", isolation)])
+        };
+        let rows = [
+            transaction("1", "READ COMMITTED", 9_000_000),
+            transaction("2", "REPEATABLE READ", 60_000),
+            transaction("3", "repeatable-read", 7_200_000),
+            transaction("4", "SERIALIZABLE", 7_199_000),
+            saved("5", &[], &[("session_id", "5"), ("isolation_level", "SERIALIZABLE")]),
+            saved("6", &[("age_ms", 9_000_000)], &[("isolation_level", "SERIALIZABLE")]),
+        ];
+        let oldest = oldest_saved_transaction(rows.iter()).unwrap();
+        assert_eq!((oldest.session.as_str(), oldest.seconds, oldest.wrote), ("3", 7_200.0, None));
+        assert!(oldest_saved_transaction(rows[..1].iter()).is_none());
+
+        for (rows_modified, wrote) in [(0, false), (1, true)] {
+            let row = saved(
+                "7",
+                &[("age_ms", 1), ("rows_modified", rows_modified)],
+                &[("session_id", "7"), ("isolation_level", "SERIALIZABLE")],
+            );
+            assert_eq!(oldest_saved_transaction([&row].into_iter()).unwrap().wrote, Some(wrote));
+        }
+    }
+
+    #[test]
+    fn a_saved_status_gives_the_average_lock_wait_that_the_server_would_give() {
+        let status = |name: &str, value| saved(name, &[(name, value)], &[]);
+        let average = |time, waits| {
+            let rows = [status("Innodb_row_lock_time", time), status("Innodb_row_lock_waits", waits)];
+            let read = PressureReadings::from_saved(rows.iter(), std::iter::empty());
+            read.status.unwrap().get("Innodb_row_lock_time_avg").copied()
+        };
+        assert_eq!(average(600, 4), Some(150.0));
+        assert_eq!(average(600, 0), None);
+
+        let undo =
+            saved(crate::operations::INNODB_HISTORY_LENGTH, &[(crate::operations::INNODB_HISTORY_LENGTH, 7)], &[]);
+        let read = PressureReadings::from_saved(std::iter::empty(), [&undo].into_iter());
+        assert_eq!(read.history_length, Some(7.0));
+        assert!(read.status.is_none(), "no saved status is not a status without values");
     }
 
     fn map(pairs: &[(&str, f64)]) -> HashMap<String, f64> {

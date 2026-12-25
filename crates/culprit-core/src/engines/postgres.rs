@@ -219,7 +219,7 @@ impl super::NativeCleanup for Postgres {
                 &source.target,
                 &source.partition,
                 native,
-                rows.map(crate::Observation::retention_row),
+                rows.map(culprit_postgres_knowledge::retention::cleanup::RetentionRow::retention_row),
             )
         } else {
             Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())

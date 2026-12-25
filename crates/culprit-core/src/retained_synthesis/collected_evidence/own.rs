@@ -2,7 +2,7 @@
 //! but this file writes there.
 use super::{Result, invalid};
 use crate::{
-    NativeSnapshotFacts, Observation, Pressure, SnapshotDraft,
+    ConnectionOutcomeSnapshot, Observation, ObservationBody, Pressure, SnapshotDraft,
     evidence::NativeProjection,
     facts::EngineFact,
     telemetry::{
@@ -19,16 +19,40 @@ use culprit_model::{
     EngineId,
     derived_diagnosis::{DerivedOutputGap, EvidenceUse},
     locate_error,
+    native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
-    ProjectedFindings,
+    ObservedSample, ProjectedFindings,
     saved_scan::{
-        DatabaseWaits, MeasuredRow, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
+        SavedRow, DatabaseWaits, MeasuredRow, SavedCapture, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead,
         ScanSources, ScanUse,
     },
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use std::sync::LazyLock;
+
+/// What an engine records once for a whole scan, and its place there.
+pub(crate) trait RecordInScan {
+    fn record(self, snapshot: &mut SnapshotDraft);
+}
+
+/// For an engine that records nothing.
+impl RecordInScan for std::convert::Infallible {
+    fn record(self, _snapshot: &mut SnapshotDraft) {
+        match self {}
+    }
+}
+
+impl SavedRow for Observation {
+    fn sample(&self) -> ObservedSample<'_> {
+        self.observed_sample()
+    }
+
+    fn counters(&self) -> Option<&NativeCounterSet> {
+        let ObservationBody::CounterSet(counters) = &self.body else { return None };
+        Some(counters)
+    }
+}
 
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: RowRules {
@@ -122,7 +146,7 @@ where
     Own: SavedScans<CollectionDescription, Observation>,
     Self: RowRules,
     EngineFact: From<Own>,
-    NativeSnapshotFacts: From<Recorded<Own>>,
+    Recorded<Own>: RecordInScan,
 {
     fn use_in_scan(&self, source: SavedSource<NativeDataset>) -> ScanUse<()> {
         self.answer(source).map(|_| ())
@@ -146,8 +170,12 @@ where
                     _ => None,
                 };
                 let rows = CapturedRows::<Observation>::verified_points(original)?;
-                let capture = SavedCapture { source, scope, rows, complete: original.is_read_complete() };
-                write_parts(explain(&capture)?, &capture, snapshot, measured)
+                let settings = std::mem::take(&mut snapshot.settings);
+                let complete = original.is_read_complete();
+                let capture = SavedCapture { source, scope, settings: &settings, rows, complete };
+                write_parts(explain(&capture)?, &capture, snapshot, measured)?;
+                snapshot.settings = settings;
+                Ok(())
             }
             ScanRead::Waits(explain) => write_waits(explain, original, snapshot, measured),
         }
@@ -163,9 +191,9 @@ fn write_parts<Own>(
 where
     Own: SavedScans<CollectionDescription, Observation>,
     EngineFact: From<Own>,
-    NativeSnapshotFacts: From<Recorded<Own>>,
+    Recorded<Own>: RecordInScan,
 {
-    let ScanParts { sources, oldest_transaction, spaces, upkeep, facts, recorded, measured: rows } = parts;
+    let ScanParts { sources, pressure, counts_connections, spaces, upkeep, facts, recorded, measured: rows } = parts;
     match sources {
         ScanSources::Explained(outcomes) => {
             for outcome in outcomes {
@@ -178,8 +206,12 @@ where
             record_sources(&mut snapshot.sources, &header.sources, names, capture.complete)?;
         }
     }
-    if let Some(oldest) = oldest_transaction {
-        snapshot.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+    if let Some(base) = pressure {
+        snapshot.pressure.get_or_insert_with(Pressure::default).base = base;
+    }
+    if counts_connections {
+        let read = ConnectionOutcomeSnapshot::from_source(capture.source, capture.rows())?;
+        snapshot.pressure.get_or_insert_with(Pressure::default).native.connection_outcomes = Some(Box::new(read));
     }
     if let Some(spaces) = spaces {
         snapshot.set_spaces(spaces);
@@ -188,7 +220,7 @@ where
         snapshot.set_own_fact(fact.into())?;
     }
     if let Some(recorded) = recorded {
-        snapshot.native = Some(recorded.into());
+        recorded.record(snapshot);
     }
     if let Some(reading) = upkeep {
         snapshot.posture_or_insert_default()?.record(reading);
