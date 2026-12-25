@@ -58,6 +58,7 @@ fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
         compared: vec![],
         call_patterns: vec![],
         followed: vec![],
+        contended: None,
     }
 }
 

@@ -57,6 +57,9 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::share::CallPattern::export(&config)?;
     crate::workload::share::ComparedStatement::export(&config)?;
     crate::workload::share::FollowedStatement::export(&config)?;
+    crate::workload::share::ContendedTime::export(&config)?;
+    crate::workload::share::ContendedWait::export(&config)?;
+    crate::workload::share::LongestWaiter::export(&config)?;
     crate::workload::share::EarlierHours::export(&config)?;
     crate::workload::share::HourCompared::export(&config)?;
     crate::workload::share::RecordedShare::export(&config)?;

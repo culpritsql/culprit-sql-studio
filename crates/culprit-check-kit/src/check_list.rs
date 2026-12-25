@@ -53,6 +53,7 @@ check_list! {
         ChattyQuery = "chatty-query",
         Config = "config",
         ConnectionChurn = "connection-churn",
+        ContentionShare = "contention-share",
         Deadlocks = "deadlocks",
         DuplicateIndex = "duplicate-index",
         FailingQuery = "failing-query",

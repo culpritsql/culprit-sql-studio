@@ -49,6 +49,7 @@ pub fn rank_window(intervals: Vec<RankedStatements>) -> Result<Option<RankedStat
         compared: Vec::new(),
         call_patterns,
         followed: Vec::new(),
+        contended: None,
     }))
 }
 

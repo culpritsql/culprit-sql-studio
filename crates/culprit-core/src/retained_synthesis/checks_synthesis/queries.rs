@@ -176,7 +176,7 @@ fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatem
     let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
     let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
     let statement = own.next()?;
-    Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, statement)))
+    Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, &statement.id)))
 }
 
 fn has_text(measured: &DerivedParticipant) -> bool {

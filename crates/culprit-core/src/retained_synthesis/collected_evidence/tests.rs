@@ -327,6 +327,7 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
         compared: vec![],
         call_patterns: vec![],
         followed: vec![],
+        contended: None,
     };
     let id = StatementId::HashOnly { hash: "F1".into(), schema: None };
     let (_, contributors, statement) = ranked(Some((answer.clone(), id.clone())));

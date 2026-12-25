@@ -32,9 +32,9 @@ use crate::{
 };
 
 const LOCK_HIGH_MS_PER_DAY: f64 = 30.0 * 60_000.0;
-const LOCK_MEDIUM_MS_PER_DAY: f64 = 5.0 * 60_000.0;
+pub(crate) const LOCK_MEDIUM_MS_PER_DAY: f64 = 5.0 * 60_000.0;
 const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
-const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
+pub(crate) const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(

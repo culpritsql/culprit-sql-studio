@@ -30,6 +30,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `chatty-query` | Repeated small queries that may indicate polling or an N+1 pattern; request-level evidence is needed to confirm the cause |
 | `heavy-query` | Single statements that dominate database time, and what their plan spends it on |
 | `work-share` | A statement that did most of one kind of recorded work, such as the waits for locks, even if it needed little time |
+| `contention-share` | A day in which statements spent at least a quarter of their run time, and at least five minutes, waiting for each other. Only the collector keeps the hours for this, so a single scan doesn't judge it |
 | `plan-regression` | Query Store saw a query get much slower after its plan changed |
 | `regression` | A query got much slower at a point in the window: when it started, by how much, and whether a plan change coincides |
 | `unstable-query` | The same statement has widely varying durations; source evidence guides the possible causes |

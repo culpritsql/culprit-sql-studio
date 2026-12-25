@@ -3,15 +3,17 @@
 use crate::query_family::{followed::has_text, recorded::TEXT_RULES};
 use culprit_model::{
     Digest, Result,
+    cause::CauseSubject,
     ledger::{
         Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading,
         Rest, UtcDay, UtcHour,
     },
-    workload::family::{StatementId, WorkExtent},
+    workload::family::{FollowedAs, StatementId, WorkExtent},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 mod compared;
+mod contended;
 mod failing_hour;
 mod growth;
 mod heavy_hour;
@@ -205,6 +207,22 @@ impl Ledger {
     pub fn keys(&self, measure: LedgerMeasure) -> BTreeSet<&LedgerKey> {
         let pages = self.pages.values().flat_map(BTreeMap::values);
         pages.flat_map(|page| page.entries.keys()).filter(|key| key.measure == measure).collect()
+    }
+
+    /// Every statement that a source recorded a number for in these hours, by the ID under which it goes on.
+    pub fn statements(&self, measure: LedgerMeasure) -> BTreeSet<StatementId> {
+        let pages = self.pages.values().flat_map(BTreeMap::values);
+        let named = pages.flat_map(|page| page.entries.keys().map(move |key| (page, key)));
+        let statements = named.filter_map(|(page, key)| match &key.subject {
+            CauseSubject::Statement { id } if key.measure == measure && key.by.is_none() => Some(page.followed_as(id)),
+            _ => None,
+        });
+        let known = statements.filter_map(|followed| match followed {
+            FollowedAs::Statement { id } => Some(id),
+            // Nobody knows which of them it was.
+            FollowedAs::OneOfSeveral => None,
+        });
+        known.collect()
     }
 
     /// The first hour with a page about this measure. Before it, nobody watched.

@@ -219,7 +219,7 @@ fn decision(case: WorkShare<'_>) -> Result<Decision<WorkShare<'_>>> {
         evidence: Evidence {
             metrics,
             impact: ImpactEvidence { score: ScoreBasis::Explicit(severity_score(Severity::Low)), ..Default::default() },
-            queries: queries_of(case.workload, &case.recorded.statement),
+            queries: queries_of(case.workload, &case.recorded.statement.id),
             ..Default::default()
         },
         facts: FindingFacts { recorded_statement: Some(case.recorded.clone()), ..Default::default() },
@@ -230,9 +230,9 @@ fn decision(case: WorkShare<'_>) -> Result<Decision<WorkShare<'_>>> {
 }
 
 /// The queries of the report that are this statement, the one with most time first.
-pub fn queries_of<P, C, V, W>(workload: &Workload<P, C, V, W>, statement: &StatementFamily) -> Vec<QueryRef> {
+pub fn queries_of<P, C, V, W>(workload: &Workload<P, C, V, W>, statement: &StatementId) -> Vec<QueryRef> {
     let mut queries: Vec<_> =
-        workload.queries.iter().filter(|query| query.statement.as_ref() == Some(&statement.id)).collect();
+        workload.queries.iter().filter(|query| query.statement.as_ref() == Some(statement)).collect();
     queries.sort_by(|one, other| other.total_time_ms.total_cmp(&one.total_time_ms));
     first_few(MOST_QUERIES, queries)
         .into_iter()
@@ -242,7 +242,7 @@ pub fn queries_of<P, C, V, W>(workload: &Workload<P, C, V, W>, statement: &State
 
 const MOST_QUERIES: usize = culprit_model::workload::family::MAX_FAMILY_MEMBERS;
 
-fn unnamed(id: &StatementId) -> String {
+pub(crate) fn unnamed(id: &StatementId) -> String {
     t!("check.work_share.unnamed", hash = format::name(id.label()))
 }
 

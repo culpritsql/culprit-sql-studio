@@ -77,6 +77,8 @@ pub struct CheckDecl {
     pub text: fn() -> CheckText,
     pub applicability: Applicability,
     pub judges: Judges,
+    /// It compares hours. Where nobody keeps them, such as in a scan, it doesn't run and has nothing to say.
+    pub needs_hours: bool,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement<'static>],
     pub refine_role: Option<FindingRole>,
@@ -100,6 +102,7 @@ impl CheckDecl {
             text,
             applicability: Applicability::All,
             judges: Judges::OneDatabase,
+            needs_hours: false,
             capabilities: &[],
             requires,
             refine_role: None,

@@ -11,8 +11,11 @@ use culprit_model::{
     resources::{Pressure, Signal, SignalUnit},
     workload::{
         QueryStat, Workload,
-        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
-        share::{CallPattern, ComparedStatement, EarlierHours, RankedStatements, RecordedShare, WorkMeasure},
+        family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        share::{
+            CallPattern, ComparedStatement, ContendedTime, ContendedWait, EarlierHours, FollowedStatement,
+            RankedStatements, RecordedShare, WorkMeasure,
+        },
     },
 };
 
@@ -185,6 +188,22 @@ impl ScanFixture {
         self.recorded_family(hash, members, |family| {
             family.id = StatementId::HashOnly { hash: hash.into(), schema: None };
             (family.basis, family.text_digest) = (FamilyBasis::QueryHashOnly, None);
+        })
+    }
+
+    /// How long the statements of the last 24 hours waited for each other, of so much run time.
+    pub fn contended(self, read: u16, elapsed_ms: f64, waits: Vec<ContendedWait>) -> Self {
+        self.workload(|workload| {
+            ranked(workload).contended = Some(ContendedTime { hours: 24, read, elapsed_ms, waits })
+        })
+    }
+
+    /// The last recorded statement goes on under this ID.
+    pub fn goes_on_as(self, id: StatementId) -> Self {
+        self.workload(|workload| {
+            let ranked = ranked(workload);
+            let statement = ranked.statements.last().expect("a recorded statement").id.clone();
+            ranked.followed.push(FollowedStatement { statement, followed: FollowedAs::Statement { id } });
         })
     }
 
@@ -473,6 +492,7 @@ fn ranked(workload: &mut Workload) -> &mut RankedStatements {
         compared: Vec::new(),
         call_patterns: Vec::new(),
         followed: Vec::new(),
+        contended: None,
     })
 }
 

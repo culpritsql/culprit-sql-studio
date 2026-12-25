@@ -1,7 +1,7 @@
 //! What the hours before say about the main statements of an hour.
 use super::{
-    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, heavy_hour::own_key, next_page_of, older::known,
-    over_day::share_over_day, page_of, take,
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, contended::contended, heavy_hour::own_key,
+    next_page_of, older::known, over_day::share_over_day, page_of, take,
 };
 use crate::{
     query_family::{
@@ -170,6 +170,7 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
     let followed = ranked.statements.iter().map(|StatementFamily { id, .. }| (id.clone(), page.followed_as(id)));
     let followed = followed.filter(|(id, followed)| !followed.is(id));
     ranked.followed = followed.map(|(statement, followed)| FollowedStatement { statement, followed }).collect();
+    ranked.contended = Some(contended(&ledger));
     Ok(ComparedHour { heavy, finished })
 }
 

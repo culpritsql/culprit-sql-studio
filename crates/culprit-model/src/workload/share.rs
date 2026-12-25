@@ -196,6 +196,62 @@ pub struct FollowedStatement {
     pub followed: FollowedAs,
 }
 
+/// How long the statements of a day waited for each other, for example for a lock. Storage and the network make a
+/// statement wait too, but nobody else has to finish first.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct ContendedTime {
+    /// So many hours were looked at, and so many of them were read as a whole.
+    pub hours: u16,
+    pub read: u16,
+    /// Of all statements, in the hours that were read.
+    pub elapsed_ms: f64,
+    pub waits: Vec<ContendedWait>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct ContendedWait {
+    pub class: WaitClass,
+    pub waited_ms: f64,
+    /// The statement that waited longest. `None` if no listed one did.
+    pub longest: Option<LongestWaiter>,
+}
+
+/// It isn't the one that made the others wait.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct LongestWaiter {
+    pub statement: StatementId,
+    pub waited_ms: f64,
+}
+
+impl ContendedTime {
+    pub fn waited_ms(&self) -> f64 {
+        self.waits.iter().map(|wait| wait.waited_ms).sum()
+    }
+
+    /// The part of the run time, or `None` if nothing ran.
+    pub fn ratio(&self) -> Option<f64> {
+        (self.elapsed_ms > 0.0).then(|| (self.waited_ms() / self.elapsed_ms).min(1.0))
+    }
+
+    fn is_valid(&self) -> bool {
+        let is_time = |ms: f64| ms.is_finite() && ms >= 0.0;
+        let classes: BTreeSet<_> = self.waits.iter().map(|wait| wait.class).collect();
+        self.read <= self.hours
+            && is_time(self.elapsed_ms)
+            && classes.len() == self.waits.len()
+            && self.waits.iter().all(|wait| {
+                is_time(wait.waited_ms)
+                    && wait.longest.as_ref().is_none_or(|one| is_time(one.waited_ms) && one.waited_ms <= wait.waited_ms)
+            })
+    }
+}
+
 /// One query of a statement ran as often as all its other queries together, hour after hour. One request may then do
 /// the same work twice, but equal counts don't prove it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -250,6 +306,8 @@ pub struct RankedStatements {
     pub call_patterns: Vec<CallPattern>,
     /// Every other listed statement goes on under its own ID.
     pub followed: Vec<FollowedStatement>,
+    /// Of the day that ends with this hour. `None` when nobody compared them.
+    pub contended: Option<ContendedTime>,
 }
 
 /// What was found in one closed interval.
@@ -353,6 +411,7 @@ impl RankedStatements {
             compared: Vec::new(),
             call_patterns: Vec::new(),
             followed: Vec::new(),
+            contended: None,
         }
     }
 
@@ -452,6 +511,7 @@ impl RankedStatements {
             && self.compared.iter().all(|one| listed.contains(&one.statement) && one.is_valid())
             && self.call_patterns.iter().all(|pattern| self.is_of_listed(pattern))
             && self.followed.iter().all(|one| listed.contains(&one.statement) && !one.followed.is(&one.statement))
+            && self.contended.as_ref().is_none_or(ContendedTime::is_valid)
     }
 }
 

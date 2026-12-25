@@ -13,8 +13,8 @@ use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
 use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
-    PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline, TimelineSource, Workload,
-    share::WorkMeasure,
+    PER_DAY_MIN_HOURS, PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline,
+    TimelineSource, Workload, share::WorkMeasure,
 };
 use culprit_model::{
     FindingId, LocalizedText, Profile, ServerInfo, SnapshotBase, Source, SourceOutcome, SourceState, format, message,
@@ -129,6 +129,8 @@ pub enum QueryMeasure {
     ParallelWorkers,
     InternalRetries,
     Waits(WaitClass),
+    /// How long the statements of a day waited for each other, hour by hour.
+    ContendedTime,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -792,6 +794,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::Work
                 | QueryMeasure::Shares(_)
                 | QueryMeasure::FamiliesOrPlanCache
+                | QueryMeasure::ContendedTime
                 | QueryMeasure::CapturedPlans => true,
             }
         })
@@ -1029,6 +1032,18 @@ fn query<S: ScanEvidenceSource + ?Sized>(
             Unavailable(reason)
         };
     };
+    if matches!(measure, QueryMeasure::ContendedTime) {
+        return match workload.contributors.as_ref().and_then(|ranked| ranked.contended.as_ref()) {
+            None => insufficient(message!("evidence.unmeasured")),
+            Some(day) if f64::from(day.read) < PER_DAY_MIN_HOURS => insufficient(message!(
+                "evidence.too_few_hours",
+                read = day.read,
+                hours = day.hours,
+                least = PER_DAY_MIN_HOURS
+            )),
+            Some(_) => Available,
+        };
+    }
     let query_count = workload.queries.len();
     if query_count == 0 {
         return insufficient(message!("evidence.no_statements"));

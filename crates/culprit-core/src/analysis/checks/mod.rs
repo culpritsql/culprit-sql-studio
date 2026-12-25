@@ -224,6 +224,7 @@ check_table! {
         Shared::LogVolume => signals::LogVolumeCheck,
         Shared::LockTime => signals::LockTimeCheck,
         Shared::WorkShare => signals::WorkShareCheck,
+        Shared::ContentionShare => signals::ContentionShareCheck,
         Shared::BigResult => signals::BigResultCheck,
         Mssql::HotRows => signals::HotRowsCheck,
         Mssql::LockEscalations => signals::LockEscalationsCheck,

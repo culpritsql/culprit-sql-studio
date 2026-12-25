@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
-use culprit_model::workload::QueryStat;
+use culprit_model::workload::{QueryStat, share::ContendedTime};
 use culprit_model::{
     CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
     OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
@@ -187,12 +187,18 @@ impl<'s> Scan<'s> {
     /// Whether the check may judge what the scan is about, on any engine.
     pub fn is_for(&self, declaration: &CheckDecl) -> bool {
         declaration.judges.covers(self.whole_server())
+            && (!declaration.needs_hours || self.contended().is_some())
             && self.contributions.captured.as_ref().is_none_or(|captured| captured.is_for(declaration.requires))
     }
 
     /// The server, pool, cluster or node that all of the evidence is about. `None` for a scan of one database.
     pub fn whole_server(&self) -> Option<&'s SharedResourceIdentity> {
         self.contributions.whole_server.as_ref()
+    }
+
+    /// How long the statements of the last day waited for each other. `None` where nobody keeps the hours.
+    pub fn contended(&self) -> Option<&'s ContendedTime> {
+        self.base.fields().workload.as_ref()?.contributors.as_ref()?.contended.as_ref()
     }
 
     /// Where this limit is going, or `None` where nobody keeps the hours.

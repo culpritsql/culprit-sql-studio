@@ -30,6 +30,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         SharedCheck::ChattyQuery,
         SharedCheck::Config,
         SharedCheck::ConnectionChurn,
+        SharedCheck::ContentionShare,
         SharedCheck::Deadlocks,
         SharedCheck::DuplicateIndex,
         SharedCheck::FailingQuery,

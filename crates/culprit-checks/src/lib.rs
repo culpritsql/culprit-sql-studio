@@ -6,6 +6,7 @@ pub mod case;
 pub mod cause;
 pub mod chatty_query;
 pub mod connection_churn;
+pub mod contention_share;
 pub mod deadlocks;
 pub mod failing_query;
 pub mod finding_names;

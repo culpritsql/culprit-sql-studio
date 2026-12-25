@@ -17,6 +17,7 @@ pub(crate) use culprit_model::{FileKind, resources::FileIo};
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;
+pub(crate) mod contention_share;
 pub(crate) mod failing_query;
 pub(crate) mod large_rows;
 pub(crate) mod lock_time;
@@ -40,6 +41,7 @@ pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck
 pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;
+pub(crate) use contention_share::ContentionShareCheck;
 pub(crate) use failing_query::FailingQueryCheck;
 pub(crate) use large_rows::LargeRowsCheck;
 #[cfg(test)]
