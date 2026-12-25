@@ -78,6 +78,9 @@ REPLICATION_FIXTURES = (
             options=("--performance-schema=OFF",)),
 )
 POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgres-16-replication": "postgres:16"}
+# One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
+POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
+                           "postgres-18": "postgres:18.6"}
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
 MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
@@ -133,6 +136,9 @@ POSTGRES_MONITORING_TESTS = (
     "source_host::tests::monitoring::native_tests::normal_builtin_pg_",
     "source_host::tests::monitoring::native_tests::settings::",
 )
+POSTGRES_RELEASE_TEST = "source_host::tests::monitoring::native_tests::releases::"
+# One set for every test that runs a whole collector, so that they share one build.
+POSTGRES_COLLECTOR_FEATURES = ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure")
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
                                  "owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_through_canonical_gold_and_retirement")
 
@@ -704,13 +710,12 @@ SELECT 1;"""
                 if fixture.name == "postgres":
                     self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::absent::", test_features=("postgres-native-tests",))
                     features = ("postgres-native-tests",)
-                    collector = (*features, "store-adx", "recovery-azure", "auth-azure")
                     for selection in POSTGRES_18_TESTS + POSTGRES_MONITORING_TESTS:
                         with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
                             environment = {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory,
                                            "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM": "on"}
                             self.test("culprit-workspace", selection, environment=environment,
-                                      test_features=collector if selection in POSTGRES_MONITORING_TESTS else features)
+                                      test_features=POSTGRES_COLLECTOR_FEATURES if selection in POSTGRES_MONITORING_TESTS else features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-workspace", MYSQL_OPERATIONAL_TESTS, test_features=("mysql-native-tests",))
@@ -1171,7 +1176,7 @@ def interrupted(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", nargs="+", choices=[f.name for f in FIXTURES + REPLICATION_FIXTURES]
-                        + list(POSTGRES_REPLICATION_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
+                        + list(POSTGRES_REPLICATION_IMAGES) + list(POSTGRES_RELEASE_IMAGES) + list(MYSQL_ACCEPTANCE_CASES) + list(MSSQL_DEDICATED_CASES)
                         + ["postgres-vacuum-horizon", "postgres-subscription-errors", "postgres-readable-secondary", "postgres-output-consumer", "postgres-short-blocker", "postgres-structured-logs", "postgres-activity-cost", "mariadb-galera", "mssql-agent", "mssql-hadr", "mssql-replication", "mysql-moving-replication", "mysql-group-replication", "yugabyte-cluster", "ssh", "all"])
     parser.add_argument("--test", nargs=2, action="append", metavar=("CRATE", "FILTER"),
                         help="run only this live test selection; repeat for multiple commands in the same fixture")
@@ -1216,6 +1221,13 @@ def main():
             standby = Database(Fixture("pg-repl-standby", image, "postgres", 5432, "culprit_replication", "postgres"))
             with PostgresReplication(primary, standby, OWNER_LABEL) as database:
                 database.verify(args.test)
+            count += 1
+    for name, image in POSTGRES_RELEASE_IMAGES.items():
+        if name in args.fixtures:
+            with Database(Fixture(name, image, "postgres", 5432, "culprit_smoke", "postgres")) as database:
+                database.sql("CREATE EXTENSION pg_stat_statements;")
+                for crate, selection in args.test or [("culprit-workspace", POSTGRES_RELEASE_TEST)]:
+                    database.test(crate, selection, test_features=POSTGRES_COLLECTOR_FEATURES)
             count += 1
     if "postgres-structured-logs" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")

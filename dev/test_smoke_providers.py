@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import selectors
 import socket
 import subprocess
@@ -312,6 +313,42 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         args = commands.run.call_args.args[0]
         self.assertIn("--lib", args)
         self.assertIn("collector,postgres-native-tests", args)
+
+
+class PostgresReleases(unittest.TestCase):
+    root = Path(smoke.ROOT)
+
+    def test_every_release_that_a_scheduled_read_is_approved_for_has_a_server_in_ci(self):
+        recipes = (self.root / "crates/engines/postgres/knowledge/src/reads/recipes.rs").read_text(encoding="utf-8")
+        measured = re.search(r"pub const EVERY: Releases = &\[([\d, ]+)\];", recipes)[1].split(", ")
+        self.assertEqual(list(smoke.POSTGRES_RELEASE_IMAGES), [f"postgres-{release}" for release in measured])
+        for release, image in zip(measured, smoke.POSTGRES_RELEASE_IMAGES.values(), strict=True):
+            self.assertEqual(image.removeprefix("postgres:").partition(".")[0], release)
+        workflow = (self.root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        more = re.search(r'fixture: postgres\n.*\n\s+more: "([^"]*)"', workflow)[1].split()
+        self.assertLessEqual(set(smoke.POSTGRES_RELEASE_IMAGES), set(more))
+
+    def test_a_collector_polls_each_release_on_a_server_of_its_own_with_the_statement_counters_installed(self):
+        for name, image in smoke.POSTGRES_RELEASE_IMAGES.items():
+            steps = []
+
+            def record(step):
+                return lambda database, *arguments, **options: steps.append(
+                    (step, database.fixture.name, database.fixture.image, arguments, options))
+
+            with self.subTest(release=name), patch.object(sys, "argv", ["smoke-providers.py", name]), \
+                 patch.object(smoke.signal, "signal"), patch.object(smoke.Database, "start", record("start")), \
+                 patch.object(smoke.Database, "sql", record("sql")), patch.object(smoke.Database, "test", record("test")), \
+                 patch.object(smoke.Database, "close", record("close")), redirect_stdout(io.StringIO()) as output:
+                smoke.main()
+                self.assertEqual(steps, [
+                    ("start", name, image, (), {}),
+                    ("sql", name, image, ("CREATE EXTENSION pg_stat_statements;",), {}),
+                    ("test", name, image, ("culprit-workspace", smoke.POSTGRES_RELEASE_TEST),
+                     {"test_features": smoke.POSTGRES_COLLECTOR_FEATURES}),
+                    ("close", name, image, (), {}),
+                ])
+                self.assertIn("Verified 1 disposable", output.getvalue())
 
 
 class ReplicationOwnership(unittest.TestCase):

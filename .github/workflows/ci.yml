@@ -181,7 +181,7 @@ jobs:
           # `more` names the fixtures that this one's build can test too.
           - fixture: postgres
             os: ubuntu-latest
-            more: "postgres-subscription-errors postgres-short-blocker postgres-output-consumer postgres-vacuum-horizon postgres-structured-logs postgres-readable-secondary"
+            more: "postgres-subscription-errors postgres-short-blocker postgres-output-consumer postgres-vacuum-horizon postgres-structured-logs postgres-readable-secondary postgres-14 postgres-15 postgres-16 postgres-17 postgres-18"
           - fixture: mysql
             os: ubuntu-latest
             more: "mysql-metadata-context mysql-group-replication mysql-settings mysql-settings-healthy mysql-automatic-blocking mysql-automatic-recovery"
