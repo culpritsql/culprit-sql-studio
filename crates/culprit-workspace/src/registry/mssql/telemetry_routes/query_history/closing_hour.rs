@@ -42,6 +42,7 @@ impl ClosingHour {
                 ("starts", at("2020-01-01T06:00:00Z")),
                 ("ends", at(RECORDED_END)),
                 ("has_older", Val::Int(1)),
+                ("has_newer", Val::Int(1)),
             ];
             if self.ends <= now { vec![NativeRow::of(&ends)] } else { vec![] }
         } else if asks("sys.database_query_store_options") {

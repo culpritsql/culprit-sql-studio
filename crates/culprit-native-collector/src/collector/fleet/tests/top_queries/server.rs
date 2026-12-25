@@ -277,6 +277,7 @@ impl SqlServerSession for Session {
                 ("starts", Val::Text(from.clone())),
                 ("ends", Val::Text(until.clone())),
                 ("has_older", Val::Int(1)),
+                ("has_newer", Val::Int(1)),
             ];
             intervals::decode(&NativeRow::of(&row)).unwrap();
             vec![NativeRow::of(&row)]

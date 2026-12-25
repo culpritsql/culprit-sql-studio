@@ -183,7 +183,7 @@ pub const DECLARED_READS: DeclaredReads = DeclaredReads {
 pub const DECLARED: &[CaptureRead] = &[
     CaptureRead {
         id: "mssql.query-history",
-        version: 10,
+        version: 11,
         purpose: RecipePurpose::Baseline,
         selects: Selects::QueryHistory,
         subjects: &[RecipeSubject::Database],

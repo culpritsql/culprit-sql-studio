@@ -7,7 +7,9 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::TelemetryStream::{self, QueryRuntime, QueryWaits};
-use culprit_protocol::{CollectionBudget, CollectionStop, wait_semantics::WaitCaptureState};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, IntervalRecording, PartlyRecorded, wait_semantics::WaitCaptureState,
+};
 
 type Reply = ReadResult<Vec<NativeRow>>;
 
@@ -21,6 +23,7 @@ fn hour(options: NativeRow) -> [Reply; 4] {
             ("starts", at("06")),
             ("ends", at("07")),
             ("has_older", Val::Int(1)),
+            ("has_newer", Val::Int(1)),
         ])]),
         Ok(vec![replicas::fixture::row(7, 2, None)]),
         Ok(vec![NativeRow::of(&[("plan_id", Val::Int(4))])]),
@@ -133,4 +136,25 @@ async fn the_end_of_a_read_calls_only_missing_waits_missing_and_still_shows_a_ch
         read.read_page(QueryWaits, None).await.unwrap();
         assert_eq!(at_the_end(&mut read).await, expected);
     }
+}
+
+/// It became full while the hour ran. Its borders are the usual ones, and nothing in its rows says so.
+#[tokio::test]
+async fn an_hour_in_which_query_store_became_full_isnt_whole() {
+    let full = [("actual_state_desc", Val::Text("READ_ONLY".into())), ("readonly_reason", Val::Int(65_536))];
+    let read = |options: NativeRow, newer: i64| async move {
+        let mut replies = vec![Ok(vec![native_platform(5)]), Ok(vec![authority(5)]), Ok(vec![pressure()])];
+        let [options, interval, rest @ ..] = hour(options);
+        let interval = replace(&interval.unwrap()[0], &[("has_newer", Val::Int(newer))]);
+        replies.extend([options, Ok(vec![interval])]);
+        replies.extend(rest);
+        let selection =
+            HistorySelection::new("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z", CollectionBudget::default()).unwrap();
+        let mut read = HistoryRead::new(FakeRead::new(replies), selection, "fixture.invalid".into(), 1433);
+        read.observe().await.unwrap().recording
+    };
+    let stopped = IntervalRecording::MaybePartly { because: PartlyRecorded::Stopped };
+    assert_eq!(read(replace(&options(5, true), &full), 0).await, stopped);
+    assert_eq!(read(replace(&options(5, true), &full), 1).await, IntervalRecording::Throughout, "a later hour");
+    assert_eq!(read(options(5, true), 0).await, IntervalRecording::Throughout);
 }

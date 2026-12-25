@@ -118,6 +118,12 @@ pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
     cases
 }
 
+/// Query Store records nothing while it's read-only. A readable secondary is always read-only, and shows the history that
+/// its primary goes on recording.
+pub(crate) fn has_stopped(mode: QueryStoreReadMode, read_only_reason: Option<u64>) -> bool {
+    mode == QueryStoreReadMode::ReadOnly && read_only_reason != Some(SECONDARY)
+}
+
 fn read_only_fix(reason: u64) -> ReadOnlyFix {
     if reason & SIZE_LIMIT != 0 {
         ReadOnlyFix::Room
@@ -157,6 +163,18 @@ mod tests {
         let intentional = QueryStoreInput { read_only_reason: Some(SIZE_LIMIT | SECONDARY), ..input("READ_ONLY") };
         assert!(!evaluate(intentional).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })));
         assert_eq!(evaluate(input("OFF")), vec![QueryStoreCase::Off]);
+    }
+
+    #[test]
+    fn a_readable_secondary_shows_a_history_that_goes_on() {
+        let stopped = |reason| has_stopped(QueryStoreReadMode::ReadOnly, reason);
+        assert!(!stopped(Some(SECONDARY)));
+        for reason in [None, Some(0), Some(SIZE_LIMIT), Some(SIZE_LIMIT | SECONDARY), Some(DATABASE_READ_ONLY)] {
+            assert!(stopped(reason), "{reason:?}");
+        }
+        for mode in [QueryStoreReadMode::ReadWrite, QueryStoreReadMode::ReadCaptureSecondary] {
+            assert!(!has_stopped(mode, Some(SIZE_LIMIT)), "the reason is from before");
+        }
     }
 
     #[test]

@@ -115,6 +115,7 @@ impl RecordedHours {
                 ("starts", Val::Text(utc(self.ends(index) - TimeDelta::hours(1)))),
                 ("ends", Val::Text(utc(self.ends(index)))),
                 ("has_older", Val::Int(i64::from(self.has_older || index > 0))),
+                ("has_newer", Val::Int(1)),
             ])
         };
         closed.map(row).take(*most as usize).collect()

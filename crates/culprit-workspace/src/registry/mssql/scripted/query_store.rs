@@ -291,6 +291,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("actual_state_desc", Val::Text("READ_WRITE".into())),
+        ("readonly_reason", Val::Int(0)),
         ("query_capture_mode_desc", Val::Text("AUTO".into())),
         ("variants", Val::Int(1)),
         ("page_server_read_availability", Val::Int(0)),
@@ -301,6 +302,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
         ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
         ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
         ("has_older", Val::Int(1)),
+        ("has_newer", Val::Int(1)),
     ]);
     let replica_row =
         NativeRow::of(&[("replica_group_id", Val::Int(1)), ("role_type", Val::Int(1)), ("replica_name", Val::Null)]);

@@ -174,7 +174,12 @@ comparison starts again, because query 3 may be another one by then. The finding
 An hour in which somebody cleared Query Store or switched it on has the usual borders, but only the runs since then.
 The oldest interval that Query Store has can be such an hour. So Culprit takes its numbers as the least that ran: it's
 no quiet hour, and it doesn't say what is normal. With the usual retention, the oldest interval is weeks old and is
-never read. Culprit doesn't notice yet when Query Store was read-only for a part of an hour.
+never read.
+
+The same goes for the last hour of a Query Store that has become read-only since, because it's full or because somebody
+set it. It begins no new hour until it records again. On a readable secondary, read-only is normal and says nothing about
+the hour. If Query Store is already recording again when Culprit reads the hour, Culprit can't tell that a part is
+missing.
 
 In an availability group, Culprit expects both IDs to be the same on every replica, so that an incident goes on after a
 failover. If a failover starts a new recovery fork, the comparison starts again as after a restore. Neither has been

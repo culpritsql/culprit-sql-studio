@@ -16,6 +16,7 @@ pub fn options(edition: i64, partitioned: bool) -> NativeRow {
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("actual_state_desc", Val::Text("READ_WRITE".into())),
+        ("readonly_reason", Val::Int(0)),
         ("query_capture_mode_desc", Val::Text("AUTO".into())),
         ("variants", Val::Int(1)),
         ("page_server_read_availability", Val::Int(0)),

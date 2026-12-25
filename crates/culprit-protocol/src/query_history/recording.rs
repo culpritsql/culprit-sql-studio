@@ -23,4 +23,6 @@ pub enum IntervalRecording {
 pub enum PartlyRecorded {
     /// The history has no older interval, so somebody can have started or emptied it in this one.
     NothingOlder,
+    /// It's the last interval, and by now the source has stopped recording.
+    Stopped,
 }

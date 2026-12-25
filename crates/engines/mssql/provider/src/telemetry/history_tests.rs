@@ -47,6 +47,7 @@ pub(super) fn description_rows() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
             ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
             ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
             ("has_older", Val::Int(1)),
+            ("has_newer", Val::Int(1)),
         ])]),
         Ok(vec![culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(1, 1, None)]),
         Ok(vec![Rec::of(&[("plan_id", Val::Int(0))])]),
