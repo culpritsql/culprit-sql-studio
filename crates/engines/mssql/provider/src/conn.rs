@@ -5,7 +5,7 @@ use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
     AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
-use culprit_mssql_knowledge::lost_read::SessionIdentity;
+use culprit_mssql_knowledge::{capture_recipes::rights, lost_read::SessionIdentity};
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
@@ -792,6 +792,7 @@ fn is_at_capacity(code: u32) -> bool {
 }
 
 const DATABASE_LOGIN_DENIED: u32 = 4060;
+const DATABASE_ACCESS_DENIED: u32 = 916;
 
 /// Classify a server rejection while keeping its text local to the operation.
 pub(crate) fn server_error(code: u32, text: String) -> Error {
@@ -815,7 +816,9 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::AuthFailed, Class::Permission, Some(hint))
         }
         DATABASE_LOGIN_DENIED => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
-        916 => (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mssql.error.database.hint"))),
+        DATABASE_ACCESS_DENIED => {
+            (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mssql.error.database.hint")))
+        }
         code if is_firewall_denial(code) => {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
@@ -837,6 +840,10 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
     if is_at_capacity(code) {
         error = error
             .with_detail(culprit_model::ErrorDetail::CollectionStopped(culprit_protocol::CollectionStop::Pressure));
+    }
+    if code == DATABASE_ACCESS_DENIED {
+        // The login may have every right that a read declares, and still no user in this database.
+        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS));
     }
     match hint {
         Some(hint) => error.with_hint(hint),

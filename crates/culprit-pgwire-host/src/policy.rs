@@ -2,6 +2,7 @@
 
 use culprit_model::{
     Engine, EngineId, Error, Result,
+    error::DeclaredRight,
     plan::{PlanKind, PlanWire},
 };
 
@@ -52,6 +53,8 @@ pub struct WirePolicy {
     pub owner: EngineId,
     pub statement_suffix: Option<&'static str>,
     pub entra_host_refusal: fn() -> Error,
+    /// What a login needs to be let into a database.
+    pub database_access: &'static [DeclaredRight],
     pub plan: PlanPolicy,
     pub lost_read: LostReadPolicy,
 }
@@ -96,6 +99,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         owner: engine_ids::POSTGRES,
         statement_suffix: None,
         entra_host_refusal: host_refused,
+        database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
         lost_read: LOST_READ,
     };
@@ -103,6 +107,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         owner: engine_ids::YUGABYTE,
         statement_suffix: None,
         entra_host_refusal: host_refused,
+        database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
         lost_read: LOST_READ,
     };

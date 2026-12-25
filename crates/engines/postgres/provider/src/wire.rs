@@ -107,6 +107,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     entra_host_refusal,
+    database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
         elevated: |reader| Box::pin(session::elevated(reader)),
         foreign_code: |reader| Box::pin(crate::trust::foreign_code(reader)),

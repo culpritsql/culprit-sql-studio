@@ -5,9 +5,11 @@ use std::time::Duration;
 use culprit_model::{
     ConnectionSecurityMode, ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
+    error::SourceRefusal,
     i18n::Message,
     t,
 };
+use culprit_mysql_knowledge::reads::capture::recipes::rights;
 #[cfg(test)]
 use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
@@ -598,9 +600,8 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                     )),
                 ),
                 1049 => (ErrorCode::NotFound, Class::MissingObject, Some(t!("provider.mysql.error.database_hint"))),
-                1792 => {
-                    (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mysql.error.read_only_hint")))
-                }
+                // The session forbids it, whatever rights the login has.
+                1792 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mysql.error.read_only_hint"))),
                 1205 | 3024 | 1969 => {
                     (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.timeout_hint")))
                 }
@@ -616,6 +617,12 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                 Some(culprit_model::error::DatabaseCode::Number(server.code.into())),
             )
             .attach_native_detail(server.message);
+            // The login may have every right that a read declares, and still not be let into this database.
+            let error = if server.code == 1044 {
+                error.with_refusal(SourceRefusal::missing_right(rights::DATABASE_ACCESS))
+            } else {
+                error
+            };
             match hint {
                 Some(hint) => error.with_hint(hint),
                 None => error,
@@ -1092,6 +1099,14 @@ mod tests {
                 )
             );
         }
+        let named = |code| {
+            let error = culprit_read::name_missing_right(server(code), rights::EVERY_SESSION);
+            error.diagnostic().unwrap().refusal.clone()
+        };
+        assert_eq!(named(1142), Some(SourceRefusal::missing_right(rights::EVERY_SESSION)));
+        let closed = SourceRefusal::missing_right(rights::DATABASE_ACCESS);
+        assert_eq!(named(1044), Some(closed), "the login isn't let into the database");
+        assert_eq!(named(1792), None, "no right of the login lets a read-only session write");
         assert_eq!(hint(1049).as_deref(), Some("Check the database name."));
         assert_eq!(hint(1792).as_deref(), Some("Culprit's sessions are read-only; this statement would write."));
         for code in [1205, 3024, 1969] {

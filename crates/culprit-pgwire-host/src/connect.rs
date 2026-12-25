@@ -6,7 +6,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 use culprit_model::AuthKind;
-use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
+use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass, SourceRefusal};
 use culprit_model::i18n::Message;
 use culprit_model::{
     ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
@@ -458,7 +458,13 @@ fn full_message(error: &tokio_postgres::Error) -> String {
 
 fn map_connect_error(error: tokio_postgres::Error, connector: &Connector) -> Error {
     if error.as_db_error().is_some() {
-        return map_error(error);
+        let refused = map_error(error);
+        // The login may have every right that a read declares, and still not be let into this database.
+        return if refused.code == ErrorCode::PermissionDenied {
+            refused.with_refusal(SourceRefusal::missing_right(connector.policy.database_access))
+        } else {
+            refused
+        };
     }
     let native_detail = full_message(&error);
     let kind = io_kind(&error);
@@ -585,7 +591,7 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
 
 fn sqlstate_class(code: &str) -> DatabaseFailure {
     match code {
-        "42501" | "25006" => DatabaseFailure::Permission,
+        "42501" => DatabaseFailure::Permission,
         "3D000" | "3F000" | "42P01" | "42703" | "42883" | "42704" => DatabaseFailure::MissingObject,
         "42601" => DatabaseFailure::Syntax,
         "08001" | "08003" | "08006" | "53300" | "57P01" | "57P02" | "57P03" => DatabaseFailure::Unavailable,
@@ -719,6 +725,35 @@ mod tests {
             assert_eq!((host, port), ("shop.abc.us-east-1.rds.amazonaws.com", 5432));
             Ok(ConnectionEndpoint::new("127.0.0.1:15432".parse().unwrap()))
         }
+    }
+
+    #[tokio::test]
+    async fn a_database_that_refuses_the_login_names_the_right_to_enter_it_and_not_the_one_of_the_read() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut specification = spec(Some("disable"));
+        specification.host = "127.0.0.1".into();
+        specification.port = Some(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let length = client.read_u32().await.unwrap();
+            client.read_exact(&mut vec![0; length as usize - 4]).await.unwrap();
+            let fields = b"SFATAL\0VFATAL\0C42501\0Mpermission denied for database\0\0";
+            client.write_u8(b'E').await.unwrap();
+            client.write_u32(fields.len() as u32 + 4).await.unwrap();
+            client.write_all(fields).await.unwrap();
+        });
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
+        let connector = admitted_connector(&specification, owner).unwrap();
+        let refused = connector.connect_unconfigured().await.err().unwrap();
+        server.await.unwrap();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        let declared = [culprit_model::error::DeclaredRight::everywhere("SEE EVERYTHING")];
+        assert_eq!(
+            culprit_read::name_missing_right(refused, &declared).diagnostic().unwrap().refusal,
+            Some(SourceRefusal::missing_right(connector.policy().database_access))
+        );
     }
 
     #[tokio::test]

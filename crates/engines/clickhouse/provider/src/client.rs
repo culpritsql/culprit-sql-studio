@@ -699,10 +699,8 @@ fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
         Some(516) => {
             (ErrorCode::AuthFailed, DatabaseFailure::Permission, Some(message!("provider.clickhouse.credentials")))
         }
-        Some(READONLY) => {
-            (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.profile")))
-        }
-        Some(SETTING_CONSTRAINT_VIOLATION) => {
+        // The settings of the user's profile forbid it, whatever rights the login has.
+        Some(READONLY | SETTING_CONSTRAINT_VIOLATION) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Other, Some(message!("provider.clickhouse.profile")))
         }
         Some(497) => {

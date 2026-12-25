@@ -16,6 +16,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: Some(culprit_yugabyte_knowledge::hints::PLAN_HISTORY_SKIP_COMMENT),
     entra_host_refusal,
+    database_access: culprit_yugabyte_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
         elevated: |reader| Box::pin(session::elevated(reader)),
         foreign_code: |reader| Box::pin(session::foreign_code(reader)),
