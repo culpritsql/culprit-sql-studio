@@ -2,5 +2,6 @@
 import type { CollectionStop } from "./CollectionStop";
 import type { ErrorCode } from "./ErrorCode";
 import type { MissingIdentity } from "./MissingIdentity";
+import type { SourceRefusal } from "./SourceRefusal";
 
-export type DiagnosticAnalysisIssue = { "kind": "queued" } | { "kind": "no-gap-between-polls" } | { "kind": "cost-unqualified" } | { "kind": "policy-changed" } | { "kind": "missing-native-identity", part: MissingIdentity, } | { "kind": "native-context-gone" } | { "kind": "source-changed" } | { "kind": "source-unavailable", code: ErrorCode | null, stopped: CollectionStop | null, } | { "kind": "budget-exhausted" } | { "kind": "unsupported" } | { "kind": "evidence-unavailable" } | { "kind": "interrupted" } | { "kind": "capacity" };
+export type DiagnosticAnalysisIssue = { "kind": "queued" } | { "kind": "no-gap-between-polls" } | { "kind": "cost-unqualified" } | { "kind": "policy-changed" } | { "kind": "missing-native-identity", part: MissingIdentity, } | { "kind": "native-context-gone" } | { "kind": "source-changed" } | { "kind": "source-unavailable", code: ErrorCode | null, stopped: CollectionStop | null, } | { "kind": "refused", refusal: SourceRefusal, } | { "kind": "budget-exhausted" } | { "kind": "unsupported" } | { "kind": "evidence-unavailable" } | { "kind": "interrupted" } | { "kind": "capacity" };

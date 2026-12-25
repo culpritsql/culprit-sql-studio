@@ -358,6 +358,14 @@ impl ServiceReporter for Reporter<'_> {
         Ok(())
     }
 
+    fn monitoring_gap(&self, gap: &MonitoringGap) -> Result<()> {
+        if self.out.format() == Format::Json {
+            self.out.event(serde_json::json!({"kind":"monitoring-gap","gap":gap}))
+        } else {
+            self.out.warning(&enrollment_gap(gap).render());
+            Ok(())
+        }
+    }
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         if self.out.format() == Format::Json {
             self.out.event(serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
@@ -567,6 +575,10 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
         MonitoringGapReason::ConnectionUnusable => {
             let cause = gap.cause.as_deref().unwrap_or("");
             culprit_model::message!("service.monitoring.connection_unusable", target = target, cause = cause)
+        }
+        MonitoringGapReason::Refused => {
+            let cause = gap.cause.as_deref().unwrap_or("");
+            culprit_model::message!("service.monitoring.refused", target = target, recipe = recipe, cause = cause)
         }
         MonitoringGapReason::Undeclared => {
             culprit_model::message!("service.monitoring.undeclared", target = target)
@@ -1098,6 +1110,16 @@ mod tests {
             enrollment_gap(&unusable).render(),
             "configured-target: nothing is read, because its saved connection can't be used. Correct it and restart the \
              collector. All other targets go on. Reason: No connection named 'orders'"
+        );
+        let refused = MonitoringGap {
+            recipe_id: Some("native.baseline".into()),
+            reason: MonitoringGapReason::Refused,
+            cause: Some("It isn't approved.".into()),
+            ..unusable
+        };
+        assert_eq!(
+            enrollment_gap(&refused).render(),
+            "configured-target / native.baseline: It isn't approved. All other reads go on."
         );
     }
 

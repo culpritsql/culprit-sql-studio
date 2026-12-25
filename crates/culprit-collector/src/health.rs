@@ -14,13 +14,13 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{
     Error, Result,
-    error::{ErrorDiagnostic, FailureClass, StorageCode},
+    error::{ErrorDiagnostic, FailureClass, SourceRefusal, StorageCode},
     parse_utc_instant, without_secrets,
 };
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
-    FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, StaleInput,
-    TelemetryRange, collector_fleet::MissingIdentity,
+    FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxHealthStatus,
+    QuarantineCounts, StaleInput, TelemetryRange, collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
@@ -104,6 +104,8 @@ struct Schedule {
     last_failed: bool,
     /// Why the last attempt ended early. None once an attempt is complete.
     stopped: Option<CollectionStop>,
+    /// Why the server doesn't answer this read. It answers other ones.
+    refused: Option<SourceRefusal>,
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
     failed_at: Option<Instant>,
     native_coverage: Option<SourceState>,
@@ -144,10 +146,15 @@ impl Schedule {
                 self.last_complete = Some(now);
                 self.last_failed = false;
                 self.stopped = None;
+                self.refused = None;
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
                 self.stopped = Some(*stopped);
+                // A timeout in between doesn't show that the server would answer now.
+                if let Some(refusal) = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.refusal.as_ref()) {
+                    self.refused = Some(refusal.clone());
+                }
                 // An expired window is a loss, not a failure. The schedule has moved past it.
                 let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
                 if *stopped != CollectionStop::SourceNotReady && !expired {
@@ -240,6 +247,7 @@ impl CollectorHealth {
                     last_complete: None,
                     last_failed: false,
                     stopped: None,
+                    refused: None,
                     failed_at: None,
                     native_coverage: None,
                     untracked_sessions: None,
@@ -369,7 +377,8 @@ impl CollectorHealth {
     pub fn resting(&self, rest: Duration) -> Result<()> {
         self.with(|state| state.rests_until = Instant::now().checked_add(rest))
     }
-    pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+    /// Returns the gap when a server refuses this read for the first time, or for another reason than before.
+    pub fn collection(&self, event: &FleetCollectionEvent) -> Result<Option<MonitoringGap>> {
         let followup = match event.followup_delay_ms {
             Some(milliseconds) => {
                 let key = (event.target.clone(), event.schedule.clone());
@@ -381,6 +390,7 @@ impl CollectorHealth {
             CollectionStatus::Incomplete(stopped) => Some((event.connection.clone(), word(stopped)?)),
             CollectionStatus::Complete => None,
         };
+        let mut gap = None;
         self.with(|state| {
             let is_known = state
                 .schedules
@@ -416,11 +426,21 @@ impl CollectorHealth {
             let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
                 return;
             };
+            let known = schedule.refused.clone();
             schedule.record(event, now);
+            gap = schedule.refused.as_ref().filter(|refusal| known.as_ref() != Some(refusal)).map(|refusal| {
+                MonitoringGap {
+                    target: event.target.clone(),
+                    recipe_id: Some(event.schedule.clone()),
+                    reason: MonitoringGapReason::Refused,
+                    cause: Some(refusal.message().render()),
+                }
+            });
             if matches!(event.status, CollectionStatus::Incomplete(_)) {
                 state.record_failure("collection", event.diagnostic.as_ref());
             }
-        })
+        })?;
+        Ok(gap)
     }
     pub fn delivery(&self, result: &Result<DeliveryEntry>) -> Result<()> {
         self.with(|state| match result {
@@ -497,7 +517,8 @@ impl CollectorHealth {
         let reasons = state.reasons(now);
         writeln!(body, "culprit_collector_uptime_seconds {}", now.duration_since(state.started).as_secs())
             .map_err(|_| locate_error!(metric_error()))?;
-        writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps)
+        let refused = state.schedules.values().filter(|schedule| schedule.refused.is_some()).count() as u32;
+        writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps + refused)
             .map_err(|_| locate_error!(metric_error()))?;
         if let Some(synthesis) = &state.synthesis {
             synthesis.write_metrics(&mut body)?;

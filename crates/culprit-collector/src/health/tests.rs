@@ -770,6 +770,35 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
 }
 
 #[test]
+fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers() {
+    use culprit_model::error::SourceRefusal;
+    let health = health();
+    let gaps = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let count = metrics.lines().find_map(|line| line.strip_prefix("culprit_collector_monitoring_gaps "));
+        count.unwrap().to_owned()
+    };
+    let on = |release: &str| {
+        let mut refused = event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+        let error = SourceRefusal::unapproved_release(release, &["MySQL 8.4"]).into_error();
+        refused.diagnostic = error.diagnostic().cloned();
+        refused
+    };
+    let timeout = event(CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    assert_eq!((health.collection(&timeout).unwrap(), gaps()), (None, "0".into()));
+    let gap = health.collection(&on("MySQL 8.0")).unwrap().unwrap();
+    assert_eq!((gap.reason, gap.recipe_id.as_deref()), (MonitoringGapReason::Refused, Some("private-schedule-canary")));
+    assert!(gap.cause.unwrap().contains("MySQL 8.0"));
+    for silent in [on("MySQL 8.0"), timeout] {
+        assert_eq!((health.collection(&silent).unwrap(), gaps()), (None, "1".into()));
+    }
+    let another = health.collection(&on("MySQL 9.0")).unwrap().unwrap();
+    assert!(another.cause.unwrap().contains("MySQL 9.0"));
+    assert_eq!((health.collection(&event(CollectionStatus::Complete)).unwrap(), gaps()), (None, "0".into()));
+    assert!(health.collection(&on("MySQL 9.0")).unwrap().is_some());
+}
+
+#[test]
 fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_one() {
     let health = health();
     let delays = || {

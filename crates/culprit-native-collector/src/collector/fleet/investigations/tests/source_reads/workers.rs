@@ -215,6 +215,18 @@ async fn a_refused_worker_read_says_permission_and_the_pool_goes_on_with_its_oth
     ));
     runtime.complete_empty_baseline().await;
 }
+#[tokio::test]
+async fn an_unapproved_release_is_the_reason_in_the_incident() {
+    let mut fixture = fixture(false, true).await;
+    fixture.backend.focus_refusal = Some(ErrorCode::Unsupported);
+    let mut runtime = Runtime::from_fixture(fixture).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let result = runtime.execute(&job).await;
+    runtime.finish(result.outcome).await;
+    assert_eq!(reasons(&runtime).await, [DiagnosticAnalysisIssue::Refused { refusal: unapproved_release() }]);
+    runtime.complete_empty_baseline().await;
+}
 /// The same wait of another request, which makes it another incident.
 fn waiting_in_session(id: &str) -> TelemetryRecord {
     let (_, mut records) = worker_starvation_basis(false);

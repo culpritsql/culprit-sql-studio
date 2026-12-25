@@ -275,3 +275,10 @@ fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
         "Required original evidence was unavailable."
     );
 }
+
+#[test]
+fn a_question_that_the_server_refuses_says_why() {
+    let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
+    let sentence = issue_message(&DiagnosticAnalysisIssue::Refused { refusal }).render();
+    assert!(sentence.contains("MySQL 8.0.40"), "{sentence}");
+}

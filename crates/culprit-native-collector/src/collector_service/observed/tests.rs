@@ -9,7 +9,7 @@ use culprit_model::error_detail::OutboxProblem;
 use std::sync::Mutex;
 
 #[derive(Default)]
-struct Told(Mutex<Vec<(String, u64)>>, Mutex<Vec<&'static str>>);
+struct Told(Mutex<Vec<(String, u64)>>, Mutex<Vec<&'static str>>, Mutex<Vec<MonitoringGap>>);
 impl ServiceReporter for Told {
     fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
         self.1.lock().unwrap().push(evidence.problem.reason());
@@ -20,6 +20,10 @@ impl ServiceReporter for Told {
         Ok(())
     }
     fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+        Ok(())
+    }
+    fn monitoring_gap(&self, gap: &MonitoringGap) -> Result<()> {
+        self.2.lock().unwrap().push(gap.clone());
         Ok(())
     }
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
@@ -85,4 +89,42 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let counted = "culprit_collector_evidence_unusable_total{connection=\"orders\",reason=\"oversized-item\"} 1";
     assert!(metrics.lines().any(|line| line == counted));
+}
+
+#[tokio::test]
+async fn the_first_refusal_of_a_read_reaches_the_log_as_a_monitoring_gap() {
+    use culprit_model::{error::SourceRefusal, error_detail::CollectionStop};
+    use culprit_protocol::{CollectionStatus, FleetWork, MonitoringGapReason};
+    let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    let told = Told::default();
+    let observed = ObservedReporter { health: &health, delegate: &told };
+    let refusal = SourceRefusal::unapproved_release("MySQL 8.0", &["MySQL 8.4"]);
+    let event = FleetCollectionEvent {
+        target: "configured-target".into(),
+        connection: "different-current-alias".into(),
+        schedule: "baseline".into(),
+        work: FleetWork::Capture,
+        status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+        diagnostic: refusal.clone().into_error().diagnostic().cloned(),
+        error_code: None,
+        native_coverage: None,
+        unavailable_sources: vec![],
+        untracked_sessions: None,
+        resting_definitions: None,
+        capture: None,
+        next_allowed_seconds: None,
+        gap: None,
+        refused_followup: None,
+        followup_delay_ms: None,
+    };
+    for _ in 0..2 {
+        observed.collection(&event).unwrap();
+        let expected = MonitoringGap {
+            target: "configured-target".into(),
+            recipe_id: Some("baseline".into()),
+            reason: MonitoringGapReason::Refused,
+            cause: Some(refusal.message().render()),
+        };
+        assert_eq!(*told.2.lock().unwrap(), [expected]);
+    }
 }

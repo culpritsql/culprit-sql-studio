@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness},
+    support::{Frame, Harness, unapproved_release},
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::capture_fixtures::query_compilation_evidence;

@@ -11,7 +11,7 @@ use culprit_collector::service::SourceNotice;
 use culprit_model::Result;
 use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
-    MonitoringEnrollmentSummary,
+    MonitoringEnrollmentSummary, MonitoringGap,
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -90,8 +90,12 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.delegate.outbox_unconfirmed(captures)
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        self.health.collection(event)?;
-        self.delegate.collection(event)
+        let gap = self.health.collection(event)?;
+        self.delegate.collection(event)?;
+        gap.map_or(Ok(()), |gap| self.monitoring_gap(&gap))
+    }
+    fn monitoring_gap(&self, gap: &MonitoringGap) -> Result<()> {
+        self.delegate.monitoring_gap(gap)
     }
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
         self.health.delivery(&result)?;

@@ -397,6 +397,7 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             MissingIdentity::Wait => "identity-wait",
             MissingIdentity::Holder => "identity-holder",
         },
+        DiagnosticAnalysisIssue::Refused { refusal } => return refusal.message(),
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {

@@ -107,6 +107,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
+        if self.refusal == Some(culprit_model::ErrorCode::Unsupported) {
+            return Err(unapproved_release().into_error());
+        }
         if let Some(code) = self.refusal {
             return Err(culprit_model::Error::new(code, "fixture refusal"));
         }
@@ -980,4 +983,9 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
     assert_eq!(manifest.status, CollectionStatus::Complete);
     lease.finish().await.unwrap();
     (manifest, directory)
+}
+
+/// What a server answers with [`culprit_model::ErrorCode::Unsupported`] as its refusal.
+pub(in crate::collector::fleet::investigations) fn unapproved_release() -> culprit_model::error::SourceRefusal {
+    culprit_model::error::SourceRefusal::unapproved_release("SQL Server 2019", &["SQL Server 2022"])
 }

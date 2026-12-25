@@ -209,7 +209,8 @@ impl Investigations {
                 let CollectionStatus::Incomplete(stopped) = completed.event.status else {
                     return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                let issue = stopped_issue(stopped, completed.event.error_code);
+                let issue = refused_issue(completed.event.diagnostic.as_ref())
+                    .unwrap_or_else(|| stopped_issue(stopped, completed.event.error_code));
                 record_attempt(
                     storage,
                     cancellation,
@@ -392,7 +393,12 @@ fn capture_failure_issue(
     {
         return DiagnosticAnalysisIssue::Capacity;
     }
-    stopped_issue(CollectionStop::from_error(error), Some(error.code))
+    refused_issue(error.diagnostic())
+        .unwrap_or_else(|| stopped_issue(CollectionStop::from_error(error), Some(error.code)))
+}
+
+fn refused_issue(diagnostic: Option<&culprit_model::error::ErrorDiagnostic>) -> Option<DiagnosticAnalysisIssue> {
+    diagnostic?.refusal.clone().map(|refusal| DiagnosticAnalysisIssue::Refused { refusal })
 }
 
 fn stopped_issue(stopped: CollectionStop, code: Option<culprit_model::ErrorCode>) -> DiagnosticAnalysisIssue {

@@ -5,8 +5,8 @@ use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
-    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
-    TelemetryStream,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, RangeDomain,
+    RecoveredQuarantine, TelemetryStream,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -54,6 +54,10 @@ pub trait ServiceReporter: Sync {
     }
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
     fn enrollment(&self, _summary: &MonitoringEnrollmentSummary) -> Result<()> {
+        Ok(())
+    }
+    /// A server refused a scheduled read. It is told once for each reason, and the read is tried again now and then.
+    fn monitoring_gap(&self, _gap: &MonitoringGap) -> Result<()> {
         Ok(())
     }
     /// Retained-evidence analysis has its own outcome; successful capture or delivery does not imply a diagnosis.

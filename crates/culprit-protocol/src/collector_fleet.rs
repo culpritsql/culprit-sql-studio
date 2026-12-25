@@ -1,8 +1,8 @@
 //! Fleet request and schedule contracts over portable values.
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key,
-    parse_utc_instant, t, time::canonical_time, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, error::SourceRefusal,
+    ids::valid_evidence_key, parse_utc_instant, t, time::canonical_time, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -437,6 +437,10 @@ pub enum DiagnosticAnalysisIssue {
     SourceUnavailable {
         code: Option<ErrorCode>,
         stopped: Option<CollectionStop>,
+    },
+    /// The server is healthy, and it says what keeps it from answering this one question.
+    Refused {
+        refusal: SourceRefusal,
     },
     BudgetExhausted,
     Unsupported,
