@@ -449,7 +449,13 @@ fn a_statement_has_one_finding_about_how_much_of_the_recorded_work_it_did() {
         let fixture = fixture.recorded_statement(hash, &[("1", work)]).admit();
         let ranked = fixture.base().fields().workload.as_ref().unwrap().contributors.as_ref().unwrap();
         let statement = ranked.statements[0].clone();
-        Some(Box::new(FindingStatement { statement, shares: vec![], call_pattern: None, omitted_plans: 0 }))
+        Some(Box::new(FindingStatement {
+            statement,
+            shares: vec![],
+            over_day: vec![],
+            call_pattern: None,
+            omitted_plans: 0,
+        }))
     };
     let says = |check: &str, severity, hash: Option<&str>| {
         let mut finding = about(check, id, id);

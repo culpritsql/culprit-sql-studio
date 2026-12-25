@@ -36,6 +36,7 @@ fn every_fact() -> FindingFacts {
             "omitted": null,
         },
         "shares": [],
+        "over_day": [],
         "call_pattern": null,
         "omitted_plans": 2,
     });

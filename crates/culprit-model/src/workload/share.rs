@@ -164,8 +164,17 @@ pub struct ComparedStatement {
     pub statement: StatementId,
     pub measure: WorkMeasure,
     pub earlier: EarlierHours,
+    /// Its share of the last day, this hour included. `None` when no other hour of the day was read as a whole.
+    pub over_day: Option<RecordedShare>,
     /// It's far more than before, and enough of the hour that somebody has to look at it now.
     pub is_incident: bool,
+}
+
+impl ComparedStatement {
+    fn is_valid(&self) -> bool {
+        self.earlier.is_valid()
+            && self.over_day.as_ref().is_none_or(|share| share.measure == self.measure && share.is_valid())
+    }
 }
 
 /// A listed statement that goes on under another ID than its own.
@@ -296,14 +305,21 @@ impl RankedStatements {
             calls: Some(own.calls),
             also_in_callers: statement.also_in_callers,
             earlier: self
-                .compared
-                .iter()
-                .find(|compared| compared.statement == statement.id && compared.measure == measure)
+                .comparison(statement, measure)
                 .map(|compared| compared.earlier.clone())
                 // If a part of the comparison is missing, the share is still right.
                 .filter(EarlierHours::is_valid),
         };
         share.is_valid().then_some(share)
+    }
+
+    fn comparison(&self, statement: &StatementFamily, measure: WorkMeasure) -> Option<&ComparedStatement> {
+        self.compared.iter().find(|compared| compared.statement == statement.id && compared.measure == measure)
+    }
+
+    /// The share of the last day that ends with this hour. No hour of it says that alone.
+    pub fn share_over_day(&self, statement: &StatementFamily, measure: WorkMeasure) -> Option<&RecordedShare> {
+        self.comparison(statement, measure)?.over_day.as_ref().filter(|share| share.is_valid())
     }
 
     /// Whether this kind of work was measured for every listed statement and for all of them together.
@@ -359,7 +375,7 @@ impl RankedStatements {
                 rest.is_valid() && rest.same_hash.iter().all(|statement| !listed.contains(statement))
             })
             && compared.len() == self.compared.len()
-            && self.compared.iter().all(|one| listed.contains(&one.statement) && one.earlier.is_valid())
+            && self.compared.iter().all(|one| listed.contains(&one.statement) && one.is_valid())
             && self.call_patterns.iter().all(|pattern| self.is_of_listed(pattern))
             && self.followed.iter().all(|one| listed.contains(&one.statement) && !one.followed.is(&one.statement))
     }

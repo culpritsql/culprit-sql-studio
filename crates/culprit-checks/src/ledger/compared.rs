@@ -1,5 +1,7 @@
 //! What the hours before say about the main statements of an hour.
-use super::{HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, older::known, page_of, take};
+use super::{
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, older::known, over_day::share_over_day, page_of, take,
+};
 use crate::{
     query_family::{
         call_pattern::{self, CountedHour},
@@ -122,7 +124,11 @@ pub fn compare(
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
         for &measure in work_share::MEASURES.iter().filter(|&&measure| is_large(measure)) {
             let hours_before = limit.compare(&ledger, id, measure);
-            compared.extend(hours_before.map(|one| ComparedStatement { statement: statement.id.clone(), ..one }));
+            compared.extend(hours_before.map(|one| ComparedStatement {
+                statement: statement.id.clone(),
+                over_day: share_over_day(&ledger, id, measure, statement.also_in_callers),
+                ..one
+            }));
         }
         call_patterns.extend(call_pattern_of(&ledger, statement, id)?);
         heavy.extend(heavy_statement(&ledger, statement, id, page.hour));

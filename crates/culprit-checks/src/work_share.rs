@@ -22,7 +22,7 @@ use culprit_model::{
     waits::WaitClass,
     workload::{
         QueryStat, Workload,
-        family::{FamilyBasis, FamilyDifference, FamilyMember, FollowedAs, StatementFamily, StatementId},
+        family::{FamilyBasis, FamilyDifference, FamilyMember, FollowedAs, StatementFamily, StatementId, WorkExtent},
         share::{CallPattern, HourCompared, RankedStatements, RecordedShare, WorkMeasure},
     },
 };
@@ -36,16 +36,32 @@ const MOST_FINDINGS: usize = 3;
 
 /// Every kind of work of which the statement did most, the largest share first.
 pub fn main_shares(ranked: &RankedStatements, statement: &StatementFamily) -> Vec<RecordedShare> {
-    let mut shares: Vec<_> = MEASURES
-        .iter()
-        .filter_map(|&measure| ranked.share(statement, measure))
-        .filter(|share| {
-            let least = if share.measure.unit() == Unit::Ms { LEAST_MS } else { LEAST_COUNT };
-            share.ratio() >= MOST && share.own >= least
-        })
-        .collect();
-    shares.sort_by(|one, other| other.ratio().total_cmp(&one.ratio()));
+    let mut shares: Vec<_> =
+        MEASURES.iter().filter_map(|&measure| ranked.share(statement, measure)).filter(is_most).collect();
+    largest_first(&mut shares);
     shares
+}
+
+/// In a single hour the statement can have less than most of it, and still most of the day.
+fn shares_over_day(
+    ranked: &RankedStatements,
+    statement: &StatementFamily,
+    said: &[RecordedShare],
+) -> Vec<RecordedShare> {
+    let is_said = |measure| said.iter().any(|share| share.measure == measure);
+    let shares = MEASURES.iter().filter_map(|&measure| ranked.share_over_day(statement, measure));
+    let mut shares: Vec<_> = shares.filter(|share| is_said(share.measure) || is_most(share)).cloned().collect();
+    largest_first(&mut shares);
+    shares
+}
+
+fn is_most(share: &RecordedShare) -> bool {
+    let least = if share.measure.unit() == Unit::Ms { LEAST_MS } else { LEAST_COUNT };
+    share.ratio() >= MOST && share.own >= least
+}
+
+fn largest_first(shares: &mut [RecordedShare]) {
+    shares.sort_by(|one, other| other.ratio().total_cmp(&one.ratio()));
 }
 
 /// Many calls or rows alone are no reason to look at a statement. Time on a processor is in the CPU time already, and
@@ -76,9 +92,11 @@ pub fn facts<P, C, V, W>(
     statement: &StatementFamily,
 ) -> Option<Box<FindingStatement>> {
     let ranked = workload.contributors.as_ref()?;
+    let shares = main_shares(ranked, statement);
     Some(Box::new(FindingStatement {
         statement: statement.clone(),
-        shares: main_shares(ranked, statement),
+        over_day: shares_over_day(ranked, statement, &shares),
+        shares,
         call_pattern: ranked.call_pattern(statement).cloned(),
         omitted_plans: 0,
     }))
@@ -308,6 +326,19 @@ pub fn whole_statement(recorded: &FindingStatement, said: WorkMeasure) -> Vec<St
             of = of(share.measure),
             own = own,
             whole = whole
+        ));
+    }
+    for share in &recorded.over_day {
+        let (own, whole) = amounts(share);
+        sentences.push(t!(
+            "check.work_share.summary.over_day",
+            least = if share.own_extent == WorkExtent::AtLeast { "yes" } else { "no" },
+            share = format::percent(share.ratio()),
+            of = of(share.measure),
+            own = own,
+            whole = whole,
+            read = share.periods,
+            hours = share.expected_periods
         ));
     }
     if statement.also_in_callers {

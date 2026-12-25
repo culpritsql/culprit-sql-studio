@@ -637,6 +637,9 @@ pub struct FindingStatement {
     pub statement: crate::workload::family::StatementFamily,
     /// Every kind of work of which it did most, the largest share first.
     pub shares: Vec<crate::workload::share::RecordedShare>,
+    /// The same over the hours of the last day that were read as a whole. Also a kind of work of which it did most only in
+    /// all of them together, if it had a large part of it in this hour too. The largest share is the first.
+    pub over_day: Vec<crate::workload::share::RecordedShare>,
     /// `None` also when nobody compared the hours.
     pub call_pattern: Option<crate::workload::share::CallPattern>,
     /// So many plans of the listed queries aren't in their lists, because a saved finding has no room for them.

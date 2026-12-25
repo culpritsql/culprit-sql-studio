@@ -4,7 +4,11 @@ use culprit_model::{
     MonitoringProfile, Profile,
     finding::Finding,
     profile::ReportingProfile,
-    workload::{RecordedTotals, RecordedWaits, family::RecordedWork, share::EarlierHours},
+    workload::{
+        RecordedTotals, RecordedWaits,
+        family::RecordedWork,
+        share::{EarlierHours, ShareOf},
+    },
 };
 
 fn work(calls: f64, elapsed_ms: f64, lock_ms: f64) -> RecordedWork {
@@ -199,6 +203,57 @@ fn a_finding_tells_a_daily_job_and_the_hours_of_an_incident() {
     assert!(!too_few.contains("Culprit read only"), "{too_few}");
     let read_too_few = summary(HourCompared::TooFewHours, 2, 0, None);
     assert!(!read_too_few.contains("incident"), "{read_too_few}");
+}
+
+/// Over seven hours, of which the last one is that of the finding.
+fn day(measure: WorkMeasure, own: f64, whole: f64) -> RecordedShare {
+    RecordedShare {
+        measure,
+        own,
+        own_extent: WorkExtent::Exact,
+        of: ShareOf::RecordedStatements,
+        whole,
+        whole_extent: WorkExtent::Exact,
+        from: "2026-10-11T04:00:00Z".into(),
+        until: "2026-10-11T11:00:00Z".into(),
+        periods: 6,
+        expected_periods: 7,
+        calls: Some(84_184.0),
+        also_in_callers: false,
+        earlier: None,
+    }
+}
+
+#[test]
+fn a_finding_has_the_share_of_the_day_beside_that_of_the_hour() {
+    let usual =
+        EarlierHours { compared: HourCompared::Usual, hours: 24, read: 6, in_incident: 0, highest: 900.0, last: None };
+    let locks_of = |elapsed: RecordedShare| {
+        let lock = WorkMeasure::Wait { class: WaitClass::Lock };
+        let scan = locks().compared(lock, usual.clone()).over_day(day(lock, 38_518.0, 39_650.0));
+        let [finding] = &found(scan.compared(WorkMeasure::Elapsed, usual.clone()).over_day(elapsed))[..] else {
+            panic!("one finding")
+        };
+        let recorded = finding.facts.recorded_statement.clone().unwrap();
+        assert_eq!((recorded.shares.len(), recorded.shares[0].own), (1, 4_849.0), "the hour stays as it is");
+        let days: Vec<_> = recorded.over_day.iter().map(|share| share.own).collect();
+        (finding.summary.clone(), days)
+    };
+    let (summary, days) = locks_of(day(WorkMeasure::Elapsed, 2_736_669.0, 4_970_067.0));
+    assert_eq!(days, [38_518.0, 2_736_669.0], "the largest share first");
+    for said in [
+        "Over the last 7 hours, it had 97% of all recorded lock waits (38.5 s of 39.6 s). Culprit read 6 of these hours.",
+        "it had 55% of all recorded run time (46 min of 1 h 23 min)",
+    ] {
+        assert!(summary.contains(said), "{said}: {summary}");
+    }
+    // It has less than half of the time in the hour and in the day, so nobody needs to read that.
+    let (summary, days) = locks_of(day(WorkMeasure::Elapsed, 2_000_000.0, 4_970_067.0));
+    assert_eq!(days, [38_518.0]);
+    assert!(!summary.contains("40% of all recorded run time"), "{summary}");
+    let least =
+        RecordedShare { own_extent: WorkExtent::AtLeast, ..day(WorkMeasure::Elapsed, 3_000_000.0, 4_970_067.0) };
+    assert!(locks_of(least).0.contains("it had at least 60% of all recorded run time"));
 }
 
 #[test]

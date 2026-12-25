@@ -12,7 +12,7 @@ use culprit_model::{
     workload::{
         QueryStat, Workload,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
-        share::{CallPattern, ComparedStatement, EarlierHours, RankedStatements, WorkMeasure},
+        share::{CallPattern, ComparedStatement, EarlierHours, RankedStatements, RecordedShare, WorkMeasure},
     },
 };
 
@@ -192,8 +192,13 @@ impl ScanFixture {
         self.workload(|workload| {
             let ranked = ranked(workload);
             let statement = ranked.statements.last().expect("a recorded statement").id.clone();
-            ranked.compared.push(ComparedStatement { statement, measure, earlier, is_incident: false });
+            ranked.compared.push(ComparedStatement { statement, measure, earlier, over_day: None, is_incident: false });
         })
+    }
+
+    /// What the last comparison says about the whole day.
+    pub fn over_day(self, share: RecordedShare) -> Self {
+        self.workload(|workload| ranked(workload).compared.last_mut().expect("a comparison").over_day = Some(share))
     }
 
     /// The last recorded statement ran this query as often as all its others.

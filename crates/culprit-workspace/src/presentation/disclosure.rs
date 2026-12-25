@@ -1267,6 +1267,7 @@ mod tests {
                 "omitted": null,
             },
             "shares": [],
+            "over_day": [],
             "call_pattern": null,
             "omitted_plans": 0,
         }))

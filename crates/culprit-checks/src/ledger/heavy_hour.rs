@@ -96,7 +96,7 @@ impl HeavyHour {
         let can_open = incident_measures().any(|one| one == measure);
         let is_heavy = || matches!(self.weigh_last(ledger, statement, measure), Weight::Heavy(_));
         let is_incident = can_open && earlier.compared == HourCompared::Unusual && is_heavy();
-        Some(ComparedStatement { statement: statement.clone(), measure, earlier, is_incident })
+        Some(ComparedStatement { statement: statement.clone(), measure, earlier, over_day: None, is_incident })
     }
 
     /// Everything that somebody waits for and that the statement needed a large part of in the ledger's last hour, the

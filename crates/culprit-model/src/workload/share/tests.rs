@@ -178,8 +178,13 @@ fn a_share_brings_what_was_read_about_the_hours_before() {
     let mut one = hours(&HOURS[..1]);
     assert_eq!(share(&one, LOCKS).unwrap().earlier, None, "nobody compared it");
     let statement = one.statements[0].id.clone();
-    let compared =
-        |measure, earlier| ComparedStatement { statement: statement.clone(), measure, earlier, is_incident: false };
+    let compared = |measure, earlier| ComparedStatement {
+        statement: statement.clone(),
+        measure,
+        earlier,
+        over_day: None,
+        is_incident: false,
+    };
     one.compared = vec![
         compared(WorkMeasure::Calls, earlier(HourCompared::Usual)),
         compared(LOCKS, earlier(HourCompared::Unusual)),
@@ -204,6 +209,14 @@ fn a_share_brings_what_was_read_about_the_hours_before() {
     let daily = |last| EarlierHours { last, ..earlier(HourCompared::Daily) };
     assert!(daily(last()).is_valid() && !daily(None).is_valid());
     assert!(!changed(|compared| compared[0].earlier.highest = -1.0));
+    let day = share(&hours(&HOURS), LOCKS).unwrap();
+    one.compared[1].over_day = Some(day.clone());
+    assert!(one.is_valid());
+    assert_eq!(one.share_over_day(&one.statements[0], LOCKS), Some(&day));
+    assert_eq!(one.share_over_day(&one.statements[0], WorkMeasure::Calls), None, "nobody added them up");
+    one.compared[1].over_day = Some(RecordedShare { measure: WorkMeasure::Elapsed, ..day });
+    assert!(!one.is_valid(), "that is another kind of work");
+    one.compared[1].over_day = None;
     // A comparison that lost its earlier time is worth nothing. The share is as large as before.
     one.compared[1].earlier = planned(None);
     assert_eq!(share(&one, LOCKS).map(|share| (share.own, share.earlier)), Some((4849.0, None)));

@@ -1211,6 +1211,7 @@
   "check.work_share.summary.none_before": "In all {hours} hours before, it had none of this.",
   "check.work_share.summary.not_compared": "Earlier hours weren't compared, so this can be normal for the statement.",
   "check.work_share.summary.only_incident": "An incident of this statement was open in {n, plural, one {# hour} other {# hours}} of the day before. Too few of the other hours were read to say what is normal.",
+  "check.work_share.summary.over_day": "Over the last {hours, plural, one {# hour} other {# hours}}, it had {least, select, yes {at least } other {}}{share} {of} ({own} of {whole}). Culprit read {read} of these hours.",
   "check.work_share.summary.runs": "It ran {runs} in {window}. That is {each} for each run.",
   "check.work_share.summary.scheduled": "That's far more than in the {hours} hours before, but it looks like a planned job, because it did as much at the same time in an earlier week or month.",
   "check.work_share.summary.time": "All its runs together took {time}, {share} of all recorded run time.",

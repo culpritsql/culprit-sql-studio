@@ -170,7 +170,8 @@ mod tests {
         };
         assert!(statement.is_valid());
         let whole = statement.work();
-        let recorded = FindingStatement { statement, shares: vec![], call_pattern: None, omitted_plans: 0 };
+        let recorded =
+            FindingStatement { statement, shares: vec![], over_day: vec![], call_pattern: None, omitted_plans: 0 };
         row.finding.facts.recorded_statement = Some(Box::new(recorded));
         let sql = DefinitionPayload::from_redacted_text("x".repeat(MAX_DERIVED_SQL_BYTES));
         let identity = serde_json::from_value(serde_json::json!({"query_id": "17", "qualifiers": {}})).unwrap();
