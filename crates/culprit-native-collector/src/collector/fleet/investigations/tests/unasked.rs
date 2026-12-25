@@ -4,7 +4,7 @@ use super::{
     runtime::Runtime,
     support::{Frame, Harness},
 };
-use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::{capture_fixtures::investigations::investigation_fixture, collector::diagnostics::Planted};
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
@@ -162,14 +162,7 @@ async fn a_question_for_a_server_that_does_not_answer_any_more_says_so_and_asks_
 impl Runtime {
     /// From now on, every change of these incidents breaks a rule.
     async fn refuse_changes(&mut self, incidents: BTreeSet<String>) {
-        let refuse = || {
-            let incidents = incidents.clone();
-            move |files: &mut crate::collector::outbox::Files| {
-                files.refused_incidents = incidents;
-                Ok(())
-            }
-        };
-        self.fixture.outbox.files.run(refuse).await.unwrap();
+        self.fixture.plant(move |change| incidents.contains(&change.episode.id).then_some(Planted::BrokenRule)).await;
     }
 
     async fn captures(&self) -> usize {

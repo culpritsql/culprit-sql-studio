@@ -1,7 +1,7 @@
 //! The analysis of an hour names the statements that needed most of it, and their incidents follow.
 use super::*;
 use crate::collector::{
-    diagnostics::{DiagnosticPolicies, analyze_pending, follow_hour},
+    diagnostics::{DiagnosticPolicies, Planted, analyze_pending, follow_hour},
     ledger::SavedPages,
     outbox::records::diagnostics as waiting,
 };
@@ -203,7 +203,9 @@ async fn refuse_waiting(outbox: &mut Outbox) {
             let evidence = HeavyStatementEvidence::new(&input.source, &input.parent, &rows, &hour.recorded)?;
             let opened = evidence.observe(input.checkpoint.as_ref(), &ledger, "2020-01-01T10:00:00Z")?;
             let opened = opened.expect("the hour opens an incident").revisions;
-            files.refused_incidents = opened.into_iter().map(|revision| revision.episode.id.clone()).collect();
+            let ids: Vec<_> = opened.into_iter().map(|revision| revision.episode.id.clone()).collect();
+            files.planted =
+                Some(Box::new(move |change| ids.contains(&change.episode.id).then_some(Planted::BrokenRule)));
             Ok(())
         }
     };

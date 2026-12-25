@@ -213,6 +213,14 @@ impl Files {
         if let Some(moved) = moved_history(&current, input)? {
             return Ok(Commit::Step(HistoryStep::Stale(moved)));
         }
+        #[cfg(test)]
+        if let Some(refused) = self.planted.as_ref().and_then(|plant| update.revisions.iter().find_map(plant)) {
+            let error = locate_error!(integrity(), "diagnostic.commit.planted");
+            return Ok(match refused {
+                Planted::BrokenRule => Commit::Broken(error),
+                Planted::TooLarge => Commit::Refused(error),
+            });
+        }
         let (request, parts) = match sized(input, update) {
             Err(error) => return Ok(Commit::Refused(error)),
             Ok(sized) => sized,
@@ -311,10 +319,6 @@ impl Files {
         diagnosis: &Diagnosis,
     ) -> Judged<BTreeSet<String>> {
         let update = &diagnosis.update;
-        #[cfg(test)]
-        if update.revisions.iter().any(|revision| self.refused_incidents.contains(&revision.episode.id)) {
-            return Err(Rejected::Rule(locate_error!(integrity(), "diagnostic.commit.planted")));
-        }
         let mut originals = CommitOriginals::new(current)?;
         let current = originals.current();
         let acknowledged = self.journal.with_conn(|conn| {

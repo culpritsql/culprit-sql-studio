@@ -9,6 +9,8 @@ mod pages;
 mod source_reads;
 pub(crate) mod store;
 use store::HistoryStep;
+#[cfg(test)]
+pub(crate) use store::{Plant, Planted};
 mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;

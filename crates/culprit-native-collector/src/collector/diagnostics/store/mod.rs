@@ -77,6 +77,16 @@ pub(crate) enum Rejected {
 }
 pub(crate) type Judged<T> = std::result::Result<T, Rejected>;
 
+/// Why the history refuses a change in a test.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Planted {
+    BrokenRule,
+    TooLarge,
+}
+#[cfg(test)]
+pub(crate) type Plant = Box<dyn Fn(&DiagnosticRevision) -> Option<Planted> + Send>;
+
 /// Whoever doesn't say that a rule is broken means a failure, so damage is never taken for a refused change.
 impl From<Error> for Rejected {
     fn from(error: Error) -> Self {
