@@ -15,7 +15,7 @@ use culprit_model::{
     format, key, t, wire_name,
     workload::QueryStat,
 };
-use culprit_yugabyte_portable::reports::{QueryTermination, TerminationHistory, TerminationReason};
+use culprit_yugabyte_portable::reports::{NodeResources, QueryTermination, TerminationHistory, TerminationReason};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
@@ -52,6 +52,53 @@ struct EndedQuery<'a> {
     times: usize,
     nodes: BTreeSet<&'a str>,
     last: &'a str,
+    last_on: Option<&'a str>,
+    memory: Option<MemoryLeft<'a>>,
+}
+
+/// The memory that a node had left when somebody looked, which is never the moment of a kill.
+#[derive(Clone, Debug, PartialEq, EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+struct MemoryLeft<'a> {
+    node: &'a str,
+    read_at: &'a str,
+    available: f64,
+    total: f64,
+}
+
+impl<'a> MemoryLeft<'a> {
+    fn of(node: &str, resources: &'a NodeResources) -> Option<Self> {
+        let read = resources.nodes.iter().find(|read| read.node == node)?;
+        Some(Self {
+            node: &read.node,
+            read_at: &resources.observed_until,
+            available: read.host_memory_available_bytes?,
+            total: read.host_memory_total_bytes?,
+        })
+    }
+
+    /// What was read, and how far from the end of the query. It says nothing about who sent the signal.
+    fn words(&self, ended_at: &str) -> Option<String> {
+        let node = format::name(self.node);
+        let (available, total) = (format::bytes(self.available), format::bytes(self.total));
+        if let Some(span) = format::age_between(ended_at, self.read_at) {
+            return Some(t!(
+                "check.terminated_queries.memory.after",
+                span = span,
+                node = node,
+                available = available,
+                total = total
+            ));
+        }
+        let span = format::age_between(self.read_at, ended_at)?;
+        Some(t!(
+            "check.terminated_queries.memory.before",
+            span = span,
+            node = node,
+            available = available,
+            total = total
+        ))
+    }
 }
 
 impl<'a> EndedQuery<'a> {
@@ -78,7 +125,7 @@ impl<'a> EndedQuery<'a> {
     }
 }
 
-fn ended_queries(events: &[QueryTermination]) -> Vec<EndedQuery<'_>> {
+fn ended_queries<'a>(events: &'a [QueryTermination], resources: Option<&'a NodeResources>) -> Vec<EndedQuery<'a>> {
     let mut found = BTreeMap::<(String, Option<&str>), EndedQuery<'_>>::new();
     for event in events {
         let query = event.query_id.as_deref();
@@ -88,14 +135,20 @@ fn ended_queries(events: &[QueryTermination]) -> Vec<EndedQuery<'_>> {
             times: 0,
             nodes: BTreeSet::new(),
             last: &event.ended_at,
+            last_on: event.node.as_deref(),
+            memory: None,
         });
         ended.times += 1;
         ended.nodes.extend(event.node.as_deref());
         if format::epoch_seconds(&event.ended_at) > format::epoch_seconds(ended.last) {
             ended.last = &event.ended_at;
+            ended.last_on = event.node.as_deref();
         }
     }
     let mut found: Vec<_> = found.into_values().filter(EndedQuery::matters).collect();
+    for killed in found.iter_mut().filter(|ended| ended.reason == TerminationReason::Sigkill) {
+        killed.memory = killed.last_on.zip(resources).and_then(|(node, resources)| MemoryLeft::of(node, resources));
+    }
     found.sort_by(|left, right| right.severity().cmp(&left.severity()).then_with(|| right.times.cmp(&left.times)));
     found
 }
@@ -103,8 +156,13 @@ fn ended_queries(events: &[QueryTermination]) -> Vec<EndedQuery<'_>> {
 pub struct TerminatedQueriesDiagnosis<'a>(Contributed<Vec<EndedQuery<'a>>>);
 
 impl<'a> TerminatedQueriesDiagnosis<'a> {
-    pub fn bind(origin: SectionProvenance, history: Option<&'a TerminationHistory>) -> Self {
-        Self(Contributed::new(origin, history.map(|history| ended_queries(&history.events)).unwrap_or_default()))
+    pub fn bind(
+        origin: SectionProvenance,
+        history: Option<&'a TerminationHistory>,
+        resources: Option<&'a NodeResources>,
+    ) -> Self {
+        let ended = history.map(|history| ended_queries(&history.events, resources));
+        Self(Contributed::new(origin, ended.unwrap_or_default()))
     }
 }
 
@@ -175,7 +233,7 @@ impl<'a> Diagnosis for TerminatedQueriesDiagnosis<'a> {
         let nodes = if nodes.is_empty() { t!("check.terminated_queries.node_unknown") } else { format::list(&nodes) };
         let (n, count) = (ended.times, format::count(ended.times as f64));
         let last = format::moment(ended.last);
-        let (title, summary) = match ended.reason {
+        let (title, mut summary) = match ended.reason {
             TerminationReason::Sigsegv => (
                 t!("check.terminated_queries.title.crash", query = named),
                 t!("check.terminated_queries.summary.crash", n = n, count = count, nodes = nodes, last = last),
@@ -189,6 +247,10 @@ impl<'a> Diagnosis for TerminatedQueriesDiagnosis<'a> {
                 t!("check.terminated_queries.summary.temp", n = n, count = count, nodes = nodes, last = last),
             ),
         };
+        if let Some(memory) = ended.memory.as_ref().and_then(|memory| memory.words(ended.last)) {
+            summary.push(' ');
+            summary.push_str(&memory);
+        }
         Words {
             title,
             summary,

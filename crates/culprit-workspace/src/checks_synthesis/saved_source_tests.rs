@@ -27,7 +27,8 @@ use culprit_protocol::{
     saved_scan::{CaptureSubject, SavedSource, ScanUse},
 };
 use culprit_yugabyte_knowledge::evidence::{
-    YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ysql_operational_source,
+    YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact,
+    ysql_operational_source,
 };
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationReason};
 
@@ -282,6 +283,32 @@ async fn a_query_that_yugabyte_ended_is_reported_with_the_rows_that_say_so() {
     let expected = [("terminated-queries:sigkill:-42", 1), ("terminated-queries:temp-file-limit:-42", 5)];
     assert_eq!(said, expected.map(|(id, rows)| (id.to_owned(), rows)));
     assert!(output.findings.iter().all(|row| row.finding.title.contains("-42")));
+
+    // The memory that the node had left in the same capture stands beside the kill, with a link to its row.
+    let (mut source, mut rows) = yugabyte_ended(&[(TempFileLimit, 5), (Sigkill, 1)]);
+    let of = |key, bytes: u64| {
+        let (unit, metrics) = (CounterUnit::Bytes, YB_SERVERS_METRICS_SOURCE);
+        NativeCounterSample::gauge(key, bytes, unit, MeasurementScope::Node, metrics, key)
+    };
+    let node = NativeCounterSet {
+        ratios: vec![],
+        ratio_gaps: vec![],
+        identity: NativeIdentity::new(YUGABYTE_NODE).qualified("node", YUGABYTE_NODE),
+        scope: MeasurementScope::Node,
+        counters: vec![of("host-memory-total", 16 << 30), of("host-memory-available", 1 << 30)],
+        properties: [("available".to_owned(), "true".to_owned())].into(),
+    };
+    rows.push(TelemetryRecord::Operational(Observation::from_counters(YB_SERVERS_METRICS_SOURCE, node).unwrap()));
+    let mut snapshot = source.observation.snapshot().unwrap().clone();
+    snapshot.records += 1;
+    snapshot.sources.push(StateSourceCoverage::collected(YB_SERVERS_METRICS_SOURCE.into(), 1));
+    source.observation = SourceObservation::plain_snapshot(snapshot);
+    let capture = seal_operational(source, rows).await;
+    let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    let said: Vec<_> = output.findings.iter().map(|row| (&row.finding.summary, row.inputs.len())).collect();
+    let [(killed, 2), (limited, 5)] = said[..] else { panic!("{said:?}") };
+    assert!(killed.contains("had 1.0 GB of its 16.0 GB of memory available"), "{killed}");
+    assert!(!limited.contains("GB"), "{limited}");
 
     for harmless in [vec![], vec![(TempFileLimit, 4), (Other, 9)]] {
         let (coverage, found) = published(yugabyte_ended(&harmless)).await;

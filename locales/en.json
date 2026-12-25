@@ -2522,6 +2522,8 @@
   "check.terminated_queries.info.title": "Queries that the server ended",
   "check.terminated_queries.limit.buffer": "The server keeps these records only for a while, so there may have been more.",
   "check.terminated_queries.limit.user": "The record names the query but not who ran it. The column userid of pg_stat_statements has every user that ran a query with this ID.",
+  "check.terminated_queries.memory.after": "{span} after that, node {node} had {available} of its {total} of memory available.",
+  "check.terminated_queries.memory.before": "Culprit read the memory of node {node} only before that: {span} earlier, {available} of its {total} were available.",
   "check.terminated_queries.metric.times": "Times ended",
   "check.terminated_queries.node_unknown": "an unknown node",
   "check.terminated_queries.summary.crash": "The process that ran this query crashed (SIGSEGV) {n, plural, one {once} other {{count} times}} on {nodes}. The last time was at {last}.",

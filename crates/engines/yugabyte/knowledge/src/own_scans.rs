@@ -1,10 +1,12 @@
 //! What the checks do with each saved capture of YugabyteDB, for a scan that runs without a server.
 
 use crate::{
-    evidence::{TerminationSample, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, ysql_operational_node},
-    operational::{Unsampled, active_samples},
+    evidence::{
+        TerminationSample, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, ysql_operational_node,
+    },
+    operational::{Unsampled, active_samples, saved_node},
     reads::terminations,
-    scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
+    scan_sources::{ACTIVITY_HISTORY, NODE_RESOURCES, TERMINATIONS},
     storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
@@ -19,7 +21,8 @@ use culprit_protocol::{
         SavedCapture, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
     },
 };
-use std::convert::Infallible;
+use culprit_yugabyte_portable::reports::{NodeResources, TerminationReason};
+use std::{collections::BTreeSet, convert::Infallible};
 
 impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
 where
@@ -70,6 +73,10 @@ fn operational<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
     if let Some(read) = source(YB_TERMINATED_QUERIES_SOURCE) {
         outcomes.push(ended_queries(capture, node, &header.observed_from, read, &mut parts)?);
     }
+    if let Some(read) = source(YB_SERVERS_METRICS_SOURCE) {
+        let observed = (header.observed_from.as_str(), header.observed_until.as_str());
+        outcomes.push(node_state(capture, observed, read, &mut parts)?);
+    }
     if let Some(read) = source(YSQL_ASH_SOURCE) {
         outcomes.push(sampled_sessions(capture, read, &mut parts)?);
     }
@@ -98,6 +105,41 @@ fn ended_queries<Read, Source, Row: TerminationSample>(
         parts.facts.push(YugabyteFact::TerminationHistory(Box::new(history)));
         parts.about =
             rows().map(|(position, ended)| (subject_key(ended.reason, ended.query_id.as_deref()), position)).collect();
+    }
+    Ok(outcome)
+}
+
+/// The memory that the node had left. It stands beside the queries that were killed there and never says why they were.
+fn node_state<Read, Source: RowSource<Row>, Row: TerminationSample + SavedRow>(
+    capture: &SavedCapture<'_, YugabyteFact<Read>, Source, Row>,
+    (observed_from, observed_until): (&str, &str),
+    read: &StateSourceCoverage,
+    parts: &mut ScanParts<YugabyteFact<Read>, Infallible>,
+) -> Result<SourceOutcome> {
+    let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == YB_SERVERS_METRICS_SOURCE);
+    let rows: Vec<_> = rows.filter_map(|&(position, row)| Some((position, saved_node(row.counters()?)))).collect();
+    // A scan reads it under another name.
+    let read = StateSourceCoverage { source: NODE_RESOURCES.name.into(), ..read.clone() };
+    let outcome = read_outcome(&read, rows.len(), capture.complete)?;
+    let ended = capture.rows.iter().filter_map(|(_, row)| row.terminated_query());
+    let killed: BTreeSet<_> = ended
+        .filter(|ended| ended.reason == TerminationReason::Sigkill)
+        .map(|ended| (ended.emitter_node.as_deref(), subject_key(ended.reason, ended.query_id.as_deref())))
+        .collect();
+    for (position, state) in &rows {
+        let here = killed.iter().filter(|(node, _)| *node == Some(state.node.as_str()));
+        parts.about.extend(here.map(|(_, subject)| (subject.clone(), *position)));
+    }
+    if !rows.is_empty() {
+        parts.facts.push(YugabyteFact::NodeResources(Box::new(NodeResources {
+            source: LocalizedText::new(message!("provider.yugabyte.source.node_resources")),
+            observed_from: observed_from.into(),
+            observed_until: observed_until.into(),
+            nodes_expected: None,
+            partial: outcome.state == SourceState::Partial,
+            notes: Vec::new(),
+            nodes: rows.into_iter().map(|(_, node)| node).collect(),
+        })));
     }
     Ok(outcome)
 }

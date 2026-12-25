@@ -3,12 +3,14 @@ use std::collections::BTreeMap;
 
 use crate::{
     docdb::NodeResourceRow,
-    evidence::YsqlTerminationObservation,
+    evidence::{YsqlTerminationObservation, unavailable_node},
     row::{Columns, invalid},
 };
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    native_counters::{
+        CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, counter_number,
+    },
     time::canonical_time,
     waits::{ActivityEvent, ActivityPeriod},
     workload::{family::StatementId, sampled::SampledTime},
@@ -180,6 +182,20 @@ pub fn decode_node_resource_counters(row: Option<&NodeResourceRow>, node: &NodeR
         counters,
         properties,
     })
+}
+
+/// The state of a node as a scan has it, from its saved counters. The memory of the server's own process isn't in it.
+pub fn saved_node(counters: &NativeCounterSet) -> NodeResource {
+    let number = |name| counter_number(counters, name);
+    NodeResource {
+        available: counters.properties.get("available").is_some_and(|available| available == "true"),
+        cpu_user_fraction: number("cpu-user-fraction"),
+        cpu_system_fraction: number("cpu-system-fraction"),
+        host_memory_total_bytes: number("host-memory-total"),
+        host_memory_available_bytes: number("host-memory-available"),
+        host_memory_free_bytes: number("host-memory-free"),
+        ..unavailable_node(counters.identity.id.clone())
+    }
 }
 
 /// What a reading of samples says about itself.
