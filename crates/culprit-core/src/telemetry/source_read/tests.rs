@@ -33,6 +33,7 @@ use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
     SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue,
@@ -966,6 +967,24 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
 }
 
 mod stages;
+
+#[test]
+fn no_question_is_answered_by_a_database_that_has_changed_its_role() {
+    for question in SourceReadQuestion::all() {
+        let mut original = super::super::native_read_context::tests::read_context();
+        let CollectionTarget::Database(database) = &mut original.target else { panic!() };
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut original.partition else { panic!() };
+        database.engine = question.admission_owner().unwrap_or(culprit_portable_roster::engine_ids::MSSQL);
+        member.engine = database.engine.clone();
+        let writable = question.policy().authority != ReadAuthority::ReadableSecondary;
+        original.database_writable = Some(writable);
+        let execution = SourceReadExecutionScope::from_context(question, &original).unwrap();
+        assert!(execution.matches_original_context(&original), "{question:?}");
+        original.database_writable = Some(!writable);
+        assert!(!execution.matches_original_context(&original), "{question:?}");
+        assert!(!execution.matches_context(&original), "{question:?}");
+    }
+}
 
 #[test]
 fn a_source_read_cannot_borrow_a_missing_unrelated_or_foreign_question_scope() {

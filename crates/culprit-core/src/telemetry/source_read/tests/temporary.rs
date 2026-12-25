@@ -389,6 +389,15 @@ fn several_native_contexts_coexist_without_spill_bad_estimate_or_exclusive_cause
     assert_ne!(answer.basis_context.observed_until, answer.result_context.observed_from);
 }
 #[test]
+fn a_saved_answer_is_from_a_database_in_the_role_that_the_original_knew() {
+    let mut answer = answer(&fixture(true), vec![task(0)], culprit_model::coverage::SourceState::Collected);
+    let writable = answer.result_context.database_writable.unwrap();
+    for (role, valid) in [(Some(writable), true), (None, true), (Some(!writable), false)] {
+        answer.basis_context.database_writable = role;
+        assert_eq!(answer.is_valid(), valid, "{role:?}");
+    }
+}
+#[test]
 fn a_logged_boundary_alone_is_not_a_version_protector_or_memory_pressure_verdict() {
     let original = fixture(false);
     let answer = answer(&original, vec![task(0)], culprit_model::coverage::SourceState::Collected);

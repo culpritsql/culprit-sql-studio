@@ -228,6 +228,21 @@ mod tests {
         }
     }
 
+    /// A failover can change the role of a database and leave its server and the process as they were.
+    #[test]
+    fn a_question_from_before_a_failover_is_not_answered_in_the_other_role() {
+        for authority in [ReadAuthority::Local, ReadAuthority::LocalOrShared, ReadAuthority::ReadableSecondary] {
+            let now = server(None, Some("started"), false);
+            let scope = Scope::from_context(Question(authority), &now).unwrap();
+            for (role, asked, answered) in [(Some(false), true, true), (Some(true), false, false), (None, true, false)]
+            {
+                let context = NativeReadContext { database_writable: role, ..now.clone() };
+                assert_eq!(scope.matches_original_context(&context), asked, "{authority:?} {role:?}");
+                assert_eq!(scope.matches_context(&context), answered, "{authority:?} {role:?}");
+            }
+        }
+    }
+
     /// The database of an ordinary server has no identity of its own. The server and its start identify it.
     #[test]
     fn a_question_goes_to_a_database_with_and_without_an_identity_of_its_own() {

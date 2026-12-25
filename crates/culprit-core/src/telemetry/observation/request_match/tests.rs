@@ -8,6 +8,7 @@ use culprit_model::CaptureIdentity;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{
@@ -381,13 +382,15 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
         "telemetry.request.paged_snapshot_read_valid",
     );
 
-    let mut local_context = *header.execution.clone();
-    local_context.database_writable = Some(false);
-    let local =
-        SourceReadExecutionScope::from_context(SourceReadQuestion::ReadableSecondaryRecovery, &local_context).unwrap();
+    // The question is about one database, and the answer to it can't come from the whole server.
+    let mut server = *header.execution.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &server.partition else { unreachable!() };
+    server.target = CollectionTarget::Shared(member.clone());
+    server.database_writable = None;
+    let of_server = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
     let mut wrong_execution = request.clone();
     let CollectionSelection::SourceRead { execution, .. } = &mut wrong_execution.selection else { unreachable!() };
-    **execution = local;
+    **execution = SourceReadExecutionScope::from_context(of_server, &server).unwrap();
     assert_rule(
         SourceObservation::matches_source_read_request(&completed, &wrong_execution),
         "telemetry.request.snapshot_read_execution_question_matches",

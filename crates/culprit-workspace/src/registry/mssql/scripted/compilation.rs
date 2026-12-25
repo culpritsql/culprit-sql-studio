@@ -356,6 +356,7 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
             Ok(vec![super::query_store::clock_row(true, FIRST)]),
             Ok(vec![super::query_store::azure_pressure_row()]),
             Ok(vec![super::query_store::azure_pressure_row()]),
+            Ok(vec![NativeRow::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]),
             Ok(vec![authority(LAST)]),
             Ok(vec![super::query_store::clock_row(true, LAST)]),
         ],

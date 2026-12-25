@@ -44,15 +44,17 @@ impl LocalResourceReadScope {
         crate::capture_digest(&("local-resource-read-scope-v1", tag, &self.partition, self.database_writable))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.matches_original_context(context) && context.database_writable == Some(self.database_writable)
+        self.matches_original_context(context) && context.database_writable.is_some()
     }
-    /// Historical updateability stays independently recorded/unknown. Only the new source execution requires
-    /// its own known current role; an earlier role never grants or denies that new execution by itself.
+    /// Whether a question about this earlier reading can be answered here. After a failover the same server can still
+    /// be there, but its answer would be about another role. Not every reading records the role. Then nothing is known
+    /// against the answer.
     pub fn matches_original_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.has_qualified_local_owner()
             && context.target.same_resource(&CollectionTarget::Database(self.target.clone()))
             && context.partition == self.partition
+            && context.database_writable.is_none_or(|writable| writable == self.database_writable)
     }
 }
 

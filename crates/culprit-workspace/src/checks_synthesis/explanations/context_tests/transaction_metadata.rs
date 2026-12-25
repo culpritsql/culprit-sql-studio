@@ -3,6 +3,7 @@ use crate::capture_fixtures::transaction_metadata::TransactionMetadataCase as Ca
 use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_of;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
@@ -46,7 +47,7 @@ async fn scenario_point(
     } else {
         TransactionMetadataWait::Subtransaction
     };
-    let input = transaction_metadata_original(mechanism);
+    let input = transaction_metadata_original_of(case);
     let basis = retained(input.source, vec![input.original.record], sequence).await;
     let original = basis.verified_original().unwrap();
     let reference = original.reference(0).unwrap();
@@ -66,13 +67,9 @@ async fn scenario_point(
         .source_read_focus(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
         .unwrap()
         .unwrap();
-    let mut execution =
+    let execution =
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
             .unwrap();
-    if case == Case::Standby {
-        let SourceReadExecutionScope::Local(scope) = &mut execution else { panic!() };
-        scope.database_writable = false;
-    }
     let (source, rows, context) = match selection {
         InitialPoint::Retained(case) => {
             let [before, (source, rows)] =

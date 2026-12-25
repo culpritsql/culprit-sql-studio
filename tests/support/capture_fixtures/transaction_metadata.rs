@@ -121,6 +121,16 @@ fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObser
 pub fn transaction_metadata_original(mechanism: TransactionMetadataWait) -> TransactionMetadataOriginal {
     transaction_metadata_original_at(mechanism, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
 }
+/// The poll that leads to the answer of this case. It saw a standby if the answer is from one.
+pub fn transaction_metadata_original_of(case: TransactionMetadataCase) -> TransactionMetadataOriginal {
+    let mechanism = if case == TransactionMetadataCase::MultiXact {
+        TransactionMetadataWait::MultiXact
+    } else {
+        TransactionMetadataWait::Subtransaction
+    };
+    let writable = case != TransactionMetadataCase::Standby;
+    original_in_role(mechanism, writable, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
+}
 /// What stays of the poll before this one, if it already showed the same wait. PostgreSQL doesn't say how long such a wait
 /// lasts, so an incident begins when the second poll in a row shows it.
 pub fn seen_by_the_poll_before(source: &CollectionDescription, actor: &ActivityObservation) -> DiagnosticCheckpoint {
@@ -157,6 +167,14 @@ pub fn transaction_metadata_original_at(
     at: &str,
     analyzed_at: &str,
 ) -> TransactionMetadataOriginal {
+    original_in_role(mechanism, true, at, analyzed_at)
+}
+fn original_in_role(
+    mechanism: TransactionMetadataWait,
+    writable: bool,
+    at: &str,
+    analyzed_at: &str,
+) -> TransactionMetadataOriginal {
     let roster = culprit_portable_roster::builtin_roster();
     let actor = actor("42", Some(mechanism));
     let source = CollectionDescription {
@@ -181,7 +199,7 @@ pub fn transaction_metadata_original_at(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("transaction-metadata-process".into()),
-            database_writable: Some(true),
+            database_writable: Some(writable),
             observed_from: at.into(),
             observed_until: at.into(),
             at: at.into(),
@@ -428,31 +446,14 @@ pub fn transaction_metadata_result_at(
     (source, records)
 }
 pub fn transaction_metadata_evidence(case: TransactionMetadataCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let mechanism = if case == TransactionMetadataCase::MultiXact {
-        TransactionMetadataWait::MultiXact
-    } else {
-        TransactionMetadataWait::Subtransaction
-    };
-    let mut original = transaction_metadata_original(mechanism);
-    if case == TransactionMetadataCase::Standby {
-        let SourceReadExecutionScope::Local(scope) = &mut original.execution else { unreachable!() };
-        scope.database_writable = false;
-    }
+    let original = transaction_metadata_original_of(case);
     transaction_metadata_result(&original.focus, &original.execution, case)
 }
 pub fn transaction_metadata_answer(
     case: TransactionMetadataCase,
 ) -> (TransactionMetadataAnswer, Option<PostgresTransactionMetadata>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original = transaction_metadata_original(if case == TransactionMetadataCase::MultiXact {
-        TransactionMetadataWait::MultiXact
-    } else {
-        TransactionMetadataWait::Subtransaction
-    });
-    if case == TransactionMetadataCase::Standby {
-        let SourceReadExecutionScope::Local(scope) = &mut original.execution else { unreachable!() };
-        scope.database_writable = false;
-    }
+    let original = transaction_metadata_original_of(case);
     let (source, rows) = transaction_metadata_result(&original.focus, &original.execution, case);
     let capture = CaptureIdentity {
         observation_id: "transaction-metadata-result".into(),
