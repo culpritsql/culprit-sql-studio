@@ -690,7 +690,7 @@ async fn retained_object_lock_respects_incomplete_native_settlement_despite_matc
     }
 }
 
-struct RetainedCaptureBuffer {
+pub(super) struct RetainedCaptureBuffer {
     source: CollectionDescription,
     original: DiagnosticCaptureRef,
     exported: Vec<ExportedRecord>,
@@ -726,7 +726,11 @@ impl RetainedCaptureBuffer {
         }
     }
 
-    fn projection(&self) -> NativeProjection<'_> {
+    pub(super) fn source(&self) -> &CollectionDescription {
+        &self.source
+    }
+
+    pub(super) fn projection(&self) -> NativeProjection<'_> {
         let mut ordinals = std::collections::BTreeMap::<&'static str, u32>::new();
         let rows = self
             .exported
@@ -855,7 +859,7 @@ fn sample_deadlock_record() -> TelemetryRecord {
     TelemetryRecord::Deadlock(event)
 }
 
-fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
+pub(super) fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
     let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let from = "2020-01-01T11:55:00Z";
     let source = CollectionDescription {
@@ -978,7 +982,10 @@ fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
             .map(|row| row.inputs.as_slice())
             .collect::<Vec<_>>();
         assert_eq!(links.len(), 2);
-        assert!(gold.findings.iter().all(|row| row.finding.facts.deadlock_group.is_none()));
+        let groups = gold.findings.iter().filter_map(|row| row.finding.facts.deadlock_group.as_ref());
+        let mut tables: Vec<_> = groups.map(|group| group.objects.join(" ")).collect();
+        tables.sort();
+        assert_eq!(tables, ["dbo.Invoices", "dbo.Orders"]);
         assert!(links.contains(&invoices.as_slice()));
         assert!(links.contains(&orders.as_slice()));
         original.rows.rotate_left(1);

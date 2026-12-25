@@ -4,10 +4,10 @@
 //! Server's `[names]` and `N'…'`, Postgres's `"names"`, `E'…'` and `$$…$$`, MySQL's `` `names` ``, `"…"` strings and
 //! backslash escapes.
 
-use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
+use crate::{FindingFacts, finding::Finding};
 use culprit_model::dialect::grammar::GrammarProfile;
-use culprit_model::redact::{is_state_word, redact_reference};
+use culprit_model::redact::{is_state_word, public, redact_reference};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -110,8 +110,8 @@ fn redact_plan_in_roster(
 }
 
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
-/// Admit the finding's engine-bearing references, including any statement grant, before masking
-/// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
+/// Admit the finding's engine-bearing references, including any statement grant, before masking.
+/// Unresolved provenance requires every grammar in the roster.
 /// Use the original for joins.
 pub fn redact_finding_in(
     finding: &Finding,
@@ -174,8 +174,11 @@ fn redact_finding_with_grammars(
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
-    // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
-    f.facts.statement_grant = None;
+    let FindingFacts { base, statement_grant } = &mut f.facts;
+    public(base); // Checks decides below for each of these facts.
+    if let Some(reference) = statement_grant {
+        reference.hide_secrets();
+    }
     let known_error = |error: &str| public_error_label(profile, error);
     culprit_checks::finding_names::redact_finding_fields(
         &mut f.base,

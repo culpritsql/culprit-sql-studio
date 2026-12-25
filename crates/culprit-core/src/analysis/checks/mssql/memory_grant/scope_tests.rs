@@ -77,6 +77,40 @@ fn matching_hashes_cannot_borrow_unpartitioned_selected_or_automatic_workload_ev
 }
 
 #[test]
+fn a_shared_finding_opens_its_row_in_the_shared_scan_and_hides_the_values_of_the_statement() {
+    let mut original = snapshot();
+    let read = &mut original.pressure.as_mut().unwrap().native.grants[0];
+    read.capture.revision = Some(culprit_model::CaptureRevision {
+        outbox_id: "outbox".into(),
+        owner_epoch: "1".into(),
+        sequence: "2".into(),
+    });
+    let text = "SELECT value FROM dbo.grant_input WHERE note = N'private-note'";
+    let row = &mut read.observations[0];
+    row.context.source_text_bytes = Some(Counter::new(text.encode_utf16().count() as u64 * 2));
+    row.statement = culprit_model::plan::DefinitionPayload::Available {
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
+        text: text.into(),
+        redaction_version: culprit_model::plan::REDACTION_VERSION,
+        recompile_on_execution: None,
+    };
+    let finding = memory_grant(&original).remove(0);
+    assert!(serde_json::to_string(&finding).unwrap().contains("private-note"));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::test_support::snapshot(&roster, &original);
+    let shared = crate::redact::redact_finding_in(&finding, &admitted).unwrap();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    let reference = shared.facts.statement_grant.as_ref().unwrap();
+    assert_eq!(Some(reference), finding.facts.statement_grant.as_ref());
+    let copy = crate::test_support::shared(&original);
+    assert!(!serde_json::to_string(&copy).unwrap().contains("private-note"));
+    let read = &copy.pressure.as_ref().unwrap().native.grants[0];
+    assert_eq!((&reference.capture, &reference.snapshot_key), (&read.capture, &read.key().unwrap()));
+    assert_eq!(reference.identity, read.observations[0].context.identity);
+}
+
+#[test]
 fn the_same_hash_in_different_native_cache_entries_remains_separate() {
     let mut snapshot = snapshot();
     let read = &mut snapshot.pressure.as_mut().unwrap().native.grants[0];

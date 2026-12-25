@@ -273,8 +273,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let pressure = shared.pressure.as_ref().unwrap();
     let shared_read = &pressure.native.grants[0];
     assert!(shared_read.is_valid());
-    assert!(shared_read.capture.revision.is_none());
-    assert_eq!(shared_read.capture.observation_id, read.capture.observation_id);
+    assert_eq!(shared_read.capture, read.capture);
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
     assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
@@ -325,7 +324,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
 }
 
 #[test]
-fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts() {
+fn a_finding_on_its_own_keeps_the_reference_to_its_grant_and_no_password() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     let snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -339,14 +338,19 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
         capture: read.capture.clone(),
         identity: read.observations[0].context.identity.clone(),
     });
-    assert!(serde_json::to_string(&finding).unwrap().contains("NEW-PRIVATE"));
+    let reference = finding.facts.statement_grant.clone();
+    let revision = finding.facts.statement_grant.as_mut().unwrap().capture.revision.as_mut().unwrap();
+    revision.outbox_id = "/NEW-PRIVATE/outbox?password=hunter2".into();
     let shared = crate::redact::redact_finding_for_profile(
         &finding,
         crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
     )
     .unwrap();
-    assert!(shared.facts.statement_grant.is_none());
-    assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
+    let mut kept = shared.facts.statement_grant.clone().unwrap();
+    let outbox = &mut kept.capture.revision.as_mut().unwrap().outbox_id;
+    assert!(outbox.starts_with("/NEW-PRIVATE/outbox") && !outbox.contains("hunter2"), "{outbox}");
+    *outbox = "/NEW-PRIVATE/outbox".into();
+    assert_eq!(Some(kept), reference);
     assert_eq!(shared.metrics.len(), finding.metrics.len());
 
     let snapshot: SnapshotDraft =
@@ -423,5 +427,5 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "…");
-    assert!(shared.facts.statement_grant.is_none());
+    assert_eq!(shared.facts.statement_grant, finding.facts.statement_grant);
 }

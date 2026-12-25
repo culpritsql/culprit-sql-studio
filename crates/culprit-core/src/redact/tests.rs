@@ -14,6 +14,7 @@ use culprit_plans::redact::redact_native_in;
 
 mod adversarial;
 mod demos;
+mod facts;
 mod jobs;
 mod namespaces;
 mod native_context;
@@ -1516,7 +1517,17 @@ fn a_shared_deadlock_finding_names_its_tables() {
     assert_eq!(shared.title, finding.title);
     assert_eq!(shared.verify, finding.verify);
 
-    assert!(shared.facts.deadlock_group.is_none());
+    let group = shared.facts.deadlock_group.as_ref().unwrap();
+    assert_eq!(Some(group), finding.facts.deadlock_group.as_ref());
+    let copy = redact_snapshot_in(&admitted).unwrap();
+    assert!(group.contains(&copy.deadlocks.as_ref().unwrap().deadlocks[0]), "it finds its graph in the shared scan");
+    // Text in the place of a name goes, in the finding as in the graph.
+    let odd = "shop73.orders82 WHERE note = 'private-note'";
+    finding.facts.deadlock_group.as_mut().unwrap().objects.push(odd.into());
+    let shared = redact_finding_in(&finding, &admitted).unwrap();
+    assert_eq!(shared.facts.deadlock_group.as_ref(), Some(group));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
+    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
     let saved: crate::FindingFacts = serde_json::from_slice(&serde_json::to_vec(&finding.facts).unwrap()).unwrap();
     assert_eq!(saved.deadlock_group(), finding.facts.deadlock_group());
 }

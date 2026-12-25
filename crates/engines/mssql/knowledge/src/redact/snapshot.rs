@@ -173,8 +173,7 @@ pub fn redact_statement_grant_fields(
 ) {
     redact_target(target);
     redact_partition(partition);
-    hide_secrets([&mut capture.observation_id]);
-    capture.revision = None;
+    capture.hide_secrets();
     for row in observations {
         row.statement.redact_for_grammar(grammar);
     }

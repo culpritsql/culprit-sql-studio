@@ -27,6 +27,14 @@ pub struct StatementGrantReference {
     pub identity: CachedStatementIdentity,
 }
 
+impl StatementGrantReference {
+    /// The keys, the handles and the place of the original row stay. The text of the statement is only in that row.
+    pub fn hide_secrets(&mut self) {
+        let Self { snapshot_key: _, observation_key: _, capture, identity: _ } = self;
+        capture.hide_secrets();
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct StatementGrantReport {

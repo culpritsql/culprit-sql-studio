@@ -464,6 +464,14 @@ impl CaptureIdentity {
             })
     }
 
+    /// A shared copy that refers to a capture and the shared copy of the capture both follow this rule, so the one still
+    /// finds the other.
+    pub fn hide_secrets(&mut self) {
+        let Self { observation_id, revision } = self;
+        let outbox = revision.as_mut().map(|CaptureRevision { outbox_id, owner_epoch: _, sequence: _ }| outbox_id);
+        crate::hide_secrets(std::iter::once(observation_id).chain(outbox));
+    }
+
     /// The collector's own order, which holds even when the server's clock goes back between two captures.
     pub fn was_taken_after(&self, earlier: &Self) -> bool {
         let position = |revision: &CaptureRevision| {

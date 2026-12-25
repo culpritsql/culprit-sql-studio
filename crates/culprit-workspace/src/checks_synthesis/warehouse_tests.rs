@@ -26,6 +26,7 @@ mod many_rows;
 mod ownership;
 mod page_latches;
 mod parameter_sensitivity;
+mod references;
 mod relational_inputs;
 mod replication_growth;
 mod tempdb_resources;
@@ -311,19 +312,14 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     assert_eq!(replay(Some(&EarlierPages::default())).0.unwrap().compared, HourCompared::TooFewHours);
 }
 
-#[tokio::test]
-async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_values_of_its_text() {
-    let (source, mut rows) = recorded_hour();
-    let text = "SELECT value FROM orders WHERE state = 9264 AND note = 'fixture-private-literal'";
-    for row in &mut rows {
-        if let TelemetryRecord::QueryDefinition(query) = row {
-            query.source_text_bytes = Some(text.len().to_string());
-            query.sql = DefinitionPayload::from_redacted_text(text.into());
-        }
-    }
-    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
-    let output = policy(false).synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
-    let CollectionDescription { target, partition, .. } = capture.source().clone();
+/// The findings of a capture as they're read back from the warehouse. Nothing of what was published is missing there.
+async fn arrived(capture: &EvidenceCapture, policy: &ChecksSynthesizer) -> Vec<DerivedFinding> {
+    published(capture.source(), policy.synthesize_captures(capture, &[], RECORDED_AT, &display()).unwrap()).await
+}
+
+/// The same for findings that somebody else made from this source.
+async fn published(source: &CollectionDescription, output: DerivedDiagnosis) -> Vec<DerivedFinding> {
+    let CollectionDescription { target, partition, .. } = source.clone();
     let derived = CollectionDescription {
         target,
         partition,
@@ -344,6 +340,21 @@ async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_value
         })
         .collect();
     assert_eq!(arrived, published);
+    arrived
+}
+
+#[tokio::test]
+async fn a_statement_arrives_in_the_warehouse_with_its_ids_and_without_the_values_of_its_text() {
+    let (source, mut rows) = recorded_hour();
+    let text = "SELECT value FROM orders WHERE state = 9264 AND note = 'fixture-private-literal'";
+    for row in &mut rows {
+        if let TelemetryRecord::QueryDefinition(query) = row {
+            query.source_text_bytes = Some(text.len().to_string());
+            query.sql = DefinitionPayload::from_redacted_text(text.into());
+        }
+    }
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
+    let arrived = arrived(&capture, &policy(false)).await;
     let recorded = arrived.iter().find_map(|row| row.finding.facts.recorded_statement.as_deref()).unwrap();
     let [member] = &recorded.statement.members[..] else { panic!("{recorded:?}") };
     assert_eq!(
