@@ -89,8 +89,9 @@ fn a_statement_that_the_login_wouldnt_see_stays_unknown() {
 
     let full = |rows: usize| (0..rows).map(|row| format!("culprit-a{row}")).collect::<Vec<_>>();
     let answered = |rows| question.answer(Some(&named(who(), ME)), &full(rows));
-    assert_eq!(answered(MAX_STATEMENTS), ReadEnd::Ended);
-    assert_eq!(answered(MAX_STATEMENTS + 1), hidden, "the answer isn't complete");
+    assert_eq!(answered(256), ReadEnd::Ended);
+    assert_eq!(answered(257), hidden, "the answer isn't complete");
+    assert!(STATEMENTS.ends_with(" LIMIT 257"), "one more than a complete answer has");
 }
 
 #[test]
