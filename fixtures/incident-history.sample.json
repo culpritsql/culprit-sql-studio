@@ -16,8 +16,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "a968e8b376234ce56fdfd9d79411f453cfd7dd787febc4ffcdc0abdfea2c0788",
+        "controller_version": 24,
+        "revision_id": "0d1c132c03adb0215287e17fb030f2a2be5d842f1facc3e0af8918b1d6d69078",
         "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -247,8 +247,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "91e1908fc4e66b924ffe51481a110fe160ce89d6b855c1dd9c91304111b0a62f",
+        "controller_version": 24,
+        "revision_id": "719e5637c378a6631be0083ec15e4af414642b707625339584008c09460618e1",
         "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -478,8 +478,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "863ed9d8310bec0b723ff3699acb72ed456d9d8052def77e8f99168fbf3f7355",
+        "controller_version": 24,
+        "revision_id": "27e405e6a8b7abda589baf531d5ee491f266b4f653db47abdfdb60de844607b1",
         "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -710,8 +710,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "720a5529f018eaa671a0bfcd65e01beb9a41807c3a1ee9a93aa311467266b48c",
+        "controller_version": 24,
+        "revision_id": "61a1dc83b51c3ebaf823ddf66bacdaf07fb2c7ad18b6f69e73c773defba69cb4",
         "episode_id": "3812397ab0fc7bcf13016b3afda2c5f5f33fed706fae072a9b141d29dcf39f36",
         "target_id": "fcfe294a3d4f5c47afc2d6c9c9b1d3e50a6fbf5f072ec23b411f747efdb57314",
         "target_scope": "database",
@@ -942,8 +942,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
+        "controller_version": 24,
+        "revision_id": "0a4b24f71dff0c3aad031daf016882f1386e64dd744151dc2f596eee5c5a1606",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1068,8 +1068,8 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
+        "controller_version": 24,
+        "revision_id": "2ada3afd69bbc56da51e35a9fd90f028013ee27e0e668e2865e2045021ec8b4c",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1193,13 +1193,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "4e6e103161ad88770a8ba3df9722bc826ca1b0f81e4c156b2943469eb35e73a4",
+        "controller_version": 24,
+        "revision_id": "9e66c07ead578a37143821e1643fd065ccf787100cc5e87c7c409ae29ef55b3a",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1323,13 +1323,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "e947e16a6c3ef577dd4c01d1d99f711cf14b6430fd64b194706f2293affa54b2",
+        "controller_version": 24,
+        "revision_id": "68a480a8c5d99c17faae6c4376f43d902207e04895e8d9e8150e8cac1afe0362",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1453,13 +1453,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "4865d9c09a19dc279ba1ac84e5ba10f537859e39cd142e7d7ce0e5870b1a3271",
+        "controller_version": 24,
+        "revision_id": "b4120b45731015380e962545cd225240ed47f7013862fc16e4f7fb35740c5151",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1583,13 +1583,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2c030665fe0f422c1380a4926335e0060a3a0457c91d9fbad9735565e9b8843f",
+        "controller_version": 24,
+        "revision_id": "2a06ab9b58563220239052b59d420347b3624d28652e29dd1cd96c71d0a5fbed",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1713,13 +1713,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "61b8d8a2ec1d556bfc024f8eb934cf4a2d70b382d9f736e6eab567b7a142c2ab",
+        "controller_version": 24,
+        "revision_id": "011bc4d77180ccd5d1dc820ea2e5657695a52079adfa5a55547e9985b93589e1",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1843,13 +1843,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "1c4725abed581f55100b5051a292d6f730ef0d84a28fc6a28984baf4e9388a50",
+        "controller_version": 24,
+        "revision_id": "89eca60c0a157b609f33e0e08b0bda46b56e14e030c81f33c765184754b386e1",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -1973,13 +1973,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "3a40bbfac275dd3b76a1f3d1acdd62d62a9bf11d17fdd15be5b7786623d2ae01",
+        "controller_version": 24,
+        "revision_id": "9f6a5618f68cac9ada58f8901ce29ffe852c8c7db47bf5fb7b1f6b7fbf72221c",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2103,13 +2103,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "239e717f98a2edc14fcf53b8f0fc2549fd6c3a730caaa4921c92633e7e49e0ca",
+        "controller_version": 24,
+        "revision_id": "e6e67e0673631bfad3d4126674be15d2aee1f8f0b45d02b3dfc5df8633299218",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2233,13 +2233,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "e6b5c264a4419c372d3cbd0869a0695780edf3c83ac5c90541784c621a952e89",
+        "controller_version": 24,
+        "revision_id": "5d5e832968d01ea03501a1b3b7d27fc4f734d6f496d51bdabf49187a3243e095",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2363,13 +2363,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "195b9e2b4f44d50fe180a4e85b03d5b4330f0d4f18e5d6567c488141b08d11ec",
+        "controller_version": 24,
+        "revision_id": "c3ff33da27ad8367ac4722c97accd61f52b2438e5d85e872188f642dd857cbfd",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2493,13 +2493,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "98528e284e819b0ae7c22a17c856727044759fe4654ee618a557cb8aea115486",
+        "controller_version": 24,
+        "revision_id": "923d7c1c5a2764d7178c9740a935f54147a797f450c7226e3f0b27ea2891ab6b",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2640,7 +2640,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable."
+          "The original sample that this question needs was no longer stored or could not be read."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }
@@ -2663,8 +2663,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
+        "controller_version": 24,
+        "revision_id": "0a4b24f71dff0c3aad031daf016882f1386e64dd744151dc2f596eee5c5a1606",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2807,8 +2807,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "dc025682d328b2c72096230ad3301ee5f8a3d78ca0dc9dc1ca167bccb66093ad",
+        "controller_version": 24,
+        "revision_id": "6ca979b97f932d328462ec9e574937648a89a8774fa4a0bc474f234523616374",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -2949,7 +2949,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable.",
+          "The original sample that this question needs was no longer stored or could not be read.",
           "The immediately preceding revision was not selected; the earlier transition chain remains incomplete."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
@@ -2973,8 +2973,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
+        "controller_version": 24,
+        "revision_id": "0a4b24f71dff0c3aad031daf016882f1386e64dd744151dc2f596eee5c5a1606",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -3099,8 +3099,8 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
+        "controller_version": 24,
+        "revision_id": "2ada3afd69bbc56da51e35a9fd90f028013ee27e0e668e2865e2045021ec8b4c",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -3224,13 +3224,13 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "dc025682d328b2c72096230ad3301ee5f8a3d78ca0dc9dc1ca167bccb66093ad",
+        "controller_version": 24,
+        "revision_id": "6ca979b97f932d328462ec9e574937648a89a8774fa4a0bc474f234523616374",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -3371,7 +3371,7 @@
           "kind": "evidence-unavailable"
         },
         "reasons": [
-          "Required original evidence was unavailable."
+          "The original sample that this question needs was no longer stored or could not be read."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }
@@ -3394,8 +3394,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "d9597ce764a594f9104fd6d27124ddd121f53d5a0eb2e5a94429562ad8d201cb",
+        "controller_version": 24,
+        "revision_id": "5a39351dd80dfc5e44ed7d5b6bcbf988a68563499a3a928ecd3c1411a68fc02d",
         "episode_id": "b19650165d8dda98e9dce4beaf0fb498b5ada54e25960b2f0e1cc33231432d4a",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
@@ -3604,8 +3604,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "044f80499290cd9c329a4a0e572194e750cc32d4a68c7373e837f21dd1f54439",
+        "controller_version": 24,
+        "revision_id": "604c16f1e91920d8212c9b2f98e43abb82b4b20ab4cf504d58024f9aa4bc13a5",
         "episode_id": "b19650165d8dda98e9dce4beaf0fb498b5ada54e25960b2f0e1cc33231432d4a",
         "target_id": "e07fa26bc9d41533f42691d2889c08a1b1ee0f6c4875f9fe5daa309a58d3b996",
         "target_scope": "database",
@@ -3814,8 +3814,8 @@
     ],
     "entries": [
       {
-        "controller_version": 22,
-        "revision_id": "08651021a37fbb10146448c37bb364433902a74760edb03024aa8a9a1bc1f557",
+        "controller_version": 24,
+        "revision_id": "0a4b24f71dff0c3aad031daf016882f1386e64dd744151dc2f596eee5c5a1606",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -3940,8 +3940,8 @@
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       },
       {
-        "controller_version": 22,
-        "revision_id": "2b60b2043d58721477c088169d6f5f57a25a91fae3536f582b2087e7794790f7",
+        "controller_version": 24,
+        "revision_id": "2ada3afd69bbc56da51e35a9fd90f028013ee27e0e668e2865e2045021ec8b4c",
         "episode_id": "ec8dfdf222f0142889e141d2189a267c8c407205fcdecefbdc1e9f7f35d8c316",
         "target_id": "6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
         "target_scope": "database",
@@ -4065,7 +4065,7 @@
           "kind": "cost-unqualified"
         },
         "reasons": [
-          "The source profile had no accepted cost qualification."
+          "This question was not asked. Its cost is not approved for this server within the limits of the schedule."
         ],
         "next_step": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it."
       }

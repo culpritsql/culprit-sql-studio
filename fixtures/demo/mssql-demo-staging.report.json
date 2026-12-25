@@ -762,6 +762,28 @@
       "title": "Queries with material recorded lock waits"
     },
     {
+      "check": "work-share",
+      "reason": {
+        "source": {
+          "arguments": {
+            "native": {
+              "kind": "text",
+              "value": "OFF"
+            },
+            "state": {
+              "kind": "keyword",
+              "value": "OFF"
+            }
+          },
+          "key": "provider.mssql.capability.query_store_state",
+          "kind": "catalog"
+        },
+        "text": "Query Store is OFF on this database."
+      },
+      "status": "unavailable",
+      "title": "Statements with most of one kind of recorded work"
+    },
+    {
       "check": "big-result",
       "reason": {
         "source": {
@@ -2146,6 +2168,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -2190,6 +2213,7 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",

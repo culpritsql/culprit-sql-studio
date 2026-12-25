@@ -639,6 +639,19 @@
       "title": "Queries with material recorded lock waits"
     },
     {
+      "check": "work-share",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.unmeasured",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the measurements this check needs."
+      },
+      "status": "insufficient-evidence",
+      "title": "Statements with most of one kind of recorded work"
+    },
+    {
       "assessed_queries": [
         "7",
         "9",
@@ -8493,6 +8506,7 @@
         "jit-overhead",
         "log-volume",
         "lock-time",
+        "work-share",
         "big-result",
         "hot-rows",
         "lock-escalations",
@@ -8537,6 +8551,7 @@
         "dead rows absorb the table's stale statistics",
         "a replication slot's finding carries the cleanup it holds back",
         "a heavy query another finding explains",
+        "another finding about the same statement says it too",
         "statements that stopped running",
         "nothing is created for statements that stopped",
         "statements that ran once",
