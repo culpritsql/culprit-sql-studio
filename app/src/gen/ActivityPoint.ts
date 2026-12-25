@@ -8,6 +8,7 @@ import type { ActivityWait } from "./ActivityWait";
 import type { Counter } from "./Counter";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { PreviousRequest } from "./PreviousRequest";
 import type { RequestCode } from "./RequestCode";
 import type { StatementMaintenance } from "./StatementMaintenance";
 
@@ -39,9 +40,14 @@ statement_identity?: NativeIdentity,
  */
 code?: RequestCode, client: ActivityClient | null, 
 /**
- * The text of the current statement. A whole batch isn't one, and stays with `code`.
+ * The text of the current statement. A whole batch isn't one, and stays with `code`. What an idle session ran last
+ * isn't one either, and stays with `previous`.
  */
 statement: DefinitionPayload, 
+/**
+ * Only for a session that runs nothing. `None` if nobody asked the server for it.
+ */
+previous?: PreviousRequest, 
 /**
  * Typed maintenance classification derived once at ingress from the original statement text
  * before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.

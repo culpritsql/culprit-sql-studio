@@ -2,9 +2,11 @@
 import type { ActivityClient } from "./ActivityClient";
 import type { ClientName } from "./ClientName";
 import type { DerivedActor } from "./DerivedActor";
+import type { DerivedNarrowing } from "./DerivedNarrowing";
 import type { DerivedParticipantRole } from "./DerivedParticipantRole";
 import type { DerivedParticipantStatement } from "./DerivedParticipantStatement";
 import type { DerivedSighting } from "./DerivedSighting";
+import type { DerivedUnproven } from "./DerivedUnproven";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 
 export type DerivedParticipant = { 
@@ -19,7 +21,15 @@ actor: DerivedActor | null, roles: Array<DerivedParticipantRole>,
 /**
  * What each reading saw of it. Empty if others only named it.
  */
-sightings: Array<DerivedSighting>, statements: Array<DerivedParticipantStatement>, client: ActivityClient | null, client_library: ClientName | null, client_process_id: string | null, 
+sightings: Array<DerivedSighting>, statements: Array<DerivedParticipantStatement>, 
+/**
+ * For an object that others waited for, the few statements that can have taken its lock.
+ */
+narrowed: Array<DerivedNarrowing>, 
+/**
+ * Why none of its statements could be proven, if somebody tried.
+ */
+unproven: DerivedUnproven | null, client: ActivityClient | null, client_library: ClientName | null, client_process_id: string | null, 
 /**
  * The rows of others that name it, such as the row of a session that waited for it.
  */

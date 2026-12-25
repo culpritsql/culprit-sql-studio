@@ -4,4 +4,4 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 /**
  * Why a statement may be responsible. The list is closed: that a session ran it is no reason.
  */
-export type DerivedStatementSupport = { "kind": "writes-blocked-object" } | { "kind": "one-of-several-on-object", statements: number, } | { "kind": "seen-on-object", observed_at: string, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "held-scarce-resource" };
+export type DerivedStatementSupport = { "kind": "writes-blocked-object" } | { "kind": "own-transaction" } | { "kind": "seen-on-object", observed_at: string, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "held-scarce-resource" };

@@ -22,6 +22,14 @@ native_state: string | null, command: string | null, database: string | null,
  */
 elapsed_ms: Counter | null, 
 /**
+ * How long ago the request before the current one had started, or the last one of a session that runs nothing.
+ */
+last_request_started_ms: Counter | null, 
+/**
+ * How long ago its last request had ended. For a session that runs nothing, that is how long it has been idle.
+ */
+last_request_ended_ms: Counter | null, logged_in_ms: Counter | null, 
+/**
  * What it waited for, with or without somebody who held it.
  */
 wait: DerivedSightingWait | null, transaction: DerivedTransaction | null, evidence: DiagnosticEvidenceRef, };

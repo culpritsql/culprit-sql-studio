@@ -3,4 +3,4 @@
 /**
  * How far the cause of a case is known, from the least to the most.
  */
-export type DerivedAttributionStatus = "unestablished" | "actor-only" | "candidates-only" | "part-confirmed" | "statement-confirmed";
+export type DerivedAttributionStatus = "unestablished" | "actor-only" | "candidates-only" | "narrowed" | "part-confirmed" | "statement-confirmed";
