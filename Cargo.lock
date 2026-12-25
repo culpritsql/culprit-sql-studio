@@ -1195,6 +1195,7 @@ dependencies = [
  "culprit-clickhouse-portable",
  "culprit-http",
  "culprit-model",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "libc",
@@ -1476,6 +1477,7 @@ dependencies = [
  "culprit-model",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "futures-util",
@@ -1687,12 +1689,14 @@ dependencies = [
 name = "culprit-postgres-family-knowledge"
 version = "0.7.3"
 dependencies = [
+ "async-trait",
  "culprit-check-kit",
  "culprit-model",
  "culprit-protocol",
  "culprit-yugabyte-portable",
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
 ]
 
@@ -1743,6 +1747,7 @@ dependencies = [
  "culprit-pgwire-host",
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "futures-util",
@@ -2047,6 +2052,7 @@ dependencies = [
  "culprit-model",
  "culprit-pgwire",
  "culprit-pgwire-host",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "culprit-yugabyte-knowledge",

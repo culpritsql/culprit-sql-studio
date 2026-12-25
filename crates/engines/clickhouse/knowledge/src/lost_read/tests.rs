@@ -6,6 +6,7 @@ const LOST: &str = "culprit-b";
 fn who() -> IdentityRow {
     IdentityRow {
         server: "server-1".into(),
+        host: "db-1".into(),
         login: "reader".into(),
         observed_at: "2026-01-01 00:10:00.500000".into(),
         uptime_s: 600,
@@ -20,9 +21,13 @@ fn sessions(known: Vec<RecordedSession>, opening: u32) -> RecordedSessions {
     RecordedSessions { opening, known, unnamed: false }
 }
 
-fn answer(sessions: &RecordedSessions, running: &[&str]) -> ReadEnd {
+fn answer_of(me: IdentityRow, sessions: &RecordedSessions, running: &[&str]) -> ReadEnd {
     let running = running.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-    Question::new(sessions).unwrap().answer(Some(&named(who(), ME)), &running)
+    Question::new(sessions).unwrap().answer(Some(&named(me, ME)), &running)
+}
+
+fn answer(sessions: &RecordedSessions, running: &[&str]) -> ReadEnd {
+    answer_of(who(), sessions, running)
 }
 
 fn end(lost: IdentityRow, running: &[&str]) -> ReadEnd {
@@ -40,23 +45,36 @@ fn a_session_without_a_statement_has_ended() {
 }
 
 #[test]
-fn a_server_is_the_same_one_as_long_as_its_start_may_be() {
-    let later = |observed_at: &str, uptime_s| IdentityRow { observed_at: observed_at.into(), uptime_s, ..who() };
-    // It started between 23:59:59.5 and 00:00:00.5.
-    for (at, uptime_s, same) in [
-        ("2026-01-01 00:11:00.500000", 660, true),
-        ("2026-01-01 00:11:01.499999", 660, true),
-        ("2026-01-01 00:11:01.500000", 660, true),
-        ("2026-01-01 00:11:01.500001", 660, false),
-        ("2026-01-01 00:10:59.500000", 660, true),
-        ("2026-01-01 00:10:59.499999", 660, false),
-        ("2026-01-01 00:11:00.500000", 5, false),
+fn neither_a_restart_nor_another_clock_says_more_than_the_list_of_statements() {
+    let lost = sessions(vec![named(who(), LOST)], 0);
+    let now = |observed_at: &str, uptime_s| IdentityRow { observed_at: observed_at.into(), uptime_s, ..who() };
+    for (what, me) in [
+        ("the same process a minute later", now("2026-01-01 00:11:00.500000", 660)),
+        ("after a restart", now("2026-01-01 00:11:00.500000", 5)),
+        ("the clock was corrected by two seconds", now("2026-01-01 00:11:02.500000", 660)),
+        ("the clock was corrected by a day", now("2026-01-02 00:11:00.500000", 660)),
+        ("the clock was set back", now("2025-12-31 00:11:00.500000", 660)),
     ] {
-        let expected = if same { ReadEnd::Ended } else { unknown(EndUnknown::OtherProcess) };
-        assert_eq!(end(later(at, uptime_s), &["culprit-a1"]), expected, "{at} {uptime_s}");
+        let end = |running: &[&str]| answer_of(me.clone(), &lost, running);
+        assert_eq!(end(&["culprit-a1", "culprit-b7"]), ReadEnd::Running, "{what}");
+        assert_eq!(end(&["culprit-a1"]), ReadEnd::Ended, "{what}");
     }
-    let other = IdentityRow { server: "server-2".into(), ..who() };
-    assert_eq!(end(other, &["culprit-a1"]), unknown(EndUnknown::OtherProcess));
+}
+
+#[test]
+fn a_server_on_another_host_is_the_same_one_only_if_it_started_later() {
+    let lost = sessions(vec![named(who(), LOST)], 0);
+    let end = |me: IdentityRow| answer_of(me, &lost, &["culprit-a1"]);
+    let other = unknown(EndUnknown::OtherProcess);
+    assert_eq!(end(IdentityRow { server: "server-2".into(), ..who() }), other, "another node");
+    // The session was written down at 00:10:00.5. This server started a minute before the answer, or up to a second
+    // earlier than that.
+    let moved = |observed_at: &str| {
+        end(IdentityRow { host: "db-2".into(), observed_at: observed_at.into(), uptime_s: 60, ..who() })
+    };
+    assert_eq!(moved("2026-01-01 00:11:01.500001"), ReadEnd::Ended, "the same data in a new container");
+    assert_eq!(moved("2026-01-01 00:11:01.500000"), other, "a copy may have run already");
+    assert_eq!(moved("2026-01-01 00:11:00.000000"), other);
 }
 
 #[test]

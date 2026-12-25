@@ -1,5 +1,6 @@
 //! What every engine that can be asked says about a read whose connection was cut. Each provider runs this against its
 //! own real server, with a login that has no extra rights.
+use culprit_process::fixture::Fixture;
 use culprit_protocol::{
     SourceShutdown,
     lost_read::{EndUnknown, ReadCheck, ReadEnd, RecordedSessions, SessionJournal},
@@ -94,6 +95,45 @@ pub(crate) async fn a_cut_read_runs_until_its_server_says_that_it_ended(
     assert_eq!(end, ReadEnd::Ended);
     assert!(started.elapsed() >= STATEMENT, "the statement was still running");
     assert_eq!(ask(&opening).await.end, ReadEnd::Ended, "nothing of Culprit runs any more");
+}
+
+/// Restart the container of the owned server. Docker gives it another port, and this returns it.
+fn restart() -> u16 {
+    let docker = |arguments: [&str; 2]| {
+        // The fixture may run on another daemon, which these name.
+        let daemon = ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"];
+        let docker = daemon.into_iter().fold(Fixture::program("docker"), |docker, key| match std::env::var_os(key) {
+            Some(value) => docker.env(key, value),
+            None => docker,
+        });
+        let run = docker.args(arguments).output().unwrap();
+        assert!(run.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&run.stderr));
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let container = environment("CULPRIT_SMOKE_CONTAINER");
+    docker(["restart", &container]);
+    let published = docker(["port", &container]);
+    published.lines().next().and_then(|line| line.rsplit(':').next()?.trim().parse().ok()).expect("a published port")
+}
+
+pub(crate) async fn a_restart_ends_a_read(
+    server: u16,
+    read: impl AsyncFnOnce(u16, Arc<dyn SessionJournal>) -> SourceShutdown,
+    ask: impl AsyncFn(u16, &RecordedSessions) -> ReadCheck,
+) {
+    let (sessions, _) = cut(server, read).await;
+    assert_eq!(ask(server, &sessions).await.end, ReadEnd::Running);
+    let server = restart();
+    let answered = async {
+        loop {
+            match ask(server, &sessions).await.end {
+                ReadEnd::Unknown(EndUnknown::NoAnswer) => tokio::time::sleep(Duration::from_secs(1)).await,
+                end => return end,
+            }
+        }
+    };
+    let end = tokio::time::timeout(Duration::from_secs(180), answered).await.expect("the server starts again");
+    assert_eq!(end, ReadEnd::Ended);
 }
 
 pub(crate) async fn a_login_that_cant_see_the_read_doesnt_end_it(

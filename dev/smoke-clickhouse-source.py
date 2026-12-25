@@ -291,12 +291,10 @@ def report_pressure_read_cost(db):
     print(f"Native execution-pressure reads: {json.dumps(samples)}", flush=True)
 
 
-def verify_lost_read_question(db, question_test, env, password):
-    db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
+def verify_lost_read_question(question_test, env, password, *tests):
     logins = {"CULPRIT_SMOKE_LIMITED_USER": "source_reader", "CULPRIT_SMOKE_LIMITED_PASSWORD": password,
               "CULPRIT_SMOKE_USER": "other_reader", "CULPRIT_SMOKE_PASSWORD": password}
-    for test in ["native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
-                 "native_tests::question_about_the_read_of_another_login_stays_open"]:
+    for test in tests:
         run_test(question_test, test, env | logins)
 
 
@@ -574,7 +572,10 @@ def verify(image, provider_test, question_test, cli):
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
-                verify_lost_read_question(db, question_test, env, password)
+                db.run(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
+                verify_lost_read_question(question_test, env, password,
+                                          "native_tests::question_about_a_cut_read_is_answered_for_a_login_without_extra_rights",
+                                          "native_tests::question_about_the_read_of_another_login_stays_open")
                 verify_stopped_statement(db)
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
@@ -583,6 +584,10 @@ def verify(image, provider_test, question_test, cli):
         verify_packed_part_spill(db)
         verify_memory_overcommit_wait(db)
         verify_table_lock_contention(db)
+        if provider_test:
+            # Last, because Docker gives the restarted container another port.
+            verify_lost_read_question(question_test, env | {"CULPRIT_SMOKE_CONTAINER": db.container}, password,
+                                      "native_tests::restarted_server_has_ended_a_cut_read")
         print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 

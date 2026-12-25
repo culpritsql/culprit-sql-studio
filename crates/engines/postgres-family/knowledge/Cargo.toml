@@ -18,4 +18,6 @@ serde.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true
 culprit-yugabyte-portable = { path = "../../yugabyte/portable", default-features = false, features = ["native-profile"] }

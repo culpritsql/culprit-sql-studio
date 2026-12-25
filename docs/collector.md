@@ -2315,18 +2315,33 @@ question goes to the same database over one or two short connections of its own,
 | Engine | What is read | What ends the hold |
 |---|---|---|
 | SQL Server | `sys.dm_exec_sessions` | the session sleeps or is gone, its server process was restarted, or the read-write replica moved to another one |
-| PostgreSQL, YugabyteDB | `pg_stat_activity` | the session is idle or gone |
-| MySQL, MariaDB | `information_schema.PROCESSLIST` | the connection sleeps or is gone |
-| ClickHouse | `system.processes` | no statement of the HTTP session runs any more |
+| PostgreSQL, YugabyteDB | `pg_stat_activity` | the session is idle or gone, or its server was restarted |
+| MySQL, MariaDB | `information_schema.PROCESSLIST` | the connection sleeps or is gone, or its server was restarted |
+| ClickHouse | `system.processes` | no statement of the HTTP session runs any more, also after a restart |
 | SQLite | nothing, because a thread of the collector reads the file | the thread has closed the file, or its process is gone |
+
+After a restart, the server that answers has to be the one that ran the read. Its process has to have started after the
+session was written down, by the server's own clock. ClickHouse needs no clock for this, because the ID of a statement is
+never used again. This names a server over a restart, and every login may read it:
+
+| Engine | What names the server | When a restart proves nothing |
+|---|---|---|
+| PostgreSQL | the system identifier and the timeline | on a standby, because its primary and the other standbys have the same ones, and on Amazon Aurora |
+| YugabyteDB | the ID of the node's tablet server | on a version without `yb_get_local_tserver_uuid()` |
+| MySQL | `server_uuid`, from the data directory | never |
+| MariaDB | `server_uid`, from the network card and the port | on a release without it (before August 2024), and in a container that gets another network card. Docker can do that at every restart unless `--mac-address` is set |
+| ClickHouse | `serverUUID()`, from the data directory | never |
+
+A copy of the data directory has the name of its original. If it is started later under the same address, it looks like a
+restart.
 
 Everything else is no proof, and the log says why:
 
 - The login doesn't see the session. SQL Server shows other sessions only with `VIEW DATABASE STATE` (Azure SQL
   Database) or `VIEW SERVER STATE` (elsewhere). On the other engines every login sees its own sessions. On PostgreSQL
   and YugabyteDB `track_activities` has to be on, and ClickHouse needs `SELECT` on `system.processes`.
-- Another server process answers: after a failover or behind a load balancer, and on the engines other than SQL Server
-  also after a restart. The next question may reach the right one.
+- Another server answers: after a failover or behind a load balancer, or after a restart that the table above excludes.
+  The next question may reach the right one.
 - The session has no name in the record. This happens behind a connection pooler or a proxy that gives the login another
   process ID than the one that reads.
 

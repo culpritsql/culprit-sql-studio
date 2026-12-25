@@ -34,8 +34,14 @@ impl SessionJournal for Journal {
     }
 }
 
+/// A server that answers `who` with its own name or without it, unless it refuses to name itself.
 async fn server(who: Reply, ended: Reply) -> Arc<Server> {
+    server_that_answers(who.clone(), who, ended).await
+}
+
+async fn server_that_answers(with_server: Reply, who: Reply, ended: Reply) -> Arc<Server> {
     let script = move |sql: &str| match sql {
+        sql if sql.contains("who, server") => with_server.clone(),
         sql if sql.contains("who") => who.clone(),
         sql if sql.contains("ended") => ended.clone(),
         _ => Reply::Empty,
@@ -46,18 +52,24 @@ async fn server(who: Reply, ended: Reply) -> Arc<Server> {
 #[tokio::test]
 async fn a_session_is_written_down_before_its_first_read() {
     let named = |id: &str| Reply::Row("session", id.into());
-    for (who, written) in [(named("1"), "1"), (named("2"), "unnamed"), (Reply::Refuse("42501"), "unnamed")] {
-        let server = server(who, Reply::Empty).await;
+    let refused = || Reply::Refuse("42501");
+    for (with_server, who, written, asked) in [
+        (named("1"), Reply::LoseConnection, "1", 1),
+        (named("2"), Reply::LoseConnection, "unnamed", 1),
+        (refused(), named("1"), "1", 2),
+        (refused(), refused(), "unnamed", 2),
+    ] {
+        let server = server_that_answers(with_server, who, Reply::Empty).await;
         let connector = loopback(server.port);
         let journal = Arc::new(Journal { server: server.clone(), written: Mutex::default() });
         connector.journal_sessions(journal.clone());
         let mut reader = ReadSession::new(connector, CollectionBudget::default());
         reader.query("SELECT rows", 1).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        let expected = [("opening".to_owned(), 0), (written.to_owned(), 1)];
+        let expected = [("opening".to_owned(), 0), (written.to_owned(), asked)];
         assert_eq!(*journal.written.lock().unwrap(), expected);
         let sent = server.log();
-        assert_eq!(sent.len(), 3, "who, the settings and the read");
+        assert_eq!(sent.len(), asked + 2, "who, the settings and the read");
         assert!(sent.iter().all(|sql| sql.contains(culprit_pgwire::rows::TAG)), "{sent:?}");
     }
 }

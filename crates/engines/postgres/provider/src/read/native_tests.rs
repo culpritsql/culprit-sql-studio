@@ -333,3 +333,11 @@ async fn native_question_about_the_read_of_another_login_stays_open() {
     let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
 }
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture, and restarts it"]
+async fn restarted_server_has_ended_a_cut_read() {
+    use lost_read::Login::Limited;
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_restart_ends_a_read(spec().port.unwrap(), read, ask).await;
+}

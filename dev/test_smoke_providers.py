@@ -1153,7 +1153,7 @@ class NativeSelection(unittest.TestCase):
         for selection in ("telemetry::native_tests::", "native_tests::"):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
                 database.test("culprit-mysql-provider", selection)
-            self.assertEqual(run_tests.call_args.kwargs["skip"], [])
+            self.assertEqual(run_tests.call_args.kwargs["skip"], [smoke.RESTART_TEST])
 
     def test_explicit_replication_movement_selection_enables_the_host_fixture(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
@@ -1534,6 +1534,7 @@ class YugabyteSelections(unittest.TestCase):
             ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
             ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
             ("culprit-workspace", "services::live_native_", False),
+            ("culprit-yugabyte-provider", smoke.RESTART_TEST, True),
         ]
         defaults = self.selections(self.database)
         self.assertEqual([case[:3] for case in defaults], expected)

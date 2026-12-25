@@ -2,7 +2,8 @@
 //!
 //! Every login sees the process ID of every backend there: "the existence of a session and its general properties ... are
 //! visible to all users" (https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS). So a
-//! backend that isn't in the answer has ended, if the same server process answers.
+//! backend that isn't in the answer has ended, if the same server process answers. A restart ends every backend. It's
+//! proven if the same server answers with a process that started after the backend was written down.
 use crate::iso_micros;
 use culprit_model::Result;
 use culprit_protocol::{
@@ -24,6 +25,17 @@ struct Backend {
     server_started: String,
 }
 
+/// A backend as it's written down before its first read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedBackend {
+    backend: Backend,
+    /// The server's own time then.
+    recorded_at: String,
+    /// Names the server over a restart. Only one process at a time can be that server. `None` if nothing names it.
+    server: Option<String>,
+}
+
 fn backend(alias: &str) -> String {
     format!(
         "pg_catalog.jsonb_build_object('pid',{alias}.pid,'started',{},'server_started',{})",
@@ -32,22 +44,25 @@ fn backend(alias: &str) -> String {
     )
 }
 
-/// One row about the session that runs it. It comes before the session's settings, so it has no operator that another
-/// schema could replace.
-pub fn identify() -> String {
+/// One row about the session that runs it. `server` is the expression that names the server over a restart, as text. A
+/// server that refuses it is asked without one. This comes before the session's settings, so it has no operator that
+/// another schema could replace.
+pub fn identify(server: Option<&str>) -> String {
     format!(
-        "SELECT CAST({} AS pg_catalog.text) AS session \
+        "SELECT CAST(pg_catalog.jsonb_build_object('backend',{},'recorded_at',{},'server',{}) AS pg_catalog.text) AS session \
          FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) AS s",
-        backend("s")
+        backend("s"),
+        iso_micros("pg_catalog.clock_timestamp()"),
+        server.unwrap_or("NULL"),
     )
 }
 
 /// `login_process` is the process ID that the login answered with. A pooler answers with one of its own and may run each
 /// statement on another backend, so a session behind it has no name.
 pub fn session(row: &Row, login_process: Option<i32>) -> Option<RecordedSession> {
-    let backend: Backend = serde_json::from_str(&row.text("session")?).ok()?;
-    let own = login_process == Some(backend.pid) && backend.started.is_some();
-    own.then(|| serde_json::to_string(&backend).ok().and_then(RecordedSession::new)).flatten()
+    let recorded: RecordedBackend = serde_json::from_str(&row.text("session")?).ok()?;
+    let own = login_process == Some(recorded.backend.pid) && recorded.backend.started.is_some();
+    own.then(|| serde_json::to_string(&recorded).ok().and_then(RecordedSession::new)).flatten()
 }
 
 /// The lost backends and the one that asks come first, so the limit can only leave out others.
@@ -79,15 +94,29 @@ LIMIT {MAX_ROWS}",
     )
 }
 
-/// Ask about everything that an operation may have left running. Nothing is sent if the record can't name it.
-pub async fn ask(reader: &mut (impl QueryRead + ?Sized), sessions: &RecordedSessions) -> Result<ReadEnd> {
+/// Ask about everything that an operation may have left running. Nothing is sent if the record can't name it. `server` is
+/// the same expression as in `identify`. It's only asked for if another process answers than the one that ran the read.
+pub async fn ask(reader: &mut (impl QueryRead + ?Sized), sessions: &RecordedSessions, server: &str) -> Result<ReadEnd> {
     let Some(lost) = lost_backends(sessions) else { return Ok(ReadEnd::Unknown(EndUnknown::Unnamed)) };
-    let pids = ArrayParameter::Text(lost.iter().map(|backend| backend.pid.to_string()).collect());
-    let rows = reader.query_array_rows(&question(), pids, MAX_ROWS).await?;
-    Ok(answer(&lost, sessions.opening > 0, &seen_backends(&rows)?))
+    let pids = ArrayParameter::Text(lost.iter().map(|lost| lost.backend.pid.to_string()).collect());
+    let seen = seen_backends(&reader.query_array_rows(&question(), pids, MAX_ROWS).await?)?;
+    let Some(me) = seen.iter().find(|row| row.asks) else { return Ok(ReadEnd::Unknown(EndUnknown::Hidden)) };
+    let another =
+        lost.iter().any(|lost| lost.server.is_some() && lost.backend.server_started != me.backend.server_started);
+    let server = if another { this_server(reader, server).await? } else { None };
+    Ok(answer(&lost, sessions.opening > 0, &me.backend, server.as_deref(), &seen))
 }
 
-fn lost_backends(sessions: &RecordedSessions) -> Option<Vec<Backend>> {
+/// `None` if the server refuses to say who it is.
+async fn this_server(reader: &mut (impl QueryRead + ?Sized), server: &str) -> Result<Option<String>> {
+    match reader.query(&format!("SELECT {server} AS server"), 1).await {
+        Ok(rows) => Ok(rows.first().and_then(|row| row.text("server"))),
+        Err(error) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn lost_backends(sessions: &RecordedSessions) -> Option<Vec<RecordedBackend>> {
     let lost = sessions.known.iter().map(|session| serde_json::from_str(session.as_str()).ok()).collect::<Option<_>>();
     lost.filter(|_| !sessions.unnamed)
 }
@@ -97,9 +126,15 @@ fn seen_backends(rows: &[Row]) -> Result<Vec<SeenBackend>> {
     seen.ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-fn answer(lost: &[Backend], opening: bool, seen: &[SeenBackend]) -> ReadEnd {
-    let Some(me) = seen.iter().find(|row| row.asks) else { return ReadEnd::Unknown(EndUnknown::Hidden) };
-    let mut ends = lost.iter().map(|lost| lost_backend(lost, &me.backend, seen)).collect::<Vec<_>>();
+/// `me` is the backend that asked, and `server` names its server.
+fn answer(
+    lost: &[RecordedBackend],
+    opening: bool,
+    me: &Backend,
+    server: Option<&str>,
+    seen: &[SeenBackend],
+) -> ReadEnd {
+    let mut ends = lost.iter().map(|lost| lost_backend(lost, me, server, seen)).collect::<Vec<_>>();
     if opening && seen.iter().any(|row| !row.asks && !row.lost) {
         // The connection was lost while it logged in, so nobody knows its backend. No read was sent on it: at worst a
         // login that isn't visible yet still runs.
@@ -108,14 +143,20 @@ fn answer(lost: &[Backend], opening: bool, seen: &[SeenBackend]) -> ReadEnd {
     ReadEnd::of_all(&ends)
 }
 
-fn lost_backend(lost: &Backend, me: &Backend, seen: &[SeenBackend]) -> ReadEnd {
-    if lost.server_started != me.server_started {
-        return ReadEnd::Unknown(EndUnknown::OtherProcess);
+fn lost_backend(lost: &RecordedBackend, me: &Backend, server: Option<&str>, seen: &[SeenBackend]) -> ReadEnd {
+    if lost.backend.server_started != me.server_started {
+        let same_server = lost.server.as_deref().is_some_and(|lost| server == Some(lost));
+        // Both times are UTC text of the same length. A copy of the server that already ran back then proves nothing.
+        return if same_server && me.server_started > lost.recorded_at {
+            ReadEnd::Ended
+        } else {
+            ReadEnd::Unknown(EndUnknown::OtherProcess)
+        };
     }
-    let Some(row) = seen.iter().find(|row| row.backend.pid == lost.pid) else { return ReadEnd::Ended };
+    let Some(row) = seen.iter().find(|row| row.backend.pid == lost.backend.pid) else { return ReadEnd::Ended };
     match (&row.backend.started, row.state.as_deref()) {
-        // The process ID is used again, so this row is about somebody else.
-        (Some(started), _) if Some(started) != lost.started.as_ref() => ReadEnd::Unknown(EndUnknown::OtherProcess),
+        // The process ID is used again, so the backend that had it before is gone.
+        (Some(started), _) if Some(started) != lost.backend.started.as_ref() => ReadEnd::Ended,
         // `track_activities` is off, or the row belongs to another login.
         (None, _) | (_, None | Some("disabled")) => ReadEnd::Unknown(EndUnknown::Hidden),
         (_, Some(state)) if state.starts_with("idle") => ReadEnd::Ended,

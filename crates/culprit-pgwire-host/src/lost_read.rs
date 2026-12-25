@@ -9,7 +9,7 @@ use culprit_protocol::{
 use culprit_read::QuestionSessions;
 use std::{sync::Arc, time::Duration};
 
-/// For one statement that reads no table. The connection has a limit of its own.
+/// For a statement that reads no table. The connection has a limit of its own.
 const NAME_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Connector {
@@ -21,22 +21,21 @@ impl Connector {
     /// `None` if the server doesn't say who the session is. It can still be read on, but nobody can ask about it later.
     pub(crate) async fn name_of(&self, session: &ObservedSession) -> Result<Option<RecordedSession>> {
         let policy = &self.policy().lost_read;
-        let sql = (policy.identify)();
-        let named = tokio::time::timeout(NAME_TIMEOUT, query_one(session.client(), &sql)).await;
-        match named {
-            Ok(Ok(row)) => {
-                let login = session.login_process().await;
-                Ok(row.and_then(|row| (policy.session)(&row, login)))
-            }
-            Ok(Err(error)) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => {
-                Ok(None)
-            }
-            Ok(Err(error)) => Err(error),
-            Err(_) => {
-                self.fence.mark_uncertain();
-                Err(CollectionStop::CancellationUnconfirmed.error())
+        for sql in (policy.identify)() {
+            match tokio::time::timeout(NAME_TIMEOUT, query_one(session.client(), &sql)).await {
+                Ok(Ok(row)) => {
+                    let login = session.login_process().await;
+                    return Ok(row.and_then(|row| (policy.session)(&row, login)));
+                }
+                Ok(Err(error)) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) => {
+                    self.fence.mark_uncertain();
+                    return Err(CollectionStop::CancellationUnconfirmed.error());
+                }
             }
         }
+        Ok(None)
     }
 
     /// Ask the server about these sessions, over a connection of its own.

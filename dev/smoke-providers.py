@@ -95,7 +95,11 @@ MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
 YUGABYTE_REGISTRY = "registry::yugabyte::"
 YUGABYTE_SINGLE_MODULES = (YUGABYTE_REGISTRY + "native_tests::", YUGABYTE_REGISTRY + "database_tests::")
 YUGABYTE_CLUSTER_MODULE = YUGABYTE_REGISTRY + "cluster_tests::"
+# Restarts the server. It runs last, because Docker gives the restarted container another port.
+RESTART_TEST = "restarted_server_has_ended_a_cut_read"
 OPTIONAL_NATIVE_MODULES = {
+    "culprit-postgres-provider": (RESTART_TEST,),
+    "culprit-mysql-provider": (RESTART_TEST,),
     "culprit-workspace": (
         "registry::postgres::telemetry::native_tests::replication::",
         "registry::postgres::telemetry::native_tests::jobs::",
@@ -374,7 +378,9 @@ class Database:
         if fixture.name == "postgres":
             # One test cancels sessions, so it asks the server itself whose it is.
             self.options += ["-c", f"culprit.fixture_nonce={self.owner}"]
-        self.container_options = []
+        # MariaDB makes its ID from the network card, and Docker gives a restarted container another one.
+        card = ":".join(["02", *re.findall("..", self.owner[:10])])
+        self.container_options = ["--mac-address", card] if fixture.name.startswith("mariadb") else []
         self.launch_configuration = launch_configuration
 
     def __enter__(self):
@@ -615,6 +621,7 @@ SELECT 1;"""
     def test_environment(self):
         fixture = self.fixture
         return {"CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en", "CULPRIT_SMOKE_OWNER": self.owner,
+                "CULPRIT_SMOKE_CONTAINER": self.name,
                 "CULPRIT_SMOKE_ENGINE": fixture.engine, "CULPRIT_SMOKE_PORT": self.port,
                 "CULPRIT_SMOKE_DATABASE": fixture.database, "CULPRIT_SMOKE_USER": fixture.user,
                 "CULPRIT_SMOKE_PASSWORD": self.password, "CULPRIT_SMOKE_LIMITED_USER": "smoke_reader",
@@ -724,6 +731,8 @@ SELECT 1;"""
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
+        if fixture.engine != "mssql":
+            self.test(f"culprit-{fixture.engine}-provider", RESTART_TEST)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):
         status, owner = self.commands.run(["docker", "inspect", "--format",

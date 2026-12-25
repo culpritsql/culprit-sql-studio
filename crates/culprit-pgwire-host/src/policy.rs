@@ -36,8 +36,8 @@ pub struct PlanPolicy {
 
 /// Who a session is, and what the server says about one that was lost.
 pub struct LostReadPolicy {
-    /// One row about the session that runs it.
-    pub identify: fn() -> String,
+    /// One row about the session that runs it. The second statement is for a server that refuses the first one.
+    pub identify: fn() -> [String; 2],
     /// The name of the session in that row. The second value is the process ID that its login answered with.
     pub session: fn(&crate::Row, Option<i32>) -> Option<RecordedSession>,
     pub ask: LostReadQuestion,
@@ -80,7 +80,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         withheld: |_| panic!("wire-only fixture"),
     };
     const LOST_READ: LostReadPolicy = LostReadPolicy {
-        identify: || "SELECT who".into(),
+        identify: || ["SELECT who, server".into(), "SELECT who".into()],
         session: |row, login| {
             let session = row.text("session")?;
             (login?.to_string() == session).then(|| RecordedSession::new(session)).flatten()

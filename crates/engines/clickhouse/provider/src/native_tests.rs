@@ -58,3 +58,11 @@ async fn question_about_the_read_of_another_login_stays_open() {
     let ask = async |sessions: &RecordedSessions| login(Limited, server()).lost_read(sessions).await;
     lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
 }
+
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture, and restarts it"]
+async fn restarted_server_has_ended_a_cut_read() {
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |port, sessions: &RecordedSessions| login(Limited, port).lost_read(sessions).await;
+    lost_read::a_restart_ends_a_read(server(), read, ask).await;
+}

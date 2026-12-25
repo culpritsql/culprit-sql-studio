@@ -33,6 +33,8 @@ const STATEMENT_INFO: &str = "EXISTS(
       AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
 
 pub const LOCAL_NODE_SQL: &str = "SELECT yb_get_local_tserver_uuid()::text AS node";
+/// Names this node over a restart, for a lost read. A node keeps its ID, and it runs one YSQL server at a time.
+pub const SAME_SERVER: &str = "CAST(pg_catalog.yb_get_local_tserver_uuid() AS pg_catalog.text)";
 pub const BACKEND_PID_SQL: &str = "SELECT pg_catalog.pg_backend_pid()::text AS backend";
 pub const BACKEND_TYPE_SQL: &str =
     "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()";

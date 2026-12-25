@@ -2,8 +2,10 @@
 //!
 //! Culprit chooses the ID of each statement, and all statements of one HTTP session begin with the same one. The first
 //! statement of a session says which server runs it. No other server runs the next ones, because they ask for a session
-//! that exists (`session_check`). So a session without a statement in the answer has ended, if the same server process
-//! answers: a login always sees its own statements there.
+//! that exists (`session_check`). So a session without a statement in the answer has ended, if the same server answers: a
+//! login always sees its own statements there. The ID of a statement is never used again, so this also holds after a
+//! restart, and no clock has to prove one. `uptime()` doesn't follow the server's clock: after a correction the same
+//! process seems to have started at another time.
 use crate::reads::{Session, decode_response, parse_utc};
 use culprit_model::Result;
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSession, RecordedSessions};
@@ -18,34 +20,33 @@ struct HttpSession {
     /// How the ID of each of its statements begins.
     statements: String,
     login: String,
-    server: ServerProcess,
+    /// Stored in the data directory, where only one process at a time can run.
+    server: String,
+    host: String,
+    /// The server's own time when it answered.
+    recorded_us: i64,
+    uptime_s: u32,
 }
 
-/// A server keeps its ID when it starts again, and `uptime()` has whole seconds. So the start is known to a second.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServerProcess {
-    id: String,
-    started_after_us: i64,
-    started_before_us: i64,
-}
-
-impl ServerProcess {
-    fn is(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.started_after_us <= other.started_before_us
-            && other.started_after_us <= self.started_before_us
+impl HttpSession {
+    /// Where the lost one ran is where this one runs now. A server with the same ID on another host is a copy, or the
+    /// same data directory in a new container. The second one started after the lost session was written down.
+    fn is_on_the_server_of(&self, lost: &Self) -> bool {
+        // `uptime()` has whole seconds.
+        let started_after_us = self.recorded_us - (i64::from(self.uptime_s) + 1) * SECOND;
+        self.server == lost.server && (self.host == lost.host || started_after_us > lost.recorded_us)
     }
 }
 
 /// One row about the server that runs it.
-pub const IDENTIFY: &str = "/* culprit */ SELECT toString(serverUUID()) AS server,currentUser() AS login,\
+pub const IDENTIFY: &str = "/* culprit */ SELECT toString(serverUUID()) AS server,hostName() AS host,currentUser() AS login,\
 toString(now64(6,'UTC'),'UTC') AS observed_at,uptime() AS uptime_s";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IdentityRow {
     server: String,
+    host: String,
     login: String,
     observed_at: String,
     uptime_s: u32,
@@ -58,11 +59,13 @@ pub fn session(answer: &[u8], statements: &str) -> Result<Option<RecordedSession
 
 fn name(rows: Vec<IdentityRow>, statements: &str) -> Option<RecordedSession> {
     let [row] = <[_; 1]>::try_from(rows).ok()?;
-    let started_before_us = parse_utc(&row.observed_at).ok()?.timestamp_micros() - i64::from(row.uptime_s) * SECOND;
     let session = HttpSession {
         statements: statements.into(),
         login: row.login,
-        server: ServerProcess { id: row.server, started_after_us: started_before_us - SECOND, started_before_us },
+        server: row.server,
+        host: row.host,
+        recorded_us: parse_utc(&row.observed_at).ok()?.timestamp_micros(),
+        uptime_s: row.uptime_s,
     };
     serde_json::to_string(&session).ok().and_then(RecordedSession::new)
 }
@@ -109,7 +112,7 @@ impl Question {
             return ReadEnd::Unknown(EndUnknown::Hidden);
         };
         let end = |lost: &HttpSession| {
-            if !lost.server.is(&me.server) {
+            if !me.is_on_the_server_of(lost) {
                 ReadEnd::Unknown(EndUnknown::OtherProcess)
             } else if of(lost) {
                 ReadEnd::Running

@@ -124,9 +124,9 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
         withheld: crate::trust::withheld,
     },
     lost_read: LostReadPolicy {
-        identify: lost_read::identify,
+        identify: || [lost_read::identify(Some(probe::SAME_SERVER)), lost_read::identify(None)],
         session: lost_read::session,
-        ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions)),
+        ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions, probe::SAME_SERVER)),
     },
 };
 

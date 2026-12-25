@@ -3,6 +3,10 @@
 //! A connection ID isn't used again while the server process lives, so one that isn't in the answer has ended if the
 //! same process answers and the login would have seen it. A login without the PROCESS privilege sees its own user's
 //! connections only (https://dev.mysql.com/doc/refman/8.4/en/information-schema-processlist-table.html).
+//!
+//! A restart ends every connection. It's proven if the same server answers with a process that started after the
+//! connection was written down. This compares the new start with the server's own time then, and never two starts: a
+//! start is calculated from the uptime, in whole seconds.
 use crate::{
     instance::decode_process_started,
     reads::{Flavor, NativeEvidenceRow, member_expression, row_flag, row_integer, row_text, session::Value},
@@ -18,17 +22,53 @@ struct Connection {
     id: u64,
     login: String,
     server: ServerProcess,
+    /// The server's own time when it answered.
+    recorded_second: u64,
 }
 
-/// A restart, a replica and another node each differ in one of these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ServerProcess {
     host: String,
     port: u64,
-    /// MariaDB has one since its August 2024 releases.
+    /// Names the server over a restart, and only one process at a time can be that server. On MySQL it's stored in the
+    /// data directory. MariaDB has one since its August 2024 releases, made from the network card and the port. So there a
+    /// container that gets another network card is another server.
     member: Option<String>,
     started_second: u64,
+}
+
+/// How far a time in whole seconds can be off.
+const ROUNDING_SECONDS: u64 = 1;
+
+enum ProcessSince {
+    /// The process ran already when the connection was written down.
+    Same,
+    /// The process that ran the read is gone, and its connections with it.
+    Replaced,
+    Unknown,
+}
+
+fn process_since(lost: &Connection, me: &Connection) -> ProcessSince {
+    let (old, new) = (&lost.server, &me.server);
+    let same_place = old.host == new.host && old.port == new.port;
+    match (&old.member, &new.member) {
+        (Some(was), Some(is)) if was == is => {
+            if new.started_second > lost.recorded_second + ROUNDING_SECONDS {
+                ProcessSince::Replaced
+            } else if same_place {
+                ProcessSince::Same
+            } else {
+                // A copy of the data directory runs somewhere else.
+                ProcessSince::Unknown
+            }
+        }
+        // Without a name of its own, only its start can tell the process from another one.
+        (None, None) if same_place && old.started_second.abs_diff(new.started_second) <= ROUNDING_SECONDS => {
+            ProcessSince::Same
+        }
+        _ => ProcessSince::Unknown,
+    }
 }
 
 /// One row about the connection that runs it.
@@ -63,6 +103,7 @@ fn connection(row: &impl NativeEvidenceRow) -> Result<Connection> {
             member: row.native_text("member")?,
             started_second: decode_process_started(row)?,
         },
+        recorded_second: row_integer(row, "observed_second")?,
     })
 }
 
@@ -135,8 +176,10 @@ FROM information_schema.PROCESSLIST HAVING asks OR lost OR ours ORDER BY asks DE
 }
 
 fn lost_connection(lost: &Connection, me: &Connection, seen: &[SeenConnection]) -> ReadEnd {
-    if lost.server != me.server {
-        return ReadEnd::Unknown(EndUnknown::OtherProcess);
+    match process_since(lost, me) {
+        ProcessSince::Same => {}
+        ProcessSince::Replaced => return ReadEnd::Ended,
+        ProcessSince::Unknown => return ReadEnd::Unknown(EndUnknown::OtherProcess),
     }
     match seen.iter().find(|row| row.id == lost.id) {
         Some(row) if row.idle => ReadEnd::Ended,

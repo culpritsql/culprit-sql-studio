@@ -59,6 +59,14 @@ async fn live_ysql_question_about_the_read_of_another_login_stays_open() {
 }
 
 #[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT, and restarts the server"]
+async fn restarted_server_has_ended_a_cut_read() {
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_restart_ends_a_read(server(), read, ask).await;
+}
+
+#[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
     let roster = crate::DRIVER.roster();

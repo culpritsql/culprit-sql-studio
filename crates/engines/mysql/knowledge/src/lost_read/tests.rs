@@ -19,6 +19,11 @@ fn who(id: u64) -> Rec {
     ])
 }
 
+/// The server's answer at this second, after it started at that one.
+fn at(second: u64, started: u64) -> Rec {
+    who(1).with_fields(&[("observed_second", Value::UInt(second)), ("uptime", Value::UInt(second - started))])
+}
+
 fn name(row: Rec) -> RecordedSession {
     let id = row.unsigned("connection_id").unwrap().unwrap();
     session(&[row], id as u32).unwrap()
@@ -47,11 +52,13 @@ fn end(lost: Rec, rows: &[Rec]) -> ReadEnd {
 fn a_connection_has_a_name_only_if_the_login_and_the_server_agree() {
     let named = |rows: &[Rec], id| session(rows, id).map(|name| recorded(&name).unwrap());
     let connection = named(&[who(7)], 7).unwrap();
-    assert_eq!((connection.id, connection.server.started_second), (7, 600));
+    assert_eq!((connection.id, connection.server.started_second, connection.recorded_second), (7, 600, 1_000));
     assert_eq!(named(&[who((1 << 32) + 7)], 7).unwrap().id, (1 << 32) + 7, "the login only has 32 bits of it");
     assert_eq!(named(&[who(7)], 8), None, "a proxy answered the login");
     assert_eq!(named(&[], 7), None);
     assert_eq!(named(&[who(7).with_fields(&[("uptime", Value::Null)])], 7), None);
+    let clock_was_ahead = who(7).with_fields(&[("uptime", Value::UInt(1_001))]);
+    assert_eq!(named(&[clock_was_ahead], 7), None, "its start would look like a restart later");
     let without_member = named(&[who(7).with_fields(&[("member", Value::Null)])], 7);
     assert_eq!(without_member.unwrap().server.member, None);
 }
@@ -65,13 +72,7 @@ fn a_connection_that_sleeps_or_is_gone_has_ended() {
 
 #[test]
 fn nothing_but_a_clear_answer_ends_a_read() {
-    let other = [
-        ("host", text("db-2")),
-        ("port", Value::UInt(3307)),
-        ("member", text("b")),
-        ("member", Value::Null),
-        ("uptime", Value::UInt(10)),
-    ];
+    let other = [("host", text("db-2")), ("port", Value::UInt(3307)), ("member", text("b")), ("member", Value::Null)];
     for (field, value) in other {
         let lost = who(7).with_fields(&[(field, value)]);
         assert_eq!(end(lost, &[me()]), ReadEnd::Unknown(EndUnknown::OtherProcess), "{field}");
@@ -83,6 +84,44 @@ fn nothing_but_a_clear_answer_ends_a_read() {
     assert_eq!(end(who(7), &[]), hidden, "the login doesn't even see itself");
     let question = Question::new(&sessions(vec![name(who(7))], 0)).unwrap();
     assert_eq!(question.answer(None, &[me()]).unwrap(), hidden, "a proxy answered the question");
+}
+
+#[test]
+fn a_restart_of_the_same_server_ends_a_read() {
+    // The connection was written down at second 1,000. Another one has its ID after a restart.
+    let rows = || [me(), seen(7, false, false, true)];
+    let end = |lost: Rec, me: Rec| {
+        Question::new(&sessions(vec![name(lost)], 0)).unwrap().answer(Some(&name(me)), &rows()).unwrap()
+    };
+    let other = ReadEnd::Unknown(EndUnknown::OtherProcess);
+    assert_eq!(end(who(7), at(2_000, 1_002)), ReadEnd::Ended);
+    let moved = at(2_000, 1_002).with_fields(&[("host", text("db-2"))]);
+    assert_eq!(end(who(7), moved), ReadEnd::Ended, "the same data directory in a new container");
+    // The same second, a start that is off by one, and a clock that was set back.
+    for started in [1_001, 1_000, 601, 600, 599, 100] {
+        assert_eq!(end(who(7), at(2_000, started)), ReadEnd::Running, "{started}");
+    }
+    let copy = at(2_000, 1_001).with_fields(&[("host", text("db-2"))]);
+    assert_eq!(end(who(7), copy), other, "it ran already when the read began");
+    let another = at(2_000, 1_002).with_fields(&[("member", text("b"))]);
+    assert_eq!(end(who(7), another), other, "a failover");
+}
+
+#[test]
+fn a_mariadb_without_a_name_is_the_same_as_long_as_its_start_is() {
+    let nameless = |row: Rec| row.with_fields(&[("member", Value::Null)]);
+    let end = |me: Rec| {
+        let lost = sessions(vec![name(nameless(who(7)))], 0);
+        Question::new(&lost).unwrap().answer(Some(&name(nameless(me))), &[self::me()]).unwrap()
+    };
+    let other = ReadEnd::Unknown(EndUnknown::OtherProcess);
+    for started in [599, 600, 601] {
+        assert_eq!(end(at(2_000, started)), ReadEnd::Ended, "{started}");
+    }
+    for started in [598, 602, 1_500] {
+        assert_eq!(end(at(2_000, started)), other, "{started}: nothing proves a restart");
+    }
+    assert_eq!(end(at(2_000, 600).with_fields(&[("port", Value::UInt(3307))])), other);
 }
 
 #[test]

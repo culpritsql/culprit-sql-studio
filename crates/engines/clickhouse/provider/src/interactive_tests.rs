@@ -134,7 +134,7 @@ fn serve(
                 } else if request.contains("AS login") && server.seen.lock().unwrap().refuses_identity {
                     refuse(&mut socket, id, 497);
                 } else if request.contains("AS login") {
-                    let row = r#"{"server":"s","login":"l","observed_at":"2026-01-01 00:10:00.000000","uptime_s":60}"#;
+                    let row = r#"{"server":"s","host":"h","login":"l","observed_at":"2026-01-01 00:10:00.000000","uptime_s":60}"#;
                     reply(&mut socket, id, "200 OK", "", &format!(r#"{{"data":[{row}]}}"#), 0);
                 } else if request.contains("FROM system.processes") {
                     let running = server.seen.lock().unwrap().running.clone();
