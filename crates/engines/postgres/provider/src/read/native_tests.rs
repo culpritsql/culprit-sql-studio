@@ -3,7 +3,14 @@ use super::*;
 use crate::connect::Connector;
 use culprit_protocol::text_query::MeteredQuery as _;
 
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
+#[path = "../../../../../../tests/support/lost_read.rs"]
+mod lost_read;
+
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown,
+    connection::ConnectionSpec,
+    lost_read::{RecordedSessions, SessionJournal},
+};
 use std::time::Duration;
 
 fn spec() -> ConnectionSpec {
@@ -293,4 +300,36 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
     // A reset of one index moves the start of all of them, never back.
     assert!(dates[0] < dates[1] && dates[1] < dates[2], "{dates:?}");
     admin.batch_execute(&crate::rows::tagged("DROP TABLE public.counted_indexes")).await.unwrap();
+}
+
+fn login(login: lost_read::Login, port: u16) -> Connector {
+    let (user, password) = login.credentials();
+    let spec = ConnectionSpec { user: Some(user), password: Some(password.into()), port: Some(port), ..spec() };
+    crate::wire::connector(&spec, crate::DRIVER.owner()).unwrap()
+}
+async fn sleep(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>) -> SourceShutdown {
+    connector.journal_sessions(journal);
+    let budget = CollectionBudget { statement_timeout_ms: 30_000, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    let sql = format!("SELECT pg_sleep({})", lost_read::STATEMENT.as_secs());
+    assert!(reader.query(&sql, 1).await.is_err());
+    reader.close().await
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
+    use lost_read::Login::Limited;
+    let port = spec().port.unwrap();
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_cut_read_runs_until_its_server_says_that_it_ended(port, read, ask).await;
+}
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn native_question_about_the_read_of_another_login_stays_open() {
+    use lost_read::Login::{Admin, Limited};
+    let port = spec().port.unwrap();
+    let read = async |port, journal| sleep(login(Admin, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
+    lost_read::a_login_that_cant_see_the_read_doesnt_end_it(port, read, ask).await;
 }

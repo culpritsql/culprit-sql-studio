@@ -61,6 +61,7 @@ pub struct Connector {
     transport: Option<Arc<dyn ConnectionTransport>>,
     profile: Option<culprit_read::NativeProfileGuard>,
     pub fence: culprit_read::ReadFence,
+    pub(crate) sessions: culprit_read::SessionRecord,
     pub(crate) observation: Option<Arc<dyn WireObserver>>,
     pub host: String,
     pub port: u16,
@@ -213,6 +214,7 @@ impl Connector {
             owner,
             policy,
             fence: culprit_read::ReadFence::default(),
+            sessions: culprit_read::SessionRecord::default(),
             observation: None,
             config,
             tls,
@@ -290,10 +292,14 @@ impl Connector {
     pub async fn connect_unconfigured(&self) -> Result<ObservedSession> {
         let (config, endpoint) = self.dial_config().await?;
         self.check_profile()?;
+        let journal = self.sessions.journal();
+        if let Some(journal) = &journal {
+            journal.opening().await?;
+        }
         let lease = endpoint.as_ref().and_then(|endpoint| endpoint.attempt.clone());
         let dial =
             culprit_pgwire::connect(&config, self.tls.clone(), self.fence.clone(), self.policy.statement_suffix, lease);
-        tokio::time::timeout(CONNECT_TIMEOUT, dial)
+        let session = tokio::time::timeout(CONNECT_TIMEOUT, dial)
             .await
             .map_err(|_| {
                 Error::new(
@@ -301,8 +307,28 @@ impl Connector {
                     t!("provider.pgwire.connect.timed_out", host = &self.host, port = self.port.to_string()),
                 )
             })?
-            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))
+            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))?;
+        if let Some(journal) = &journal {
+            journal.opened(self.name_of(&session).await?).await?;
+        }
+        Ok(session)
     }
+}
+
+/// A connector to a scripted server on this machine.
+#[cfg(test)]
+pub(crate) fn loopback(port: u16) -> Connector {
+    let roster = crate::fixture::roster();
+    let owner = roster.require(&crate::fixture::POSTGRES).unwrap();
+    let spec = ConnectionSpec {
+        engine: Some(crate::fixture::POSTGRES),
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: Some("monitor".into()),
+        options: [("sslmode".into(), "prefer".into())].into(),
+        ..Default::default()
+    };
+    Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap()
 }
 
 pub fn session_setup(limits: SessionLimits) -> String {

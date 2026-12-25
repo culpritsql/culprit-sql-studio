@@ -1,13 +1,13 @@
 //! Wire policy for the selected provider.
 
 use culprit_model::{Engine, Error, Result, plan::PlanKind, t};
-use culprit_pgwire_host::{PlanPolicy, WirePolicy, executor::VirtualIndexes};
+use culprit_pgwire_host::{LostReadPolicy, PlanPolicy, WirePolicy, executor::VirtualIndexes};
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_portable::ID;
 
 use culprit_yugabyte_knowledge::{
     family::{
-        hypopg,
+        hypopg, lost_read,
         session::{self, planner},
     },
     probe,
@@ -31,6 +31,11 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
         },
         generic: probe::generic_plan,
         withheld: crate::trust::withheld,
+    },
+    lost_read: LostReadPolicy {
+        identify: lost_read::identify,
+        session: lost_read::session,
+        ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions)),
     },
 };
 

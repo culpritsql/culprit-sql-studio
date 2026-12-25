@@ -240,20 +240,6 @@ async fn an_application_session_reconnects_only_after_a_stop_and_with_time_for_a
     assert_eq!(refusal(&reader), CollectionStop::CancellationUnconfirmed);
 }
 
-fn loopback(port: u16) -> Connector {
-    let roster = crate::fixture::roster();
-    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let spec = ConnectionSpec {
-        engine: Some(engine_ids::POSTGRES),
-        host: "127.0.0.1".into(),
-        port: Some(port),
-        user: Some("monitor".into()),
-        options: [("sslmode".into(), "prefer".into())].into(),
-        ..Default::default()
-    };
-    Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap()
-}
-
 /// The server answers the second statement on a session of its own, with the same setup, once the first has stopped.
 #[tokio::test]
 async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time() {
@@ -263,7 +249,7 @@ async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time()
         let confirmed = reply != Reply::RefuseStops;
         let first = reply.clone();
         let server = Server::start(move |sql| if sql.contains("slow") { first.clone() } else { Reply::Empty }).await;
-        let connector = loopback(server.port);
+        let connector = crate::connect::loopback(server.port);
         let mut reader = ReadSession::application(connector.clone(), limits, ApplicationReadScope::new());
         let error = reader.query("slow", 1).await.unwrap_err();
         let next = reader.query("next", 1).await;
@@ -304,7 +290,11 @@ async fn a_refused_login_isnt_tried_again_by_the_next_read() {
             drop(socket);
         }
     });
-    let mut reader = ReadSession::application(loopback(port), crate::connect::COLLECTOR, ApplicationReadScope::new());
+    let mut reader = ReadSession::application(
+        crate::connect::loopback(port),
+        crate::connect::COLLECTOR,
+        ApplicationReadScope::new(),
+    );
     let first = reader.query("SELECT 1", 1).await.unwrap_err();
     let tried = logins.load(Ordering::SeqCst);
     assert!(tried > 0);
@@ -322,7 +312,7 @@ async fn stopped(
     use culprit_pgwire::scripted_server::{Reply, Server};
     let server = Server::start(move |sql| if sql.contains("pg_sleep") { reply.clone() } else { Reply::Empty }).await;
     let budget = CollectionBudget { statement_timeout_ms: 200, ..Default::default() };
-    let mut reader = ReadSession::new(loopback(server.port), budget);
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
     let error = reader.execute("SELECT pg_sleep(60)", 1).await.unwrap_err();
     let shutdown = reader.close().await;
     // A request that comes late, or that nobody dropped, shows by now.

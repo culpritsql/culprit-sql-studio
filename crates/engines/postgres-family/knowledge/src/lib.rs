@@ -16,6 +16,7 @@ pub use read_sql::{
 pub mod connection_limit_words;
 pub mod hypopg;
 pub mod invalid_index;
+pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
 pub mod replica_view;

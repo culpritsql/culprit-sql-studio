@@ -2,9 +2,61 @@
 use crate::YugabyteProvider;
 use culprit_model::interactive::ExplainMode;
 use culprit_pgwire::rows::tagged;
-use culprit_pgwire_host::{INTERACTIVE, query_one};
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_pgwire_host::{Connector, INTERACTIVE, NativeRead as _, QueryRead as _, ReadSession, query_one};
+use culprit_protocol::{
+    CollectionBudget, SourceShutdown,
+    connection::ConnectionSpec,
+    lost_read::{RecordedSessions, SessionJournal},
+};
 use culprit_yugabyte_portable::ID;
+use lost_read::Login::{self, Admin, Limited};
+
+#[path = "../../../../../tests/support/lost_read.rs"]
+mod lost_read;
+
+fn server() -> u16 {
+    lost_read::environment("CULPRIT_YSQL_TEST_PORT").parse().unwrap()
+}
+
+fn login(login: Login, port: u16) -> Connector {
+    let (user, password) = login.credentials();
+    let spec = ConnectionSpec {
+        engine: Some(ID),
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        database: Some("culprit_yugabyte".into()),
+        user: Some(user),
+        password: Some(password.into()),
+        options: [("sslmode".to_owned(), "disable".to_owned())].into(),
+        ..Default::default()
+    };
+    crate::wire::connector(&spec, crate::DRIVER.owner()).unwrap()
+}
+
+async fn sleep(connector: Connector, journal: std::sync::Arc<dyn SessionJournal>) -> SourceShutdown {
+    connector.journal_sessions(journal);
+    let budget = CollectionBudget { statement_timeout_ms: 30_000, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget);
+    let sql = format!("SELECT pg_sleep({})", lost_read::STATEMENT.as_secs());
+    assert!(reader.query(&sql, 1).await.is_err());
+    reader.close().await
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
+    let read = async |port, journal| sleep(login(Limited, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
+    lost_read::a_cut_read_runs_until_its_server_says_that_it_ended(server(), read, ask).await;
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_question_about_the_read_of_another_login_stays_open() {
+    let read = async |port, journal| sleep(login(Admin, port), journal).await;
+    let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
+    lost_read::a_login_that_cant_see_the_read_doesnt_end_it(server(), read, ask).await;
+}
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]

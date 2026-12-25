@@ -11,10 +11,12 @@ mod fence;
 mod frozen;
 pub use frozen::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
+mod journal;
 #[cfg(test)]
 mod lifecycle_tests;
 mod observation;
 pub use history_capture::{HistoryBinding, HistorySource, NativeHistoryCapture};
+pub use journal::{QuestionSessions, SessionRecord};
 mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;

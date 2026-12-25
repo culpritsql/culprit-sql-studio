@@ -77,6 +77,14 @@ pub enum ReadEnd {
     Unknown(EndUnknown),
 }
 
+impl ReadEnd {
+    /// Every session of an operation has to end: one that runs decides, and then one that nobody knows about.
+    pub fn of_all(ends: &[Self]) -> Self {
+        let unknown = ends.iter().find(|end| matches!(end, Self::Unknown(_)));
+        ends.iter().find(|end| **end == Self::Running).or(unknown).copied().unwrap_or(Self::Ended)
+    }
+}
+
 /// The answer to one question about a lost read, and the sessions that were lost while asking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadCheck {
@@ -106,4 +114,16 @@ pub enum EndUnknown {
     NoAnswer,
     /// The workspace can't read or write its own record of the read.
     Unrecorded,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EndUnknown::Hidden, ReadEnd::*, *};
+
+    #[test]
+    fn an_operation_ends_with_its_last_session() {
+        assert_eq!(ReadEnd::of_all(&[]), Ended);
+        assert_eq!(ReadEnd::of_all(&[Ended, Unknown(Hidden)]), Unknown(Hidden));
+        assert_eq!(ReadEnd::of_all(&[Unknown(Hidden), Ended, Running]), Running);
+    }
 }

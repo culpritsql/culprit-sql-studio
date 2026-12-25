@@ -131,11 +131,14 @@ impl Provider for PostgresBinding {
 }
 #[async_trait::async_trait]
 impl TelemetryProvider for PostgresBinding {
+    fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.0.journal_sessions(journal);
+    }
     async fn check_lost_read(
         &self,
-        _: &culprit_protocol::lost_read::RecordedSessions,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
     ) -> culprit_protocol::lost_read::ReadCheck {
-        culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
+        self.0.lost_read(sessions).await
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         match input {

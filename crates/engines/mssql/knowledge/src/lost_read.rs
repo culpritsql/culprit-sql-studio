@@ -153,12 +153,11 @@ impl Question {
         }
         // A full answer may have left one out.
         let visible = seen.len() < MAX_ROWS && seen.iter().any(|row| control.is(row));
-        let mut answers = self.lost.iter().map(|lost| lost_session(lost, probe, visible, &seen)).collect::<Vec<_>>();
+        let mut ends = self.lost.iter().map(|lost| lost_session(lost, probe, visible, &seen)).collect::<Vec<_>>();
         if self.opening {
-            answers.push(lost_login(visible, control, &seen));
+            ends.push(lost_login(visible, control, &seen));
         }
-        let unknown = answers.iter().find(|answer| matches!(answer, ReadEnd::Unknown(_)));
-        Ok(answers.iter().find(|answer| **answer == ReadEnd::Running).or(unknown).copied().unwrap_or(ReadEnd::Ended))
+        Ok(ReadEnd::of_all(&ends))
     }
 }
 

@@ -127,6 +127,17 @@ impl PostgresProvider {
         self.connector.source_shutdown()
     }
 
+    pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
+        self.connector.journal_sessions(journal);
+    }
+
+    pub async fn lost_read(
+        &self,
+        sessions: &culprit_protocol::lost_read::RecordedSessions,
+    ) -> culprit_protocol::lost_read::ReadCheck {
+        self.connector.check_lost_read(sessions).await
+    }
+
     pub fn engine(&self) -> Engine {
         self.connector.owner()
     }

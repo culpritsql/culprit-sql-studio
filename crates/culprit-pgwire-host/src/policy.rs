@@ -5,6 +5,8 @@ use culprit_model::{
     plan::{PlanKind, PlanWire},
 };
 
+use culprit_protocol::lost_read::{ReadEnd, RecordedSession, RecordedSessions};
+
 pub use culprit_protocol::GenericExplain as GenericPlan;
 
 pub type DecodePlan<F> = fn(&str, PlanKind, &str, Engine) -> Result<PlanWire<F>>;
@@ -32,11 +34,26 @@ pub struct PlanPolicy {
     pub withheld: fn(&[String]) -> Error,
 }
 
+/// Who a session is, and what the server says about one that was lost.
+pub struct LostReadPolicy {
+    /// One row about the session that runs it.
+    pub identify: fn() -> String,
+    /// The name of the session in that row. The second value is the process ID that its login answered with.
+    pub session: fn(&crate::Row, Option<i32>) -> Option<RecordedSession>,
+    pub ask: LostReadQuestion,
+}
+
+pub type LostReadQuestion = for<'a> fn(
+    &'a mut dyn crate::QueryRead,
+    &'a RecordedSessions,
+) -> futures_util::future::BoxFuture<'a, Result<ReadEnd>>;
+
 pub struct WirePolicy {
     pub owner: EngineId,
     pub statement_suffix: Option<&'static str>,
     pub entra_host_refusal: fn() -> Error,
     pub plan: PlanPolicy,
+    pub lost_read: LostReadPolicy,
 }
 
 #[cfg(test)]
@@ -62,17 +79,32 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         generic: |_| Ok(GenericPlan::PreparedFallback),
         withheld: |_| panic!("wire-only fixture"),
     };
+    const LOST_READ: LostReadPolicy = LostReadPolicy {
+        identify: || "SELECT who".into(),
+        session: |row, login| {
+            let session = row.text("session")?;
+            (login?.to_string() == session).then(|| RecordedSession::new(session)).flatten()
+        },
+        ask: |reader, _| {
+            Box::pin(async {
+                let rows = reader.query("SELECT ended", 1).await?;
+                Ok(if rows.is_empty() { ReadEnd::Ended } else { ReadEnd::Running })
+            })
+        },
+    };
     static PRIMARY: WirePolicy = WirePolicy {
         owner: engine_ids::POSTGRES,
         statement_suffix: None,
         entra_host_refusal: host_refused,
         plan: PLAN,
+        lost_read: LOST_READ,
     };
     static SECONDARY: WirePolicy = WirePolicy {
         owner: engine_ids::YUGABYTE,
         statement_suffix: None,
         entra_host_refusal: host_refused,
         plan: PLAN,
+        lost_read: LOST_READ,
     };
     if id == PRIMARY.owner {
         return &PRIMARY;
