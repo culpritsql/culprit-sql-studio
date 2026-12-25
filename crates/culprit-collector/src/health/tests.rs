@@ -770,6 +770,22 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
 }
 
 #[test]
+fn connections_of_which_nothing_is_read_have_a_count_of_their_own() {
+    let health = health();
+    let unusable = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(!metrics.contains("private-unusable-canary"));
+        metrics.lines().find(|line| line.starts_with("culprit_collector_unusable_connections")).unwrap().to_owned()
+    };
+    assert_eq!(unusable(), "culprit_collector_unusable_connections 0");
+    let notice = SourceNotice::Unusable { connection: "private-unusable-canary".into(), cause: "It is gone.".into() };
+    for _ in 0..2 {
+        health.source_notice(&notice).unwrap();
+        assert_eq!(unusable(), "culprit_collector_unusable_connections 1");
+    }
+}
+
+#[test]
 fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers() {
     use culprit_model::error::SourceRefusal;
     let health = health();

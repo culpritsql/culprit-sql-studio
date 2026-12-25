@@ -24,7 +24,7 @@ use culprit_protocol::{
 };
 pub use http::HealthServer;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -83,6 +83,8 @@ struct State {
     rests_until: Option<Instant>,
     source_enabled: bool,
     monitoring_gaps: u32,
+    /// Nothing of these connections is read until somebody corrects them and restarts the collector.
+    unusable: BTreeSet<String>,
     synthesis: Option<synthesis::SynthesisHealth>,
 }
 #[derive(Clone)]
@@ -293,6 +295,7 @@ impl CollectorHealth {
                 rests_until: None,
                 source_enabled: true,
                 monitoring_gaps: 0,
+                unusable: BTreeSet::new(),
                 synthesis: None,
             })),
         })
@@ -352,9 +355,11 @@ impl CollectorHealth {
                     schedule.resume(now);
                 }
             }),
+            SourceNotice::Unusable { connection, .. } => self.with(|state| {
+                state.unusable.insert(connection.clone());
+            }),
             // Only the log names a record.
-            // The reads of an unusable connection fail, and that counts here.
-            SourceNotice::Unreadable(_) | SourceNotice::Unusable { .. } => Ok(()),
+            SourceNotice::Unreadable(_) => Ok(()),
         }
     }
     pub fn source_disabled(&self) -> Result<()> {
@@ -519,6 +524,8 @@ impl CollectorHealth {
             .map_err(|_| locate_error!(metric_error()))?;
         let refused = state.schedules.values().filter(|schedule| schedule.refused.is_some()).count() as u32;
         writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps + refused)
+            .map_err(|_| locate_error!(metric_error()))?;
+        writeln!(body, "culprit_collector_unusable_connections {}", state.unusable.len())
             .map_err(|_| locate_error!(metric_error()))?;
         if let Some(synthesis) = &state.synthesis {
             synthesis.write_metrics(&mut body)?;

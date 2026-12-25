@@ -32,6 +32,8 @@ pub(super) fn bind<H: SourceHost>(
     connections.into_iter().filter_map(refusal).collect()
 }
 
+/// This reads saved settings only, never the network, a token file or a password. Whatever can fail for a while belongs
+/// to the read, because a connection that is refused here stays unread until the next start.
 fn bind_one<H: SourceHost>(
     host: &mut H,
     config: &CollectorConfig,
