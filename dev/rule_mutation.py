@@ -54,6 +54,8 @@ LEFT_OUT = {
         "crates/recovery/*", "crates/telemetry/*"),
     "It decides when to collect and what to run, not what a finding says.": (
         "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
+    "It is generated and only joins what the engines say. `--answers` silences each of these answers.": (
+        "crates/culprit-knowledge-roster",),
     "It shows what the others decided.": (
         "crates/culprit-archive-web", "crates/culprit-cli", "crates/culprit-mcp", "crates/culprit-wasm"),
 }
@@ -66,13 +68,16 @@ TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
 ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
 CORE = "culprit-core"
+# Says which engines each group of questions is asked of.
+ROSTER = "crates/culprit-knowledge-roster/src/lib.rs"
 ENGINE_FACT = re.compile(r"^impl(?:<.*?>)? (?:[^{\n]* for )?(?:crate::facts::)?EngineFact \{\n(.*?)^\}\n", re.M | re.S)
 METHOD = re.compile(r"^    (?:pub(?:\([a-z]+\))? )?fn (\w+)([^{]*?\bself\b[^{]*?) \{\n(.*?)^    \}\n", re.M | re.S)
 ENGINE = re.compile(r"\b(?:Self|EngineFact)::([A-Z]\w+)\((?!_\))")
-# Core asks a fact through `ask!`, which names the engines of each group once. What `RequiredAnswers` lists is asked of
-# every engine.
+# Core asks a fact through `ask!`. The roster of the engines names those of each group once. What `RequiredAnswers` lists is
+# asked of every engine.
 ASKED = re.compile(r"\bask!\(\s*(\w+),\s*self,\s*\|fact\|\s*(?:RequiredAnswers::(\w+))?")
-GROUP = re.compile(r"\((\w+), \$\(\$ask:tt\)\+\) => \{ ask!\(@ \[([\w ]+)\]")
+GROUP = re.compile(r"^    \((\w+), \[\$\(\$union:tt\)\+\], [^{]*\) => \{\n(.*?)^    \};\n", re.M | re.S)
+GROUPED = re.compile(r"\$\(\$union\)\+::(\w+)\(\$fact\) => \$answer")
 REQUIRED = re.compile(r"^impl RequiredAnswers for ([A-Z][a-z]+)Fact\b[^{]*\{\n(.*?)^\}\n", re.M | re.S)
 SAYS_NOTHING = ("", "None", "Ok(())", "FactShareDisposition::Keep")
 # Every answer whose nothing isn't clear from its type alone.
@@ -265,7 +270,7 @@ def answered_by(sources):
     """The engines in each group of questions, and the engines that have something to say to each required one."""
     named = {}
     for source in sources:
-        named.update((group, engines.split()) for group, engines in GROUP.findall(source))
+        named.update((group, GROUPED.findall(arms)) for group, arms in GROUP.findall(source))
         for engine, answers in REQUIRED.findall(source):
             for question, _, body in METHOD.findall(answers):
                 if not says_nothing(body):
@@ -298,7 +303,7 @@ def silent_answers(tree):
     pairs = []
     core = {path: path.read_text(encoding="utf-8") for path in sorted(tree.glob(f"crates/{CORE}/src/**/*.rs"))
             if not is_test(path.relative_to(tree).as_posix())}
-    named = answered_by(core.values())
+    named = answered_by([*core.values(), (tree / ROSTER).read_text(encoding="utf-8")])
     for path, source in core.items():
         edited, found = silence(source, named)
         path.write_text(edited, encoding="utf-8")

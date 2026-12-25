@@ -255,9 +255,22 @@ impl RequiredAnswers for SqliteFact {
     fn clear(&mut self) {}
 }
 
-macro_rules! ask {
-    (every, $($ask:tt)+) => { ask!(@ [Mssql Mysql Sqlite] $($ask)+) };
-    (jobs, $($ask:tt)+) => { ask!(@ [Mssql Mysql] $($ask)+) };
+macro_rules! ask_engines {
+    (every, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
+            $($union)+::Sqlite($fact) => $answer,
+        }
+    };
+    // Scheduled work.
+    (jobs, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Mysql($fact) => $answer,
+            _ => $none,
+        }
+    };
 }
 '''
 
@@ -288,7 +301,8 @@ class Answers(unittest.TestCase):
     def test_every_engine_in_core_has_answers_to_silence(self):
         core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")
                 if not mutation.is_test(path.relative_to(mutation.ROOT).as_posix())]
-        named = mutation.answered_by(core)
+        roster = (mutation.ROOT / mutation.ROSTER).read_text(encoding="utf-8")
+        named = mutation.answered_by([*core, roster])
         pairs = [pair for source in core for pair in mutation.silence(source, named)[1]]
         self.assertEqual({engine for engine, _ in pairs},
                          {"clickhouse", "mssql", "mysql", "postgres", "sqlite", "yugabyte"})
