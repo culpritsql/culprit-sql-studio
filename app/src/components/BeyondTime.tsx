@@ -129,6 +129,7 @@ export function StorageLatency({ files, engine, report, compact }: { files: File
           );
         })}
       </div>
+      {shown.length < files.length && <p className="io-foot">{t("ui.beyond_time.storage.shown", { shown: String(shown.length), total: String(files.length) })}</p>}
       {common && <p className="io-foot">{ioContext(common)}</p>}
     </section>
   );

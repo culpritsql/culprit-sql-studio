@@ -105,3 +105,18 @@ test("a storage table states the accounting most files share once and names only
   expect(markup.split(ioContext(plain)).length - 1).toBe(1);
   expect(markup).toContain(ioContext(cache));
 });
+
+test("a storage table that shows only some files says how many there are", () => {
+  const files = (length: number) => Array.from({ length }, (_, index) => file(`file-${index}`));
+  const markup = (length: number, compact: boolean) =>
+    renderToStaticMarkup(createElement(StorageLatency, { files: files(length), engine: "mssql", report: reportSaying("One sentence."), compact }));
+  for (const [compact, room] of [[false, 12], [true, 8]] as const) {
+    const cut = markup(room + 1, compact);
+    expect(cut).toContain(t("ui.beyond_time.storage.shown", { shown: String(room), total: String(room + 1) }));
+    expect(cut).toContain(`file-${room - 1}<`);
+    expect(cut).not.toContain(`file-${room}<`);
+    const whole = markup(room, compact);
+    expect(whole).toContain(`file-${room - 1}<`);
+    expect(whole).not.toContain("Showing");
+  }
+});

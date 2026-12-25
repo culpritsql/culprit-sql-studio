@@ -70,3 +70,14 @@ test("a hypertable may have a measured zero and no chunk detail, or a label alon
   expect(labelOnly).not.toContain("Chunks");
   expect(labelOnly).not.toContain("td-chunks");
 });
+
+test("the writes add up only when every counter was read, and an unread one is named", () => {
+  const writes = (inserts: number | null, updates: number | null, deletes: number | null) =>
+    header("postgres", partial<TableStat>({ schema: "sales", name: "orders", kind: "table", has_primary_key: true, inserts, updates, deletes }))
+      .match(/<div class="l">Writes<\/div><div class="v">([^<]*)<\/div>(.*?)<\/div>/)?.slice(1).map((part) => part.replace(/<[^>]*>/g, ""));
+  expect(writes(5, 3, 2)).toEqual(["10", "5 ins · 3 upd · 2 del"]);
+  expect(writes(5, null, 2)).toEqual(["—", "5 ins · — upd · 2 del"]);
+  expect(writes(0, null, null)).toEqual(["—", "0 ins · — upd · — del"]);
+  expect(writes(0, 0, 0)).toBeUndefined();
+  expect(writes(null, null, null)).toBeUndefined();
+});
