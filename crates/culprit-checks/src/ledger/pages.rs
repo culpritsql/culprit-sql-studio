@@ -1,8 +1,9 @@
 //! How the parts of an hour become one page, so that nothing counts twice.
+use super::HeavyHour;
 use culprit_model::{
     Digest,
     cause::CauseSubject,
-    ledger::{Combined, DayPage, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
+    ledger::{BusiestHours, Combined, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -111,8 +112,10 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
         text_rules: last.text_rules,
         measured: BTreeMap::new(),
         entries: BTreeMap::new(),
+        busiest: BTreeMap::new(),
         left_out: BTreeMap::new(),
     };
+    let mut amounts = BTreeMap::<LedgerKey, Vec<(u32, f64)>>::new();
     for page in hours {
         let (of_day, hour) = page.hour.in_day();
         if of_day != day.day || page.epoch != day.epoch {
@@ -125,9 +128,22 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
                 read.insert(hour);
             }
         }
+        for (key, value) in page.entries.iter().filter(|(key, _)| key.has_busiest_hours()) {
+            amounts.entry(key.clone()).or_default().push((hour, value.size()));
+        }
         merge((&mut day.entries, &mut day.left_out), (page.entries, page.left_out), true);
     }
+    day.busiest = amounts.into_iter().map(|(key, amounts)| (key, busiest(&amounts))).collect();
     Some(day)
+}
+
+fn busiest(amounts: &[(u32, f64)]) -> BusiestHours {
+    let highest = amounts.iter().map(|(_, amount)| *amount).fold(0.0, f64::max);
+    let mut hours = HoursOfDay::default();
+    for (hour, _) in amounts.iter().filter(|(_, amount)| HeavyHour::LIMIT.growth.is_like(highest, *amount)) {
+        hours.insert(*hour);
+    }
+    BusiestHours { amount: highest, hours }
 }
 
 type Numbers = (BTreeMap<LedgerKey, LedgerValue>, BTreeMap<LedgerMeasure, LeftOut>);

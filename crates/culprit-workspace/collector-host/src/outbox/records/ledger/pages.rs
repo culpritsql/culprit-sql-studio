@@ -4,8 +4,8 @@ use culprit_model::{
     Digest, Result, UtcInstant, WaitClass,
     cause::CauseSubject,
     ledger::{
-        Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, TextRules,
-        UtcDay, UtcHour,
+        BusiestHours, Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut,
+        TextRules, UtcDay, UtcHour,
     },
     locate_error,
     workload::{family::WorkExtent, share::WorkMeasure},
@@ -101,6 +101,11 @@ pub fn write_day(page: &DayPage, number: impl FnMut(&CauseSubject) -> Result<u64
         out.whole(hours.bits().into());
     }
     out.numbers(&page.entries, &page.left_out, number)?;
+    for key in page.entries.keys().filter(|key| key.has_busiest_hours()) {
+        let busiest = page.busiest.get(key).ok_or_else(|| locate_error!(super::integrity()))?;
+        out.whole(busiest.hours.bits().into());
+        out.number(busiest.amount, false);
+    }
     Ok(out.0)
 }
 
@@ -113,11 +118,16 @@ pub fn read_day(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubjec
         measured.insert(from.measure()?, HoursOfDay::from_bits(from.small()?));
     }
     let (entries, left_out) = from.numbers(subjects)?;
+    let mut busiest = BTreeMap::new();
+    for key in entries.keys().filter(|key| key.has_busiest_hours()) {
+        let hours = HoursOfDay::from_bits(from.small()?);
+        busiest.insert(key.clone(), BusiestHours { hours, amount: from.number()?.0 });
+    }
     if !from.0.is_empty() {
         return Err(locate_error!(super::integrity()));
     }
     let Place { scope, source, at } = place;
-    Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, left_out })
+    Ok(DayPage { scope, source, day: UtcDay(at), epoch, text_rules, measured, entries, busiest, left_out })
 }
 
 const WAITS: u64 = 32;

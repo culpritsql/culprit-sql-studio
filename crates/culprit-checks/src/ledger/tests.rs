@@ -182,6 +182,25 @@ fn a_day_is_the_same_before_and_after_its_hours_are_gone() {
 }
 
 #[test]
+fn a_day_knows_when_it_had_most() {
+    let mut hours = hours_of_day(0..24, 1.0);
+    for (of_day, amount) in [(3, 10.0), (4, 5.0), (5, 5.1)] {
+        hours[of_day] = hour(96 + of_day as i64, amount);
+    }
+    let level = LedgerValue::Level { first: 1.0, last: 1.0, lowest: 1.0, highest: 1.0, limit: None };
+    hours[7].entries.insert(key("a", USED), level);
+    hours[8].entries.insert(LedgerKey { by: Some(thing("b")), ..key("a", LOCKS) }, sum(20.0));
+    // Before it started over, nobody can compare it.
+    hours[0] = HourPage { epoch: "zero".into(), ..hour(96, 50.0) };
+    let busiest = day(hours).unwrap().busiest;
+    assert_eq!(busiest.keys().collect::<Vec<_>>(), [&key("a", LOCKS)]);
+    let of_day = busiest[&key("a", LOCKS)];
+    let mut expected = HoursOfDay::default();
+    [3, 5].into_iter().for_each(|hour| expected.insert(hour));
+    assert_eq!((of_day.amount, of_day.hours), (10.0, expected));
+}
+
+#[test]
 fn a_day_has_only_the_hours_after_a_new_start() {
     let mut hours = hours_of_day(0..24, 2.0);
     hours[..10].iter_mut().for_each(|page| page.epoch = "zero".into());

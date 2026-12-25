@@ -91,10 +91,17 @@ fn a_day_comes_back_as_it_was_saved() {
     let HourPage { scope, source, epoch, text_rules, entries, left_out, .. } = hour();
     let hours = |bits| HoursOfDay::from_bits(bits);
     let measured = measures().zip([hours(0), hours(1 << 23), HoursOfDay::ALL].into_iter().cycle()).collect();
-    let page = DayPage { scope, source, day: UtcDay(-3), epoch, text_rules, measured, entries, left_out };
+    let numbered = entries.keys().filter(|key| key.has_busiest_hours()).cloned().zip(1..);
+    let busiest: BTreeMap<_, _> = numbered
+        .map(|(key, number)| (key, BusiestHours { hours: hours(1 << 23 | number), amount: number.into() }))
+        .collect();
+    assert!(busiest.len() > 1 && busiest.len() < entries.len());
+    let mut page = DayPage { scope, source, day: UtcDay(-3), epoch, text_rules, measured, entries, busiest, left_out };
     let mut dictionary = Dictionary::default();
     let saved = write_day(&page, |subject| dictionary.number(subject)).unwrap();
     assert_eq!(read_day(place(-3), &saved, &dictionary.subjects()).unwrap(), page);
+    page.busiest.pop_first();
+    assert!(write_day(&page, |subject| dictionary.number(subject)).is_err(), "every sum has its busiest hours");
 }
 
 /// Saved pages keep these numbers, so none of them may change.

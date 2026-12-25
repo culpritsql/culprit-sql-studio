@@ -10,8 +10,12 @@ use crate::{
         share::WorkMeasure,
     },
 };
+use chrono::{DateTime, Datelike, Months, NaiveTime};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 use ts_rs::TS;
 
 /// An hour of UTC, counted from 1970.
@@ -31,6 +35,16 @@ impl UtcHour {
 
     pub fn earlier(self, hours: i64) -> Self {
         Self(self.0 - hours)
+    }
+
+    /// The hours of its month of UTC.
+    pub fn month(self) -> Option<Range<Self>> {
+        let day = DateTime::from_timestamp(self.0.checked_mul(3600)?, 0)?.date_naive();
+        let first = day.with_day(1)?;
+        let next = first.checked_add_months(Months::new(1))?;
+        let [from, until] =
+            [first, next].map(|day| Self(day.and_time(NaiveTime::MIN).and_utc().timestamp().div_euclid(3600)));
+        Some(from..until)
     }
 
     /// The day of UTC and the hour in it.
@@ -237,6 +251,11 @@ pub struct LedgerKey {
 }
 
 impl LedgerKey {
+    /// A day also keeps when it had most of such a number.
+    pub fn has_busiest_hours(&self) -> bool {
+        self.by.is_none() && self.measure.combined() == Combined::Sum
+    }
+
     /// How often a statement ran.
     pub fn calls_of(id: StatementId) -> Self {
         Self { subject: CauseSubject::Statement { id }, by: None, measure: LedgerMeasure::Work(WorkMeasure::Calls) }
@@ -342,7 +361,36 @@ pub struct DayPage {
     /// The hours that were read as a whole. A measure without any was read in parts only.
     pub measured: BTreeMap<LedgerMeasure, HoursOfDay>,
     pub entries: BTreeMap<LedgerKey, LedgerValue>,
+    /// Of each entry that [has them](LedgerKey::has_busiest_hours).
+    pub busiest: BTreeMap<LedgerKey, BusiestHours>,
     pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
+}
+
+/// When a day had most of something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BusiestHours {
+    /// The highest hour had at least this much.
+    pub amount: f64,
+    /// The highest hour and every other one with about as much.
+    pub hours: HoursOfDay,
+}
+
+/// What is saved of the time before an hour, also of other histories of its database.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EarlierPages {
+    /// The hours that it's compared with one by one. Its own hour can be one of them, if a part of it was read before.
+    pub hours: Vec<HourPage>,
+    /// The weeks before them.
+    pub older: Vec<OlderHours>,
+}
+
+/// What a source read since it last started over: how much each hour had at least.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OlderHours {
+    pub scope: String,
+    pub source: String,
+    pub epoch: String,
+    pub amounts: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>,
 }
 
 /// What is known about one number in one hour or day. An unknown number is never zero.

@@ -5,7 +5,7 @@ use crate::outbox::{
 };
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
-    ledger::{Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue},
+    ledger::{BusiestHours, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue},
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -48,6 +48,7 @@ fn day_of(page: &HourPage) -> DayPage {
     let (day, hour) = page.hour.in_day();
     let mut read = HoursOfDay::default();
     read.insert(hour);
+    let busiest = |amount| BusiestHours { amount, hours: read };
     DayPage {
         scope: page.scope.clone(),
         source: page.source.clone(),
@@ -56,6 +57,7 @@ fn day_of(page: &HourPage) -> DayPage {
         text_rules: page.text_rules,
         measured: page.measured.iter().map(|&measure| (measure, read)).collect(),
         entries: page.entries.clone(),
+        busiest: page.entries.iter().map(|(key, value)| (key.clone(), busiest(value.size()))).collect(),
         left_out: BTreeMap::new(),
     }
 }

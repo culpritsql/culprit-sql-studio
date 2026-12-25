@@ -28,12 +28,21 @@ impl Growth {
         let needed = if is_new { self.earlier_hours.max(hours) } else { self.earlier_hours };
         let compared = if read < needed {
             HourCompared::TooFewHours
-        } else if now > 0.0 && now >= highest * self.times {
+        } else if self.is_far_above(now, highest) {
             HourCompared::Unusual
         } else {
             HourCompared::Usual
         };
         Some(EarlierHours { compared, hours, read, highest })
+    }
+
+    fn is_far_above(self, now: f64, earlier: f64) -> bool {
+        now > 0.0 && now >= earlier * self.times
+    }
+
+    /// Whether it was about as much before, or even more.
+    pub fn is_like(self, now: f64, earlier: f64) -> bool {
+        earlier > 0.0 && !self.is_far_above(now, earlier)
     }
 }
 

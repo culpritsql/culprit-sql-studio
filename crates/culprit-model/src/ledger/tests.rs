@@ -18,6 +18,20 @@ fn an_hour_belongs_to_one_day_of_utc() {
 }
 
 #[test]
+fn a_month_has_all_hours_of_its_days() {
+    let hour = |at: &str| UtcHour::containing(&UtcInstant::parse(at).unwrap());
+    let february = hour("2028-02-01T00:00:00Z")..hour("2028-03-01T00:00:00Z");
+    assert_eq!(february.end.0 - february.start.0, 29 * 24);
+    for within in [february.start, hour("2028-02-29T23:00:00Z")] {
+        assert_eq!(within.month(), Some(february.clone()));
+    }
+    assert_eq!(february.end.month().unwrap().start, february.end);
+    let december = hour("2030-12-31T23:00:00Z").month().unwrap();
+    assert_eq!(december.end, hour("2031-01-01T00:00:00Z"));
+    assert_eq!(UtcHour(i64::MAX).month(), None);
+}
+
+#[test]
 fn the_hours_of_a_day_are_counted_once() {
     assert_eq!(UtcDay(-1).hours().map(UtcHour::in_day).last(), Some((UtcDay(-1), 23)));
     assert_eq!((UtcDay(3).hours().count(), UtcDay(3).earlier(2)), (24, UtcDay(1)));
