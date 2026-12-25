@@ -15,27 +15,27 @@ const WAITING: [&str; 8] = [
 ];
 
 /// The guard itself, and two places that don't need it.
-const FREE: [(&str, usize); 4] = [
-    ("changing_modules.rs", 1),
+const FREE: [(&str, usize); 5] = [
+    ("changing_modules.rs", 2),
     ("statement_texts.rs", 1),
     // It asks only for handles that aren't those of a module.
     ("request_work/lock_proof/sql.rs", 1),
+    // Only names of other databases, behind the guard.
+    ("deadlock_history/reads.rs", 2),
     // The catalog is read in one piece. It ends cleanly and is read again later.
     ("catalog/sql.rs", 2),
 ];
 
 /// These still ask past the guard. The list may only get shorter: a read of texts goes through
 /// [`statement_texts`](crate::statement_texts), and a name of the current database comes from sys.objects.
-const NOT_YET: [(&str, usize); 10] = [
+const NOT_YET: [(&str, usize); 8] = [
     ("activity/reads/held/participants/payloads.rs", 1),
-    ("deadlock_history/reads.rs", 4),
     ("plan_cache/reads/actual/retained.rs", 1),
     ("plan_cache/reads/cache_entry_memory/sql.rs", 1),
     ("plan_cache/reads/cached_statements.rs", 2),
     ("plan_cache/reads/cached_statements/details.rs", 2),
     ("plan_cache/reads/grants.rs", 1),
     ("plan_cache/reads/retained_definitions.rs", 1),
-    ("query_store/reads/catalog_sql/definitions.rs", 4),
     ("request_work/progress/reads/sql.rs", 3),
 ];
 

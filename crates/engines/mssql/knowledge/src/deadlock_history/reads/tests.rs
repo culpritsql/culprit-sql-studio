@@ -172,3 +172,15 @@ async fn recent_refuses_invalid_and_out_of_range_windows_without_clamping() {
         assert!(io.calls.is_empty(), "invalid window must fail before querying");
     }
 }
+
+/// OBJECT_NAME waits for an object that somebody is changing, and one of them would cost every lock of the list. SQL
+/// Server lists all of its locks for each read of them.
+#[test]
+fn the_names_of_locks_never_wait_for_an_object_that_is_being_changed() {
+    let sql = lock_waits_sql();
+    let (guard, names) = sql.rsplit_once("END CATCH;").unwrap();
+    assert!(guard.contains("SET LOCK_TIMEOUT 0;"), "{sql}");
+    assert!(names.contains("CASE WHEN w.database_id=DB_ID() THEN (SELECT its_schema.name"), "{sql}");
+    assert!(names.contains("WHEN w.resource='OBJECT' AND CHARINDEX(CONCAT(':',w.database_id,':',w.entity)"), "{sql}");
+    assert_eq!(sql.matches("sys.dm_tran_locks").count(), 1);
+}

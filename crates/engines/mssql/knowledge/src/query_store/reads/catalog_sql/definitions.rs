@@ -1,5 +1,6 @@
 //! A bounded VALUES relation lets SQL Server seek the referenced IDs without XML shredding.
 //! The widths are the complete set of plan-cache shapes. Only placeholders enter the SQL.
+use crate::changing_modules::name_in_this_database;
 use crate::query_store::reads::variants_sql;
 use crate::{row::invalid_data, sql_parameter::SqlParameter};
 use culprit_model::Result;
@@ -117,7 +118,9 @@ const QUERY_COLUMNS: &str = concat!(
  q.query_text_id,
  CONVERT(varchar(128),t.statement_sql_handle,2) AS statement_sql_handle,
  CONVERT(varchar(128),q.batch_sql_handle,2) AS batch_sql_handle,
- CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal, OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
+ CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal,"#,
+    name_in_this_database!("q.object_id"),
+    r#" AS object_name,
  c.context_settings_id AS observed_context_settings_id,
  CONVERT(varchar(16), c.set_options, 2) AS set_options, c.language_id, c.date_format, c.date_first,
  CONVERT(varchar(4), c.status, 2) AS status, c.required_cursor_options, c.acceptable_cursor_options,
@@ -128,7 +131,9 @@ const PLAN_COLUMNS: &str = concat!(
     query_identity_columns!("q.query_id"),
     ",",
     plan_identity_columns!("p", ""),
-    r#",OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
+    ",",
+    name_in_this_database!("q.object_id"),
+    r#" AS object_name,
  p.engine_version, p.compatibility_level"#
 );
 

@@ -9,6 +9,7 @@ use culprit_model::{MeasurementScope, Result, message, t};
 use culprit_protocol::activity::LockWait;
 use std::convert::Infallible;
 
+use crate::changing_modules;
 use crate::row::{integer, invalid_data, text};
 use crate::session::rows as query;
 use crate::session::{ReadError, SqlServerSession};
@@ -21,29 +22,43 @@ pub mod system_health;
 
 /// The lock each waiting task asked for. Objects in other databases are named only for whole-object locks; row and
 /// page locks resolve through this database's partitions.
-pub const LOCK_WAITS_SQL: &str = r#"
-SELECT
-  CAST(wt.session_id AS varchar(10)) AS session_id,
-  l.request_mode AS mode,
-  l.resource_type AS resource,
-  CASE
-    WHEN l.resource_type = 'OBJECT'
-      THEN OBJECT_SCHEMA_NAME(l.resource_associated_entity_id, l.resource_database_id) + '.'
-         + OBJECT_NAME(l.resource_associated_entity_id, l.resource_database_id)
-    WHEN p.object_id IS NOT NULL THEN OBJECT_SCHEMA_NAME(p.object_id) + '.' + OBJECT_NAME(p.object_id)
-  END AS object_name,
-  i.name AS index_name
-FROM sys.dm_os_waiting_tasks wt
-JOIN sys.dm_tran_locks l ON l.lock_owner_address = wt.resource_address
-LEFT JOIN sys.partitions p
-  ON l.resource_type IN ('KEY', 'PAGE', 'RID', 'HOBT') AND l.resource_database_id = DB_ID()
- AND p.hobt_id = l.resource_associated_entity_id
-LEFT JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
-WHERE wt.session_id IS NOT NULL AND wt.session_id <> @@SPID
-"#;
+///
+/// OBJECT_NAME waits while somebody changes the object, and one of them would then cost every lock of the list. So the
+/// names of this database come from sys.objects, and those of others only from objects that nobody is changing.
+///
+/// SQL Server lists all locks of the server for each read of them. So they are read once, and only if somebody waits.
+fn lock_waits_sql() -> String {
+    let named = changing_modules::named("w.database_id", "w.entity");
+    format!(
+        r#"
+DECLARE /* culprit */ @waits TABLE(session_id smallint,mode nvarchar(60),resource nvarchar(60),database_id int,entity bigint);
+DECLARE @tasks TABLE(id int IDENTITY,session_id smallint,owner varbinary(8),PRIMARY KEY(owner,id));
+INSERT @tasks SELECT session_id,resource_address FROM sys.dm_os_waiting_tasks
+WHERE session_id<>@@SPID AND wait_type LIKE 'LCK[_]M%' AND resource_address IS NOT NULL;
+IF @@ROWCOUNT>0 INSERT @waits SELECT t.session_id,l.request_mode,l.resource_type,l.resource_database_id,
+ l.resource_associated_entity_id FROM sys.dm_tran_locks l JOIN @tasks t ON t.owner=l.lock_owner_address
+ OPTION(MAXDOP 1,LOOP JOIN,FORCE ORDER);
+{probe}SELECT /* culprit */ CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
+ CASE WHEN w.database_id=DB_ID() THEN {name}
+  WHEN w.resource='OBJECT' AND {readable}
+  THEN OBJECT_SCHEMA_NAME(w.entity,w.database_id)+'.'+OBJECT_NAME(w.entity,w.database_id) END AS object_name,
+ i.name AS index_name
+FROM @waits w
+LEFT JOIN sys.partitions p ON w.resource IN('KEY','PAGE','RID','HOBT') AND w.database_id=DB_ID() AND p.hobt_id=w.entity
+LEFT JOIN sys.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id
+OPTION(MAXDOP 1,LOOP JOIN)"#,
+        name = changing_modules::name_in_this_database!(
+            "CASE WHEN w.resource='OBJECT' THEN w.entity ELSE p.object_id END"
+        ),
+        probe = changing_modules::probe_names(
+            "SELECT w.database_id,w.entity AS object_id FROM @waits w WHERE w.resource='OBJECT' AND w.database_id<>DB_ID()"
+        ),
+        readable = changing_modules::readable(&named),
+    )
+}
 
 pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWait<Infallible>>> {
-    let rows = query(client, LOCK_WAITS_SQL).await?;
+    let rows = query(client, &lock_waits_sql()).await?;
     let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in rows {
         let session = r.string("session_id");

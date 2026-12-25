@@ -153,8 +153,7 @@ SELECT /* culprit */ t.ordinal,CASE WHEN t.session_id IS NULL OR idle.still=1 TH
  WHEN @refused=1 THEN 'restricted' ELSE 'missing' END AS missing,
  x.encrypted,part.bytes,
  CASE WHEN idle.still=1 THEN t.handle END AS last_handle,t.database_id AS last_database,
- CASE WHEN t.module_database=DB_ID() THEN(SELECT c.name+N'.'+o.name FROM sys.objects o
- JOIN sys.schemas c ON c.schema_id=o.schema_id WHERE o.object_id=t.module) END AS module_name,
+ CASE WHEN t.module_database=DB_ID() THEN {name} END AS module_name,
  CASE WHEN part.bytes<=t.largest THEN
  SUBSTRING(x.text COLLATE Latin1_General_100_BIN2,t.begins/2+1,part.bytes/2) END AS payload
 FROM @text t
@@ -165,6 +164,7 @@ OUTER APPLY(SELECT CASE WHEN t.begins<=DATALENGTH(x.text) THEN
  ELSE CONVERT(bigint,t.ends)-t.begins+2 END END AS bytes) part
 OPTION(MAXDOP 1,LOOP JOIN);
 SET LOCK_TIMEOUT {LOCK_WAIT_MS}"#,
+        name = changing_modules::name_in_this_database!("t.module"),
         probe = changing_modules::probe("SELECT handle FROM @text"),
         why_not = changing_modules::why_not("t.handle"),
         readable = changing_modules::readable("t.handle"),
@@ -173,9 +173,6 @@ SET LOCK_TIMEOUT {LOCK_WAIT_MS}"#,
 
 /// One query for all of them, and one answer for each, in the same order. An error means that the session can't go on.
 /// The texts can hold customer data. The caller masks them before anything keeps them.
-///
-/// The names come from sys.objects and sys.schemas, which don't wait in a session that reads uncommitted rows, as every
-/// read of Culprit does. OBJECT_NAME would.
 pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
     let mut asked = BTreeMap::new();
     for text in wanted {
