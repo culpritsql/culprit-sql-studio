@@ -621,7 +621,6 @@ mod tests {
                 reader.parameters,
                 [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
             );
-            assert!(reader.sql.contains("start_time >= ? AND start_time < ?"));
             assert_eq!(runs.len(), 1);
             assert_eq!(runs[0].ms, 12.345);
             assert_eq!(runs[0].lock_ms, None);

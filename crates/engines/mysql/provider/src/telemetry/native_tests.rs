@@ -679,6 +679,40 @@ async fn an_open_transaction_is_as_old_as_it_is_in_the_scan_the_live_view_and_th
     let oldest = scan.base().fields().pressure.as_ref().unwrap().oldest_transaction.as_ref().unwrap();
     assert_eq!(oldest.session, id.to_string());
     assert!(possible.contains(&oldest.seconds), "{}", oldest.seconds);
+    // Each owned server is minutes old, and so is the peak of its connections.
+    let peak = scan.base().fields().pressure.as_ref().unwrap().signals.iter();
+    let peak = peak.filter(|signal| signal.key == culprit_model::resources::signal_id::MAX_USED_CONNECTIONS_AGO);
+    assert!(peak.into_iter().all(|signal| signal.value < 3600.0));
+}
+
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
+    use culprit_mysql_knowledge::reads::acquire::slowlog;
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut admin = provider.connector.connect_unconfigured().await.unwrap();
+    let (log, output): (u8, String) =
+        admin.query_first("SELECT @@GLOBAL.slow_query_log, @@GLOBAL.log_output").await.unwrap().unwrap();
+    admin.query_drop("SET GLOBAL log_output='TABLE'").await.unwrap();
+    admin.query_drop("SET GLOBAL slow_query_log=1").await.unwrap();
+    let mut app = provider.connector.connect_unconfigured().await.unwrap();
+    app.query_drop("USE culprit_smoke").await.unwrap();
+    app.query_drop("SET SESSION long_query_time=0").await.unwrap();
+    app.query_drop("SELECT SLEEP(0.1) AS found_in_its_minute").await.unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    app.disconnect().await.unwrap();
+    admin.query_drop(format!("SET GLOBAL slow_query_log={log}")).await.unwrap();
+    admin.query_drop(format!("SET GLOBAL log_output='{output}'")).await.unwrap();
+    admin.disconnect().await.unwrap();
+
+    let minute = |offset: f64| culprit_model::format::iso_from_epoch(now + offset);
+    let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Database);
+    let (runs, _) =
+        slowlog::read_runs(&mut reader, "culprit_smoke", &minute(-60.0), Some(&minute(60.0))).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let run = runs.iter().find(|run| run.sql.contains("found_in_its_minute")).unwrap();
+    assert!((run.at - now).abs() < 60.0 && run.ms >= 100.0, "{} at {now}: {} ms", run.at, run.ms);
 }
 
 #[tokio::test]

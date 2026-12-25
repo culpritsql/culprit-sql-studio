@@ -57,6 +57,8 @@ Culprit presents these commands as guidance in `server.missing[]` and Studio—s
 | Plan import & replay | Imports MariaDB `EXPLAIN` / `ANALYZE` JSON in Studio, CLI (`explain --query-id`), MCP `query_plan` and [explain.culpritsql.com](https://explain.culpritsql.com) |
 | Runtime spread | Digest min/avg/max, or exact percentiles and histograms computed directly from retained `mysql.slow_log` runs |
 
+`mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
+
 ## Live activity and waits
 
 Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `TIME_MS` precision and `STAGE` / `MAX_STAGE` progress for `ALTER TABLE` and `LOAD DATA`), `INNODB_TRX`, `INNODB_LOCK_WAITS` and `INNODB_LOCKS`.

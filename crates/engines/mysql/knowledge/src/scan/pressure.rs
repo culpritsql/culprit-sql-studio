@@ -4,7 +4,12 @@ pub(crate) mod readings;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{activity::wait_category, instance::PROCESS_WIDE, reads::ScanRow};
+use crate::{
+    activity::wait_category,
+    instance::PROCESS_WIDE,
+    reads::{Flavor, ScanRow},
+    server_clock,
+};
 use culprit_model::{
     ClientName, Result, SignalScope,
     i18n::{MessageValue, ReportText},
@@ -37,7 +42,16 @@ pub const STATUS_NAMES: &[&str] = &[
 ];
 
 pub const MAX_USED_CONNECTIONS_TIME_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Max_used_connections_time'";
-pub const TIMESTAMPDIFF_AGO_SQL: &str = "SELECT TIMESTAMPDIFF(SECOND, ?, UTC_TIMESTAMP()) AS ago";
+
+/// Bind the time that `MAX_USED_CONNECTIONS_TIME_SQL` showed. MySQL shows it in the zone of the session, MariaDB by the
+/// server's own clock.
+pub fn peak_age_sql(flavor: Flavor) -> String {
+    let age = match flavor {
+        Flavor::Mysql => "TIMESTAMPDIFF(SECOND,p.at,UTC_TIMESTAMP())".to_owned(),
+        Flavor::Mariadb => server_clock::age("SECOND", "p.at"),
+    };
+    format!("SELECT {age} AS ago FROM (SELECT CAST(? AS DATETIME) AS at) p")
+}
 
 pub const OWN_SESSIONS_NAMED_SQL: &str =
     "SELECT COUNT(DISTINCT PROCESSLIST_ID) AS n FROM performance_schema.session_connect_attrs

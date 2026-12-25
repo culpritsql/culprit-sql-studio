@@ -11,14 +11,15 @@ use culprit_model::{
 };
 
 use crate::instance::grantee;
+use crate::reads::Flavor;
 use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
 use crate::reads::sources;
 
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
-    PERFORMANCE_SCHEMA_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL, TRX_HISTORY_LEN_SQL,
-    WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql,
+    PERFORMANCE_SCHEMA_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL,
+    WaitReading, decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, peak_age_sql,
     running_statements_sql,
 };
 
@@ -35,11 +36,11 @@ async fn status(conn: &mut impl QueryRead) -> Result<HashMap<String, f64>> {
     crate::reads::variables::status(conn, STATUS_NAMES).await
 }
 
-/// Seconds since connections peaked at Max_used_connections (MySQL 5.7.5+; MariaDB doesn't keep the time).
-async fn peak_connections_ago(conn: &mut impl QueryRead) -> Result<Option<f64>> {
+/// Seconds since connections peaked at Max_used_connections, on the releases that keep the time.
+async fn peak_connections_ago(conn: &mut impl QueryRead, flavor: Flavor) -> Result<Option<f64>> {
     let rows = query(conn, MAX_USED_CONNECTIONS_TIME_SQL).await?;
     let Some(at) = rows.first().and_then(|r| r.text("Value").or_else(|| r.text("value"))) else { return Ok(None) };
-    let rows = query_with(conn, TIMESTAMPDIFF_AGO_SQL, vec![Value::from(at)]).await?;
+    let rows = query_with(conn, &peak_age_sql(flavor), vec![Value::from(at)]).await?;
     Ok(rows.first().and_then(|r| r.number("ago")).filter(|s| *s >= 0.0))
 }
 
@@ -71,13 +72,13 @@ async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
-pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Coverage) {
+pub async fn collect(conn: &mut impl QueryRead, flavor: Flavor, login: &str) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let running_statements =
         coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
     let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
     let connections = match &status {
-        Some(counters) => connection_limit(conn, counters, &mut coverage).await,
+        Some(counters) => connection_limit(conn, flavor, counters, &mut coverage).await,
         None => None,
     };
     let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
@@ -88,6 +89,7 @@ pub async fn collect(conn: &mut impl QueryRead, login: &str) -> (Pressure, Cover
 
 async fn connection_limit(
     conn: &mut impl QueryRead,
+    flavor: Flavor,
     counters: &HashMap<String, f64>,
     coverage: &mut Coverage,
 ) -> Option<ConnectionLimit> {
@@ -95,7 +97,7 @@ async fn connection_limit(
     let max = limit?.number("max").filter(|max| *max > 0.0)?;
     let culprit_sessions = coverage.read(&sources::OWN_SESSIONS, own_sessions(conn).await).flatten();
     let peak_age_seconds = if counters.contains_key("Max_used_connections") {
-        coverage.read(&sources::CONNECTION_PEAK, peak_connections_ago(conn).await).flatten()
+        coverage.read(&sources::CONNECTION_PEAK, peak_connections_ago(conn, flavor).await).flatten()
     } else {
         None
     };
@@ -179,6 +181,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 mod tests {
     use super::{collect, sources};
     use crate::reads::{
+        Flavor,
         session::{Rec, Value},
         testing::{Read, complete},
     };
@@ -205,7 +208,7 @@ mod tests {
                 Ok(vec![]),
                 Ok(vec![]),
             ]);
-            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
             assert!(reader.replies.is_empty());
             assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
             let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
@@ -224,7 +227,7 @@ mod tests {
             replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, _) = complete(collect(&mut reader, LOGIN));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
             assert!(reader.replies.is_empty());
             let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(compared, max > 0, "a limit of {max}");
@@ -239,7 +242,7 @@ mod tests {
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -277,7 +280,7 @@ mod tests {
             }
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
+            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
             assert!(reader.replies.is_empty());
             let used = pressure.signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(used.map(|signal| signal.value), connections);
@@ -329,7 +332,7 @@ mod tests {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
-        let (pressure, coverage) = complete(collect(&mut reader, LOGIN));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();

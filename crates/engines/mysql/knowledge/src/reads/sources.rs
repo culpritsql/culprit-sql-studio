@@ -132,7 +132,7 @@ pub const OWN_SESSIONS: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.own_sessions"),
     delivers: &[],
 };
-/// Max_used_connections_time (MySQL 5.7.5+): when the most connections were open.
+/// Max_used_connections_time (MySQL 5.7.5+, newer MariaDB releases): when the most connections were open.
 pub const CONNECTION_PEAK: Source = Source {
     name: "connection-peak",
     reads: culprit_model::catalog_key!("provider.mysql.source.connection_peak"),

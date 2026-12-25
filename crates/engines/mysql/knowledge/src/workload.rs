@@ -12,7 +12,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label};
+use crate::{invalid, label, server_clock};
 
 pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
 pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
@@ -105,15 +105,17 @@ fn ms_of(column: &str) -> String {
 /// Bind database, lower clock and, if present, upper clock in that order. The SQL never contains captured text.
 pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
     let limit = (max_rows as usize).min(MAX_SLOW_LOG_ROWS);
+    let bound = server_clock::as_logged("?");
     format!(
-        "/* culprit */ SELECT DATE_FORMAT(start_time, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP(start_time) AS epoch,
+        "/* culprit */ SELECT DATE_FORMAT({utc}, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP({utc}) AS epoch,
                 {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
            FROM mysql.slow_log
-          WHERE db = ? AND start_time >= ? {until}
+          WHERE db = ? AND start_time >= {bound} {until}
           ORDER BY start_time DESC LIMIT {limit}",
+        utc = server_clock::logged_utc("start_time"),
         query = ms_of("query_time"),
         lock = ms_of("lock_time"),
-        until = if upper_bound { "AND start_time < ?" } else { "" },
+        until = if upper_bound { format!("AND start_time < {bound}") } else { String::new() },
     )
 }
 

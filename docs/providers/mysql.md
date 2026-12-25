@@ -62,6 +62,8 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 
 Digest quantiles, native latency histograms and `slow_log` samples keep their own independent sample counts and reset epochs. Internal temporary table counts, on-disk temporary table counts and sort-merge passes are projected directly from the digest summary without guessing spilled byte volumes or sizing `tmp_table_size`.
 
+`mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
+
 For a long-running request, the automatic follow-up checks the current stage's thread and parent statement event.
 A native disk temporary-table copy or conversion stage reports its elapsed time when the instrument is timed.
 The timer covers that stage, including CPU and waits. The digest counters alone provide counts. [MySQL stage timing](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-events-stages-current-table.html) · [MariaDB native stages](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/buffers-caches-and-threads/thread-states/general-thread-states)
