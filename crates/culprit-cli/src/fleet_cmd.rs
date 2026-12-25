@@ -208,6 +208,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         let prior = event_line(&event, Format::Text).unwrap();
         let prior_json = event_line(&event, Format::Json).unwrap();
@@ -244,6 +245,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
@@ -272,6 +274,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
@@ -302,6 +305,7 @@ mod tests {
                 repeated: false,
             }),
             followup_delay_ms: None,
+            times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
@@ -355,6 +359,7 @@ mod tests {
                 diagnostic: error.diagnostic().cloned(),
                 next_allowed_seconds: Some(120),
                 followup_delay_ms: None,
+                times: Default::default(),
                 gap: None,
                 refused_followup: None,
             };
@@ -398,6 +403,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         };
         let complete = description(&event);
         for state in [

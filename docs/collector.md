@@ -2919,6 +2919,20 @@ nothing was sent, and the database has no part in it. The `locator` in the event
 `capture.open.deadline` and `source.open.deadline` the credentials weren't there, for example a token. A write to the
 collector's own disk isn't among them, because the five seconds begin again after each one.
 
+`culprit_collector_work_milliseconds_total{connection,part}` adds up where the time of all scheduled work went. The JSON
+event of each piece of work has the same numbers in `times`:
+
+- `waited`: from when it was due until its turn.
+- `analysis`: what the collector did before that turn, since the last read: the analysis of earlier captures and the
+  search for follow-up questions.
+- `prepared`: until its admission was saved. The evidence of a follow-up is read here.
+- `started`: until its first statement. This has the last writes to the collector's own disk, and signing in.
+- `source`: until the source was closed.
+- `stored`: until its rows and its schedule were safe on the collector's own disk.
+
+`prepared` and `stored` use only that disk, and the archive for the evidence of a follow-up. When they grow, the
+collector's storage is slow and not the database.
+
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
 `culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
 although each was asked for alone, and that it doesn't ask for right now. Each of them comes back after its rest. Until

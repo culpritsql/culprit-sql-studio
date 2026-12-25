@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use writer::ObservationWriter;
 
 pub use crate::admission::{
-    Admits, CollectionAdmissionWindow, ReadAdmission, SOURCE_ADMISSION_START_WINDOW, time_is_over,
+    Admits, CollectionAdmissionWindow, ReadAdmission, ReadStage, SOURCE_ADMISSION_START_WINDOW, time_is_over,
 };
 #[doc(hidden)]
 pub use crate::admission::{CaptureStop, SOURCE_SETTLEMENT_TIMEOUT, SOURCE_SHUTDOWN_TIMEOUT};
@@ -215,6 +215,10 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         .and_then(|_| factory.authorize_observation());
     let mut out_of_time = false;
     let mut place = observation::Place::default();
+    let reached = |stage| factory.admission().into_iter().for_each(|admission| admission.reached(stage));
+    if ready.is_ok() {
+        reached(ReadStage::Dispatched);
+    }
     let result = match ready {
         Err(error) => Err(error),
         Ok(()) => tokio::select! {
@@ -237,6 +241,7 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         _=tokio::time::sleep(SOURCE_SETTLEMENT_TIMEOUT)=>SourceShutdown::Unconfirmed,
         _=collector_stops=>SourceShutdown::Unconfirmed,
     };
+    reached(ReadStage::Ended);
     let metrics = source.read_metrics();
     if metrics.as_ref().is_some_and(D::has_unconfirmed_work) {
         shutdown = SourceShutdown::Unconfirmed;

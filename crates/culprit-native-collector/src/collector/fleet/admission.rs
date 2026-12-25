@@ -5,7 +5,7 @@ use super::{
     FleetBackend, FleetJournal, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, Scheduler,
     schedule::recorded_cost,
 };
-use crate::collector::capture::{Admits, CaptureResult, CollectionAdmissionWindow, ReadAdmission};
+use crate::collector::capture::{Admits, CaptureResult, CollectionAdmissionWindow, ReadAdmission, ReadStage};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
@@ -16,8 +16,9 @@ use culprit_protocol::{
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
     read_metrics::ReadCost,
 };
+use std::collections::BTreeMap;
 use std::sync::{
-    Mutex, OnceLock,
+    Mutex, OnceLock, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 use tokio::time::Instant;
@@ -29,7 +30,10 @@ pub(super) struct AdmittedBackend<'a> {
     claimed: AtomicBool,
     prepared: OnceLock<Prepared>,
     capture: Mutex<AdmittedCapture>,
+    stages: Mutex<Stages>,
 }
+/// When the read reached each stage.
+pub(super) type Stages = BTreeMap<ReadStage, Instant>;
 /// The turn that the scheduler gave to a read. The read turns it into an admission when it is ready to start.
 pub(super) enum Turn<'a> {
     Waiting {
@@ -84,6 +88,9 @@ impl Admits for AdmittedBackend<'_> {
     async fn save(&self) -> Result<()> {
         self.turn.save().await
     }
+    fn reached(&self, stage: ReadStage) {
+        self.stages.lock().unwrap_or_else(PoisonError::into_inner).insert(stage, Instant::now());
+    }
 }
 /// A question that lost its permission while it was prepared or admitted isn't sent.
 struct Question<'q, 'b> {
@@ -100,6 +107,9 @@ impl Admits for Question<'_, '_> {
     }
     async fn save(&self) -> Result<()> {
         self.backend.save().await
+    }
+    fn reached(&self, stage: ReadStage) {
+        self.backend.reached(stage);
     }
 }
 impl FleetSourceAdmission<'_> {
@@ -154,7 +164,11 @@ impl<'a> AdmittedBackend<'a> {
                 attempt: None,
                 cost: ReadCost::default(),
             }),
+            stages: Mutex::default(),
         }
+    }
+    pub fn stages(&self) -> Stages {
+        self.stages.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
     /// Why the admission couldn't be saved, if that is what happened.
     pub fn failure(&self) -> Option<Error> {

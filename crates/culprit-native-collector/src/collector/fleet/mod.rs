@@ -366,8 +366,14 @@ impl<'a> FleetRunner<'a> {
                 Work::Focused(job) => self.scheduler.first_question_since(&job.key).map(|seen| (&job.key, seen)),
                 Work::Scheduled(_) => None,
             };
-            let started = culprit_collector::clock::now();
-            let mut result = match self.execute_work(&job, cancellation).await {
+            let (started, selected) = (culprit_collector::clock::now(), tokio::time::Instant::now());
+            let mut times = work::Times {
+                waited: self.scheduler.waited(),
+                analysis: self.between.spent(),
+                selected,
+                stages: Default::default(),
+            };
+            let mut result = match self.execute_work(&job, &mut times.stages, cancellation).await {
                 // The receipt of this read never found room. A saved admission stands, as after a crash.
                 Err(error) if cancellation.is_cancelled() && OutboxProblem::refused_for_room(&error) => break,
                 result => result?,
@@ -378,7 +384,8 @@ impl<'a> FleetRunner<'a> {
             // A question that the source never got is still the first one.
             result.event.followup_delay_ms = waiting
                 .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())
-                .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs());
+                .map(|(_, seen)| (started - seen).num_milliseconds().max(0).unsigned_abs())
+                .map(|milliseconds| milliseconds.saturating_add(work::millis(times.until_dispatch())));
             let settled = CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) != result.event.status;
             // A refused follow-up says itself how long it rests.
             let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
@@ -387,9 +394,12 @@ impl<'a> FleetRunner<'a> {
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
             }
             self.save_completion().await?;
-            self.analyze_pending(cancellation).await?;
+            result.event.times = times.until_now();
+            report(&result.event)?;
+            self.look_again();
+            let now = self.started.elapsed();
             if maintain_investigations {
-                self.reconcile(cancellation).await?;
+                self.between.open(between::Piece::Upkeep, now);
             }
             let answered = result.event.status == CollectionStatus::Complete;
             // The answer to one question may raise the next, and a refused one makes room for it.
@@ -464,22 +474,12 @@ impl<'a> FleetRunner<'a> {
         Ok(())
     }
 
-    async fn next_work(&mut self, turn: &room::Turn, cancellation: &CancellationToken) -> Result<Option<Work>> {
-        let now = self.started.elapsed();
-        let is_overdue = self.investigations.search_is_overdue(now);
-        let next = if is_overdue { None } else { self.take_work(turn, now)? };
-        if is_overdue || next.is_none() && self.next_delay(turn) >= self.investigations.search_time() {
-            let prepared = self
-                .investigations
-                .prepare(self.backend, self.journal, &mut self.storage, &mut self.scheduler, self.started, cancellation)
-                .await;
-            self.unless_full(prepared.map(drop))?;
-            return self.take_work(turn, self.started.elapsed());
-        }
-        Ok(next)
-    }
-
-    async fn execute_work(&mut self, job: &Work, cancellation: &CancellationToken) -> Result<work::WorkResult> {
+    async fn execute_work(
+        &mut self,
+        job: &Work,
+        stages: &mut admission::Stages,
+        cancellation: &CancellationToken,
+    ) -> Result<work::WorkResult> {
         let backend =
             admission::AdmittedBackend::waiting(self.backend, &mut self.scheduler, self.journal, self.started);
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
@@ -519,6 +519,7 @@ impl<'a> FleetRunner<'a> {
                 }
             }
         };
+        *stages = backend.stages();
         match backend.failure() {
             Some(error) => Err(error),
             None => result,

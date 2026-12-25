@@ -100,10 +100,56 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refused_followup: Option<RefusedFollowup>,
-    /// From the poll that first saw the live request to the start of the first read about it.
+    /// From the poll that first saw the live request to the first statement of the first read about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub followup_delay_ms: Option<u64>,
+    pub times: WorkTimes,
+}
+
+/// Where the time of one piece of scheduled work went, in milliseconds. The parts follow each other. One that the work
+/// didn't reach is left out.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct WorkTimes {
+    /// From when it was due until its turn.
+    #[ts(type = "number")]
+    pub waited_ms: u64,
+    /// What the collector did between the work before this one and its turn: the analysis of what came in, and the search
+    /// for the questions that it raises.
+    #[ts(type = "number")]
+    pub analysis_ms: u64,
+    /// Until its admission was saved. The evidence of a question is read here.
+    #[ts(type = "number")]
+    pub prepared_ms: u64,
+    /// Until its first statement. This has the last writes to the collector's own disk, and signing in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub started_ms: Option<u64>,
+    /// Until the source was closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub source_ms: Option<u64>,
+    /// Until its rows and its schedule were safe on the collector's own disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub stored_ms: Option<u64>,
+}
+
+impl WorkTimes {
+    /// Every part that the work reached, with the name that the metrics have for it.
+    pub fn parts(&self) -> impl Iterator<Item = (&'static str, u64)> {
+        [
+            ("waited", Some(self.waited_ms)),
+            ("analysis", Some(self.analysis_ms)),
+            ("prepared", Some(self.prepared_ms)),
+            ("started", self.started_ms),
+            ("source", self.source_ms),
+            ("stored", self.stored_ms),
+        ]
+        .into_iter()
+        .filter_map(|(part, milliseconds)| Some((part, milliseconds?)))
+    }
 }
 
 /// The source refused the scheduled follow-up, because the login lacks a right or because the server doesn't support it.

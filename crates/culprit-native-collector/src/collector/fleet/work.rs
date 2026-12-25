@@ -1,5 +1,5 @@
 use super::{
-    admission::AdmittedBackend,
+    admission::{AdmittedBackend, Stages},
     admission_state::{FocusedJob, state_failed},
     history,
     journal::FleetJournal,
@@ -8,7 +8,7 @@ use super::{
     storage::CaptureStorage,
     windows,
 };
-use crate::collector::capture::CaptureResult;
+use crate::collector::capture::{CaptureResult, ReadStage};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
@@ -16,9 +16,11 @@ use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
-    TelemetryRange,
+    TelemetryRange, WorkTimes,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod catalog;
@@ -62,6 +64,37 @@ impl WorkResult {
         let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
         LoadCheck { refused_by: pressure.map(|pressure| pressure.scope), passed: self.passed.clone() }
     }
+}
+/// When one piece of work passed each of its steps.
+pub(super) struct Times {
+    pub waited: Duration,
+    pub analysis: Duration,
+    pub selected: Instant,
+    pub stages: Stages,
+}
+impl Times {
+    /// A question whose first statement was never sent counts up to its turn.
+    pub fn until_dispatch(&self) -> Duration {
+        self.stages.get(&ReadStage::Dispatched).map_or(Duration::ZERO, |sent| *sent - self.selected)
+    }
+    /// What it brought is safe now.
+    pub fn until_now(&self) -> WorkTimes {
+        let now = Instant::now();
+        let at = |stage| self.stages.get(&stage).copied();
+        let (admitted, sent, ended) = (at(ReadStage::Admitted), at(ReadStage::Dispatched), at(ReadStage::Ended));
+        let between = |from: Option<Instant>, until: Option<Instant>| Some(millis(until? - from?));
+        WorkTimes {
+            waited_ms: millis(self.waited),
+            analysis_ms: millis(self.analysis),
+            prepared_ms: millis(admitted.unwrap_or(now) - self.selected),
+            started_ms: between(admitted, sent),
+            source_ms: between(sent, ended),
+            stored_ms: between(ended, Some(now)),
+        }
+    }
+}
+pub(super) fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 /// The connection leads to another database than the one that its checkpoint belongs to.
 #[derive(Debug)]
@@ -262,6 +295,7 @@ pub(super) fn completed_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         outcome,
         cost,
@@ -341,6 +375,7 @@ pub(super) fn failure_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            times: Default::default(),
         },
         outcome,
         cost: Default::default(),

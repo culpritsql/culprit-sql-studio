@@ -46,6 +46,17 @@ impl CaptureStop {
     }
 }
 
+/// What a read has behind it. The times between them show where a late one lost its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReadStage {
+    /// Its admission is saved.
+    Admitted,
+    /// It sends its first statement.
+    Dispatched,
+    /// Its source is closed.
+    Ended,
+}
+
 /// Who decides about a read that is ready to start.
 #[async_trait::async_trait]
 pub trait Admits: Send + Sync {
@@ -53,6 +64,7 @@ pub trait Admits: Send + Sync {
     fn recheck(&self) -> Result<()>;
     /// Saves that the read may be running from now on.
     async fn save(&self) -> Result<()>;
+    fn reached(&self, _: ReadStage) {}
 }
 
 /// The admission of one read. It's asked for just before the start, so that preparing the read can take as long as it
@@ -74,7 +86,13 @@ impl<'a> ReadAdmission<'a> {
         let Some(admits) = self.admits else { return self.window() };
         admits.recheck()?;
         admits.save().await?;
+        self.reached(ReadStage::Admitted);
         self.open(admits, budget)
+    }
+    pub fn reached(&self, stage: ReadStage) {
+        if let Some(admits) = self.admits {
+            admits.reached(stage);
+        }
     }
     /// After a write to the collector's own disk, and before anything else is done for the read.
     pub fn renew(&self, budget: &CollectionBudget) -> Result<CollectionAdmissionWindow> {

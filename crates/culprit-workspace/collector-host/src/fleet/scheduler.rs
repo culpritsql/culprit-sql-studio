@@ -292,6 +292,8 @@ pub enum Due<'a, N> {
 }
 struct Admission {
     key: WorkKey,
+    /// Since when it could have started.
+    ready: Duration,
     started: Duration,
     waiting_focus: Option<Duration>,
 }
@@ -508,15 +510,16 @@ impl<N: Clone + Eq> Scheduler<N> {
             .map(|(index, _)| index);
         let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        let work = if let Some(key) = follow_up {
+        let (ready, work) = if let Some(key) = follow_up {
+            let ready = self.focused.get(&key).map_or(now, |pending| self.focus_ready_at(pending));
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
-            Work::Focused(pending.job.clone())
+            (ready, Work::Focused(pending.job.clone()))
         } else {
             let Some(index) = scheduled else { return Ok(None) };
             self.jobs[index].turn = self.sequence;
-            Work::Scheduled(self.jobs[index].job.clone())
+            (self.periodic_ready_at(&self.jobs[index]), Work::Scheduled(self.jobs[index].job.clone()))
         };
         self.sequence = next_sequence;
         let waiting_focus = self
@@ -532,7 +535,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), started: now, waiting_focus });
+        self.active = Some(Admission { key: work.key(), ready, started: now, waiting_focus });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
@@ -568,6 +571,10 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.active = None;
         self.completed = Some(active);
         Ok(())
+    }
+    /// How long the work that was just taken had to wait for its turn, although it could have started.
+    pub fn waited(&self) -> Duration {
+        self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
     }
     /// The seconds that the work which has just finished has to wait at least, for itself and for its resource.
     pub fn rest(&self, now: Duration) -> Option<u32> {

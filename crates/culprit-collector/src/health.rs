@@ -51,6 +51,8 @@ struct State {
     followups: BTreeMap<(String, String), Followup>,
     /// How often a read or other work ended early, by connection and reason. Follow-ups count too.
     stops: BTreeMap<(String, String), u64>,
+    /// The time of all reads and other work, by connection and part.
+    work_times: BTreeMap<(String, &'static str), u64>,
     delivery_errors: BTreeMap<String, u64>,
     deliveries: u64,
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
@@ -280,6 +282,7 @@ impl CollectorHealth {
                 schedules,
                 followups: BTreeMap::new(),
                 stops: BTreeMap::new(),
+                work_times: BTreeMap::new(),
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
                 failure_diagnostics: BTreeMap::new(),
@@ -415,6 +418,10 @@ impl CollectorHealth {
             if let Some(stopped) = stopped.filter(|_| is_known) {
                 let count = state.stops.entry(stopped).or_default();
                 *count = count.saturating_add(1);
+            }
+            for (part, milliseconds) in event.times.parts().filter(|_| is_known) {
+                let total = state.work_times.entry((event.connection.clone(), part)).or_default();
+                *total = total.saturating_add(milliseconds);
             }
             let now = Instant::now();
             state.last_attempt = Some(now);
@@ -624,6 +631,14 @@ impl CollectorHealth {
             writeln!(
                 body,
                 "culprit_collector_stopped_operations_total{{connection=\"{connection}\",reason=\"{reason}\"}} {count}"
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
+        }
+        for ((connection, part), milliseconds) in &state.work_times {
+            let connection = label(connection);
+            writeln!(
+                body,
+                "culprit_collector_work_milliseconds_total{{connection=\"{connection}\",part=\"{part}\"}} {milliseconds}"
             )
             .map_err(|_| locate_error!(metric_error()))?;
         }
