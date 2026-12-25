@@ -62,8 +62,6 @@ pub const PAGE_OWNER: &[DeclaredRight] = &[
 /// A read of a server that Azure SQL Database doesn't have.
 pub const INSTANCE_STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed] "");
 pub const BOXED_STATE: &[DeclaredRight] = rights!([boxed_2022 boxed_older] "");
-/// A read that isn't approved for Managed Instance.
-pub const BOXED_OR_AZURE_STATE: &[DeclaredRight] = rights!([boxed_2022 boxed_older azure] "");
 pub const MANAGED_INSTANCE_STATE: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW SERVER STATE")];
 
 /// A read that only Azure SQL Database has.

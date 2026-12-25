@@ -30,7 +30,7 @@ const SUSPECT_EDITIONS: &[i64] = &{
 mod tests {
     use super::*;
     use crate::dataset::MssqlDataset;
-    use crate::platform::{self, EngineEdition};
+    use crate::platform::EngineEdition;
     use crate::source_read::{self, QuestionDataset};
     use culprit_protocol::DatasetFields;
 
@@ -70,6 +70,7 @@ mod tests {
                 workers,
                 declared("mssql.cleanup"),
                 declared("mssql.current-execution-profile"),
+                declared("mssql.blocking"),
             ] {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
@@ -84,10 +85,6 @@ mod tests {
             assert_eq!(
                 declared("mssql.managed-instance-resource-history").advertised_on(code),
                 edition.is_managed_instance()
-            );
-            assert_eq!(
-                declared("mssql.blocking").advertised_on(code),
-                matches!(code, platform::ENGINE_EDITION_ENTERPRISE | platform::ENGINE_EDITION_AZURE_SQL_DATABASE)
             );
         }
     }

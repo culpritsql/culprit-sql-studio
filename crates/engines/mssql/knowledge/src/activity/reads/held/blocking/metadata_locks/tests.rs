@@ -5,7 +5,7 @@ use crate::activity::locks::{
     MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint,
 };
 use crate::activity::reads::held::ActivityReader;
-use crate::activity::reads::held::blocking::fixture::{from_server, lookup_of, native_lookup, reader};
+use crate::activity::reads::held::blocking::fixture::{from_server, lookup_from, lookup_of, reader, waiter};
 use crate::activity::reads::held::blocking::metadata_locks::data::NativeEntry;
 use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
@@ -91,9 +91,9 @@ async fn another_edition_names_the_blocker_and_isnt_asked_for_its_schema_locks()
     for snapshot in [6, 4] {
         drop(values.remove(snapshot));
     }
-    let values = from_server((2, 16, None), values);
-    let mut current = reader(values, CollectionBudget::default());
-    let lookup = native_lookup().await;
+    let server = (2, 16, None);
+    let mut current = reader(from_server(server, values), CollectionBudget::default());
+    let lookup = lookup_from(server, waiter()).await;
     let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
     assert_eq!(current.query_count(), 9);
     assert!(object_points(&observed.frame.rows, "55").is_empty());

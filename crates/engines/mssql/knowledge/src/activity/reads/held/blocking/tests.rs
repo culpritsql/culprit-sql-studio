@@ -1,4 +1,4 @@
-use super::fixture::{bound, from_server, lookup_of, native_lookup, owner, reader, replies, waiter};
+use super::fixture::{bound, from_server, lookup_from, lookup_of, native_lookup, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
 use crate::activity::reads::held::fixture::{awaiting_command, details, metadata, without_statement};
@@ -110,7 +110,8 @@ async fn every_edition_whose_sessions_are_polled_names_the_blocker() {
     ] {
         let values = from_server(server, replies(vec![waiter(), owner()], true, true));
         let mut current = reader(values, CollectionBudget::default());
-        let read = current.capture_focused_blocking_with_profile(&native_lookup().await, None).await.unwrap();
+        let lookup = lookup_from(server, waiter()).await;
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched, "{server:?}");
         assert_eq!(read.closure.status, BlockingClosureStatus::Observed, "{server:?}");
         assert!(read.frame.rows.iter().any(|row| row.key.session.id == "55"), "{server:?}");

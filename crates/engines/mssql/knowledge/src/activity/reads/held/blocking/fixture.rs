@@ -51,9 +51,12 @@ pub fn replies(rows: Vec<NativeRow>, observed: bool, enrich: bool) -> Vec<ReadRe
     result
 }
 
+/// Edition, version and replica.
+pub type Server<'a> = (i64, i64, Option<&'a str>);
+
 /// The same rows from a server of another edition and version. Every row names both.
 pub fn from_server(
-    (edition, major, replica): (i64, i64, Option<&str>),
+    (edition, major, replica): Server<'_>,
     replies: Vec<ReadResult<Vec<NativeRow>>>,
 ) -> Vec<ReadResult<Vec<NativeRow>>> {
     let replica = replica.map_or(Val::Null, |id| Val::Text(id.into()));
@@ -82,17 +85,26 @@ pub async fn native_lookup() -> BlockingLookup {
 
 /// What a poll makes of these sessions.
 pub async fn poll(sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
+    poll_of((3, 16, None), sessions).await
+}
+
+async fn poll_of(server: Server<'_>, sessions: Vec<NativeRow>) -> ActivityFrame<MssqlActivityPoint> {
     let mut values = bound();
     values.push(Ok(sessions));
     values.extend(bound());
-    let mut original = reader(values, CollectionBudget::default());
+    let mut original = reader(from_server(server, values), CollectionBudget::default());
     let frame = crate::activity::reads::held::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     frame
 }
 
 pub async fn lookup_of(waiter: NativeRow) -> BlockingLookup {
-    let frame = poll(vec![waiter, owner()]).await;
+    lookup_from((3, 16, None), waiter).await
+}
+
+/// The question that a poll of this server leads to. Another server never answers it.
+pub async fn lookup_from(server: Server<'_>, waiter: NativeRow) -> BlockingLookup {
+    let frame = poll_of(server, vec![waiter, owner()]).await;
     let current = frame.rows.iter().find(|row| row.key.session.id == "42").unwrap();
     let owners = current.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session).collect();
     let statement_identity = current.statement_identity.as_ref();
