@@ -45,6 +45,9 @@ impl NativeSessionDetails for Session {
     fn open_transaction(&self) -> Option<&str> {
         None
     }
+    fn history_name(&self) -> Option<NativeIdentity> {
+        None
+    }
 }
 
 impl RequestSession for Session {

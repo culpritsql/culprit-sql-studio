@@ -390,6 +390,7 @@ fn with_details(mut known: DerivedStatement, later: DerivedStatement) -> Derived
         (known, later) => known.or(later),
     };
     fill(&mut known.query_hash, later.query_hash);
+    fill(&mut known.history_name, later.history_name);
     fill(&mut known.object, later.object);
     fill(&mut known.observed_at, later.observed_at);
     if !known.sql.is_available() && later.sql.is_available() {

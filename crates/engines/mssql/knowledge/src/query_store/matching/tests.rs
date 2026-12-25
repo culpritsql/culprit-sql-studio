@@ -1,6 +1,19 @@
 use super::*;
+use crate::{
+    activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens},
+    request_work::mssql_request_statement_identity,
+    test_support::page_waits::{reference, request},
+};
+use culprit_model::{
+    derived_diagnosis::DerivedParticipantRole,
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{
+    DiagnosticCaptureRef, NativeRecordIdentity, activity::ActivitySessionContext, query_definitions::PlanDefinition,
+};
 
-const NAMESPACE: &str = "database-a";
 const HASH: &str = "0123456789ABCDEF";
 const TEXT: &str = "0900AB";
 const BATCH: &str = "0200CD";
@@ -11,7 +24,6 @@ fn at(value: &str) -> UtcInstant {
 
 fn live(at: &UtcInstant) -> LiveStatement<'_> {
     LiveStatement {
-        namespace: NAMESPACE,
         at,
         statement_handle: Some(TEXT),
         context: Some("2"),
@@ -36,7 +48,7 @@ fn query(id: u32, changes: &[(&str, &str)]) -> NativeQueryIdentity {
 }
 
 fn stored(identity: &NativeQueryIdentity) -> StoredStatement<'_> {
-    StoredStatement { namespace: NAMESPACE, identity, statement_handle: Some(TEXT), batch_handle: None }
+    StoredStatement { identity, statement_handle: Some(TEXT), batch_handle: None }
 }
 
 #[test]
@@ -89,14 +101,12 @@ fn two_queries_that_fit_completely_are_several() {
 }
 
 #[test]
-fn a_query_of_another_database_or_a_later_one_is_not_the_statement() {
+fn a_query_that_was_compiled_later_is_not_the_statement() {
     let now = at("2026-08-02T09:59:59Z");
     let own = query(41, &[]);
     assert_eq!(match_stored(&live(&now), &[stored(&own)], true), StoredMatch::NoMatch, "it was compiled later");
     let now = at("2026-08-02T10:00:00Z");
     assert_eq!(match_stored(&live(&now), &[stored(&own)], true), StoredMatch::Exact(0));
-    let elsewhere = StoredStatement { namespace: "database-b", ..stored(&own) };
-    assert_eq!(match_stored(&live(&now), &[elsewhere], true), StoredMatch::NoMatch);
 }
 
 #[test]
@@ -126,4 +136,169 @@ fn a_plan_ran_only_if_its_hash_is_the_one_that_ran() {
     assert_eq!(plan_link(&live(&now), None, &known), DerivedPlanLink::Historical);
     let later = plan("2026-08-02T11:30:00Z");
     assert_eq!(plan_link(&live(&now), Some("00000000000000AA"), &later), DerivedPlanLink::Historical);
+}
+
+const SEEN_AT: &str = "2026-08-02T11:00:00Z";
+const PLAN: &str = "00000000000000AA";
+/// A batch, and the procedure 917578307 of database 5.
+const CODES: [&str; 2] = ["0200CD", "030005004322B136"];
+
+fn receipt(ordinal: u32) -> DiagnosticEvidenceRef {
+    reference(NativeRecordIdentity::Activity(request("61").key), ordinal)
+}
+
+fn unread() -> DefinitionPayload {
+    DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
+}
+
+/// What a case saved of a session that a poll saw at eleven.
+fn participant(code: &str, statement_handle: Option<&str>) -> DerivedParticipant {
+    let mut row = request("61");
+    row.query_hash = Some(HASH.into());
+    row.statement_identity = mssql_request_statement_identity(code, 0, -1, 5);
+    let native = MssqlSessionContext {
+        native_state: "running".into(),
+        login_established: true,
+        tds_protocol_version: None,
+        elapsed_ms: None,
+        session_database_id: None,
+        session_database_name: None,
+        request_database_id: None,
+        times: MssqlSessionTimeTokens {
+            login_without_offset: row.key.session.generation.clone(),
+            last_request_start_without_offset: None,
+            last_request_end_without_offset: None,
+        },
+        has_current_request: true,
+        request_connection_id: None,
+        idle_connection: None,
+        request: Some(MssqlRequestExecution {
+            transaction_id: None,
+            nest_level: None,
+            statement_handle: statement_handle.map(Into::into),
+            statement_context: Some("2".into()),
+            plan_hash: Some(PLAN.into()),
+        }),
+        transaction: None,
+    };
+    row.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(native)),
+    }));
+    DerivedParticipant::from_activity(&row, [DerivedParticipantRole::HeadBlocker], SEEN_AT, Some(false), receipt(0))
+}
+
+fn definition(identity: NativeQueryIdentity, handles: &[(&str, &str)]) -> QueryDefinition {
+    QueryDefinition {
+        id: digest(identity.query_id.as_bytes()),
+        origin: StatementOrigin::Application,
+        monitoring_template_id: None,
+        identity,
+        variant_family: None,
+        context: handles.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+        context_available: true,
+        source_text_bytes: None,
+        sql: unread(),
+    }
+}
+
+fn plan(id: &str, query: &NativeQueryIdentity, hash: &str, compiled_at: &str) -> PlanDefinition {
+    PlanDefinition {
+        id: digest(id.as_bytes()),
+        identity: NativePlanIdentity {
+            plan_id: id.into(),
+            query: query.clone(),
+            qualifiers: [(PLAN_HASH.into(), hash.into()), (COMPILED_AT.into(), compiled_at.into())].into(),
+        },
+        query_definition_id: None,
+        engine_version: None,
+        native_properties: BTreeMap::new(),
+        source_text_bytes: None,
+        plan: unread(),
+    }
+}
+
+fn look_up(
+    participant: &DerivedParticipant,
+    database: &str,
+    queries: &[QueryDefinition],
+    plans: &[PlanDefinition],
+    complete: bool,
+) -> Option<DerivedHistoryMatch> {
+    let queries: Vec<_> = queries.iter().zip(1..).map(|(query, ordinal)| (query, receipt(ordinal))).collect();
+    let plans: Vec<_> = plans.iter().zip(100..).map(|(plan, ordinal)| (plan, receipt(ordinal))).collect();
+    let recorded = RecordedDefinitions { database, capture: &capture(), queries: &queries, plans: &plans, complete };
+    find_in_history(participant, participant.statements[0].statement(), &recorded)
+}
+
+fn capture() -> DiagnosticCaptureRef {
+    receipt(0).capture_ref()
+}
+
+#[test]
+fn a_saved_statement_finds_its_query_and_the_plan_that_ran() {
+    let own = query(41, &[]);
+    let queries = [
+        definition(query(42, &[]), &[(STATEMENT_HANDLE, "0900AC")]),
+        definition(own.clone(), &[(STATEMENT_HANDLE, TEXT)]),
+    ];
+    let plans = [
+        plan("7", &own, "00000000000000AB", "2026-08-02T10:10:00Z"),
+        plan("8", &own, "00000000000000AC", "2026-08-02T10:20:00Z"),
+        plan("9", &own, PLAN, "2026-08-02T10:00:00Z"),
+        plan("6", &query(42, &[]), PLAN, "2026-08-02T10:00:00Z"),
+    ];
+    let found = look_up(&participant(CODES[0], Some(TEXT)), "sample", &queries, &plans, false);
+    let Some(DerivedHistoryMatch::Exact { query: found, plans, evidence }) = found else { panic!("{found:?}") };
+    assert_eq!(found, own);
+    let shown: Vec<_> = plans.iter().map(|plan| (plan.identity.plan_id.as_str(), plan.link)).collect();
+    use DerivedPlanLink::{Historical, Running};
+    assert_eq!(shown, [("9", Running), ("8", Historical), ("7", Historical)]);
+    assert_eq!(plans[0].plan_hash.as_deref(), Some(PLAN));
+    assert_eq!(evidence, [receipt(2), receipt(102), receipt(101), receipt(100)]);
+}
+
+/// The handle of the code says whether the statement belongs to a batch or to which procedure.
+#[test]
+fn the_same_text_in_a_procedure_is_another_query() {
+    let of_batch = definition(query(41, &[]), &[(STATEMENT_HANDLE, TEXT)]);
+    let of_procedure = definition(query(42, &[("object_id", "917578307")]), &[(STATEMENT_HANDLE, TEXT)]);
+    let both = [of_batch, of_procedure];
+    for (code, own) in CODES.into_iter().zip(["41", "42"]) {
+        let found = look_up(&participant(code, Some(TEXT)), "sample", &both, &[], false);
+        let Some(DerivedHistoryMatch::Exact { query, .. }) = found else { panic!("{code}: {found:?}") };
+        assert_eq!(query.query_id, own);
+    }
+}
+
+#[test]
+fn a_statement_without_a_handle_is_at_most_one_of_a_family() {
+    let queries: Vec<_> = (0..10).map(|id| definition(query(40 + id, &[]), &[(STATEMENT_HANDLE, TEXT)])).collect();
+    let found = look_up(&participant(CODES[0], None), "sample", &queries, &[], true);
+    let Some(DerivedHistoryMatch::Family { queries: shown, omitted_queries, evidence }) = found else {
+        panic!("{found:?}")
+    };
+    assert_eq!((shown.len(), omitted_queries, evidence.len()), (8, 2, 8));
+    let found = look_up(&participant(CODES[0], Some(TEXT)), "sample", &queries, &[], true);
+    assert!(matches!(found, Some(DerivedHistoryMatch::Ambiguous { omitted_queries: 2, .. })), "{found:?}");
+}
+
+#[test]
+fn only_the_whole_history_of_the_database_it_ran_in_can_lack_a_statement() {
+    let seen = participant(CODES[0], Some(TEXT));
+    let own = [definition(query(41, &[]), &[(STATEMENT_HANDLE, TEXT)])];
+    assert_eq!(look_up(&seen, "sample", &[], &[], false), None);
+    let nothing = Some(DerivedHistoryMatch::NoMatch { captures: vec![capture()] });
+    assert_eq!(look_up(&seen, "sample", &[], &[], true), nothing);
+    assert_eq!(look_up(&seen, "another", &own, &[], true), None);
+    let mut elsewhere = seen.clone();
+    elsewhere.sightings[0].database = None;
+    assert_eq!(look_up(&elsewhere, "sample", &own, &[], true), None, "nobody knows where it ran");
+    let mut unseen = seen;
+    unseen.sightings.clear();
+    assert_eq!(look_up(&unseen, "sample", &own, &[], true), None);
 }

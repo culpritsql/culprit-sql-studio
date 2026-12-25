@@ -19,7 +19,27 @@ use culprit_model::{
 };
 use std::convert::Infallible;
 
-type Row = RequestPoint<(), Infallible>;
+type Row = RequestPoint<Details, Infallible>;
+
+/// What an engine says of a session. The tests need nothing but the name of its statement in the query history.
+#[derive(Clone, Debug)]
+struct Details(&'static str);
+
+impl NativeSessionDetails for Details {
+    fn fits_engine(&self, _: &culprit_model::EngineId) -> bool {
+        true
+    }
+    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+        true
+    }
+    fn open_transaction(&self) -> Option<&str> {
+        None
+    }
+    fn history_name(&self) -> Option<NativeIdentity> {
+        Some(NativeIdentity::new(self.0))
+    }
+}
+
 const FIRST: &str = "2027-01-10T08:00:00Z";
 const LATER: &str = "2027-01-10T08:01:00Z";
 
@@ -192,6 +212,28 @@ fn an_idle_head_shows_its_last_statement_as_context() {
     let unknown = of(&idle(None));
     assert_eq!(unknown.sightings[0].state, Some(DerivedSessionState::Idle));
     assert_eq!(unknown.sightings[0].transaction, None);
+}
+
+/// The query history is read later, when the reading itself can be gone.
+#[test]
+fn a_statement_keeps_what_the_query_history_calls_it() {
+    let session = ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(Details("stored-7"))),
+    };
+    let name = |row: &Row| {
+        let seen = DerivedParticipant::from_activity(row, [Role::Affected], FIRST, Some(true), receipt("61"));
+        seen.statements[0].statement().history_name.clone()
+    };
+    assert_eq!(
+        name(&Row { session_context: Some(Box::new(session)), ..row("61") }),
+        Some(NativeIdentity::new("stored-7"))
+    );
+    assert_eq!(name(&row("61")), None);
 }
 
 #[test]
@@ -397,12 +439,22 @@ fn a_match_needs_what_it_claims() {
     let evidence = || vec![receipt("a")];
     assert!(add(DerivedHistoryMatch::NoMatch { captures: vec![] }).is_err());
     assert!(add(DerivedHistoryMatch::NoMatch { captures: vec![receipt("a").capture_ref()] }).is_ok());
-    assert!(add(DerivedHistoryMatch::Ambiguous { queries: vec![query("41")], evidence: evidence() }).is_err());
     assert!(
-        add(DerivedHistoryMatch::Ambiguous { queries: vec![query("41"), query("42")], evidence: evidence() }).is_ok()
+        add(DerivedHistoryMatch::Ambiguous { queries: vec![query("41")], omitted_queries: 0, evidence: evidence() })
+            .is_err()
     );
-    assert!(add(DerivedHistoryMatch::Family { queries: vec![], evidence: evidence() }).is_err());
-    assert!(add(DerivedHistoryMatch::Family { queries: vec![query("41")], evidence: vec![] }).is_err());
+    assert!(
+        add(DerivedHistoryMatch::Ambiguous {
+            queries: vec![query("41"), query("42")],
+            omitted_queries: 0,
+            evidence: evidence()
+        })
+        .is_ok()
+    );
+    assert!(add(DerivedHistoryMatch::Family { queries: vec![], omitted_queries: 0, evidence: evidence() }).is_err());
+    assert!(
+        add(DerivedHistoryMatch::Family { queries: vec![query("41")], omitted_queries: 0, evidence: vec![] }).is_err()
+    );
     assert!(add(exact("41", "7", DerivedPlanLink::Running)).is_ok());
     let DerivedHistoryMatch::Exact { plans, evidence, .. } = exact("41", "7", DerivedPlanLink::Running) else {
         unreachable!()

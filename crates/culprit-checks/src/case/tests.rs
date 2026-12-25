@@ -577,8 +577,9 @@ fn what_ran_becomes_a_candidate_without_being_listed_twice() {
         case([entry])
     };
     let statement = || head("61").statements[0].statement().clone();
+    let name = NativeIdentity::new("stored-7");
     let supported = || Statement::Supported {
-        statement: DerivedStatement { observed_at: None, ..statement() },
+        statement: DerivedStatement { observed_at: None, history_name: Some(name.clone()), ..statement() },
         support: vec![DerivedStatementSupport::WritesBlockedObject],
     };
     for (known, later) in [(case([head("61")]), same(supported())), (same(supported()), case([head("61")]))] {
@@ -587,7 +588,7 @@ fn what_ran_becomes_a_candidate_without_being_listed_twice() {
         let [Statement::Supported { statement, .. }] = &known.participants.entries[0].statements[..] else {
             panic!("{:?}", known.participants.entries[0].statements)
         };
-        assert_eq!(statement.observed_at.as_deref(), Some(FIRST));
+        assert_eq!((statement.observed_at.as_deref(), &statement.history_name), (Some(FIRST), &Some(name.clone())));
     }
     // What waited and what may be responsible are two things, even for one statement.
     let mut suffered = case([affected("61")]);
@@ -701,14 +702,15 @@ fn an_idle_session_is_the_same_only_with_the_same_transaction() {
 fn a_statement_keeps_the_strongest_match_and_every_reason() {
     let found = |history| supported_by("s", DerivedStatementSupport::WritesBlockedObject, Some(history));
     let queries = || vec![query("41"), query("42")];
-    let family = DerivedHistoryMatch::Family { queries: queries(), evidence: vec![receipt("3")] };
+    let family = DerivedHistoryMatch::Family { queries: queries(), omitted_queries: 0, evidence: vec![receipt("3")] };
     let mut known = case([with(head("61"), found(family))]);
     let later = Some(exact("41", "7", DerivedPlanLink::Historical));
     let later = supported_by("s", DerivedStatementSupport::HeldScarceResource, later);
     merged(&mut known, case([with(head("61"), later)]));
     merged(&mut known, case([with(head("61"), found(exact("41", "7", DerivedPlanLink::Running)))]));
     merged(&mut known, case([with(head("61"), found(exact("41", "7", DerivedPlanLink::Historical)))]));
-    let weaker = DerivedHistoryMatch::Ambiguous { queries: queries(), evidence: vec![receipt("4")] };
+    let weaker =
+        DerivedHistoryMatch::Ambiguous { queries: queries(), omitted_queries: 0, evidence: vec![receipt("4")] };
     merged(&mut known, case([with(head("61"), found(weaker))]));
     let [_, Statement::Supported { statement, support }] = &known.participants.entries[0].statements[..] else {
         panic!("{:?}", known.participants.entries[0].statements)

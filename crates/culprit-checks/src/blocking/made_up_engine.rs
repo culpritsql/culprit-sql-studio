@@ -94,6 +94,10 @@ impl NativeSessionDetails for Details {
     fn last_request(&self) -> Option<(&str, &str)> {
         self.last_request.as_ref().map(|[began, ended]| (began.as_str(), ended.as_str()))
     }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        None
+    }
 }
 
 /// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.

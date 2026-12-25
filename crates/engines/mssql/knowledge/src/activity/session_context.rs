@@ -224,6 +224,10 @@ impl NativeSessionDetails for MssqlSessionContext {
             &self.times;
         Some((last_request_start_without_offset.as_deref()?, last_request_end_without_offset.as_deref()?))
     }
+
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        crate::query_store::matching::history_name(self.request.as_ref()?)
+    }
 }
 
 impl MssqlSessionTimeTokens {

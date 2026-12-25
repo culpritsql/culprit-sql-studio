@@ -1,7 +1,7 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
 use super::ActivitySession;
 use culprit_model::{
-    ActivityKey, ClientName, Counter,
+    ActivityKey, ClientName, Counter, NativeIdentity,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ pub trait NativeSessionDetails: Sized {
     fn last_request(&self) -> Option<(&str, &str)> {
         None
     }
+    /// What the server's query history calls the current statement, if the server said so while it ran.
+    fn history_name(&self) -> Option<NativeIdentity>;
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -123,5 +125,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn last_request(&self) -> Option<(&str, &str)> {
         self.native.as_deref().and_then(Native::last_request)
+    }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        self.native.as_deref().and_then(Native::history_name)
     }
 }

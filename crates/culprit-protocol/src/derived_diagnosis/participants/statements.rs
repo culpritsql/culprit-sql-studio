@@ -3,7 +3,7 @@
 use super::{MAX_NARROWED_STATEMENTS, bounded, redaction::keep_name, resources::close_words};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    activity::{CodeContent, PreviousRequest, RequestCode, RequestPoint},
+    activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
     derived_diagnosis::validation::{leave_long_sql_in_original, valid_receipts, valid_sql_payload},
 };
 use culprit_model::{
@@ -127,6 +127,9 @@ pub struct DerivedStatement {
     /// batch is never shown as the statement's own.
     pub code: Option<RequestCode>,
     pub query_hash: Option<String>,
+    /// What the query history calls it, if the server said so while it ran. It is found there with this name, and
+    /// without one no match is exact.
+    pub history_name: Option<NativeIdentity>,
     /// The object it worked on.
     pub object: Option<String>,
     pub sql: DefinitionPayload,
@@ -138,10 +141,19 @@ pub struct DerivedStatement {
 
 impl DerivedStatement {
     pub fn new(sql: DefinitionPayload) -> Self {
-        Self { identity: None, code: None, query_hash: None, object: None, sql, observed_at: None, history: None }
+        Self {
+            identity: None,
+            code: None,
+            query_hash: None,
+            history_name: None,
+            object: None,
+            sql,
+            observed_at: None,
+            history: None,
+        }
     }
 
-    pub(super) fn from_activity<N, L>(row: &RequestPoint<N, L>, observed_at: &str) -> Self {
+    pub(super) fn from_activity<N: NativeSessionDetails, L>(row: &RequestPoint<N, L>, observed_at: &str) -> Self {
         let (code, sql) = match &row.previous {
             Some(PreviousRequest::Statement { text }) => (None, text),
             Some(PreviousRequest::Code { code }) => (Some(code), &row.statement),
@@ -151,6 +163,7 @@ impl DerivedStatement {
             identity: row.statement_identity.clone().map(DerivedStatementIdentity::Native),
             code: code.cloned(),
             query_hash: row.query_hash.clone(),
+            history_name: row.session_context.history_name(),
             observed_at: Some(observed_at.into()),
             ..Self::new(sql.clone())
         }
@@ -163,8 +176,8 @@ impl DerivedStatement {
 
     fn redact(&mut self, grammar: &GrammarProfile) {
         self.texts_mut().for_each(|text| text.redact_for_grammar(grammar));
-        let Self { identity, code, query_hash, object, sql, observed_at, history } = self;
-        public((identity, code, query_hash, sql, observed_at, history));
+        let Self { identity, code, query_hash, history_name, object, sql, observed_at, history } = self;
+        public((identity, code, query_hash, history_name, sql, observed_at, history));
         keep_name(object, grammar);
     }
 
@@ -180,6 +193,7 @@ impl DerivedStatement {
         self.identity.as_ref().is_none_or(DerivedStatementIdentity::is_valid)
             && self.code.as_ref().is_none_or(|code| code.is_valid() && code.batch().is_none_or(valid_sql_payload))
             && [&self.query_hash, &self.object].into_iter().flatten().all(|value| bounded(value))
+            && self.history_name.as_ref().is_none_or(NativeIdentity::is_valid)
             && valid_sql_payload(&self.sql)
             && self.observed_at.as_deref().is_none_or(super::utc)
             && self.history.as_ref().is_none_or(DerivedHistoryMatch::is_valid)
@@ -227,11 +241,15 @@ pub enum DerivedHistoryMatch {
     /// Several queries fit, and nothing says which one ran.
     Ambiguous {
         queries: Vec<NativeQueryIdentity>,
+        /// How many more there are.
+        omitted_queries: u32,
         evidence: Vec<DiagnosticEvidenceRef>,
     },
     /// These queries have its hash. Which of them ran isn't known.
     Family {
         queries: Vec<NativeQueryIdentity>,
+        /// How many more there are.
+        omitted_queries: u32,
         evidence: Vec<DiagnosticEvidenceRef>,
     },
     Exact {

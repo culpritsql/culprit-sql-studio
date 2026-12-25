@@ -147,6 +147,11 @@ impl ActivitySession for BackendSample {
     fn open_transaction(&self) -> Option<&str> {
         None
     }
+
+    /// The query ID names a statement everywhere, and the row already has it.
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        None
+    }
 }
 
 impl ActivityRow {

@@ -10,7 +10,10 @@ use super::{
     valid_derived_utc as utc,
     validation::{leave_long_sql_in_original, valid_receipts},
 };
-use crate::{ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, UnknownWaitOwner, activity::RequestPoint};
+use crate::{
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, UnknownWaitOwner,
+    activity::{NativeSessionDetails, RequestPoint},
+};
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
     derived_diagnosis::{
@@ -293,7 +296,7 @@ impl DerivedParticipant {
 
     /// A session as its own row shows it. `waited` is `None` if the reading was partial. Only an affected session's
     /// statement is the one that waited. For every other it is what the session ran then, which proves nothing.
-    pub fn from_activity<N, L>(
+    pub fn from_activity<N: NativeSessionDetails, L>(
         row: &RequestPoint<N, L>,
         roles: impl IntoIterator<Item = Role>,
         observed_at: &str,

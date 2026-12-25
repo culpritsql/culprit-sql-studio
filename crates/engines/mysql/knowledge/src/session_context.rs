@@ -139,6 +139,11 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     fn open_transaction(&self) -> Option<&str> {
         None
     }
+
+    /// The digest names a statement everywhere, and the row already has it.
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        None
+    }
 }
 
 fn positive(value: &str) -> bool {

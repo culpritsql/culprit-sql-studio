@@ -122,6 +122,10 @@ impl NativeSessionDetails for SessionNativeContext {
     fn last_request(&self) -> Option<(&str, &str)> {
         ask_the_engine!(self, native => native.last_request())
     }
+
+    fn history_name(&self) -> Option<culprit_model::NativeIdentity> {
+        ask_the_engine!(self, native => native.history_name())
+    }
 }
 
 #[cfg(test)]

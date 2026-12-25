@@ -41,6 +41,8 @@ pub trait ActivitySession {
     fn last_request(&self) -> Option<(&str, &str)> {
         None
     }
+    /// What the server's query history calls the current statement, if the server said so while it ran.
+    fn history_name(&self) -> Option<NativeIdentity>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -310,6 +312,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     fn last_request(&self) -> Option<(&str, &str)> {
         self.as_deref().and_then(S::last_request)
     }
+
+    fn history_name(&self) -> Option<NativeIdentity> {
+        self.as_deref().and_then(S::history_name)
+    }
 }
 
 impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
@@ -408,6 +414,9 @@ mod tests {
         fn open_transaction(&self) -> Option<&str> {
             None
         }
+        fn history_name(&self) -> Option<NativeIdentity> {
+            None
+        }
     }
 
     struct StrictNative(bool);
@@ -425,6 +434,9 @@ mod tests {
         fn open_transaction(&self) -> Option<&str> {
             None
         }
+        fn history_name(&self) -> Option<NativeIdentity> {
+            None
+        }
     }
 
     struct DefaultNative;
@@ -437,6 +449,9 @@ mod tests {
             true
         }
         fn open_transaction(&self) -> Option<&str> {
+            None
+        }
+        fn history_name(&self) -> Option<NativeIdentity> {
             None
         }
     }

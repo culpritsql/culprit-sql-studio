@@ -1,6 +1,7 @@
 //! Stable native definition namespaces and their exact, source-bound statement links.
 //! Availability and sharing policy may change the body, never the identity of a definition.
 
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Result,
     error_detail::CollectionStop,
@@ -136,6 +137,16 @@ impl QueryDefinition {
             && self.context.len() <= 32
             && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= Self::MAX_CONTEXT_VALUE_BYTES)
     }
+}
+
+/// What one read of a query history has of the queries of a database, each with the receipt of its row.
+pub struct RecordedDefinitions<'a> {
+    pub database: &'a str,
+    pub capture: &'a DiagnosticCaptureRef,
+    pub queries: &'a [(&'a QueryDefinition, DiagnosticEvidenceRef)],
+    pub plans: &'a [(&'a PlanDefinition, DiagnosticEvidenceRef)],
+    /// These are all queries that the history had then. Only then a missing one says anything.
+    pub complete: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
