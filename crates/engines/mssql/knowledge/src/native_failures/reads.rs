@@ -1,6 +1,7 @@
 //! Non-flushing Extended Events acquisition for SQL Server `system_health` files and approved Azure SQL Database
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
+use crate::event_files::{self, FILES};
 use crate::native_failures::extended_events::{
     ExtendedEventsFrame, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot,
 };
@@ -70,15 +71,6 @@ fn named_events(columns: &str, files: &str) -> String {
         })
         .join("\n UNION ALL ")
 }
-
-/// The files of the session. SQL Server puts the time of its creation in the name of each file, so the names are in the
-/// order of time. If a server doesn't list them, one pattern stands for all of them: the same events for more work.
-const FILES: &str = r"@log nvarchar(260)=CONVERT(nvarchar(260),SERVERPROPERTY(N'ErrorLogFileName'));
-DECLARE @folder nvarchar(260)=CASE WHEN @P2=N'' THEN LEFT(@log,LEN(@log)-PATINDEX(N'%[\/]%',REVERSE(@log))+1) ELSE @P2 END;
-DECLARE @files TABLE(path nvarchar(260) PRIMARY KEY,bytes bigint);
-BEGIN TRY INSERT @files EXEC sys.sp_executesql N'SELECT /* culprit */ full_filesystem_path,size_in_bytes FROM sys.dm_os_enumerate_filesystem(@folder,@name)',
- N'@folder nvarchar(260),@name nvarchar(260)',@folder,@P3; END TRY BEGIN CATCH END CATCH;
-IF NOT EXISTS(SELECT * FROM @files) INSERT @files VALUES(@P2+@P3,NULL);";
 
 /// Where the newest events begin that fit. It takes the newest file first, and goes back to older ones only while there is
 /// room and time.
@@ -222,8 +214,8 @@ pub struct SystemHealthEventTarget {
 impl SystemHealthEventTarget {
     pub async fn read<R: SqlServerSession>(io: &mut R) -> Result<Self> {
         let rows = io.query(SYSTEM_HEALTH_CONFIGURATION, vec![], 2).await.map_err(source_error)?;
-        let [row] = rows.as_slice() else { return Err(configured_file_unavailable()) };
-        let path_bytes = optional_integer(row, "file_path_bytes")?.ok_or_else(configured_file_unavailable)?;
+        let [row] = rows.as_slice() else { return Err(event_files::unavailable()) };
+        let path_bytes = optional_integer(row, "file_path_bytes")?.ok_or_else(event_files::unavailable)?;
         if path_bytes < 0 {
             return Err(invalid_data());
         }
@@ -246,17 +238,17 @@ impl SystemHealthEventTarget {
         if session_id < 0 || target_id < 0 || text(row, "target_package")? != "package0" {
             return Err(invalid_data());
         }
-        let path_type = optional_text(row, "file_path_type")?.ok_or_else(configured_file_unavailable)?;
+        let path_type = optional_text(row, "file_path_type")?.ok_or_else(event_files::unavailable)?;
         if !matches!(path_type.as_str(), "char" | "varchar" | "nchar" | "nvarchar") {
-            return Err(configured_file_unavailable());
+            return Err(event_files::unavailable());
         }
-        let path = optional_text(row, "file_path")?.ok_or_else(configured_file_unavailable)?;
-        let pattern = configured_pattern(&path)?;
+        let path = optional_text(row, "file_path")?.ok_or_else(event_files::unavailable)?;
+        let pattern = event_files::configured_pattern(&path)?;
         let has_error_reported = integer(row, "has_error_reported")? == 1;
         let has_attention = integer(row, "has_attention")? == 1;
         let has_deadlock_report = integer(row, "has_deadlock_report")? == 1;
         if !(has_error_reported || has_attention || has_deadlock_report) {
-            return Err(configured_file_unavailable());
+            return Err(event_files::unavailable());
         }
         let has_event_predicate = integer(row, "has_event_predicate")? == 1;
         let configuration_fingerprint = digest(
@@ -311,8 +303,7 @@ impl SystemHealthEventTarget {
         io: &mut R,
         most: usize,
     ) -> Result<(Vec<NativeRow>, Option<UnreadLog>)> {
-        let name = self.pattern.rfind(['/', '\\']).map_or(0, |separator| separator + 1);
-        let (folder, name) = self.pattern.split_at(name);
+        let (folder, name) = event_files::folder_and_name(&self.pattern);
         let mut parameters = vec![
             SqlParameter::Integer(most as i64),
             SqlParameter::Text(folder.to_owned()),
@@ -759,32 +750,6 @@ async fn read_edition<R: SqlServerSession>(io: &mut R) -> Result<i64> {
     integer(row, "edition")
 }
 
-fn configured_pattern(path: &str) -> Result<String> {
-    let windows_drive = path.as_bytes().get(0..3).is_some_and(|prefix| {
-        prefix[0].is_ascii_alphabetic() && prefix[1] == b':' && matches!(prefix[2], b'\\' | b'/')
-    });
-    let unix_absolute = path.starts_with('/');
-    let unc_absolute = path.strip_prefix(r"\\").is_some_and(|tail| {
-        let mut parts = tail.split('\\');
-        parts.next().is_some_and(|server| !server.is_empty())
-            && parts.next().is_some_and(|share| !share.is_empty())
-            && parts.next().is_some_and(|file| !file.is_empty())
-    });
-    // A new server has only the name here. SQL Server itself looks for it in its own log folder.
-    let bare_name = !path.contains(['/', '\\', ':']);
-    if !(windows_drive || unix_absolute || unc_absolute || bare_name)
-        || path.chars().any(char::is_control)
-        || path.contains(['*', '?', '#'])
-    {
-        return Err(configured_file_unavailable());
-    }
-    let (stem, extension) = path.rsplit_once('.').ok_or_else(configured_file_unavailable)?;
-    if !extension.eq_ignore_ascii_case("xel") || stem.is_empty() || stem.ends_with(['/', '\\']) {
-        return Err(configured_file_unavailable());
-    }
-    Ok(format!("{stem}_*.{extension}"))
-}
-
 fn source_error(error: ReadError) -> Error {
     let error = error.into_error();
     if error.detail.is_none() {
@@ -792,10 +757,6 @@ fn source_error(error: ReadError) -> Error {
     } else {
         error
     }
-}
-
-fn configured_file_unavailable() -> Error {
-    Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
 }
 
 fn database_session_required() -> Error {
