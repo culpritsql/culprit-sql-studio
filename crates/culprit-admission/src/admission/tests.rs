@@ -558,7 +558,7 @@ async fn time_never_ends_a_read_with_a_login_that_failed() {
     let logins = Arc::new(EqualLogins::default());
     assert_eq!([1, 2].map(|id| confirmed(&logins, id)), [false, false]);
     let owner = SourceAdmission::acquire(root.clone(), saved()).await.unwrap();
-    let record = async || SourceAdmission::unfinished_records(root.clone()).await.unwrap().remove(0).sessions;
+    let record = async || SourceAdmission::unfinished_records(root.clone()).await.unwrap().records.remove(0).sessions;
 
     let journal = owner.started_on(FIRST.into(), saved_start("production"), vec![], logins.clone()).await.unwrap();
     journal.opening().await.unwrap();
