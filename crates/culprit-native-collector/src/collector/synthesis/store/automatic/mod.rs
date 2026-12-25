@@ -124,7 +124,7 @@ impl OutboxDelivery {
                     let limits = files.journal.limits().clone();
                     let retired = files.journal.with_accounted_tx(|tx| {
                         journal::complete(tx, &job, &output)?;
-                        ledger::save(tx, hours, &limits)
+                        ledger::save(tx, hours.into_iter().map(|hour| hour.page).collect(), &limits)
                     });
                     // Hours that can't be saved are missing in the ledger, which says so. They don't stop the queue.
                     let hours_saved = retired.is_ok();

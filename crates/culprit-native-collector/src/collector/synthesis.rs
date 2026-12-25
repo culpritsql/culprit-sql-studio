@@ -7,7 +7,10 @@ use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
-    derived_diagnosis::DerivedDisplayContext, error_detail::DeliveryProblem, ledger::HourPage, time::canonical_time,
+    derived_diagnosis::DerivedDisplayContext,
+    error_detail::DeliveryProblem,
+    ledger::{AnalyzedHour, HourPage},
+    time::canonical_time,
 };
 use culprit_protocol::{DiagnosticCaptureRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES};
 mod automatic;
@@ -27,8 +30,8 @@ pub trait Synthesizer: Send + Sync {
 
 pub struct Synthesis {
     pub diagnosis: DerivedDiagnosis,
-    /// For later hours to be compared with. Empty if the original isn't a closed interval of recorded statements.
-    pub hours: Vec<HourPage>,
+    /// Empty if the original isn't a closed interval of recorded statements.
+    pub hours: Vec<AnalyzedHour>,
 }
 
 /// Of an original that says nothing about an hour.

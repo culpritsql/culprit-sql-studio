@@ -6,6 +6,7 @@ use crate::{
     t,
     workload::{
         family::{StatementId, WorkExtent},
+        heavy::RecordedHour,
         share::WorkMeasure,
     },
 };
@@ -320,6 +321,13 @@ impl HourPage {
                 !queries.is_empty() && queries.values().all(|&own| calls.is_some_and(|all| (0.0..=all).contains(&own)))
             })
     }
+}
+
+/// What the analysis of one original says about an hour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnalyzedHour {
+    pub page: HourPage,
+    pub recorded: RecordedHour,
 }
 
 /// What one source read about one day. It's made from the pages of its hours and stays when those are gone.

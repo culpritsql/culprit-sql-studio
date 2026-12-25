@@ -11,8 +11,11 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
-    Digest, Environment, UtcInstant, analysis_provenance::AnalysisOrigin, ledger::HourPage, locate_error,
-    workload::family::RecordedInterval,
+    Digest, Environment, UtcInstant,
+    analysis_provenance::AnalysisOrigin,
+    ledger::{AnalyzedHour, HourPage},
+    locate_error,
+    workload::{family::RecordedInterval, heavy::RecordedHour},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -121,7 +124,7 @@ pub(super) struct CheckedPopulation<'a> {
     pub population: &'a CollectedQueryPopulation,
     pub query_inputs: &'a [CollectedQueryInput],
     pub limitations: &'a [CollectedAnalysisLimitation],
-    pub hour: Option<&'a HourPage>,
+    pub hour: Option<&'a AnalyzedHour>,
 }
 
 pub(super) fn analyze_history<'policy>(
@@ -191,10 +194,10 @@ fn finish_population(
     let PreparedPopulation { population, totals, query_inputs, mut workload, partial, limitations: observations } =
         prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
-    let hour = hour_of(capture, &population, workload.as_ref())?;
+    let mut hour = hour_of(capture, &population, workload.as_ref())?;
     let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
-    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &hour, policy.earlier) {
-        ledger::compare(ranked, hour, earlier)?;
+    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &mut hour, policy.earlier) {
+        hour.recorded.heavy = ledger::compare(ranked, &hour.page, earlier)?;
     }
     let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
@@ -230,7 +233,7 @@ fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
     workload: Option<&Workload>,
-) -> Result<Option<HourPage>> {
+) -> Result<Option<AnalyzedHour>> {
     let Some(ranked) = workload.and_then(|workload| workload.contributors.as_ref()) else { return Ok(None) };
     let source = capture.source();
     let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
@@ -240,7 +243,10 @@ fn hour_of(
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };
-    ledger::page_of(read, ranked)
+    let Some(page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    let Some(hour) = page.hour.start() else { return Ok(None) };
+    let recorded = RecordedHour { history: population.clone(), hour, heavy: Vec::new() };
+    Ok(Some(AnalyzedHour { page, recorded }))
 }
 
 fn snapshot(

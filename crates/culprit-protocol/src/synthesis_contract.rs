@@ -113,7 +113,7 @@ use crate::derived_diagnosis::{
 use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue, DerivedOutputGap, EvidenceUse};
 use culprit_model::reports::jobs::NativeJobIdentity;
-use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck, ledger::HourPage};
+use culprit_model::{CheckAssessment, CheckId, finding::LockedCheck, ledger::AnalyzedHour};
 
 /// One assessed population, including the unavailability facts behind its locked checks.
 /// The scope and catalog indexes refer to the caller's authenticated original order.
@@ -150,8 +150,9 @@ pub struct ProjectedEvidence<P: SynthesisProjection> {
     pub incidents: Option<Vec<DerivedIncident<P::Session, P::Cached>>>,
     pub findings: ProjectedFindings<DerivedFinding<P::Finding>>,
     pub changes: Vec<DerivedChange<P::JobIdentity>>,
-    /// The numbers of closed hours, for later ones to be compared with. They're no part of the diagnosis itself.
-    pub hours: Vec<HourPage>,
+    /// What is known of closed hours, for later ones to be compared with and for the incidents of their statements. It's
+    /// no part of the diagnosis itself.
+    pub hours: Vec<AnalyzedHour>,
 }
 
 /// A native interpretation supplies its concrete records. Synthesis owns the header,

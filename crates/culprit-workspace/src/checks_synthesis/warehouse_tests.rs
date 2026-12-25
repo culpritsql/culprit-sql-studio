@@ -10,7 +10,7 @@ use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     events::EventSource,
-    ledger::{HourPage, LedgerMeasure, UtcHour},
+    ledger::{AnalyzedHour, HourPage, LedgerMeasure, UtcHour},
     time::canonical_time,
     workload::share::{EarlierHours, HourCompared, WorkMeasure},
 };
@@ -269,7 +269,7 @@ async fn an_analyzed_hour_comes_with_its_statements() {
     let capture = ReadOnlyFixture::capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", QUERY_FAMILIES).await;
     let original = capture.verified_original().unwrap();
     let hours = policy(false).replay(&[&original], RECORDED_AT, &display(), vec![], None).unwrap().hours;
-    let [hour] = &hours[..] else { panic!("one interval") };
+    let [AnalyzedHour { page: hour, .. }] = &hours[..] else { panic!("one interval") };
     assert_eq!(
         (&hour.scope, &hour.source),
         (&original.source().target.telemetry_id().unwrap(), &original.source().source)
@@ -301,8 +301,10 @@ async fn a_finding_says_how_much_the_hours_before_had() {
     };
     let (unasked, hours) = replay(None);
     assert_eq!(unasked, None);
-    let before: Vec<_> =
-        (1..=3).map(|before| HourPage { hour: hours[0].hour.earlier(before), ..hours[0].clone() }).collect();
+    let before: Vec<_> = {
+        let page = &hours[0].page;
+        (1..=3).map(|before| HourPage { hour: page.hour.earlier(before), ..page.clone() }).collect()
+    };
     let (earlier, same) = replay(Some(&before));
     let expected = EarlierHours { compared: HourCompared::Usual, hours: 24, read: 3, highest: 5_000.0 };
     assert_eq!((earlier, same), (Some(expected), hours));

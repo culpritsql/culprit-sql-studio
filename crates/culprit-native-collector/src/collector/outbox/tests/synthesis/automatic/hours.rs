@@ -5,8 +5,9 @@ use culprit_checks::ledger::{HoursBefore, Ledger};
 use culprit_model::{
     Digest, UtcInstant,
     cause::CauseSubject,
-    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour},
-    workload::{family::WorkExtent, share::WorkMeasure},
+    derived_diagnosis::CollectedQueryPopulation,
+    ledger::{AnalyzedHour, Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, NotRead, Reading, UtcHour},
+    workload::{family::WorkExtent, heavy::RecordedHour, share::WorkMeasure},
 };
 use std::collections::BTreeMap;
 
@@ -52,7 +53,13 @@ impl Synthesizer for HourAnalysis {
             left_out: BTreeMap::new(),
             matching_calls: BTreeMap::new(),
         };
-        Ok(Synthesis { hours: vec![page], ..self.queue.synthesize(input)? })
+        let recorded = RecordedHour {
+            history: CollectedQueryPopulation::Unpartitioned,
+            hour: page.hour.start().unwrap(),
+            heavy: vec![],
+        };
+        let hour = AnalyzedHour { page, recorded };
+        Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
     }
 }
 

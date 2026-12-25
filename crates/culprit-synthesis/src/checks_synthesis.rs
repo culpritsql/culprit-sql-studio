@@ -8,7 +8,7 @@ use culprit_model::{
         valid_derived_label,
     },
     error_detail::DeliveryProblem,
-    ledger::HourPage,
+    ledger::AnalyzedHour,
     locate_error,
     time::canonical_time,
 };
@@ -28,7 +28,7 @@ pub type SynthesisOutput<P> = DerivedDiagnosis<
 /// The diagnosis, and what a later one has to know of these originals.
 pub struct Replayed<P: SynthesisProjection> {
     pub diagnosis: SynthesisOutput<P>,
-    pub hours: Vec<HourPage>,
+    pub hours: Vec<AnalyzedHour>,
 }
 
 pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {

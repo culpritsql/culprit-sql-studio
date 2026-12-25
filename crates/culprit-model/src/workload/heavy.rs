@@ -3,10 +3,22 @@ use super::{
     family::{MAX_FAMILY_MEMBERS, StatementId},
     share::{EarlierHours, HourCompared, WorkMeasure},
 };
-use crate::{NativeQueryIdentity, Unit, UtcInstant, ledger::TextRules};
+use crate::{NativeQueryIdentity, Unit, UtcInstant, derived_diagnosis::CollectedQueryPopulation, ledger::TextRules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
+
+/// What the analysis of a capture says about the statements of its hour. The collector keeps it until the incidents of the
+/// statements are up to date.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedHour {
+    pub history: CollectedQueryPopulation,
+    /// When the hour started.
+    pub hour: UtcInstant,
+    /// The statements that needed a large part of it, also if that is normal for them.
+    pub heavy: Vec<HeavyStatement>,
+}
 
 /// What one statement did in one hour, as far as it was a large part of all work.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]

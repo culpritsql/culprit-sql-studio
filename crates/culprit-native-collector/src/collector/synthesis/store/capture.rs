@@ -11,7 +11,7 @@ use crate::collector::{
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::ledger::HourPage;
+use culprit_model::ledger::AnalyzedHour;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
@@ -139,7 +139,7 @@ impl Files {
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
-    ) -> Result<(DiagnosticCaptureRef, Vec<HourPage>)> {
+    ) -> Result<(DiagnosticCaptureRef, Vec<AnalyzedHour>)> {
         if registration.is_some_and(|identity| !identity.matches(&synthesizer.analyzer(), synthesizer.rules_version()))
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
