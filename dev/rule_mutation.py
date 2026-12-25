@@ -48,10 +48,10 @@ LEFT_OUT = {
     "It describes or decodes data, and decides nothing about it.": (
         "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive"),
     "It decides how to talk to a server or a file, not what the answer means.": (
-        "crates/engines/*/provider", "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud",
-        "crates/culprit-driver-stream", "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-pgwire-host",
-        "crates/culprit-process", "crates/culprit-read", "crates/culprit-warehouse", "crates/notify/*",
-        "crates/recovery/*", "crates/telemetry/*"),
+        "crates/engines/*/provider", "crates/engines/*/host", "crates/culprit-provider-contract",
+        "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud", "crates/culprit-driver-stream",
+        "crates/culprit-http", "crates/culprit-pgwire*", "crates/culprit-process", "crates/culprit-read",
+        "crates/culprit-warehouse", "crates/notify/*", "crates/recovery/*", "crates/telemetry/*"),
     "It decides when to collect and what to run, not what a finding says.": (
         "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
     "It is generated and only joins what the engines say. `--answers` silences each of these answers.": (
