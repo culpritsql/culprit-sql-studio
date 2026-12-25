@@ -47,7 +47,7 @@ fn ids_that_are_too_small_alone_are_one_heavy_statement() {
     let queries: Vec<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
     assert_eq!(queries, ["small", "large"]);
     assert_eq!(finding.facts.recorded_statement.as_ref().unwrap().statement.members.len(), 2);
-    for said in ["1,500 times", "46.7 ms", "7%", "2 IDs", "the procedure that has it"] {
+    for said in ["1.5K times", "47 ms", "7%", "2 IDs", "the procedure that has it"] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
     }
 }

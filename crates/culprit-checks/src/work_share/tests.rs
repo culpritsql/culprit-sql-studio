@@ -30,8 +30,8 @@ fn a_statement_with_nearly_all_lock_waits_is_named_with_how_little_time_it_is() 
     let findings = found(locks());
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
     assert_eq!((finding.id.as_str(), finding.severity), ("work-share:update", Severity::Low));
-    assert!(finding.title.contains("97.9% of all recorded lock waits (4.8 s of 5 s)"), "{}", finding.title);
-    for said in ["1,014 times", "4.78 ms for each run", "6 s, 0.5% of all recorded run time"] {
+    assert!(finding.title.contains("98% of all recorded lock waits (4.8 s of 5.0 s)"), "{}", finding.title);
+    for said in ["1.0K times", "4.8 ms for each run", "6.0 s, <1% of all recorded run time"] {
         assert!(finding.summary.contains(said), "{said}: {}", finding.summary);
     }
     assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
@@ -63,9 +63,9 @@ fn every_share_of_one_statement_is_in_one_finding() {
         .recorded_elsewhere(&work(100.0, 40_000.0, 10_000.0));
     let findings = found(both);
     let [finding] = findings.as_slice() else { panic!("{findings:#?}") };
-    assert!(finding.title.contains("83.3% of all recorded lock waits"), "{}", finding.title);
+    assert!(finding.title.contains("83% of all recorded lock waits"), "{}", finding.title);
     assert!(
-        finding.summary.contains("It also has 60% of all recorded run time (1 min of 1.7 min)"),
+        finding.summary.contains("It also has 60% of all recorded run time (1 min of 2 min)"),
         "{}",
         finding.summary
     );
@@ -128,7 +128,7 @@ fn a_finding_says_whether_so_much_is_normal_for_the_statement() {
             HourCompared::Usual,
             23,
             8_000.0,
-            "isn't far more than before: in the 24 hours before, it had up to 8 s in one hour",
+            "isn't far more than before: in the 24 hours before, it had up to 8.0 s in one hour",
         ),
         (HourCompared::TooFewHours, 2, 0.0, "Culprit read only 2 of the 24 hours before"),
     ] {
@@ -165,7 +165,7 @@ fn equal_counts_are_told_as_counts_and_not_as_a_proof() {
         statement.members[0].object = Some("app.expand".into());
     });
     let said = "In each of the last 7 hours that can be compared, query 41 (app.expand) ran as often as \
-                query 42 and query 43 together, at least 3,187 times an hour.";
+                query 42 and query 43 together, at least 3.2K times an hour.";
     assert!(summary.contains(said), "{summary}");
     let summary = told(&[("42", run(9_391.0))], |_| ());
     assert!(summary.contains("query 41 ran as often as query 42, at least"), "{summary}");
