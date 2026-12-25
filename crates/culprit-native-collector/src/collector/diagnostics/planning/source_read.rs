@@ -23,7 +23,7 @@ pub(in crate::collector::diagnostics) fn qualify(
         &serde_json::to_vec(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
-    rebuild_revisions(input, update)?;
+    let mut refused = rebuild_revisions(input, update)?;
     let refusal = |(question, error): &(SourceReadQuestion, Error)| DiagnosisRefusal::Question {
         question: match (recipe_of(assignment, *question), question.policy().source.selector()) {
             (Some(recipe), _) => recipe.id.clone(),
@@ -31,7 +31,8 @@ pub(in crate::collector::diagnostics) fn qualify(
         },
         rule: rule_of(error),
     };
-    Ok(failed.iter().map(refusal).collect())
+    refused.extend(failed.iter().map(refusal));
+    Ok(refused)
 }
 
 /// Every question about every incident, and those that failed. A question can only add itself to an incident, so

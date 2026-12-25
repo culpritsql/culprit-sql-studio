@@ -2803,6 +2803,9 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
 - The name of a question, for example `mssql.current-execution-profile`: the collector couldn't plan this follow-up for
   an incident of the sample. Everything else in the sample is diagnosed, the incident keeps the answers that it has, and
   its other questions are asked. The event names the broken rule in `rule`.
+- `incident-not-planned`: the collector couldn't plan the next step of one incident. It keeps what was found, its history
+  says why the follow-up is missing, and the next poll plans it anew. Everything else in the sample is diagnosed. The
+  event names the incident in `incident` and the broken rule in `rule`.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a

@@ -277,6 +277,19 @@ fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
 }
 
 #[test]
+fn a_question_that_culprit_could_not_plan_names_the_rule() {
+    let sentence = |rule: Option<&str>| {
+        issue_message(&DiagnosticAnalysisIssue::NotPlanned { rule: rule.map(str::to_owned) }).render()
+    };
+    assert_eq!(
+        sentence(Some("fixture.rule")),
+        "Culprit could not plan this follow-up because of an error of its own (rule fixture.rule). It tries again at \
+         the next poll."
+    );
+    assert!(sentence(None).contains("(rule unknown)"));
+}
+
+#[test]
 fn a_question_that_the_server_refuses_says_why() {
     let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
     let sentence = issue_message(&DiagnosticAnalysisIssue::Refused { refusal }).render();

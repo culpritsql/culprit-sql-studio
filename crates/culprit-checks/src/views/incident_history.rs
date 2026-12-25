@@ -406,6 +406,9 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
             MissingIdentity::Holder => "identity-holder",
         },
         DiagnosticAnalysisIssue::Refused { refusal } => return refusal.message(),
+        DiagnosticAnalysisIssue::NotPlanned { rule } => {
+            return message!("view.incident_history.not_planned", rule = rule.as_deref().unwrap_or("unknown"));
+        }
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {

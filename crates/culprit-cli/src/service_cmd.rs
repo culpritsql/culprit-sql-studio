@@ -420,8 +420,13 @@ impl ServiceReporter for Reporter<'_> {
             let mut event = serde_json::json!({
                 "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
             });
-            if let (DiagnosisRefusal::Question { .. }, Some(rule)) = (refusal, refusal.rule()) {
+            if let (DiagnosisRefusal::Question { .. } | DiagnosisRefusal::Incident { .. }, Some(rule)) =
+                (refusal, refusal.rule())
+            {
                 event["rule"] = rule.into();
+            }
+            if let DiagnosisRefusal::Incident { incident, .. } = refusal {
+                event["incident"] = incident.as_str().into();
             }
             return self.out.event(event);
         }
@@ -441,6 +446,12 @@ impl ServiceReporter for Reporter<'_> {
                 "outbox.diagnosis_refused_question",
                 connection = connection,
                 question = question,
+                rule = refusal.rule().unwrap_or("unknown")
+            ),
+            DiagnosisRefusal::Incident { incident, .. } => culprit_model::t!(
+                "outbox.diagnosis_refused_incident",
+                connection = connection,
+                incident = incident,
                 rule = refusal.rule().unwrap_or("unknown")
             ),
         });
@@ -1032,6 +1043,20 @@ mod tests {
         });
         expected[0]["rule"] = "source.rs:7".into();
         assert_eq!(read_events(output), expected);
+    }
+
+    #[test]
+    fn an_incident_without_its_next_step_is_named_with_the_rule() {
+        use super::*;
+        let refusal = DiagnosisRefusal::Incident { incident: "blocking-1".into(), rule: Some("source.rs:7".into()) };
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &refusal, 2).unwrap();
+        let expected = serde_json::json!({
+            "kind":"diagnosis-refused","connection":"orders","reason":"incident-not-planned","samples":2,
+            "rule":"source.rs:7","incident":"blocking-1"
+        });
+        assert_eq!(read_events(output), [expected]);
     }
 
     #[test]

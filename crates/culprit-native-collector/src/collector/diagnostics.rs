@@ -327,7 +327,7 @@ async fn analyze_known(
     let assignment = policies.assignment(input)?;
     Ok(Some(analyzed.and_then(|mut diagnosis| {
         diagnosis.refusals.extend(planning::qualify_questions(input, assignment, &mut diagnosis.update)?);
-        planning::settle_original_observations(input, &mut diagnosis.update)?;
+        diagnosis.refusals.extend(planning::settle_original_observations(input, &mut diagnosis.update)?);
         Ok(diagnosis)
     })))
 }

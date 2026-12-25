@@ -855,6 +855,7 @@
   "view.incident_history.next.analyzed": "Inspect the retained analysis and original evidence. Any current action needs its own qualified context.",
   "view.incident_history.next.incomplete": "Inspect the retained originals and recorded reason. Unfinished analysis remains unresolved until qualified evidence answers it.",
   "view.incident_history.next.recorded": "Review the recorded event and the result of each follow-up read listed here. A recorded event alone does not show what caused it.",
+  "view.incident_history.not_planned": "Culprit could not plan this follow-up because of an error of its own (rule {rule}). It tries again at the next poll.",
   "view.incident_history.phase": "{lifecycle, select, active {Observed active in this revision.} uncertain {Native continuity or recovery is uncertain.} resolved {Qualified recovery was recorded.} other {Lifecycle is unavailable.}} {analysis, select, pending {Analysis was pending.} deferred {Analysis was deferred.} collecting {Evidence collection was in progress.} partial {Analysis had partial evidence.} analyzed {A typed analysis was retained.} recorded {The event was recorded and needs no further analysis of its own.} unresolved {Analysis remained unresolved.} other {Analysis status is unavailable.}}",
   "view.incident_history.revision": "{condition} · revision {revision}",
   "view.incident_history.selected_scope": "Selected immutable history, independent of the current database scan",

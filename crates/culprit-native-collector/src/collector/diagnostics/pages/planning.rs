@@ -17,13 +17,12 @@ pub(in crate::collector::diagnostics) fn qualify(
 ) -> Option<Result<BTreeSet<DiagnosisRefusal>>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext(_) => Some(
-            qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update)
-                .map(|()| BTreeSet::new()),
-        ),
-        RetainedRoute::PairedActivity(_) => Some(
-            qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update).map(|()| BTreeSet::new()),
-        ),
+        RetainedRoute::AttachContext(_) => {
+            Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
+        }
+        RetainedRoute::PairedActivity(_) => {
+            Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
+        }
         RetainedRoute::VerifyParents => None,
     }
 }
@@ -33,9 +32,9 @@ fn qualify_writer_question(
     assignment: &DiagnosticAssignment,
     recipes: &[RecipeDescriptor],
     update: &mut DiagnosticUpdate,
-) -> Result<()> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
     let Some(result) = input.source.focused_page_wait() else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     if !input.rows.iter().any(|row| {
         row.row
@@ -44,7 +43,7 @@ fn qualify_writer_question(
             .and_then(|row| row.body.page_wait())
             .is_some_and(|page| PageWaitWriterFocus::eligibility(&input.source, page, &result.focus).is_ok())
     }) {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
@@ -71,7 +70,7 @@ fn qualify_task_questions(
     assignment: &DiagnosticAssignment,
     recipes: &[RecipeDescriptor],
     update: &mut DiagnosticUpdate,
-) -> Result<()> {
+) -> Result<BTreeSet<DiagnosisRefusal>> {
     let recipe = recipes.iter().find(|recipe| {
         recipe.purpose == RecipePurpose::Investigation
             && recipe.selector == RecipeSelector::from(PageInvestigation::Holders)

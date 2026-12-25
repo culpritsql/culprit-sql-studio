@@ -427,6 +427,10 @@ pub enum DiagnosticAnalysisIssue {
     Queued,
     /// The polls take so much of the time that the follow-up never fits between two of them.
     NoGapBetweenPolls,
+    /// Planning the question broke a rule of the analysis, which is a fault in Culprit. The next poll plans it anew.
+    NotPlanned {
+        rule: Option<String>,
+    },
     CostUnqualified,
     PolicyChanged,
     MissingNativeIdentity {

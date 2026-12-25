@@ -33,7 +33,9 @@ pub fn qualify_questions(
 }
 
 pub fn settle_original_observations(input: &DiagnosticInput, update: &mut DiagnosticUpdate) -> Result<()> {
-    planning::settle_original_observations(input, update)
+    let refused = planning::settle_original_observations(input, update)?;
+    assert!(refused.is_empty(), "an incident couldn't be settled: {refused:?}");
+    Ok(())
 }
 
 pub async fn resolve_evidence(

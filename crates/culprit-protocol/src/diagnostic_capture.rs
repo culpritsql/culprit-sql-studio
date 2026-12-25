@@ -221,6 +221,8 @@ pub enum DiagnosisRefusal {
     Content { rule: Option<String> },
     /// One follow-up question couldn't be planned. The incidents keep their answers, and the other questions are asked.
     Question { question: String, rule: Option<String> },
+    /// The next step of one incident couldn't be planned. It keeps what was found, and the other incidents go on.
+    Incident { incident: String, rule: Option<String> },
 }
 
 impl DiagnosisRefusal {
@@ -231,13 +233,14 @@ impl DiagnosisRefusal {
             Self::HistoryMissing => "history-missing",
             Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
             Self::Question { question, .. } => question,
+            Self::Incident { .. } => "incident-not-planned",
         }
     }
 
-    /// The rule that the content or the question broke.
+    /// The rule that the content, the question or the incident broke.
     pub fn rule(&self) -> Option<&str> {
         match self {
-            Self::Content { rule } | Self::Question { rule, .. } => rule.as_deref(),
+            Self::Content { rule } | Self::Question { rule, .. } | Self::Incident { rule, .. } => rule.as_deref(),
             Self::ClockWentBack | Self::HistoryMissing => None,
         }
     }

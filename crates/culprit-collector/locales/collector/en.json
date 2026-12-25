@@ -117,6 +117,7 @@
   "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
   "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
   "outbox.diagnosis_refused_history": "Earlier history of {connection} is missing or damaged in the archive. Incidents that need it become uncertain, and later samples are diagnosed without it.",
+  "outbox.diagnosis_refused_incident": "The next step for the incident {incident} of {connection} could not be planned (rule {rule}). The incident keeps what was found, the other incidents go on, and the next poll plans the step again.",
   "outbox.diagnosis_refused_question": "The follow-up question {question} about an incident of {connection} could not be planned (rule {rule}). The incident keeps the answers it has, and its other questions are asked.",
   "outbox.evidence_unusable": "A sample of {connection} can't be used (capture {observation}). Questions about it aren't asked, and diagnoses are made without it. {reason}",
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
