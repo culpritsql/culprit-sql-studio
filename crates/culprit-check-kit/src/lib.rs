@@ -29,6 +29,7 @@ pub mod connection_churn;
 pub mod counter_period;
 pub mod engine_policy;
 pub mod evidence;
+pub mod incident_limit;
 pub mod index_definition;
 pub mod index_filter;
 pub mod index_findings;
