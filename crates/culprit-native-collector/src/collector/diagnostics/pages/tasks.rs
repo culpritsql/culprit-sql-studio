@@ -12,7 +12,7 @@ pub(crate) async fn resolve_original_activity(
     reference: &DiagnosticCaptureRef,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<Option<Box<DiagnosticInput>>> {
+) -> Judged<Option<Box<DiagnosticInput>>> {
     if cancellation.is_cancelled() {
         return Ok(None);
     }
@@ -23,10 +23,11 @@ pub(crate) async fn resolve_original_activity(
                 culprit_model::ErrorCode::NotFound,
                 culprit_model::message!("collection.invalid_source")
             ))
-            .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+            .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture))
+            .into());
         };
         if outbox.recovery_store_id() != Some(recovery.id()) {
-            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()).into());
         }
         let whole = EvidenceRead { operation: "read-activity", connection, capture: &reference.capture, row: None };
         outbox.known_unusable(whole)?;
@@ -54,7 +55,7 @@ pub(crate) async fn resolve_original_activity(
     if original.parent != *reference
         || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
     {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     Ok(Some(original))
 }

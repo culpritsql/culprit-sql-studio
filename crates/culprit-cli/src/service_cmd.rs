@@ -468,9 +468,8 @@ impl ServiceReporter for Reporter<'_> {
             let mut event = serde_json::json!({
                 "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
             });
-            if let (DiagnosisRefusal::Question { .. } | DiagnosisRefusal::Incident { .. }, Some(rule)) =
-                (refusal, refusal.rule())
-            {
+            // A broken rule of the content is the reason itself.
+            if let Some(rule) = refusal.rule().filter(|rule| *rule != refusal.reason()) {
                 event["rule"] = rule.into();
             }
             if let DiagnosisRefusal::Incident { incident, .. } = refusal {
@@ -487,6 +486,11 @@ impl ServiceReporter for Reporter<'_> {
             DiagnosisRefusal::Content { .. } => {
                 culprit_model::t!("outbox.diagnosis_refused_content", connection = connection, rule = refusal.reason())
             }
+            DiagnosisRefusal::Answer { .. } => culprit_model::t!(
+                "outbox.diagnosis_refused_answer",
+                connection = connection,
+                rule = refusal.rule().unwrap_or("unknown")
+            ),
             DiagnosisRefusal::HistoryMissing => {
                 culprit_model::t!("outbox.diagnosis_refused_history", connection = connection)
             }
@@ -1129,6 +1133,27 @@ mod tests {
             serde_json::json!({"kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":samples})
         });
         expected[0]["rule"] = "source.rs:7".into();
+        assert_eq!(read_events(output), expected);
+    }
+
+    #[test]
+    fn a_dropped_answer_is_named_with_the_rule_and_broken_content_names_it_once() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let rule = || Some("source.rs:7".to_owned());
+        for refusal in [DiagnosisRefusal::Answer { rule: rule() }, DiagnosisRefusal::Content { rule: rule() }] {
+            Reporter::new(&out).diagnosis_refused("orders", &refusal, 1).unwrap();
+        }
+        let expected = [
+            serde_json::json!({
+                "kind":"diagnosis-refused","connection":"orders","reason":"answer-does-not-fit","samples":1,
+                "rule":"source.rs:7"
+            }),
+            serde_json::json!({
+                "kind":"diagnosis-refused","connection":"orders","reason":"source.rs:7","samples":1
+            }),
+        ];
         assert_eq!(read_events(output), expected);
     }
 

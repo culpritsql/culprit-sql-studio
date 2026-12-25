@@ -105,6 +105,9 @@ pub(crate) struct CaptureStore {
     /// Every question that a test wants to queue breaks a rule.
     #[cfg(test)]
     pub(crate) refuses_questions: bool,
+    /// No answer fits the record that its question was about.
+    #[cfg(test)]
+    pub(crate) refuses_answers: bool,
 }
 
 pub(crate) struct Files {
@@ -275,6 +278,8 @@ impl Files {
                 planted: None,
                 #[cfg(test)]
                 refuses_questions: false,
+                #[cfg(test)]
+                refuses_answers: false,
             },
             extensions,
             _owner: owner,
@@ -306,6 +311,8 @@ impl Files {
                 planted: None,
                 #[cfg(test)]
                 refuses_questions: false,
+                #[cfg(test)]
+                refuses_answers: false,
             },
             extensions,
             _owner: owner,

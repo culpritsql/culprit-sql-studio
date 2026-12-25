@@ -11,19 +11,19 @@ pub(super) async fn verify_parents(
     capture: &culprit_core::telemetry::CollectionDescription,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<bool> {
+) -> Judged<bool> {
     let (page, parent) = match capture {
         capture if let Some(focus) = capture.page_wait_writer_focus() => {
             (&focus.page, &focus.waiter.participant.parent)
         }
         capture if let Some(focus) = capture.page_task_holder_focus() => (&focus.page, &focus.participant.parent),
-        _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+        _ => return Err(rule_broken!(DeliveryProblem::Integrity.error())),
     };
     let Some((source, row)) = resolve_evidence(outbox, connection, page, recovery, cancellation).await? else {
         return Ok(false);
     };
     let Some(point) = row.record.operational().and_then(|row| row.body.page_wait()) else {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     };
     let Some(original) =
         tasks::resolve_original_activity(outbox, connection, &parent.capture_ref(), recovery, cancellation).await?
@@ -41,7 +41,7 @@ pub(super) async fn verify_parents(
         _ => false,
     };
     if !matches {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     Ok(true)
 }

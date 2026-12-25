@@ -110,6 +110,29 @@ async fn an_answer_that_its_incident_refuses_is_lost_alone() {
     }
 }
 
+#[tokio::test]
+async fn an_answer_about_another_record_ends_its_question_and_its_incident_says_so() {
+    let mut runtime = Runtime::new().await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let answered = runtime.execute(&job).await;
+    runtime.finish(answered.outcome).await;
+    runtime.fixture.refuse_answers().await;
+    let (policies, cancellation) = (runtime.policies(), CancellationToken::new());
+    for analyzed in [1, 0] {
+        let outbox = &mut runtime.fixture.outbox;
+        assert_eq!(analyze_pending(outbox, &policies, &cancellation, 9, None).await.unwrap(), analyzed);
+    }
+    assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    let lost = DiagnosisRefusal::Answer { rule: Some("diagnostic.answer.planted".into()) };
+    let counted = runtime.fixture.outbox.delivery().newest_refusals();
+    assert_eq!(counted.into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>(), [lost]);
+    let read = runtime.native_calls();
+    runtime.reconcile().await;
+    runtime.follow_read().await;
+    assert_eq!(runtime.native_calls(), read, "nobody asks it again");
+}
+
 /// A provider that mixes up what it returns can't be believed about the end of its read either.
 #[tokio::test]
 async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {

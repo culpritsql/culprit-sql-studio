@@ -16,10 +16,10 @@ pub(super) async fn parents(
     input: &DiagnosticInput,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<Option<Box<OriginalBasis>>> {
-    let intent = input.investigation_intent()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+) -> Judged<Option<Box<OriginalBasis>>> {
+    let intent = input.investigation_intent()?.ok_or_else(|| rule_broken!(DeliveryProblem::Integrity.error()))?;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     };
     for reference in intent.focus.references() {
         if resolve_evidence(outbox, &input.connection, reference, recovery, cancellation).await?.is_none() {
@@ -29,7 +29,7 @@ pub(super) async fn parents(
     let (source, row) = outbox.diagnostic_evidence(&focus.basis).await?;
     let original = Box::new(OriginalBasis { source, row });
     if !intent.matches_parent_record(&original.source, &original.row) {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     let Some(prerequisite) = focus.prerequisite.observation() else {
         return Ok(Some(original));
@@ -38,7 +38,7 @@ pub(super) async fn parents(
     if let Some(participant) = focus
         .prerequisite
         .activity_participant(&context.source)
-        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
+        .map_err(|_| rule_broken!(DeliveryProblem::Integrity.error()))?
         && !verify_focus_parent(outbox, &input.connection, participant, recovery, cancellation).await?
     {
         return Ok(None);
@@ -46,7 +46,7 @@ pub(super) async fn parents(
     if context.parent != prerequisite.capture_ref()
         || !focus.matches_prerequisite_input(&original.source, &original.row, &context.source, &context.original_rows())
     {
-        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        return Err(rule_broken!(DeliveryProblem::Integrity.error()));
     }
     Ok(Some(original))
 }

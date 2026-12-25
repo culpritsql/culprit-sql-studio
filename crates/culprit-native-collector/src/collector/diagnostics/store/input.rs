@@ -393,6 +393,15 @@ impl CaptureStore {
         Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
     }
 
+    /// What an answer finds if its record is another one by now.
+    #[cfg(test)]
+    pub(in crate::collector::diagnostics) fn planted_answer(&self) -> Judged<()> {
+        if self.refuses_answers {
+            return Err(Rejected::Rule(locate_error!(integrity(), "diagnostic.answer.planted")));
+        }
+        Ok(())
+    }
+
     pub(crate) fn verify_focus_parent(&mut self, focus: &ActivityRequestFocus) -> Judged<()> {
         let (source, row) = self.diagnostic_reference_for(&focus.parent, ReferenceUse::ActivityAuthority)?;
         let TelemetryRecord::Activity(original) = &row.record else {

@@ -4,7 +4,7 @@ pub(super) use planning::qualify;
 mod tasks;
 mod writers;
 
-pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext<'_>) -> Result<FollowUp> {
+pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext<'_>) -> Judged<FollowUp> {
     let FollowUpContext { outbox, input, policies, recovery, cancellation } = context;
     let parent;
     let activity = match route {

@@ -627,6 +627,17 @@ impl Harness {
         self.outbox.files.run(plant).await.unwrap();
     }
 
+    /// From now on, no answer fits the record that its question was about.
+    pub(in crate::collector::fleet::investigations) async fn refuse_answers(&mut self) {
+        let plant = || {
+            |files: &mut crate::collector::outbox::Files| {
+                files.refuses_answers = true;
+                Ok(())
+            }
+        };
+        self.outbox.files.run(plant).await.unwrap();
+    }
+
     pub(in crate::collector::fleet::investigations) async fn new(rows: usize) -> Self {
         Self::with_recovery_store(rows, None).await
     }

@@ -63,13 +63,13 @@ impl CaptureStore {
         revision: &DiagnosticRevision,
         result_source: Option<&CollectionDescription>,
         input: &DiagnosticInput,
-        history_missing: bool,
+        unproven: bool,
     ) -> Judged<()> {
         for stage in revision.episode.source_reads.iter() {
             if before.and_then(|episode| episode.source_reads.get_focus(&stage.focus)) == Some(stage) {
                 continue;
             }
-            self.validate_source_stage(before, revision, stage, result_source, input, history_missing)?;
+            self.validate_source_stage(before, revision, stage, result_source, input, unproven)?;
         }
         Ok(())
     }
@@ -81,7 +81,7 @@ impl CaptureStore {
         stage: &SourceReadStage,
         result_source: Option<&CollectionDescription>,
         input: &DiagnosticInput,
-        history_missing: bool,
+        unproven: bool,
     ) -> Judged<()> {
         match &stage.state {
             SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => {
@@ -104,8 +104,8 @@ impl CaptureStore {
             SourceReadStageState::Collecting
             | SourceReadStageState::Stopped { .. }
             | SourceReadStageState::Refused { .. } => {
-                // An event would name the evidence that the archive lost.
-                if !history_missing || revision.investigation.is_some() {
+                // An event would name evidence that is lost or doesn't fit.
+                if !unproven || revision.investigation.is_some() {
                     stage_event(revision, stage)?;
                 }
                 let expected = before

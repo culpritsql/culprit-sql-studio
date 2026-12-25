@@ -230,6 +230,9 @@ pub enum DiagnosisRefusal {
     HistoryMissing,
     /// The content broke a rule of the analysis.
     Content { rule: Option<String> },
+    /// The sample was read as an answer, but it no longer fits what its question was asked about. The question ends, and
+    /// its incident keeps what was found.
+    Answer { rule: Option<String> },
     /// One follow-up question couldn't be planned. The incidents keep their answers, and the other questions are asked.
     Question { question: String, rule: Option<String> },
     /// The next step of one incident couldn't be planned. It keeps what was found, and the other incidents go on.
@@ -243,15 +246,19 @@ impl DiagnosisRefusal {
             Self::ClockWentBack => "clock-went-back",
             Self::HistoryMissing => "history-missing",
             Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
+            Self::Answer { .. } => "answer-does-not-fit",
             Self::Question { question, .. } => question,
             Self::Incident { .. } => "incident-not-planned",
         }
     }
 
-    /// The rule that the content, the question or the incident broke.
+    /// The rule that the content, the answer, the question or the incident broke.
     pub fn rule(&self) -> Option<&str> {
         match self {
-            Self::Content { rule } | Self::Question { rule, .. } | Self::Incident { rule, .. } => rule.as_deref(),
+            Self::Content { rule }
+            | Self::Answer { rule }
+            | Self::Question { rule, .. }
+            | Self::Incident { rule, .. } => rule.as_deref(),
             Self::ClockWentBack | Self::HistoryMissing => None,
         }
     }
@@ -259,8 +266,17 @@ impl DiagnosisRefusal {
     /// Nothing of the sample was used. Any other refusal costs only one question or the next step of one incident.
     pub fn loses_sample(&self) -> bool {
         match self {
-            Self::ClockWentBack | Self::HistoryMissing | Self::Content { .. } => true,
+            Self::ClockWentBack | Self::HistoryMissing | Self::Content { .. } | Self::Answer { .. } => true,
             Self::Question { .. } | Self::Incident { .. } => false,
+        }
+    }
+
+    /// The question of the sample can't be proven from what it was asked about, so the diagnosis only ends it and names
+    /// nothing of either.
+    pub fn leaves_question_unproven(&self) -> bool {
+        match self {
+            Self::HistoryMissing | Self::Answer { .. } => true,
+            Self::ClockWentBack | Self::Content { .. } | Self::Question { .. } | Self::Incident { .. } => false,
         }
     }
 

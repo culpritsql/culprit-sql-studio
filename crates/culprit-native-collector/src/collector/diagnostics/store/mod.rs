@@ -67,10 +67,10 @@ impl<T> HistoryStep<T> {
     }
 }
 
-/// Why a change of the history isn't saved. Nothing is written before it is known.
+/// Why a change of the history isn't saved, or why an answer isn't analyzed. Nothing is written before it is known.
 #[derive(Clone, Debug)]
 pub(crate) enum Rejected {
-    /// The change itself breaks a rule. What is saved is whole.
+    /// The change or the answer itself breaks a rule. What is saved is whole.
     Rule(Error),
     /// Something else failed while the change was checked, for example a saved file that doesn't fit its checksum.
     Failed(Error),

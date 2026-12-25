@@ -144,10 +144,24 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     dropped.statement_identity = None;
     assert!(!dropped.is_valid(), "a recorded statement can't be left out either");
 
-    for field in ["clock", "role", "epoch", "receipt"] {
+    let fields = ["clock", "role", "epoch", "receipt", "other row", "row", "source", "target", "partition"];
+    for field in fields {
         let mut changed = wait.clone();
-        let mut reference = receipt.clone();
+        let (mut original, mut row, mut reference) = (original.clone(), row.clone(), receipt.clone());
         match field {
+            "other row" => reference.row_ordinal += 1,
+            "row" => row.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(2)),
+            "source" => original.source = "another-reader".into(),
+            "target" => {
+                let mssql = culprit_portable_roster::engine_ids::MSSQL;
+                let other =
+                    culprit_model::identity::DatabaseIdentity::server(mssql, "other", "fixture.invalid", 1433, None);
+                original.target = other.into();
+            }
+            "partition" => {
+                let epoch = Some("another-instance".into());
+                original.partition = SourcePartition::InstanceLocal { member: None, epoch };
+            }
             "clock" => changed.participant.original_observed_at = snapshot.observed_from.clone(),
             "role" => changed.participant.database_writable = None,
             "epoch" => changed.participant.epoch = "different-epoch".into(),

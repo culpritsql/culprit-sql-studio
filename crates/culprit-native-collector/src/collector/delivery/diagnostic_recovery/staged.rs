@@ -419,8 +419,8 @@ impl<'a> StagedDiagnostics<'a> {
             let intent = native_intent(parent)?
                 .ok_or_else(|| locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_intent_present"))?;
             validate_foreign_parent_intent(intent, &manifest.source)?;
-            // This diagnosis says that it couldn't find what the read was about, so it draws nothing from the read.
-            if description.refusals.contains(&DiagnosisRefusal::HistoryMissing) {
+            // This diagnosis says that it didn't find what the read was about, so it draws nothing from the read.
+            if description.refusals.iter().any(DiagnosisRefusal::leaves_question_unproven) {
                 return Ok(());
             }
             let recovered = load_diagnostic_input(store, &parent.range_id).await?;

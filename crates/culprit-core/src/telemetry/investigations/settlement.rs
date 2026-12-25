@@ -130,6 +130,12 @@ impl DiagnosticEpisode {
         DiagnosticRevision::with_inputs(Some(self), next, at, owner.as_ref().map_or(&[], |inputs| &inputs[..]))
     }
 
+    /// The answer doesn't fit what the question was asked about, so this names neither of them. The incident goes on.
+    pub fn drop_answer(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let Some(next) = self.without_answer(intent)? else { return Ok(None) };
+        DiagnosticRevision::with_inputs(Some(self), next, at, &[])
+    }
+
     /// The archive lost what the question was asked about, so this names nothing that it can't show. An ongoing
     /// incident is uncertain until the next sample.
     pub fn lose_history(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {

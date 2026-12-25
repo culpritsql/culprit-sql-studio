@@ -301,14 +301,15 @@ async fn analyze_input(
     let analyzed = match Box::pin(analyze_known(outbox, &input, policies, recovery, cancellation)).await {
         Ok(Some(analyzed)) => analyzed,
         Ok(None) => return Ok(DiagnosticTurn::Waiting),
+        Err(Rejected::Rule(error)) => Ok(drop_answer(&input, &error, &culprit_collector::clock::now().to_rfc3339())?),
         // What isn't here is asked of the archive first. A queue without one has lost it.
-        Err(error)
+        Err(Rejected::Failed(error))
             if recovery.is_some() && is_unusable(&error)
                 || error.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) =>
         {
             Ok(refuse(&input, DiagnosisRefusal::HistoryMissing, &culprit_collector::clock::now().to_rfc3339())?)
         }
-        Err(error) => return Err(error),
+        Err(Rejected::Failed(error)) => return Err(error),
     };
     save(outbox, input, analyzed).await
 }
@@ -320,8 +321,12 @@ async fn analyze_known(
     policies: &DiagnosticPolicies,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<Option<Result<Diagnosis>>> {
+) -> Judged<Option<Result<Diagnosis>>> {
     let now = || culprit_collector::clock::now().to_rfc3339();
+    #[cfg(test)]
+    if input.investigation_intent()?.is_some() {
+        outbox.files.run(|| |files: &mut crate::collector::outbox::Files| Ok(files.planted_answer())).await??;
+    }
     if input.source.observation.is_source_read_result() {
         let Some(original) = source_reads::parents(outbox, input, recovery, cancellation).await? else {
             return Ok(None);
@@ -348,7 +353,7 @@ async fn analyze_known(
             return Ok(None);
         };
         if !intent.matches_parent_record(&source, &row) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(rule_broken!(DeliveryProblem::Integrity.error()));
         }
     }
     if let Some(intent) = input.investigation_intent()?
@@ -359,7 +364,7 @@ async fn analyze_known(
             return Ok(None);
         };
         if !intent.matches_shared_owner(&source, &row) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            return Err(rule_broken!(DeliveryProblem::Integrity.error()));
         }
     }
     let analyzed = match native_follow_up(outbox, input, policies, recovery, cancellation).await? {
@@ -414,16 +419,34 @@ pub(crate) fn lose_question(
 /// Finish an input that can't be analyzed. No incident is added or ends, and a question that this input was to answer
 /// ends without an answer. An incident that can't take even that stays as it was.
 fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Result<Diagnosis> {
+    let history_missing = refusal == DiagnosisRefusal::HistoryMissing;
+    end_question(input, refusal, at, |episode, intent| {
+        if history_missing {
+            episode.lose_history(intent, at)
+        } else {
+            episode.leave_unanswered(intent, &input.parent, at)
+        }
+    })
+}
+
+/// Finish an answer that no longer fits what its question was asked about. The question ends, and the incident goes on.
+fn drop_answer(input: &DiagnosticInput, error: &Error, at: &str) -> Result<Diagnosis> {
+    let refusal = DiagnosisRefusal::Answer { rule: rule_of(error) };
+    end_question(input, refusal, at, |episode, intent| episode.drop_answer(intent, at))
+}
+
+fn end_question(
+    input: &DiagnosticInput,
+    refusal: DiagnosisRefusal,
+    at: &str,
+    end: impl FnOnce(&DiagnosticEpisode, &DiagnosticInvestigationIntent) -> Result<Option<DiagnosticRevision>>,
+) -> Result<Diagnosis> {
     let question = input.investigation_intent()?.and_then(|intent| {
         let episode = input.checkpoint.as_ref()?.episodes.iter().find(|episode| episode.id == intent.episode_id)?;
         Some((intent, episode))
     });
-    let ended = question.map(|(intent, episode)| match refusal {
-        DiagnosisRefusal::HistoryMissing => episode.lose_history(intent, at),
-        _ => episode.leave_unanswered(intent, &input.parent, at),
-    });
     let mut refusals = BTreeSet::from([refusal]);
-    let ended = match ended.transpose() {
+    let ended = match question.map(|(intent, episode)| end(episode, intent)).transpose() {
         Ok(ended) => ended.flatten(),
         Err(error) => {
             refusals.extend(question_stays(input, &error)?);
@@ -471,7 +494,7 @@ fn finish_input(
         watch: input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.clone()),
         episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
     };
-    for revision in &ended {
+    if let Some(revision) = &ended {
         let episode = checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id);
         *episode.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))? = revision.episode.clone();
     }
@@ -507,7 +530,7 @@ async fn native_follow_up(
     policies: &DiagnosticPolicies,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<FollowUp> {
+) -> Judged<FollowUp> {
     let Some(route) = input.source.retained_diagnostic_route() else {
         return Ok(FollowUp::Standard);
     };
@@ -521,15 +544,15 @@ async fn verify_focus_parent(
     focus: &ActivityRequestFocus,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
-) -> Result<bool> {
+) -> Judged<bool> {
     let Some((source, row)) = resolve_evidence(outbox, connection, &focus.parent, recovery, cancellation).await? else {
         return Ok(false);
     };
     let TelemetryRecord::Activity(original) = &row.record else {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(rule_broken!(CollectionStop::InvalidPage.error()));
     };
     if !focus.matches_parent(&source, original, &focus.parent) {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(rule_broken!(CollectionStop::InvalidPage.error()));
     }
     Ok(true)
 }

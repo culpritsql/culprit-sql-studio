@@ -351,21 +351,25 @@ impl Files {
         }
         let transition =
             super::journal::validate_transition(current.checkpoint.as_ref(), update).map_err(Rejected::Rule)?;
-        // Without the evidence behind the question there is nothing to verify it against. It only ends. An input that
-        // changes no incident because it was refused uses nothing of its question.
-        let history_missing = diagnosis.refusals.contains(&DiagnosisRefusal::HistoryMissing);
-        let only_ends = update.revisions.is_empty() && diagnosis.refusals.iter().any(DiagnosisRefusal::loses_sample);
-        let intent = current.investigation_intent()?.filter(|_| !history_missing && !only_ends);
+        // Without fitting evidence behind the question there is nothing to verify it against. It only ends. An input that
+        // changes no incident because it was refused uses nothing of its question or of the poll before it.
+        let unproven = diagnosis.refusals.iter().any(DiagnosisRefusal::leaves_question_unproven);
+        let only_ends =
+            unproven || update.revisions.is_empty() && diagnosis.refusals.iter().any(DiagnosisRefusal::loses_sample);
+        let intent = current.investigation_intent()?.filter(|_| !only_ends);
         if let Some(intent) = intent {
+            #[cfg(test)]
+            self.planted_answer()?;
             self.verify_investigation_intent(intent)?;
         }
         let current_rows = current.rows.iter().map(|row| &row.reference).collect::<HashSet<_>>();
-        let paired_original =
-            if let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity) {
-                Some(self.verified_page_task_activity(activity)?.0)
-            } else {
-                None
-            };
+        let paired_original = if !only_ends
+            && let Some(activity) = current.source.page_wait_targets().and_then(|capture| capture.original_activity)
+        {
+            Some(self.verified_page_task_activity(activity)?.0)
+        } else {
+            None
+        };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
         let recorded = self.recorded_hour(update, &current, acknowledged)?;
@@ -385,7 +389,7 @@ impl Files {
             let source_read_result = revision
                 .investigation
                 .as_deref()
-                .map(|event| self.validate_investigation_event(event, &current, history_missing))
+                .map(|event| self.validate_investigation_event(event, &current, unproven))
                 .transpose()?
                 .flatten();
             if revision.previous_revision.is_none() {
@@ -435,13 +439,7 @@ impl Files {
                     }
                 }
             }
-            self.validate_source_read_revision(
-                prior,
-                revision,
-                source_read_result.as_ref(),
-                &current,
-                history_missing,
-            )?;
+            self.validate_source_read_revision(prior, revision, source_read_result.as_ref(), &current, unproven)?;
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
@@ -574,12 +572,12 @@ impl Files {
         &mut self,
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
-        history_missing: bool,
+        unproven: bool,
     ) -> Judged<Option<CollectionDescription>> {
         if !event.is_valid() {
             return Err(rule_broken!());
         }
-        if !history_missing {
+        if !unproven {
             self.verify_investigation_intent(&event.intent)?;
         }
         if matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. })
