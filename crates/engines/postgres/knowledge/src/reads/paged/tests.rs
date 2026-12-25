@@ -140,3 +140,11 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     assert!(bind(another).is_err());
     assert!(header(Recipe::Statements, &meta).statement(original.capture("dbid", key).unwrap(), &Capture).is_err());
 }
+
+/// Only statements share a record. Every other row of the server is a record of its own.
+#[test]
+fn a_page_takes_as_many_rows_as_its_records_can_carry() {
+    let budget = CollectionBudget { max_snapshot_rows: 3, page_rows: 500, ..Default::default() };
+    let rows = |page| row_limit(page, &budget);
+    assert_eq!([rows(Recipe::Statements), rows(Recipe::Definitions), rows(Recipe::Replication)], [200, 3, 3]);
+}
