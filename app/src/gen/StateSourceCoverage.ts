@@ -2,6 +2,7 @@
 import type { CatalogPart } from "./CatalogPart";
 import type { CollectionStop } from "./CollectionStop";
 import type { ErrorCode } from "./ErrorCode";
+import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
 import type { UnreadCount } from "./UnreadCount";
 
@@ -9,4 +10,8 @@ export type StateSourceCoverage = { source: string, state: SourceState, records:
 /**
  * Set when the capture has only a part of a catalog.
  */
-part?: CatalogPart, };
+part?: CatalogPart, 
+/**
+ * Set when the source answered, but with something that the reader couldn't use.
+ */
+refused?: RefusedAnswer, };

@@ -3305,6 +3305,8 @@ keys = [
   "collection.catalog_part.start",
   "collection.invalid_source",
   "collection.more_rows",
+  "collection.refused_column",
+  "collection.refused_rows",
   "collection.rows_left_out",
   "collection.source_not_ready",
   "collection.source_stopped",

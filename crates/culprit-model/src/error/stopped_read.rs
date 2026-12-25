@@ -1,4 +1,5 @@
 //! Where a read was when it ended early. Names and times only: no statement text, no value and no place.
+use super::RefusedAnswer;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,7 +43,7 @@ pub struct StepTime {
     pub elapsed_ms: f64,
 }
 
-/// The statement that didn't end well. Times are the client's, each from sending it.
+/// The statement that didn't end well, or whose answer was refused. Times are the client's, each from sending it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -78,6 +79,10 @@ pub struct StoppedRead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<TimeLimit>,
+    /// Set when the server answered, but with something that the reader couldn't use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<RefusedAnswer>,
     /// Whether everything that it sent has ended for certain.
     pub stop_confirmed: bool,
     /// How long each part took that it reached, the one that it stopped in included.
@@ -85,8 +90,21 @@ pub struct StoppedRead {
 }
 
 impl StoppedRead {
+    /// A read of which only its end is known.
+    pub fn ended() -> Self {
+        Self {
+            step: None,
+            page: None,
+            statement: None,
+            limit: None,
+            refused: None,
+            stop_confirmed: true,
+            steps: vec![],
+        }
+    }
+
     /// All that is known when the provider says nothing about its parts.
     pub fn at_limit(limit: TimeLimit) -> Self {
-        Self { step: None, page: None, statement: None, limit: Some(limit), stop_confirmed: true, steps: vec![] }
+        Self { limit: Some(limit), ..Self::ended() }
     }
 }

@@ -129,6 +129,7 @@ fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
         stopped: None,
         unread_counts: Vec::new(),
         part: None,
+        refused: None,
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]

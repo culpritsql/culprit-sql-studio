@@ -1,6 +1,7 @@
 mod classification;
 mod locator;
 mod pressure;
+mod refused_answer;
 mod stopped_read;
 
 use crate::i18n::Message;
@@ -9,6 +10,7 @@ pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
 pub use pressure::PressureReading;
+pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 pub use stopped_read::{ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
@@ -279,11 +281,25 @@ impl Error {
         self
     }
 
+    /// The account of the whole read. An answer that this error already refused stays named.
     pub fn with_stopped_read(mut self, read: Option<StoppedRead>) -> Self {
-        if read.is_some() {
-            self.diagnostic.get_or_insert_with(Default::default).stopped_read = read;
+        if let Some(mut read) = read {
+            let known = &mut self.diagnostic.get_or_insert_with(Default::default).stopped_read;
+            read.refused = read.refused.or_else(|| known.take()?.refused);
+            *known = Some(read);
         }
         self
+    }
+
+    /// Say which answer of the server ended the read.
+    pub fn with_refused_answer(mut self, answer: RefusedAnswer) -> Self {
+        let read = &mut self.diagnostic.get_or_insert_with(Default::default).stopped_read;
+        read.get_or_insert_with(StoppedRead::ended).refused = Some(answer);
+        self
+    }
+
+    pub fn refused_answer(&self) -> Option<&RefusedAnswer> {
+        self.diagnostic()?.stopped_read.as_ref()?.refused.as_ref()
     }
 
     pub fn diagnostic(&self) -> Option<&ErrorDiagnostic> {
@@ -560,6 +576,28 @@ mod tests {
         assert_eq!(named.diagnostic().unwrap().locator(), Some("snapshot.selection.shape"));
         assert_eq!(CollectionStop::from_error(&named), CollectionStop::InvalidPage);
         assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(original).unwrap());
+    }
+
+    #[test]
+    fn the_account_of_a_read_keeps_the_answer_that_was_refused_first() {
+        let column = |name: &str| RefusedAnswer::column(name, ExpectedValue::Text, FoundValue::Null);
+        let account = |refused| StoppedRead { step: Some(ReadStep::Page), refused, ..StoppedRead::ended() };
+        let error = CollectionStop::InvalidPage.error();
+        assert_eq!(error.refused_answer(), None);
+        let refused = error.clone().with_refused_answer(column("first"));
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
+        assert_eq!(refused.refused_answer(), Some(&column("first")));
+        let known = |error: Error| error.diagnostic().unwrap().stopped_read.clone().unwrap();
+        assert_eq!(known(refused.clone()), StoppedRead { refused: Some(column("first")), ..StoppedRead::ended() });
+        for (given, kept) in [(None, "first"), (Some(column("second")), "second")] {
+            let read = known(refused.clone().with_stopped_read(Some(account(given))));
+            assert_eq!(read, account(Some(column(kept))));
+        }
+        assert_eq!(refused.clone().with_stopped_read(None).refused_answer(), Some(&column("first")));
+        assert_eq!(known(error.with_stopped_read(Some(account(None)))), account(None));
+        // Naming another answer keeps what is known about the read.
+        let named = refused.with_stopped_read(Some(account(None))).with_refused_answer(column("last"));
+        assert_eq!(known(named), account(Some(column("last"))));
     }
 
     #[test]

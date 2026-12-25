@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, error_detail::CollectionStop,
-    ids::SourceId,
+    Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, error::RefusedAnswer,
+    error_detail::CollectionStop, ids::SourceId,
 };
 
 pub const CATALOG_SOURCE: &str = "catalog";
@@ -443,8 +443,16 @@ impl Coverage {
 
     /// Preserve a permission repair as structured SQL throughout the source failure path.
     pub fn source_failed_with_action(&mut self, source: &Source, error: &Error, action: Option<crate::AdviceSql>) {
-        self.recorded(source, SourceState::Unavailable, error.message_source());
-        self.note(source.name, error.message_source());
+        let message = error.message_source();
+        let message = match error.refused_answer().map(RefusedAnswer::message) {
+            // It says more than the stop, which is the same for every column.
+            Some(refused) if message == CollectionStop::InvalidPage.message() => refused,
+            // A reader's own sentence names what it wanted to read.
+            Some(refused) => crate::i18n::Message::paragraph(vec![message, refused]),
+            None => message,
+        };
+        self.recorded(source, SourceState::Unavailable, message.clone());
+        self.note(source.name, message.clone());
         let reason = if error.code == ErrorCode::PermissionDenied {
             crate::message!(
                 "model.source.no_permission_to_read",
@@ -454,7 +462,7 @@ impl Coverage {
             crate::message!(
                 "model.source.reading_failed",
                 reads = crate::i18n::Message::catalog(source.reads, &[]),
-                error = error.message_source()
+                error = message
             )
         };
         for capability in source.delivers {
@@ -642,8 +650,18 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub part: Option<CatalogPart>,
+    /// Set when the source answered, but with something that the reader couldn't use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<RefusedAnswer>,
 }
 impl StateSourceCoverage {
+    /// What `error` says about the answer that kept this source from being read.
+    pub fn with_refused_answer(mut self, error: &Error) -> Self {
+        self.refused = error.refused_answer().cloned();
+        self
+    }
+
     /// A part of a catalog can't establish that an object doesn't exist.
     pub fn with_part(mut self, part: Option<CatalogPart>) -> Self {
         if part.is_some() {
@@ -669,19 +687,21 @@ impl StateSourceCoverage {
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// What the capture lacks although its read ended in good order.
+    /// What this source lacks although the capture ended in good order.
     fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
-        let messages = part.into_iter().chain(self.unread_counts_message()).collect::<Vec<_>>();
+        let refused = self.refused.as_ref().map(RefusedAnswer::message);
+        let messages = part.into_iter().chain(self.unread_counts_message()).chain(refused).collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// A recorded stop is more specific than the generic source error accompanying it.
+    /// The refused answer says the most, and a recorded stop is more specific than the error accompanying it.
     pub fn failure_message(
         &self,
         on_error: impl FnOnce(ErrorCode) -> crate::i18n::Message,
     ) -> Option<crate::i18n::Message> {
-        self.stopped.map(CollectionStop::message).or_else(|| self.error_code.map(on_error))
+        let refused = self.refused.as_ref().map(RefusedAnswer::message);
+        refused.or_else(|| self.stopped.map(CollectionStop::message)).or_else(|| self.error_code.map(on_error))
     }
 
     pub fn source_id(&self) -> crate::Result<SourceId> {
@@ -707,6 +727,7 @@ impl StateSourceCoverage {
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
+            refused: None,
         }
     }
     pub fn unavailable(source: String, error_code: ErrorCode, stopped: Option<CollectionStop>) -> Self {
@@ -719,6 +740,7 @@ impl StateSourceCoverage {
             stopped,
             unread_counts: Vec::new(),
             part: None,
+            refused: None,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -731,6 +753,7 @@ impl StateSourceCoverage {
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
+            refused: None,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -756,6 +779,7 @@ impl StateSourceCoverage {
             && self.records <= 100_000
             && self.unread_counts_are_valid()
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
+            && (self.refused.is_none() || self.state == SourceState::Unavailable)
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -852,6 +876,54 @@ mod tests {
         assert!(source.clone().with_unread_counts(vec![count(1, false), count(4, true)]).is_valid());
         let saved = serde_json::to_value(&source).unwrap();
         assert!(saved.get("unread_counts").is_none());
+    }
+
+    #[test]
+    fn a_source_whose_answer_was_refused_says_what_was_wrong_with_it() {
+        use crate::error::{ExpectedValue, FoundValue};
+        let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::Null);
+        let error = CollectionStop::InvalidPage.error().with_refused_answer(answer.clone());
+        let stopped = Some(CollectionStop::InvalidPage);
+        let plain = StateSourceCoverage::unavailable("replicas".into(), error.code, stopped);
+        let refused = plain.clone().with_refused_answer(&error);
+        assert!(refused.is_valid() && !refused.fully_observed());
+        assert_eq!(refused.failure_message(|_| unreachable!()), Some(answer.message()));
+        let outcome = read_outcome(&refused, 0, true).unwrap();
+        assert_eq!(outcome.reason_text().unwrap(), answer.message().render());
+        assert_eq!(plain.failure_message(|_| unreachable!()), Some(CollectionStop::InvalidPage.message()));
+        // An error without a refused answer adds nothing, and what was refused can't have delivered rows.
+        assert_eq!(plain.clone().with_refused_answer(&CollectionStop::InvalidPage.error()), plain);
+        assert!(serde_json::to_value(&plain).unwrap().get("refused").is_none());
+        for other in [
+            StateSourceCoverage::collected("replicas".into(), 1),
+            StateSourceCoverage::observed("replicas".into(), 0, false),
+            StateSourceCoverage::not_applicable("replicas".into()),
+        ] {
+            assert!(!other.with_refused_answer(&error).is_valid());
+        }
+    }
+
+    #[test]
+    fn a_scan_says_which_column_kept_a_source_from_being_read() {
+        use crate::error::{ExpectedValue, FoundValue};
+        let answer = RefusedAnswer::column("log_size", ExpectedValue::WholeNumber, FoundValue::Null);
+        let plain = CollectionStop::InvalidPage.error();
+        let own = Error::new(ErrorCode::QueryFailed, "The sizes could not be read.");
+        for (error, words) in [
+            (plain.clone(), plain.message_source().render()),
+            (plain.with_refused_answer(answer.clone()), answer.message().render()),
+            (
+                own.with_refused_answer(answer.clone()),
+                format!("The sizes could not be read. {}", answer.message().render()),
+            ),
+        ] {
+            let mut coverage = Coverage::default();
+            coverage.source_failed(&PRIMARY, &error);
+            assert_eq!(coverage.outcomes()[0].reason_text().unwrap(), words);
+            let (_, missing, notes) = coverage.finish();
+            assert_eq!(notes[0].message.text(), words);
+            assert!(missing[0].reason.text().contains(&words));
+        }
     }
 
     const PRIMARY: Source =

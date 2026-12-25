@@ -50,6 +50,7 @@ fn stopped_at_a_page() -> StoppedRead {
         page: Some(3),
         statement: None,
         limit: None,
+        refused: None,
         stop_confirmed: true,
         steps: vec![StepTime { step: ReadStep::Page, elapsed_ms: 250.0 }],
     }
