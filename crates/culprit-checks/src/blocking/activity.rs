@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
-    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
+    activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner, PreviousRequest},
     blocking::{Blocking, BlockingClassifier},
 };
 
@@ -72,12 +72,16 @@ fn number(value: Option<Counter>) -> Option<f64> {
     value.map(|value| value.get() as f64)
 }
 fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Session {
+    let current =
+        (row.key.request.is_some() && row.statement.is_available()).then_some(SessionStatementContext::CurrentRequest);
+    let previous =
+        row.previous.as_ref().filter(|previous| previous.text().is_some_and(DefinitionPayload::is_available));
+    let sql = previous.and_then(PreviousRequest::text).unwrap_or(&row.statement);
     let client = row.client.as_ref().map(ActivityClient::shown).unwrap_or_default();
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: (row.key.request.is_some() && matches!(&row.statement, DefinitionPayload::Available { .. }))
-            .then_some(SessionStatementContext::CurrentRequest),
+        sql_context: current.or_else(|| previous.map(PreviousRequest::context)),
         activity_key: Some(row.key.clone()),
         id: row.key.session.id.clone(),
         action_target: None,
@@ -95,7 +99,7 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
         transaction_ms: number(row.transaction_age_ms),
         cpu_ms: None,
         reads: None,
-        sql: match &row.statement {
+        sql: match sql {
             DefinitionPayload::Available { text, .. } => Some(text.clone()),
             _ => None,
         },
@@ -116,10 +120,14 @@ mod tests {
     use crate::blocking::made_up_engine::{
         ENGINE, Point, context, idle_session, index, request, session_owner, waits_on,
     };
-    use culprit_model::{StatementMaintenance, dialect::MaintenanceKind, plan::ActivityClient};
+    use culprit_model::{
+        NativeIdentity, StatementMaintenance,
+        dialect::MaintenanceKind,
+        plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    };
     use culprit_protocol::{
         ActivityWaitOwner, NativeReadContext, SessionStatementContext, SourcePartition, TransactionWaitOwner,
-        activity::{ActivityIndex, LockWait},
+        activity::{ActivityIndex, CodeContent, CodeIdentity, LockWait, PreviousRequest, RequestCode},
         blocking::{Blocking, HeadKind},
     };
     use std::convert::Infallible;
@@ -232,6 +240,40 @@ mod tests {
             let head = graph.chains[0].tree.context.as_ref().unwrap();
             assert_eq!((head.maintenance, head.sql_context), (kind, current));
             assert_eq!((head.elapsed_ms, head.sql.as_deref()), (Some(4000.0), Some("SELECT 43")));
+        }
+    }
+
+    #[test]
+    fn an_idle_head_shows_what_it_ran_last_as_that_and_never_as_what_it_runs() {
+        let text = || DefinitionPayload::from_redacted_text("UPDATE orders SET total = ?".into());
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+        for (previous, sql, context) in [
+            (
+                PreviousRequest::Statement { text: text() },
+                Some("UPDATE orders SET total = ?"),
+                Some(SessionStatementContext::PreviousStatement),
+            ),
+            (
+                PreviousRequest::Code {
+                    code: RequestCode {
+                        identity: CodeIdentity::new(NativeIdentity::new("last batch")),
+                        content: CodeContent::Batch { text: text() },
+                    },
+                },
+                Some("UPDATE orders SET total = ?"),
+                Some(SessionStatementContext::PriorSessionBatch),
+            ),
+            (PreviousRequest::Statement { text: unread }, None, None),
+        ] {
+            let mut holder = idle_session("43");
+            holder.open_transactions = Some(1);
+            holder.previous = Some(previous);
+            let mut waiter = request("42");
+            waits_on(&mut waiter, vec![session_owner(&holder)]);
+            let graph = graph(&[waiter, holder]);
+            let head = graph.chains[0].tree.context.as_ref().unwrap();
+            assert_eq!((head.sql.as_deref(), head.sql_context), (sql, context));
+            assert!(!graph.chains[0].headline.contains("UPDATE"), "{}", graph.chains[0].headline);
         }
     }
 

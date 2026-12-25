@@ -111,7 +111,9 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
         .unwrap_or_default();
     let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
     let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
-    let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+    let ended = s.and_then(crate::output::ended_statement_label).unwrap_or_default();
+    let detail =
+        [state, lock, who, maintenance, ended].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
     let name = node.transaction.as_ref().unwrap_or(&node.session);
     format!("{prefix}{}  {}  {}", out.bold(name), detail, out.dim(&sql))
 }
@@ -256,7 +258,7 @@ mod tests {
         deadlock::{Deadlock, DeadlockReport},
         t,
     };
-    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    use culprit_protocol::{ActivityWaitOwner, SessionStatementContext, TransactionWaitOwner};
     use serde_json::json;
 
     use super::*;
@@ -364,6 +366,24 @@ mod tests {
             node_line(&live.blocking.as_ref().unwrap().chains[0].tree, &Out::new(Format::Json), test_policy(), 0);
         assert!(text.contains("original_head") && text.contains("original-owner-program"));
         assert!(!text.contains("later_request") && !text.contains("later-program"));
+    }
+
+    #[test]
+    fn the_last_sql_of_an_idle_blocker_is_never_shown_as_what_it_runs() {
+        let mut live = blocking_live(&[]);
+        let tree = &mut live.blocking.as_mut().unwrap().chains[0].tree;
+        let mut line = |context| {
+            tree.context.as_mut().unwrap().sql_context = context;
+            node_line(tree, &Out::new(Format::Json), test_policy(), 0)
+        };
+        for (context, words) in [
+            (SessionStatementContext::PreviousStatement, "Last statement, not necessarily the cause"),
+            (SessionStatementContext::PriorSessionBatch, "Last batch, not necessarily the cause"),
+        ] {
+            let line = line(Some(context));
+            assert!(line.contains(words) && line.contains("original_head"), "{line}");
+        }
+        assert!(!line(Some(SessionStatementContext::CurrentRequest)).contains("not necessarily"));
     }
 
     #[test]

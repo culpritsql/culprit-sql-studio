@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result};
 use culprit_protocol::{
-    CollectionStop, NativeRow, Session,
+    CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
         ActivityDetailStatus, ActivityFrameParticipant, ActivityLock, ActivityPoint, ActivitySessionContext,
         ActivityWaitOwner, LockWait, NativeSessionDetails,
@@ -168,7 +168,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
     Session {
         resource_usage: None,
         progress_eligible: None,
-        sql_context: None,
+        sql_context: record.sql.as_ref().map(|_| SessionStatementContext::of_statement(active)),
         activity_key: None,
         action_target: None,
         id: text("pid").unwrap_or_default().into(),
@@ -347,6 +347,21 @@ mod tests {
             action_target: None,
             resource_usage: None,
             progress_eligible: None,
+        }
+    }
+
+    #[test]
+    fn the_sql_of_a_session_that_runs_nothing_is_its_last_statement() {
+        for (state, context) in [
+            ("active", SessionStatementContext::CurrentRequest),
+            ("idle in transaction", SessionStatementContext::PreviousStatement),
+            ("idle in transaction (aborted)", SessionStatementContext::PreviousStatement),
+        ] {
+            let row = culprit_protocol::text_query::Row::from_fields([("state".into(), Some(state.into()))]);
+            let mut record = ActivityRecord { facts: None, row, sql: None };
+            assert_eq!(project(&record, |_| None).sql_context, None, "nothing was read");
+            record.sql = Some("UPDATE orders SET total = 0".into());
+            assert_eq!(project(&record, |_| None).sql_context, Some(context), "{state}");
         }
     }
 

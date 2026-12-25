@@ -200,7 +200,7 @@ fn participant_with_authority(
     let statement = qualified_statement
         .filter(|_| row.key.request.is_some() && session_authority)
         .map(|payload| statement_json(payload, policy));
-    match policy.is_some_and(|policy| !policy.allows_original()) {
+    let mut value = match policy.is_some_and(|policy| !policy.allows_original()) {
         true => json!({
             "actor": super::mask::mask_activity_key(&row.key),
             "observed_at": observed_at,
@@ -219,7 +219,12 @@ fn participant_with_authority(
             "idle":row.idle,"session_generation_disqualified":!session_authority,
             "statement":statement,
         }),
+    };
+    if let Some(previous) = row.previous.as_ref().filter(|_| session_authority) {
+        let statement = previous.text().map(|text| statement_json(text, policy));
+        value["previous"] = json!({"context": previous.context(), "statement": statement});
     }
+    value
 }
 
 /// Match the original through the existing native result, not a session-number lookup in a later frame.

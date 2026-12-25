@@ -285,6 +285,7 @@ mod tests {
             code: None,
             client: None,
             statement,
+            previous: None,
             statement_maintenance: None,
         }
     }

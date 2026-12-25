@@ -8,6 +8,10 @@ const WAITING: &str = "3d2d9e10-555b-4ae2-a683-a8402505e418";
 const HOLDING: &str = "3d2d9e10-555b-4ae2-a683-a8402505e419";
 
 fn backend(pid: &str, transaction: &str) -> Row {
+    backend_that(pid, transaction, "active", None)
+}
+
+fn backend_that(pid: &str, transaction: &str, state: &str, sql: Option<&str>) -> Row {
     row(&[
         ("observed_at", Some(NOW)),
         ("pid", Some(pid)),
@@ -16,8 +20,9 @@ fn backend(pid: &str, transaction: &str) -> Row {
         ("query_start", Some(REQUEST)),
         ("database_oid", Some("42")),
         ("database", Some("shop")),
-        ("state", Some("active")),
-        ("live_state", Some("active")),
+        ("state", Some(state)),
+        ("live_state", Some(state)),
+        ("live_query", sql),
         ("transaction_id", Some(transaction)),
     ])
 }
@@ -64,6 +69,18 @@ async fn a_lock_owner_without_a_session_is_a_transaction_and_not_an_invented_ses
     let live = read(vec![backend("42", WAITING), backend("43", HOLDING)]).await;
     assert_eq!(live.sessions[0].blocked_by.as_ref(), Some(&live.sessions[1].id));
     assert!(live.unresolved_owners.is_empty());
+}
+
+#[tokio::test]
+async fn the_sql_of_a_session_that_runs_nothing_is_its_last_statement() {
+    let sql = Some("UPDATE orders SET total = 0");
+    let running = backend_that("42", WAITING, "active", sql);
+    let idle = backend_that("43", HOLDING, "idle in transaction", sql);
+    let live = read(vec![running, idle, backend("44", WAITING)]).await;
+    assert_eq!(
+        live.sessions.iter().map(|session| session.sql_context).collect::<Vec<_>>(),
+        [Some(SessionStatementContext::CurrentRequest), Some(SessionStatementContext::PreviousStatement), None]
+    );
 }
 
 /// Each thing that a reader should know about the list is said once, however many rows it applies to.

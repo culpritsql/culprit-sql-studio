@@ -8,6 +8,7 @@ mod section_tests;
 #[cfg(test)]
 mod tests;
 mod views;
+pub(crate) use views::ended_statement_label;
 
 use std::hash::{BuildHasher, RandomState};
 use std::io::{IsTerminal, Write};

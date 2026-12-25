@@ -117,6 +117,7 @@ fn qualified_participants_enforces_mssql_generation_authority_against_unestablis
             code: None,
             client: None,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
             session_context: None,
         };

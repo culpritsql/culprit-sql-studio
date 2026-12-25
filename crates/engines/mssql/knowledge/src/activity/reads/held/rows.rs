@@ -111,6 +111,7 @@ fn record_using(
             host: optional_text(row, "host_name")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     };
     super::blocking::output_context::attach(row, &mut observation)?;

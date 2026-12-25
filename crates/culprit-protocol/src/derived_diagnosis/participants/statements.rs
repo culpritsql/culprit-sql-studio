@@ -3,7 +3,7 @@
 use super::{MAX_NARROWED_STATEMENTS, bounded};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    activity::{CodeContent, RequestCode, RequestPoint},
+    activity::{CodeContent, PreviousRequest, RequestCode, RequestPoint},
     derived_diagnosis::validation::{leave_long_sql_in_original, valid_receipts, valid_sql_payload},
 };
 use culprit_model::{
@@ -124,12 +124,17 @@ impl DerivedStatement {
     }
 
     pub(super) fn from_activity<N, L>(row: &RequestPoint<N, L>, observed_at: &str) -> Self {
+        let (code, sql) = match &row.previous {
+            Some(PreviousRequest::Statement { text }) => (None, text),
+            Some(PreviousRequest::Code { code }) => (Some(code), &row.statement),
+            None => (row.code.as_ref(), &row.statement),
+        };
         Self {
             identity: row.statement_identity.clone().map(DerivedStatementIdentity::Native),
-            code: row.code.clone(),
+            code: code.cloned(),
             query_hash: row.query_hash.clone(),
             observed_at: Some(observed_at.into()),
-            ..Self::new(row.statement.clone())
+            ..Self::new(sql.clone())
         }
     }
 

@@ -70,6 +70,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
             host: None,
         }),
         statement,
+        previous: None,
         statement_maintenance: None,
     }
 }

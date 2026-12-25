@@ -150,7 +150,17 @@ impl Session {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum SessionStatementContext {
     CurrentRequest,
+    /// The session runs nothing. This is everything that its client sent last at once.
     PriorSessionBatch,
+    /// The session runs nothing. This is its last statement.
+    PreviousStatement,
+}
+
+impl SessionStatementContext {
+    /// For a server that names one statement of each session: the current one, or the last one of an idle session.
+    pub fn of_statement(running: bool) -> Self {
+        if running { Self::CurrentRequest } else { Self::PreviousStatement }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

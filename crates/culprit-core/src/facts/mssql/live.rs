@@ -103,6 +103,7 @@ mod tests {
                     host: Some("app-host".into()),
                 }),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                previous: None,
                 statement_maintenance: None,
             }),
             sql: Some("SELECT 1".into()),

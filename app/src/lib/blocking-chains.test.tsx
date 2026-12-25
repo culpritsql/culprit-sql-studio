@@ -133,6 +133,19 @@ test("a blocker whose maintenance SQL is redacted still displays its typed maint
   expect(html).toContain('<span class="block-sql mono">…</span>');
 });
 
+test("the last SQL of an idle blocker isn't shown as what it runs", () => {
+  const live = blockingEvidence();
+  const context = live.blocking!.chains[0]!.tree.context!;
+  context.sql = "UPDATE orders SET total = 0";
+  const label = t("view.session_census.sql.previous_statement");
+  context.sql_context = "previous-statement";
+  expect(markup(live)).toContain(label);
+  context.sql_context = "prior-session-batch";
+  expect(markup(live)).toContain(t("view.session_census.sql.previous"));
+  context.sql_context = "current-request";
+  expect(markup(live)).not.toContain(label);
+});
+
 test("a chain is marked with the status it carries, whatever its numbers say", () => {
   const live = blockingEvidence();
   const chain = live.blocking!.chains[0]!;

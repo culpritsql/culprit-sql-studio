@@ -3,7 +3,7 @@ use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReferenc
 use crate::synthesis_output_budget::incident_queries::attribution;
 use crate::{
     NativeRecordIdentity, TelemetryStream,
-    activity::{ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, RequestCode},
+    activity::{ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, PreviousRequest, RequestCode},
     batch_id,
     custody::REPRESENTATION_VERSION,
 };
@@ -74,6 +74,7 @@ fn row(session: &str) -> Row {
         client: None,
         statement: sql("UPDATE orders SET state = ?"),
         code: None,
+        previous: None,
         statement_maintenance: None,
     }
 }
@@ -438,6 +439,32 @@ fn a_batch_without_a_current_statement_is_shown_as_a_batch() {
     assert!(last(&idle).is_empty());
     idle.code = Some(code(CodeContent::Unknown));
     assert!(matches!(last(&idle)[..], [DerivedParticipantStatement::Previous { .. }]));
+}
+
+#[test]
+fn what_an_idle_session_ran_last_is_in_the_answer_as_that_and_with_its_kind() {
+    let missing = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+    let mut idle = Row { idle: true, query_hash: None, statement_identity: None, statement: missing(), ..row("61") };
+    idle.key.request = None;
+    let batch = || code(CodeContent::Batch { text: sql("BEGIN; UPDATE orders SET state = ?") });
+    for (previous, text, in_code) in [
+        (
+            PreviousRequest::Statement { text: sql("UPDATE orders SET state = ?") },
+            sql("UPDATE orders SET state = ?"),
+            None,
+        ),
+        (PreviousRequest::Statement { text: missing() }, missing(), None),
+        (PreviousRequest::Code { code: batch() }, missing(), Some(batch())),
+    ] {
+        idle.previous = Some(previous);
+        for role in [Role::HeadBlocker, Role::Affected] {
+            let seen = DerivedParticipant::from_activity(&idle, [role], FIRST, Some(false), receipt("61"));
+            let [DerivedParticipantStatement::Previous { statement }] = &seen.statements[..] else {
+                panic!("{:?}", seen.statements)
+            };
+            assert_eq!((&statement.sql, &statement.code), (&text, &in_code));
+        }
+    }
 }
 
 #[test]

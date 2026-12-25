@@ -199,6 +199,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
             host: row.native_text("host")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     };
     if !observation.is_valid() {

@@ -223,6 +223,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         code: None,
         client: None,
         statement: DefinitionPayload::sql_with_grammar("SELECT 1", PROFILE.grammar()),
+        previous: None,
         statement_maintenance: Some(StatementMaintenance::OtherStatement),
     }
 }

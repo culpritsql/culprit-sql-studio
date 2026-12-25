@@ -99,6 +99,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                     host: Some("shared-client".into()),
                 }),
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                previous: None,
                 statement_maintenance: None,
             })
         })

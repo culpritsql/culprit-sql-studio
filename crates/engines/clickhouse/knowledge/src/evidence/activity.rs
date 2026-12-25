@@ -303,6 +303,7 @@ impl CurrentRequestWork {
             query_hash: None,
             client: None,
             statement: self.statement,
+            previous: None,
             statement_maintenance: None,
         }
     }

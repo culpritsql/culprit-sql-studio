@@ -42,6 +42,7 @@ fn current_for_grammar(sql: &str, grammar: &culprit_model::dialect::grammar::Gra
         code: None,
         client: None,
         statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, grammar),
+        previous: None,
         statement_maintenance: Some(StatementMaintenance::classify_for_grammar(sql, grammar)),
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,

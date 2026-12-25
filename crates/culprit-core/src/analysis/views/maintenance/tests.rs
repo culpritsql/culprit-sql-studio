@@ -63,6 +63,7 @@ pub(in crate::analysis::views) fn current_for_grammar(
         code: None,
         client: None,
         statement: culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, grammar),
+        previous: None,
         statement_maintenance: Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar)),
     }
 }

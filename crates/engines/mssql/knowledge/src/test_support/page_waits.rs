@@ -77,6 +77,7 @@ pub fn request(id: &str) -> MssqlActivityPoint {
         code: None,
         client: None,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        previous: None,
         statement_maintenance: None,
     }
 }

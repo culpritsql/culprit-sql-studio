@@ -13,7 +13,7 @@ use culprit_model::{
     ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message, session_number, t,
     time::canonical_time,
 };
-use culprit_protocol::{NativeReadContext, Session, SessionActionTarget};
+use culprit_protocol::{NativeReadContext, Session, SessionActionTarget, SessionStatementContext};
 use std::collections::HashMap;
 pub struct LiveReply {
     pub notes: Vec<ReportText>,
@@ -215,10 +215,15 @@ impl LiveRows {
         } else {
             "Running"
         });
+        let current = r.text("info").filter(|sql| !sql.is_empty());
+        // What an idle session in a transaction ran last. Its locks can come from any statement of the transaction.
+        let sql = current
+            .clone()
+            .or_else(|| (!active && in_transaction).then(|| last_statements.get(&id).cloned()).flatten());
         let session = Session {
             resource_usage: None,
             progress_eligible: None,
-            sql_context: None,
+            sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(current.is_some())),
             activity_key: None,
             action_target: self.target(r),
             blocked_by: blocking.blockers.get(&id).cloned(),
@@ -235,13 +240,9 @@ impl LiveRows {
             transaction_ms,
             cpu_ms: None,
             reads: None,
-            // An idle session in a transaction shows its last statement: usually what took the locks.
-            sql: r
-                .text("info")
-                .filter(|s| !s.is_empty())
-                .or_else(|| in_transaction.then(|| last_statements.get(&id).cloned()).flatten()),
+            sql,
             maintenance: if active {
-                r.text("info").filter(|s| !s.is_empty()).and_then(|raw| {
+                current.and_then(|raw| {
                     culprit_model::StatementMaintenance::classify_for_grammar(&raw, grammar).maintenance_kind()
                 })
             } else {
@@ -291,6 +292,7 @@ mod tests {
                     ("command", "Query".into()),
                     ("state", "Waiting for table metadata lock".into()),
                     ("progress", 25.0_f64.into()),
+                    ("info", "SELECT 7".into()),
                 ]),
                 Rec::from_values(vec![("id", "8".into()), ("command", "Sleep".into()), ("trx_ms", 1_000.0_f64.into())]),
             ],
@@ -308,6 +310,11 @@ mod tests {
         assert_eq!(result.sessions[0].wait.as_deref(), Some("Waiting for table metadata lock · 25%"));
         assert_eq!(result.sessions[1].state, "idle in transaction");
         assert_eq!(result.sessions[1].sql.as_deref(), Some("SELECT 42"));
+        assert_eq!(
+            result.sessions.iter().map(|session| session.sql_context).collect::<Vec<_>>(),
+            [Some(SessionStatementContext::CurrentRequest), Some(SessionStatementContext::PreviousStatement)],
+            "the last statement of an idle session doesn't run now"
+        );
         assert!(result.session_actions.is_empty());
     }
     #[test]

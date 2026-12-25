@@ -10,6 +10,14 @@ use serde_json::{Value, json};
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 use std::fmt::Write as _;
 
+/// What the SQL beside an idle session is. The SQL of a running one needs no words.
+pub(crate) fn ended_statement_label(session: &culprit_protocol::Session) -> Option<String> {
+    session
+        .sql_context
+        .filter(|context| *context != culprit_protocol::SessionStatementContext::CurrentRequest)
+        .map(|context| culprit_checks::blocking::statement_label(context).render())
+}
+
 pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
@@ -461,7 +469,7 @@ impl Out {
         }
         for s in &live.sessions {
             self.line(format_args!(
-                "{:>6}  {:<10} {:>9}  {}{}  {}",
+                "{:>6}  {:<10} {:>9}  {}{}  {}{}",
                 s.id,
                 s.state,
                 s.elapsed_ms.map(format::duration).unwrap_or_default(),
@@ -470,6 +478,7 @@ impl Out {
                     .as_deref()
                     .map(|b| format!(" {}", t!("cli.live.blocked_by", session = b)))
                     .unwrap_or_default(),
+                ended_statement_label(s).map(|label| format!("{label} · ")).unwrap_or_default(),
                 s.sql
                     .as_deref()
                     .map(|q| q.split_whitespace().collect::<Vec<_>>().join(" "))

@@ -115,6 +115,7 @@ pub(crate) fn request<Lock>(id: &str) -> Point<Lock> {
         code: None,
         client: None,
         statement: DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        previous: None,
         statement_maintenance: None,
     }
 }

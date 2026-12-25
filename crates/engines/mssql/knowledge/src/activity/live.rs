@@ -280,6 +280,7 @@ mod tests {
                 host: Some("app-host".into()),
             }),
             statement: DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected },
+            previous: None,
             statement_maintenance: None,
         }
     }

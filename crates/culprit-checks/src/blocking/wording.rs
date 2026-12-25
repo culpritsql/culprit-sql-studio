@@ -1,7 +1,13 @@
 //! The words for a lock, for the session that holds it and for what to do about it.
-use culprit_model::{format, i18n::MessageValue, message, profile::ClassifiedLockKind, t};
+use culprit_model::{
+    format,
+    i18n::{Message, MessageValue},
+    message,
+    profile::ClassifiedLockKind,
+    t,
+};
 use culprit_protocol::{
-    Session,
+    Session, SessionStatementContext,
     activity::{LockWait, TransactionWaitOwner},
     blocking::{BlockingClassifier, HeadKind},
 };
@@ -49,6 +55,15 @@ pub(super) fn lock_phrase<Native, C: BlockingClassifier + ?Sized>(
         (Some(kind), None) => Some(kind),
         (None, Some(object)) => Some(t!("core.blocking.lock.any_on", object = object)),
         (None, None) => wait_type.map(str::to_string),
+    }
+}
+
+/// What the SQL beside a session is. An idle session's last SQL is context: its locks can be older.
+pub fn statement_label(context: SessionStatementContext) -> Message {
+    match context {
+        SessionStatementContext::CurrentRequest => message!("view.session_census.sql.current"),
+        SessionStatementContext::PriorSessionBatch => message!("view.session_census.sql.previous"),
+        SessionStatementContext::PreviousStatement => message!("view.session_census.sql.previous_statement"),
     }
 }
 

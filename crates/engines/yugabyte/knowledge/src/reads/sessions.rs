@@ -6,7 +6,7 @@ use super::{
 use crate::{activity::LiveRow, interactive::YsqlSessions};
 use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, t};
 use culprit_protocol::{
-    ActivityWaitOwner, NativeReadContext, Session, TransactionWaitOwner,
+    ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
     activity::LockWait,
     text_query::{ArrayParameter, NoticeRead, Row, query},
 };
@@ -186,7 +186,7 @@ impl SessionIndex {
         self.sessions.push(Session {
             resource_usage: None,
             progress_eligible: None,
-            sql_context: None,
+            sql_context: row.statement.as_ref().map(|_| SessionStatementContext::of_statement(active)),
             activity_key: None,
             action_target: original.as_ref().and_then(|original| actions::target(original, context, node.as_deref()?)),
             id,

@@ -9,6 +9,7 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
+import { statementLabel } from "../lib/statement-label";
 import { SessionActionControls } from "./SessionActionControls";
 
 type Blocking = NonNullable<LiveState["blocking"]>;
@@ -188,6 +189,7 @@ function TreeRow({ node, depth, onLocate, isHead = false }: { node: BlockNode; d
           <span className="block-who" title={transaction}>{who}</span>
           {node.waits_for && <span className="block-lock">{t("ui.blocking_chains.wants", { lock: node.waits_for })}</span>}
           {s?.maintenance && <span className="pill">{maintenanceLabel(s.maintenance)}</span>}
+          {s?.sql_context && s.sql_context !== "current-request" && <span className="block-lock">{statementLabel(s.sql_context)}</span>}
           {s?.sql && <span className="block-sql mono">{oneLine(s.sql)}</span>}
         </span>
       </div>

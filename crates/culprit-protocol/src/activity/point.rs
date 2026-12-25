@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitOwner, RequestCode, RequestWork,
+    ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -74,8 +74,13 @@ pub struct ActivityPoint<Session, Lock> {
     #[ts(optional)]
     pub code: Option<RequestCode>,
     pub client: Option<ActivityClient>,
-    /// The text of the current statement. A whole batch isn't one, and stays with `code`.
+    /// The text of the current statement. A whole batch isn't one, and stays with `code`. What an idle session ran last
+    /// isn't one either, and stays with `previous`.
     pub statement: DefinitionPayload,
+    /// Only for a session that runs nothing. `None` if nobody asked the server for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<PreviousRequest>,
     /// Typed maintenance classification derived once at ingress from the original statement text
     /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,15 +90,24 @@ pub struct ActivityPoint<Session, Lock> {
 
 impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
     fn recorded_text(&self) -> (&'static str, &DefinitionPayload) {
-        let [statement, batch] = super::ACTIVITY_TEXTS;
-        match self.code.as_ref().and_then(RequestCode::batch) {
-            Some(text) => (batch, text),
-            None => (statement, &self.statement),
+        let [statement, batch, previous, previous_batch] = super::ACTIVITY_TEXTS;
+        if let Some(text) = self.code.as_ref().and_then(RequestCode::batch) {
+            return (batch, text);
         }
+        let ended = self.previous.as_ref().and_then(|request| match request {
+            PreviousRequest::Statement { text } => Some((previous, text)),
+            PreviousRequest::Code { code } => code.batch().map(|text| (previous_batch, text)),
+        });
+        ended.unwrap_or((statement, &self.statement))
     }
 }
 
 impl<Session, Lock> ActivityPoint<Session, Lock> {
+    /// The text of what the session runs now: its statement, or the whole batch if the server named no statement.
+    pub fn current_text(&self) -> &DefinitionPayload {
+        self.code.as_ref().and_then(RequestCode::batch).unwrap_or(&self.statement)
+    }
+
     /// A wait from a blocking reference or another database cannot identify this request.
     pub fn request_wait(&self) -> Option<&ActivityWait<Lock>> {
         self.key.request.as_ref()?;
@@ -135,6 +149,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             code: self.code,
             client: self.client,
             statement: self.statement,
+            previous: self.previous,
             statement_maintenance: self.statement_maintenance,
         }
     }
@@ -156,6 +171,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             code: self.code.as_ref(),
             client: self.client.as_ref(),
             statement: &self.statement,
+            previous: self.previous.as_ref(),
         }
     }
 
@@ -190,6 +206,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             code,
             client,
             statement,
+            previous,
             statement_maintenance,
         } = self;
         public((session_context, blocking_status, waiting_on_lock, key, idle, scope, state, database, command));
@@ -199,6 +216,9 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             code.redact_for_grammar(grammar);
         }
         statement.redact_for_grammar(grammar);
+        if let Some(previous) = previous {
+            previous.redact_for_grammar(grammar);
+        }
         if !statement.is_available() {
             *statement_maintenance = None;
         }
@@ -301,6 +321,7 @@ pub struct ActivityIdentity<'a> {
     pub code: Option<&'a RequestCode>,
     pub client: Option<&'a ActivityClient>,
     pub statement: &'a DefinitionPayload,
+    pub previous: Option<&'a PreviousRequest>,
 }
 
 impl ActivityIdentity<'_> {
@@ -321,6 +342,7 @@ impl ActivityIdentity<'_> {
                     && !self.statement.is_available()
                     && code.is_valid()
             })
+            && self.previous.is_none_or(|previous| self.idle && !self.statement.is_available() && previous.is_valid())
             && self.client.is_none_or(ActivityClient::is_valid)
             && self.statement.is_valid()
     }
@@ -329,7 +351,7 @@ impl ActivityIdentity<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::{ActivitySessionContext, NativeSessionDetails};
+    use crate::activity::{ActivitySessionContext, CodeContent, CodeIdentity, NativeSessionDetails};
     use culprit_model::{NativeActivityIdentity, identity::SessionLifecycle};
 
     struct StrictSession(bool);
@@ -432,8 +454,8 @@ mod tests {
         let text = |sql: &str| DefinitionPayload::from_redacted_text(sql.into());
         let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
         let batch = RequestCode {
-            identity: super::super::CodeIdentity::new(NativeIdentity::new("batch")),
-            content: super::super::CodeContent::Batch { text: text("the whole batch") },
+            identity: CodeIdentity::new(NativeIdentity::new("batch")),
+            content: CodeContent::Batch { text: text("the whole batch") },
         };
         let of_batch = NativeIdentity::new("statement");
         let counters = ActivityCounters::default();
@@ -457,6 +479,7 @@ mod tests {
                 code,
                 client: None,
                 statement,
+                previous: None,
             }
             .is_valid()
         };
@@ -465,10 +488,10 @@ mod tests {
         assert!(!valid(false, None, Some(&batch), &missing), "a session that runs nothing");
         assert!(!valid(true, Some(&of_batch), Some(&batch), &missing), "a statement and its code");
         assert!(!valid(true, None, Some(&batch), &text("the whole batch")), "a batch in the place of a statement");
-        let nameless = super::super::CodeIdentity::new(NativeIdentity::new(""));
+        let nameless = CodeIdentity::new(NativeIdentity::new(""));
         assert!(!valid(true, None, Some(&RequestCode { identity: nameless, ..batch.clone() }), &missing));
 
-        let mut row = ActivityPoint::<Option<Box<StrictSession>>, ()> {
+        let mut row = ActivityPoint::<Option<Box<StrictSession>>, std::convert::Infallible> {
             session_context: None,
             blocking_status: ActivityBlockingStatus::Known,
             waiting_on_lock: None,
@@ -490,10 +513,53 @@ mod tests {
             code: Some(batch),
             client: None,
             statement: missing.clone(),
+            previous: None,
             statement_maintenance: None,
         };
         assert_eq!(row.recorded_text(), ("code/content/text", &text("the whole batch")));
-        row.code.as_mut().unwrap().content = super::super::CodeContent::Unknown;
+        assert_eq!(row.current_text(), &text("the whole batch"));
+        row.code.as_mut().unwrap().content = CodeContent::Unknown;
         assert_eq!(row.recorded_text(), ("statement", &missing));
+
+        row.code = None;
+        row.idle = true;
+        let ended = text("UPDATE orders SET total = ?");
+        let code = |content| {
+            let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
+            PreviousRequest::Code { code: RequestCode { identity, content } }
+        };
+        for (previous, recorded) in [
+            (PreviousRequest::Statement { text: ended.clone() }, ("previous/text", &ended)),
+            (PreviousRequest::Statement { text: missing.clone() }, ("previous/text", &missing)),
+            (code(CodeContent::Batch { text: ended.clone() }), ("previous/code/content/text", &ended)),
+            (code(CodeContent::module(NativeIdentity::new("7"), None)), ("statement", &missing)),
+        ] {
+            row.previous = Some(previous.clone());
+            assert!(row.is_valid(), "{previous:?}");
+            assert_eq!(row.recorded_text(), recorded);
+            assert_eq!(row.current_text(), &missing, "what ended doesn't run");
+        }
+        let nameless = CodeIdentity::new(NativeIdentity::new(""));
+        let unknown = RequestCode { identity: nameless, content: CodeContent::Unknown };
+        row.previous = Some(PreviousRequest::Code { code: unknown });
+        assert!(!row.is_valid(), "a handle that names nothing");
+        row.previous = Some(PreviousRequest::Statement { text: ended.clone() });
+        row.statement = ended.clone();
+        assert!(!row.is_valid(), "an idle session runs no statement beside its last one");
+        row.statement = missing;
+        row.idle = false;
+        assert!(!row.is_valid(), "only an idle session has a last statement");
+    }
+
+    #[test]
+    fn what_a_session_ran_last_is_labelled_like_its_kind() {
+        use crate::SessionStatementContext::{CurrentRequest, PreviousStatement, PriorSessionBatch};
+        let text = DefinitionPayload::from_redacted_text("SELECT ?".into());
+        let identity = CodeIdentity::new(NativeIdentity::new("last batch"));
+        let code = RequestCode { identity, content: CodeContent::Unknown };
+        assert_eq!(PreviousRequest::Statement { text }.context(), PreviousStatement);
+        assert_eq!(PreviousRequest::Code { code }.context(), PriorSessionBatch);
+        assert_eq!(crate::SessionStatementContext::of_statement(true), CurrentRequest);
+        assert_eq!(crate::SessionStatementContext::of_statement(false), PreviousStatement);
     }
 }

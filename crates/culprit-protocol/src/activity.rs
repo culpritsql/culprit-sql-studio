@@ -9,8 +9,9 @@ use ts_rs::TS;
 
 /// Where a captured activity record starts. The record itself says where in it the text is.
 pub const ACTIVITY_RECORD_POINTER: &str = "/record/data";
-/// The text of the current statement, or of the whole batch if the server named no statement.
-pub const ACTIVITY_TEXTS: [&str; 2] = ["statement", "code/content/text"];
+/// The text of the current statement, of the whole batch if the server named no statement, or of what an idle session ran
+/// last. A row has only one of them.
+pub const ACTIVITY_TEXTS: [&str; 4] = ["statement", "code/content/text", "previous/text", "previous/code/content/text"];
 
 /// The most rows that a server can have for one read of its activity.
 pub const MAX_ACTIVITY_NATIVE_ROWS: u32 = 100_001;
@@ -27,6 +28,8 @@ pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerCon
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
 mod code;
 pub use code::{CodeContent, CodeIdentity, RequestCode, RequestWork};
+mod previous;
+pub use previous::PreviousRequest;
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;

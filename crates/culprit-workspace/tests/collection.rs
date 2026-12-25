@@ -1511,6 +1511,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
             redaction_version: culprit_model::plan::REDACTION_VERSION,
             recompile_on_execution: None,
         },
+        previous: None,
         statement_maintenance: None,
     }
 }

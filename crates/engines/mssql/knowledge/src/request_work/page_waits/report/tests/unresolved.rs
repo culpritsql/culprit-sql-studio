@@ -63,6 +63,7 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
         code: None,
         client: Some(ActivityClient { application: Some("private-app-label".into()), user: None, host: None }),
         statement,
+        previous: None,
         statement_maintenance: None,
     };
     let source = SourceOutcome {

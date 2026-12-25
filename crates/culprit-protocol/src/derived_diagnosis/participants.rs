@@ -295,9 +295,11 @@ impl DerivedParticipant {
     ) -> Self {
         let mut participant = Self::new(Some(DerivedActor::Activity(row.key.clone())), roles);
         let ran = row.query_hash.is_some() || row.code.is_some() || row.statement.is_available();
-        if row.key.request.is_some() || ran {
+        if row.key.request.is_some() || ran || row.previous.is_some() {
             let statement = DerivedStatement::from_activity(row, observed_at);
-            participant.statements.push(if participant.is(Role::Affected) {
+            participant.statements.push(if row.previous.is_some() {
+                DerivedParticipantStatement::Previous { statement }
+            } else if participant.is(Role::Affected) {
                 DerivedParticipantStatement::Suffered { statement }
             } else if row.idle {
                 DerivedParticipantStatement::Previous { statement }
