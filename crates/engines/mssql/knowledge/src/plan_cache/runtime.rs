@@ -8,10 +8,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod locator;
 pub mod read;
 pub mod spills_report;
 
 pub use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+pub use locator::CachedStatementLocator;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

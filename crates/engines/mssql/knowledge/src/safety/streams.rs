@@ -61,6 +61,10 @@ pub(crate) fn cached_definitions(budget: &CollectionBudget) -> Result<Vec<String
     Ok(admitted(vec![listed::ranking_sql(), listed::list_sql(&limits)]))
 }
 
+pub(crate) fn statement_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
+    Ok(admitted(vec![listed::list_sql(&Limits::from_budget(budget)?)]))
+}
+
 pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {
     let mut statements = vec![
         crate::plan_capture::layout::Detail::PlanFacilities.query(),

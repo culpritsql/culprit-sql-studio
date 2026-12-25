@@ -65,7 +65,7 @@ impl CacheRead {
                         && original == self.source()
                         && matches!(partition, SourcePartition::InstanceLocal { .. })
                 }
-                Self::Definitions | Self::RetainedPlans => false,
+                Self::Definitions | Self::StatementDefinitions | Self::RetainedPlans => false,
             }
     }
 
@@ -260,7 +260,7 @@ impl StatementInput {
         match read {
             CacheRead::Runtime => Some(Self::Runtime),
             CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
-            CacheRead::StatementGrants => None,
+            CacheRead::StatementGrants | CacheRead::StatementDefinitions => None,
         }
     }
 

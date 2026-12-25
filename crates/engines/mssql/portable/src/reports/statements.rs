@@ -201,24 +201,31 @@ impl CachedStatementIdentity {
         nonzero_handle(&self.sql_handle)
     }
     pub fn is_valid(&self) -> bool {
-        let handle = |value: &str| {
-            value.strip_prefix("0x").is_some_and(|hex| {
-                !hex.is_empty()
-                    && hex.len() <= 128
-                    && hex.len().is_multiple_of(2)
-                    && hex.bytes().all(|v| v.is_ascii_hexdigit())
-            })
-        };
-        handle(&self.plan_handle)
-            && handle(&self.sql_handle)
+        valid_handle(&self.plan_handle)
+            && valid_handle(&self.sql_handle)
             && Counter::from_native_decimal(&self.plan_generation).is_some()
             && valid_local_time(&self.created_without_offset)
-            && self.statement_start_bytes.is_multiple_of(2)
-            && (self.statement_end_bytes == -1
-                || self.statement_end_bytes >= 0
-                    && (self.statement_end_bytes as u32).is_multiple_of(2)
-                    && self.statement_end_bytes as u32 >= self.statement_start_bytes)
+            && valid_statement_range(self.statement_start_bytes, self.statement_end_bytes)
     }
+}
+
+/// Where a statement stands in its text, which has two bytes for each unit. `-1` is the end of the text.
+pub fn valid_statement_range(start: u32, end: i32) -> bool {
+    start.is_multiple_of(2) && (end == -1 || u32::try_from(end).is_ok_and(|end| end.is_multiple_of(2) && end >= start))
+}
+
+/// A handle that names a text or a plan. The server writes zeros where it has none.
+pub fn names_an_entry(handle: &str) -> bool {
+    valid_handle(handle) && nonzero_handle(handle)
+}
+
+fn valid_handle(value: &str) -> bool {
+    value.strip_prefix("0x").is_some_and(|hex| {
+        !hex.is_empty()
+            && hex.len() <= 128
+            && hex.len().is_multiple_of(2)
+            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 fn nonzero_handle(value: &str) -> bool {

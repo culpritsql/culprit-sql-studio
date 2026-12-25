@@ -9,41 +9,13 @@ use crate::plan_cache::reads::{
     cached_statements::{self, DATABASE_PREDICATE, acquisition_frame::Projection},
     relational_inputs,
 };
+use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::row::{NativeRow, integer, invalid_data, narrow, signed_integer, text};
+use crate::source_read::statement_definitions::MAX_SELECTED_STATEMENTS;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 
-pub const STATEMENTS_PER_LIST: usize = 16;
-
-/// Where the plan cache has one statement: its plan, its text and its place in the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CachedStatementLocator {
-    plan_handle: String,
-    sql_handle: String,
-    start: u32,
-    end: i32,
-}
-
-impl CachedStatementLocator {
-    fn decode(row: &NativeRow) -> Result<Self> {
-        let handle = |name| text(row, name).ok().filter(|value| is_handle(value)).ok_or_else(invalid_data);
-        Ok(Self {
-            plan_handle: handle("plan_handle")?,
-            sql_handle: handle("sql_handle")?,
-            start: narrow(integer(row, "statement_start_offset")?)?,
-            end: narrow(signed_integer(row, "statement_end_offset")?)?,
-        })
-    }
-}
-
-/// Only such a handle goes into the text of a parameter.
-fn is_handle(value: &str) -> bool {
-    value.strip_prefix("0x").is_some_and(|hex| {
-        (2..=128).contains(&hex.len())
-            && hex.len().is_multiple_of(2)
-            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
-}
+pub const STATEMENTS_PER_LIST: usize = MAX_SELECTED_STATEMENTS;
 
 /// The statements of this database, the ones with the most CPU first, and how many there are.
 pub struct Ranking {
@@ -51,10 +23,21 @@ pub struct Ranking {
     pub of: u64,
 }
 
+fn locator(row: &NativeRow) -> Result<CachedStatementLocator> {
+    let found = CachedStatementLocator {
+        database_id: narrow(integer(row, "database_id")?)?,
+        plan_handle: text(row, "plan_handle")?,
+        sql_handle: text(row, "sql_handle")?,
+        statement_start_bytes: narrow(integer(row, "statement_start_offset")?)?,
+        statement_end_bytes: narrow(signed_integer(row, "statement_end_offset")?)?,
+    };
+    found.is_valid().then_some(found).ok_or_else(invalid_data)
+}
+
 impl Ranking {
     pub fn decode(rows: &[NativeRow]) -> Result<Self> {
         let of: u64 = rows.first().map_or(Ok(0), |row| narrow(integer(row, "statements")?))?;
-        let statements = rows.iter().map(CachedStatementLocator::decode).collect::<Result<Vec<_>>>()?;
+        let statements = rows.iter().map(locator).collect::<Result<Vec<_>>>()?;
         if of < statements.len() as u64 {
             return Err(invalid_data());
         }
@@ -64,7 +47,7 @@ impl Ranking {
 
 pub fn ranking_sql() -> String {
     format!(
-        r#"SELECT /* culprit */ TOP (@P1) qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,
+        r#"SELECT /* culprit */ TOP (@P1) DB_ID() AS database_id,qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,
  COUNT_BIG(*) OVER() AS statements
 FROM sys.dm_exec_query_stats qs CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) pa
 WHERE {DATABASE_PREDICATE}
@@ -77,9 +60,11 @@ OPTION(MAXDOP 1)"#
 pub fn parameter(statements: &[CachedStatementLocator]) -> SqlParameter {
     let mut selectors = String::from("<statements>");
     for (ordinal, statement) in statements.iter().enumerate() {
-        let CachedStatementLocator { plan_handle, sql_handle, start, end } = statement;
+        let CachedStatementLocator { plan_handle, sql_handle, statement_start_bytes, statement_end_bytes, .. } =
+            statement;
         selectors.push_str(&format!(
-            "<statement ordinal=\"{ordinal}\" plan=\"{plan_handle}\" sql=\"{sql_handle}\" begin=\"{start}\" end=\"{end}\"/>"
+            "<statement ordinal=\"{ordinal}\" plan=\"{plan_handle}\" sql=\"{sql_handle}\" begin=\"{statement_start_bytes}\" \
+             end=\"{statement_end_bytes}\"/>"
         ));
     }
     selectors.push_str("</statements>");

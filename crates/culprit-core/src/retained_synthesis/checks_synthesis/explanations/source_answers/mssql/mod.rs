@@ -65,6 +65,7 @@ impl MssqlAnswer {
             })?
             .map_or_else(|| Ok(Explanation::default()), |point| answer.retained_explanation(point)),
             MssqlAnswer::OutputGrantRetention(answer) => output_grant::explain(focus, result, answer, roster),
+            MssqlAnswer::StatementDefinitions(_) => Ok(Explanation::default()),
         }
     }
 }

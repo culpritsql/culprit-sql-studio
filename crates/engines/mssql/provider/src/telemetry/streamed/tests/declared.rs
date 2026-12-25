@@ -6,7 +6,7 @@ use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
     plan_cache::reads::capture::CacheRequest,
-    plan_capture::cache::{CacheFocus, CacheRead},
+    plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
     safety::{Admission, Owner},
 };
 use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
@@ -52,7 +52,7 @@ where
 }
 
 /// The load of a server, then its database and its clock.
-fn admitted() -> Vec<Answer> {
+pub(super) fn admitted() -> Vec<Answer> {
     vec![
         (&["sys.dm_db_resource_stats"], vec![pressure()]),
         (
@@ -62,7 +62,7 @@ fn admitted() -> Vec<Answer> {
     ]
 }
 
-fn in_this_database(row: &Rec) -> Rec {
+pub(super) fn in_this_database(row: &Rec) -> Rec {
     replace(row, &[("database_id", Val::Int(7))])
 }
 
@@ -106,16 +106,23 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
     let layouts = match kind {
         CacheRead::Runtime => vec![vec![], rows::spill_columns()],
         CacheRead::StatementGrants => vec![vec![rows::grant_columns(true)]],
-        CacheRead::Definitions | CacheRead::RetainedPlans => vec![vec![]],
+        CacheRead::Definitions | CacheRead::StatementDefinitions | CacheRead::RetainedPlans => vec![vec![]],
     };
     let mut captured = Vec::new();
     for &server in Server::admitted_by(read.sql.admission) {
         let context = owner(server).await;
         let focus = || CacheFocus {
-            statement: statement.clone(),
+            selected: match kind {
+                CacheRead::StatementDefinitions => CacheSelection::Statements(vec![(&statement).into()]),
+                _ => CacheSelection::Plan(Box::new(statement.clone())),
+            },
             owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
         };
-        let selections: &[bool] = if kind == CacheRead::RetainedPlans { &[false, true] } else { &[false] };
+        let selections: &[bool] = match kind {
+            CacheRead::RetainedPlans => &[false, true],
+            CacheRead::StatementDefinitions => &[true],
+            _ => &[false],
+        };
         for (layout, selected) in layouts.iter().flat_map(|layout| selections.iter().map(move |one| (layout, *one))) {
             let mut answers = admitted();
             answers.extend::<[Answer; 6]>([

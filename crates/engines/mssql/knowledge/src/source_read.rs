@@ -13,6 +13,7 @@ pub mod prerequisite;
 pub mod query_compilation;
 pub mod recent_compilations;
 pub mod relational_input;
+pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;
 use crate::dataset::MssqlDataset;
@@ -118,6 +119,19 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDat
                 needs_live_episode: true,
                 prompt: None,
                 missing_right: None,
+            },
+        },
+        MssqlQuestion::StatementDefinitions => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::CachedDefinitions),
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 10,
+                authority: ReadAuthority::Local,
+                source: ReadSource::Selected(statement_definitions::STATEMENT_DEFINITIONS_SOURCE),
+                // The cache keeps a statement longer than its session.
+                needs_live_episode: false,
+                prompt: None,
+                missing_right: Some(|| message!("view.statement_definitions_question.missing_right")),
             },
         },
     }

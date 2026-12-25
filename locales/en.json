@@ -14457,6 +14457,7 @@
   "view.sql_lint.workload_break.summary": "The migration statement `{sql}` runs `{action}` on `{target}`, which is referenced by {n, plural, one {{count} active statement} other {{count} active statements}} in the captured workload. Deploying this DDL while the current application code is running will cause immediate query errors.",
   "view.sql_lint.workload_break.title": "{action} on {target} breaks {n, plural, one {{count} active workload query} other {{count} active workload queries}}",
   "view.sql_lint.workload_break.verify": "Verify no active queries in `culprit top` reference `{target}` before applying `{action}`.",
+  "view.statement_definitions_question.missing_right": "The collector's login can't see the plan cache, so nobody could read the full text or the plan of this statement. What the incident itself saw of it is known all the same.",
   "view.statement_grants.entry.averages": "This retained cache entry records mean granted memory of {granted} and mean used memory of {used}; recorded executions: {count}.",
   "view.statement_grants.entry.imbalance": "These totals record a large gap between mean grant and mean use. They do not establish the cause of a memory wait.",
   "view.statement_grants.entry.last": "Last-grant and last-use counters describe a retained latest execution; they do not establish current pressure or verify recovery.",

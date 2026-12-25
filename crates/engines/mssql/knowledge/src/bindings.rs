@@ -5,6 +5,7 @@ use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
 };
+use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::replication::samples::{
@@ -21,6 +22,7 @@ use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::source_read::recent_compilations::{RecentCompilation, RecentCompilationsAnswer};
 use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
+use crate::source_read::statement_definitions::{SelectedStatement, StatementDefinitionsAnswer};
 use crate::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
 };
@@ -307,6 +309,9 @@ fn export_engine_declarations() {
     QueryCompilationSelection::export(&config).unwrap();
     RecentCompilation::export(&config).unwrap();
     RecentCompilationsAnswer::export(&config).unwrap();
+    CachedStatementLocator::export(&config).unwrap();
+    SelectedStatement::export(&config).unwrap();
+    StatementDefinitionsAnswer::export(&config).unwrap();
     LogRateAnswer::export(&config).unwrap();
     LogRateLimit::export(&config).unwrap();
     TemporaryResourceAnswer::export(&config).unwrap();

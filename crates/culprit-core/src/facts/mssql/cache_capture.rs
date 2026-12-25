@@ -1,8 +1,5 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
-use crate::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlQuestion;
-
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
@@ -19,7 +16,6 @@ pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
         None => SnapshotDataset::RetainedPlans,
     }
 }
-const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext);
 pub struct CacheBinding {
     read: CacheRead,
     focus_key: Option<String>,
@@ -31,22 +27,18 @@ impl CacheBinding {
         if request.selection == CollectionSelection::plain_snapshot(cache_dataset(read)) {
             return Ok((Self { read, focus_key: None }, None));
         }
-        if read != CacheRead::RetainedPlans {
-            return Err(culprit_mssql::row::invalid_data());
-        }
-        let (focus, owner) = request.selection.local_read(QUESTION)?;
-        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
-            &focus.prerequisite
-        else {
+        let question = read.question().map(SourceReadQuestion::Mssql).ok_or_else(culprit_mssql::row::invalid_data)?;
+        let (focus, owner) = request.selection.local_read(question)?;
+        let SourceReadPrerequisite::Mssql(proof) = &focus.prerequisite else {
             return Err(culprit_mssql::row::invalid_data());
         };
-        let selection = CacheFocus { statement: context.as_ref().clone(), owner: owner.clone() };
-        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(selection)))
+        let selected = proof.cache_selection().ok_or_else(culprit_mssql::row::invalid_data)?;
+        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(CacheFocus { selected, owner: owner.clone() })))
     }
 }
 impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
-        self.read == CacheRead::RetainedPlans && self.focus_key.is_some() && question == QUESTION
+        self.focus_key.is_some() && self.read.question().map(SourceReadQuestion::Mssql) == Some(question)
     }
     fn description(&self, header: &CacheHeader) -> Result<CollectionDescription> {
         if self.read != header.read {
@@ -58,12 +50,13 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
             observed_from: read.observed_from.clone(),
             sources: vec![header.read.source().into()],
         };
-        let (partition, observation) = match &self.focus_key {
-            Some(key) => (
-                SourcePartition::Target,
-                SourceObservation::paged_source_read(snapshot, QUESTION, key.clone(), Box::new(read.clone())),
-            ),
-            None => (read.partition.clone(), SourceObservation::paged(snapshot)),
+        let (partition, observation) = match (&self.focus_key, self.read.question()) {
+            (Some(key), Some(question)) => {
+                let (question, read) = (SourceReadQuestion::Mssql(question), Box::new(read.clone()));
+                let observation = SourceObservation::paged_source_read(snapshot, question, key.clone(), read);
+                (SourcePartition::Target, observation)
+            }
+            _ => (read.partition.clone(), SourceObservation::paged(snapshot)),
         };
         Ok(CollectionDescription {
             target: read.target.clone(),
@@ -75,39 +68,32 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
     }
     fn record(&self, row: CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
         let name = header.read.source();
-        let (record, complete_scope) = match (header.read, row) {
-            (CacheRead::StatementGrants, CacheRow::StatementGrants(row)) => {
-                let complete = row.is_complete_scope();
-                let record = TelemetryRecord::Operational(Observation::sample(
-                    name,
-                    row.context.identity.key()?,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row))),
-                ));
-                (record, complete)
+        if !row.belongs_to(header.read) {
+            return Err(culprit_mssql::row::invalid_data());
+        }
+        let (complete_scope, record) = match row {
+            CacheRow::StatementGrants(row) => (
+                row.is_complete_scope(),
+                sample(name, row.context.identity.key()?, MssqlFact::MssqlStatementGrants(row)),
+            ),
+            CacheRow::Runtime(row) => {
+                (row.is_complete_scope(), sample(name, row.context.identity.key()?, MssqlFact::MssqlCachedRuntime(row)))
             }
-            (CacheRead::Runtime, CacheRow::Runtime(row)) => {
-                let complete = row.is_complete_scope();
-                let record = TelemetryRecord::Operational(Observation::sample(
-                    name,
-                    row.context.identity.key()?,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(row))),
-                ));
-                (record, complete)
+            CacheRow::Definition(read) => {
+                let definition = Box::new(read.bind(source)?);
+                (definition.is_complete_scope(), object(name, MssqlFact::MssqlCachedDefinition(definition))?)
             }
-            (CacheRead::Definitions, CacheRow::Definition(read)) => {
-                let definition = read.bind(source)?;
-                let complete = definition.is_complete_scope();
-                (object(name, MssqlFact::MssqlCachedDefinition(Box::new(definition)))?, complete)
+            CacheRow::Retained(read) => {
+                let definition = Box::new(read.bind(source)?);
+                (definition.is_complete_scope(), object(name, MssqlFact::MssqlRetainedPlan(definition))?)
             }
-            (CacheRead::RetainedPlans, CacheRow::Retained(read)) => {
-                let definition = read.bind(source)?;
-                let complete = definition.is_complete_scope();
-                (object(name, MssqlFact::MssqlRetainedPlan(Box::new(definition)))?, complete)
-            }
-            _ => return Err(culprit_mssql::row::invalid_data()),
         };
         Ok(SnapshotRecord { source: name.into(), record, complete_scope })
     }
+}
+fn sample(source: &str, key: String, fact: MssqlFact) -> TelemetryRecord {
+    let body = ObservationBody::Engine(EngineFact::Mssql(fact));
+    TelemetryRecord::Operational(Observation::sample(source, key, body))
 }
 fn object(source: &str, fact: MssqlFact) -> Result<TelemetryRecord> {
     Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(

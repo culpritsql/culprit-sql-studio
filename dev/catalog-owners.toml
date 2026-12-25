@@ -190,6 +190,7 @@ prefixes = [
   "view.secondary_recovery.mssql.",
   "view.source_overhead.native.",
   "view.sql_lint.create_index.mssql.",
+  "view.statement_definitions_question.",
   "view.statement_grants.",
   "view.storage.basis.",
   "view.storage.file_summary.",

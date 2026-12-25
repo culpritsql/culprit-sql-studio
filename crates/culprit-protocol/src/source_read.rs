@@ -20,7 +20,7 @@ mod stages;
 pub use stages::SourceReadStages;
 
 /// Maximum source-read stages enrolled on a single diagnostic episode, including continuations.
-pub const MAX_SOURCE_READ_STAGES: usize = 11;
+pub const MAX_SOURCE_READ_STAGES: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ObservationOrdinal {

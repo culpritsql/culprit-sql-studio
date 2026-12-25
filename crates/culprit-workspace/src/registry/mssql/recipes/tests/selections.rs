@@ -187,6 +187,21 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
             let execution = execution(&original.focus, &context);
             (original.focus, execution)
         }
+        SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions) => {
+            // The plan that the same request asks for by its whole context, as a poll names it.
+            let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
+            let context = original.focus.original_context(&original.activity_source).unwrap();
+            let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context: plan, .. }) =
+                &original.focus.prerequisite
+            else {
+                panic!("the plan of a request")
+            };
+            let statements = vec![plan.as_ref().into()];
+            let prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements });
+            let focus = SourceReadFocus { question, prerequisite, ..original.focus };
+            let execution = execution(&focus, &context);
+            (focus, execution)
+        }
         SourceReadQuestion::Postgres(_) | SourceReadQuestion::Mysql(_) => panic!("a question of another engine"),
     };
     CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
@@ -202,6 +217,9 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
         }
         selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() => {
             worker_request(&CollectionSubject::Database).selection
+        }
+        selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions).selector() => {
+            source_read(SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), &CollectionSubject::Database)
         }
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
             CollectionSelection::QueryHistory { from, until }

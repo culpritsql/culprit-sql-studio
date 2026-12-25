@@ -1,10 +1,9 @@
 //! Read one cache layout, carry its statement witnesses and qualify the same physical owner at EOF.
 use crate::{
     local_source::Context,
-    plan_cache::runtime::CachedStatementContext,
     plan_capture::{
         PlanInputOrigin,
-        cache::{CacheFocus, CacheHeader, CacheRead, CacheRow},
+        cache::{CacheFocus, CacheHeader, CacheRead, CacheRow, CacheSelection},
     },
     row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, StreamTime},
@@ -75,7 +74,7 @@ pub trait CacheRecipe: Send + Sync {
         &self,
         reader: &mut R,
         budget: &CollectionBudget,
-        selected: Option<&CachedStatementContext>,
+        selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>>;
     fn query(&self, layout: &Self::Layout) -> String;
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<SqlParameter>> {
@@ -98,6 +97,10 @@ pub trait CacheRecipe: Send + Sync {
     /// Whether another statement follows the one that just ended.
     fn advance(&self, _: &mut Self::Layout, _: StreamTime, _: &CollectionBudget) -> bool {
         false
+    }
+    /// Whether the capture has everything that it asked for and the source had.
+    fn is_whole(&self, layout: &Self::Layout) -> bool {
+        self.part(layout).is_none()
     }
     /// How much of the source the capture has, unless it has all of it.
     fn part(&self, _: &Self::Layout) -> Option<CostliestPart> {
@@ -147,7 +150,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
     type Row = CacheRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CacheHeader> {
         self.observed = None;
-        if self.focus.is_some() && D::READ != CacheRead::RetainedPlans {
+        if self.focus.as_ref().is_some_and(|focus| !focus.selected.answers(D::READ)) {
             return Err(invalid_data());
         }
         let owner = Context::read(io, &self.host, self.port).await?;
@@ -157,8 +160,14 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         if self.focus.as_ref().is_some_and(|focus| !focus.owner.matches_context(&context)) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        if let Some(CacheFocus { selected: CacheSelection::Statements(statements), .. }) = &self.focus
+            && statements.iter().any(|statement| statement.database_id != owner.database_id)
+        {
+            // This database would answer that it doesn't have the statement, and another one may have it.
+            return Err(invalid_data());
+        }
         admit(io, &owner).await?;
-        let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.statement)).await?;
+        let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
         self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false });
         Ok(CacheHeader { read: D::READ, context })
     }
@@ -220,7 +229,10 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             None => SnapshotScope::NotApplicable { source },
             Some(layout) => SnapshotScope::Available {
                 source,
-                complete: context.partition.is_qualified() && before.database_wide && after.database_wide,
+                complete: context.partition.is_qualified()
+                    && before.database_wide
+                    && after.database_wide
+                    && self.recipe.is_whole(layout),
                 error_code: None,
                 unread_counts: original.unread_counts.clone(),
                 part: self.recipe.part(layout).map(SourcePart::Costliest),
@@ -236,7 +248,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
     }
 }
 
-/// A read of the plan cache, and the statement whose plan is wanted when it isn't all of them.
+/// A read of the plan cache, and the statements that are wanted when it isn't all of them.
 pub struct CacheRequest {
     pub read: CacheRead,
     pub focus: Option<CacheFocus>,
@@ -255,7 +267,8 @@ impl StreamRequest for CacheRequest {
         match read {
             CacheRead::StatementGrants => hold!(grants::Grants),
             CacheRead::Runtime => hold!(cached_runtime::CachedRuntime),
-            CacheRead::Definitions => hold!(cached_definitions::CachedDefinitions),
+            CacheRead::Definitions => hold!(cached_definitions::BY_RANK),
+            CacheRead::StatementDefinitions => hold!(cached_definitions::SELECTED),
             CacheRead::RetainedPlans => hold!(retained_definitions::RetainedPlans),
         }
     }

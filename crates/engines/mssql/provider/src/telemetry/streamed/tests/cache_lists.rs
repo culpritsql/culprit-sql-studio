@@ -1,14 +1,23 @@
 //! A capture of the plan cache goes from list to list, and ends with what it has.
+use super::declared::{admitted, in_this_database};
 use super::*;
+use crate::telemetry::held::tests::{
+    owner,
+    server::{Answer, HOST, PORT, Server},
+};
 use crate::telemetry::streamed::cache_script as rows;
 use culprit_mssql_knowledge::{
     plan_cache::reads::{
         cached_definitions::{fixture, listed::STATEMENTS_PER_LIST},
-        capture::{CacheCapture, cached_definitions::CachedDefinitions},
+        capture::{
+            CacheCapture,
+            cached_definitions::{BY_RANK, ByRank, SELECTED},
+        },
     },
-    plan_capture::cache::{CacheRead, CacheRow},
+    plan_cache::runtime::CachedStatementLocator,
+    plan_capture::cache::{CacheFocus, CacheRead, CacheRow, CacheSelection},
 };
-use culprit_protocol::SnapshotScope;
+use culprit_protocol::{LocalResourceReadScope, SnapshotScope};
 
 const STATEMENTS: usize = 20;
 
@@ -17,7 +26,7 @@ fn busy() -> Rec {
 }
 
 /// The load is checked before the ranking and before each of the two lists.
-fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<CachedDefinitions>> {
+fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<ByRank>> {
     let row = rows::frame(CacheRead::Definitions, Some(true));
     let ranked = |at: usize| {
         let statement = replace(&row, &[("plan_handle", Val::Text(format!("0x{:04x}", at + 1)))]);
@@ -37,7 +46,7 @@ fn capture(loads: [Rec; 2]) -> StreamReader<StreamingRead, CacheCapture<CachedDe
         .map(|statements| Ok(ReadBatch { rows: vec![row.clone(); statements], complete: true }));
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches: false };
     let budget = CollectionBudget::default();
-    StreamReader::bind(io, CacheCapture::new(CachedDefinitions, budget, None, "fixture.invalid".into(), 1433))
+    StreamReader::bind(io, CacheCapture::new(BY_RANK, budget, None, "fixture.invalid".into(), 1433))
 }
 
 #[tokio::test]
@@ -74,4 +83,30 @@ async fn a_capture_that_has_nothing_yet_is_refused_under_load() {
     let refused = source.begin().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
     assert_eq!(source.io.starts, 0);
+}
+
+/// Another database would answer that it doesn't have the statement, and that would be wrong.
+#[tokio::test]
+async fn a_question_about_a_statement_of_another_database_is_refused_before_the_cache_is_read() {
+    let server = Server::Boxed(16);
+    let row = in_this_database(&rows::frame(CacheRead::StatementDefinitions, Some(true)));
+    let context = owner(server).await;
+    let own = CachedStatementLocator::from(&rows::statement_context(row.clone()));
+    for (database_id, read) in [(own.database_id, true), (own.database_id + 1, false)] {
+        let mut answers = admitted();
+        answers
+            .extend::<[Answer; 2]>([(&["@plans xml"], vec![rows::binding_row(row.clone())]), (&[], vec![row.clone()])]);
+        let focus = CacheFocus {
+            selected: CacheSelection::Statements(vec![CachedStatementLocator { database_id, ..own.clone() }]),
+            owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
+        };
+        let capture = CacheCapture::new(SELECTED, CollectionBudget::default(), Some(focus), HOST.into(), PORT);
+        let mut source = StreamReader::bind(server.answering(answers), capture);
+        let opened = async {
+            source.describe().await?;
+            source.begin().await
+        };
+        assert_eq!(opened.await.is_ok(), read);
+        assert_eq!(source.io.sent.iter().any(|sent| sent.contains("sys.dm_exec_query_stats")), read);
+    }
 }

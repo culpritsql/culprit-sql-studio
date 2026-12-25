@@ -4,7 +4,7 @@
 
 use super::*;
 use culprit_core::{
-    facts::{EngineFact, mssql as binding},
+    facts::{EngineFact, MssqlFact, mssql as binding},
     telemetry::MssqlDiagnosticFocus,
 };
 use culprit_model::{
@@ -15,8 +15,9 @@ use culprit_model::{
 };
 use culprit_mssql::{
     focused_recipe::MssqlFocusedRecipeKind as Focused,
+    plan_cache::runtime::CachedStatementLocator,
     request_work::{original::MssqlCurrentRequestPlan, participant::MssqlRequestFocus},
-    source_read::{MssqlQuestion, current_work::CurrentWorkSelection},
+    source_read::{MssqlQuestion, current_work::CurrentWorkSelection, statement_definitions::MAX_SELECTED_STATEMENTS},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::{capture_recipes::DECLARED, native_test_support::read};
@@ -252,6 +253,9 @@ async fn question(
         selector if *selector == SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile).selector() => {
             Box::pin(followup(captures, &activity, MssqlQuestion::CurrentExecutionProfile)).await?
         }
+        selector if *selector == SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions).selector() => {
+            Box::pin(statement_question(captures)).await?
+        }
         selector if *selector == SourceReadQuestion::ReadableSecondaryRecovery.selector() => {
             return Err(missing("this server has no readable secondary"));
         }
@@ -411,6 +415,32 @@ async fn worker_question(
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
     };
     let execution = SourceReadExecutionScope::from_context(question, context)?;
+    Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
+}
+
+/// As many statements of the cache as one question may name.
+async fn statement_question(captures: &mut OwnedCaptures) -> Result<CollectionSelection> {
+    let runtime = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime));
+    let cancellation = CancellationToken::new();
+    let page = Box::pin(captures.capture(CollectionSelection::plain_snapshot(runtime), &cancellation)).await?;
+    let mut statements: Vec<CachedStatementLocator> = Vec::new();
+    for record in &page.records {
+        let TelemetryRecord::Operational(row) = &record.record else { continue };
+        let Some(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(found))) = row.body.engine_fact() else { continue };
+        // A statement that was compiled again has a second row under the same handles.
+        let locator = CachedStatementLocator::from(&found.context);
+        if statements.len() < MAX_SELECTED_STATEMENTS && !statements.iter().any(|other| other.is_same(&locator)) {
+            statements.push(locator);
+        }
+    }
+    let (question, source) = (SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions), page.source()?);
+    let focus = SourceReadFocus {
+        basis: Box::new(page.reference(0)?),
+        target: source.target.clone(),
+        question,
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedStatements { statements }),
+    };
+    let execution = SourceReadExecutionScope::from_context(question, &source.snapshot_read_context()?)?;
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
 }
 

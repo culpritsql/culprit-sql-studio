@@ -37,7 +37,7 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
     let base = match read {
         CacheRead::Runtime => culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::row(),
         CacheRead::StatementGrants => culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row(),
-        CacheRead::Definitions | CacheRead::RetainedPlans => {
+        CacheRead::Definitions | CacheRead::StatementDefinitions | CacheRead::RetainedPlans => {
             culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row()
         }
     };

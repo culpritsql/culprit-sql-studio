@@ -19,7 +19,7 @@ use crate::local_source::Detail;
 use crate::native_failures;
 use crate::operations::{cdc, change_capture::MssqlChangeCaptureFamily, change_feed, reads::change_capture};
 use crate::plan_cache::reads::cache_entry_memory;
-use crate::plan_cache::reads::capture::retained_definitions;
+use crate::plan_cache::reads::capture::{cached_definitions, retained_definitions};
 use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
 use crate::platform;
@@ -44,6 +44,7 @@ use crate::safety::{Admission, DeclaredSql, Owner, activity, history, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
+use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use crate::sources::{self, ARCHIVE, SCAN_SOURCES};
 use crate::suspect_pages;
 use culprit_model::SharedResourceKind;
@@ -1419,6 +1420,24 @@ pub const DECLARED: &[CaptureRead] = &[
             statements: |_, budget| streams::cached_definitions(budget),
         },
         reader: Reader::Cache(CacheRead::Definitions),
+    },
+    CaptureRead {
+        id: "mssql.statement-definitions",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Question(MssqlQuestion::StatementDefinitions),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[STATEMENT_DEFINITIONS_SOURCE],
+        rights: rights::SERVER_STATE,
+        limit: CaptureLimit::Inclusive(cached_definitions::selected_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::statement_definitions(budget),
+        },
+        reader: Reader::Cache(CacheRead::StatementDefinitions),
     },
     CaptureRead {
         id: "mssql.retained-plans",

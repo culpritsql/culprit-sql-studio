@@ -518,6 +518,7 @@ def binding_owners():
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             RecentCompilation RecentCompilationsAnswer LogRateAnswer LogRateLimit
+            CachedStatementLocator SelectedStatement StatementDefinitionsAnswer
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
             HyperscaleLogComponent

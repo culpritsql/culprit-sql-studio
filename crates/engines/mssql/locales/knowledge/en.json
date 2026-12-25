@@ -2696,6 +2696,7 @@
   "view.sql_lint.create_index.mssql.fix": "Add `WITH (ONLINE = ON)` to the `CREATE INDEX` statement so concurrent reads and writes continue.",
   "view.sql_lint.create_index.mssql.summary": "The statement `{sql}` builds an index on {table} ({size}) without `WITH (ONLINE = ON)`, which this SQL Server edition supports. Offline index builds hold shared or schema-modification locks that block writers.",
   "view.sql_lint.create_index.mssql.title": "CREATE INDEX on {table} ({size}) without ONLINE = ON blocks writes during the build",
+  "view.statement_definitions_question.missing_right": "The collector's login can't see the plan cache, so nobody could read the full text or the plan of this statement. What the incident itself saw of it is known all the same.",
   "view.statement_grants.entry.averages": "This retained cache entry records mean granted memory of {granted} and mean used memory of {used}; recorded executions: {count}.",
   "view.statement_grants.entry.imbalance": "These totals record a large gap between mean grant and mean use. They do not establish the cause of a memory wait.",
   "view.statement_grants.entry.last": "Last-grant and last-use counters describe a retained latest execution; they do not establish current pressure or verify recovery.",

@@ -8,6 +8,7 @@ use culprit_mssql::source_read::log_rate::LogRateAnswer;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql::source_read::recent_compilations::RecentCompilationsAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
+use culprit_mssql::source_read::statement_definitions::StatementDefinitionsAnswer;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -21,6 +22,7 @@ native_answers!(MssqlAnswer, MssqlQuestion, read,
     RelationalInputs(RelationalInputAnswer) => RelationalInputContext(read.response.relational_input(read.focus)),
     CurrentExecutionProfile(CurrentExecutionProfileAnswer) => CurrentExecutionProfile(read.response.current_execution_profile(read.focus)),
     OutputGrantRetention(OutputGrantRetentionAnswer) => OutputGrantRetention(read.response.output_grant(read.focus)),
+    StatementDefinitions(StatementDefinitionsAnswer) => StatementDefinitions(read.response.statement_definitions(read.focus)),
 );
 
 impl MssqlAnswer {
@@ -31,6 +33,7 @@ impl MssqlAnswer {
             Self::RecentCompilations(_) => focus.follows_compile_wait(),
             Self::QueryCompilation(answer) => answer.matches_prerequisite(proof),
             Self::RelationalInputs(answer) => answer.matches_prerequisite(proof),
+            Self::StatementDefinitions(answer) => answer.matches_prerequisite(proof),
             Self::CurrentExecutionProfile(answer) => {
                 focus.execution_prerequisite().is_some_and(|proof| answer.matches_prerequisite(proof))
             }
@@ -50,6 +53,7 @@ impl MssqlAnswer {
             }
             Self::RecentCompilations(answer) => return answer.verify_selection(complete, response.facts(compilation)),
             Self::LogRate(answer) => return answer.verify_selection(complete, response.facts(component)),
+            Self::StatementDefinitions(answer) => return answer.verify_selection(complete, response.definitions()),
             Self::TemporaryResources(answer) => {
                 return answer.verify_selection(response.rows.declared(), complete, &response.task_rows()?);
             }

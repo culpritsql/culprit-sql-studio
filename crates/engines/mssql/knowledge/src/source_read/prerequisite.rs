@@ -3,10 +3,12 @@
 use super::{
     MssqlQuestion,
     current_work::{CurrentWorkSelection, admits_relational_input, valid_work_receipt},
+    statement_definitions::admits_selection,
 };
 use crate::{
     operations::compiler_receipts::CompilationAdmissionReport,
-    plan_cache::runtime::CachedStatementContext,
+    plan_cache::runtime::{CachedStatementContext, CachedStatementLocator},
+    plan_capture::cache::CacheSelection,
     query_store::identity::query_store_query_identity_is_complete,
     request_work::{execution_profile::MssqlParallelExchangeWait, participant::MssqlRequestFocus},
 };
@@ -84,6 +86,10 @@ pub enum MssqlPrerequisite<Row> {
         observed_from: String,
         observed_until: String,
     },
+    /// The statements of the poll or of the runtime counters that the incident began with.
+    ObservedStatements {
+        statements: Vec<CachedStatementLocator>,
+    },
 }
 
 impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
@@ -158,6 +164,8 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
             Self::ObservedWorkerQueue => {
                 original.work() != RequestWork::Unnamed && observed_wait(ActivityWaitClass::WorkerQueue)
             }
+            // The statement of the basis itself, or the one of a session that it waits for.
+            Self::ObservedStatements { .. } => local_request(),
             Self::ObservedQueryHistoryFailure { .. } | Self::ObservedCleanupBoundary { .. } => false,
         }
     }
@@ -173,6 +181,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
                 Self::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until } => {
                     valid_work_receipt(observation) && admits_relational_input(context, observed_from, observed_until)
                 }
+                Self::ObservedStatements { statements } => admits_selection(statements),
                 Self::ObservedCleanupBoundary { session, transaction } => {
                     session.is_valid()
                         && transaction.is_valid()
@@ -195,6 +204,7 @@ impl<Row> MssqlPrerequisite<Row> {
             Self::ObservedCurrentExecutionRequest(_) => MssqlQuestion::CurrentExecutionProfile,
             Self::ObservedCurrentRequestPlan { .. } => MssqlQuestion::RelationalInputContext,
             Self::ObservedCleanupBoundary { .. } => MssqlQuestion::TemporarySpaceContributors,
+            Self::ObservedStatements { .. } => MssqlQuestion::StatementDefinitions,
         }
     }
     pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
@@ -229,12 +239,26 @@ impl<Row> MssqlPrerequisite<Row> {
                     && request.target == *target
             }
             Self::ObservedQueryHistoryFailure { .. } => basis.is_for_stream(TelemetryStream::QueryRuntime),
-            Self::ObservedWorkerQueue => {
+            Self::ObservedWorkerQueue | Self::ObservedStatements { .. } => {
                 basis.is_for_stream(TelemetryStream::ActivityObservations)
                     || basis.is_for_stream(TelemetryStream::OperationalSamples)
             }
             Self::ObservedCleanupBoundary { .. } => basis.is_for_stream(TelemetryStream::OperationalSamples),
             _ => basis.is_for_stream(TelemetryStream::ActivityObservations),
+        }
+    }
+
+    /// The statements whose texts and plans this question asks for.
+    pub fn statements(&self) -> Option<&[CachedStatementLocator]> {
+        if let Self::ObservedStatements { statements } = self { Some(statements) } else { None }
+    }
+
+    /// What the plan cache is asked for.
+    pub fn cache_selection(&self) -> Option<CacheSelection> {
+        match self {
+            Self::ObservedCurrentRequestPlan { context, .. } => Some(CacheSelection::Plan(context.clone())),
+            Self::ObservedStatements { statements } => Some(CacheSelection::Statements(statements.clone())),
+            _ => None,
         }
     }
 

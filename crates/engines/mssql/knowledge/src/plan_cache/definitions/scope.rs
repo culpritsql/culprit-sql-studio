@@ -6,6 +6,7 @@ use super::{
     MssqlRetainedPlanDefinition, invalid, parameter_context::MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN as PARAMETER_SCOPE,
     relational_input::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as INPUT_SCOPE,
 };
+use crate::facts::MssqlFact;
 use culprit_model::{ObservationBounds, Result, locate_error, plan::facts::PlanParameterContext};
 use culprit_mssql_portable::{
     capture::{MssqlDataset, MssqlQuestion},
@@ -43,13 +44,17 @@ impl DefinitionCapture<'_> {
             && self.partition.is_valid_for(self.target)
             && match self.focus {
                 None => true,
-                Some((MssqlQuestion::RelationalInputContext, execution)) => {
-                    expected == RETAINED
+                Some((question, execution)) => {
+                    expected
+                        == match question {
+                            MssqlQuestion::RelationalInputContext => RETAINED,
+                            MssqlQuestion::StatementDefinitions => CACHED,
+                            _ => return false,
+                        }
                         && self.partition == &SourcePartition::Target
                         && execution.target == *self.target
                         && LocalResourceReadScope::from_context(execution).is_ok()
                 }
-                Some(_) => false,
             }
     }
 
@@ -160,6 +165,24 @@ pub fn parameter_context_matches_source(
 ) -> bool {
     proof_scope(source, RETAINED, PARAMETER_SCOPE).is_ok_and(|scope| scope == proof.source_scope)
         && proof.matches_contents(definition)
+}
+
+/// The row of a question about cached statements, if its proofs belong to the read that brought it.
+pub fn cached_definition<'a, Request, Source, Row>(
+    fact: &'a MssqlFact<Request, Source, Row>,
+    source: &impl OriginalDefinitions,
+) -> Option<&'a MssqlCachedDefinition> {
+    let MssqlFact::MssqlCachedDefinition(definition) = fact else { return None };
+    cached_plan_proofs_match(definition, source).then_some(definition)
+}
+
+/// The same for the kept plan of a request.
+pub fn retained_plan<'a, Request, Source, Row>(
+    fact: &'a MssqlFact<Request, Source, Row>,
+    source: &impl OriginalDefinitions,
+) -> Option<&'a MssqlRetainedPlanDefinition> {
+    let MssqlFact::MssqlRetainedPlan(definition) = fact else { return None };
+    retained_plan_proofs_match(definition, source).then_some(definition)
 }
 
 pub fn cached_plan_proofs_match(value: &MssqlCachedDefinition, source: &impl OriginalDefinitions) -> bool {

@@ -2,7 +2,7 @@ use super::CacheRecipe;
 use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_capture::PlanInputOrigin;
-use crate::plan_capture::cache::{CacheRead, CacheRow};
+use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
@@ -51,12 +51,15 @@ impl CacheRecipe for RetainedPlans {
         &self,
         reader: &mut R,
         budget: &CollectionBudget,
-        selected: Option<&CachedStatementContext>,
+        selected: Option<&CacheSelection>,
     ) -> Result<Option<Self::Layout>> {
         Ok(retained_definitions::layout(reader, budget).await?.map(|native| Layout {
             native,
             bindings: Default::default(),
-            selection: selected.cloned(),
+            selection: match selected {
+                Some(CacheSelection::Plan(context)) => Some(context.as_ref().clone()),
+                Some(CacheSelection::Statements(_)) | None => None,
+            },
             engine: reader.engine(),
         }))
     }

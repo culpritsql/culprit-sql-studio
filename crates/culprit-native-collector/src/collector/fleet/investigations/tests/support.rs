@@ -462,6 +462,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                                 )
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
+                            | SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions)
                             | SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
                             | SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
                             | SourceReadQuestion::ReadableSecondaryRecovery

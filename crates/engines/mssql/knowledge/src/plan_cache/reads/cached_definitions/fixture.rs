@@ -36,7 +36,7 @@ pub fn row() -> NativeRow {
 
 /// The row of the ranking for this statement, one of `of` in the cache.
 pub fn ranked(row: &NativeRow, of: i64) -> NativeRow {
-    let named = ["plan_handle", "sql_handle", "statement_start_offset", "statement_end_offset"];
+    let named = ["database_id", "plan_handle", "sql_handle", "statement_start_offset", "statement_end_offset"];
     let columns = row.columns().filter(|(name, _)| named.contains(name)).map(|(name, value)| (name, value.clone()));
     NativeRow::new(columns.chain([("statements", Val::Int(of))]))
 }
