@@ -237,7 +237,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         assert!(matches!(
             &point.before.holder.request.as_ref().unwrap().statement,
             DefinitionPayload::Unavailable { reason }
-                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::SourceUnavailable }
+                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::Restricted }
         ));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

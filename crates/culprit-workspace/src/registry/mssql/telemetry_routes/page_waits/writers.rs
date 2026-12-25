@@ -25,6 +25,8 @@ fn writer_payload(statement: &str, plan: &str) -> NativeRow {
         ("statement", Val::Text(statement.into())),
         ("plan_bytes", Val::Int((plan.encode_utf16().count() * 2) as i64)),
         ("plan", Val::Text(plan.into())),
+        ("statement_changing", Val::Bool(false)),
+        ("plan_changing", Val::Bool(false)),
         ("encrypted", Val::Bool(false)),
     ])
 }

@@ -44,6 +44,7 @@ fn progress_request() -> NativeRow {
         ("checked_plan_handle", Val::Text("CD".repeat(64))),
         ("checked_query_hash", Val::Text("0123456789ABCDEF".into())),
         ("checked_plan_hash", Val::Text("EF".repeat(8))),
+        ("being_changed", Val::Bool(false)),
         ("selected_database_id", Val::Int(7)),
         ("selected_database_name", Val::Text("app".into())),
         ("reader_session_id", Val::Int(90)),

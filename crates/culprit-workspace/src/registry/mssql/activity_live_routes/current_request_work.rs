@@ -71,6 +71,8 @@ pub(super) fn cache(at: &str, generation: i64) -> NativeRow {
         ("statement", Val::Text(SQL.into())),
         ("plan_bytes", Val::Int((XML.encode_utf16().count() * 2) as i64)),
         ("plan", Val::Text(XML.into())),
+        ("statement_changing", Val::Bool(false)),
+        ("plan_changing", Val::Bool(false)),
         ("encrypted", Val::Bool(false)),
     ])
 }

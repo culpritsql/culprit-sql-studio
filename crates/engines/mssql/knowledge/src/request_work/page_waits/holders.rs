@@ -50,8 +50,14 @@ impl HolderRead {
         let mut source_unavailable = false;
         for payload in payloads {
             oversized |= matches!(payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
-            source_unavailable |=
-                matches!(payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable });
+            source_unavailable |= matches!(
+                payload,
+                DefinitionPayload::Unavailable {
+                    reason: PayloadUnavailable::SourceUnavailable
+                        | PayloadUnavailable::Restricted
+                        | PayloadUnavailable::BeingChanged
+                }
+            );
         }
         if task_visibility_unavailable || source_unavailable {
             Some(CollectionStop::SourceUnavailable)
