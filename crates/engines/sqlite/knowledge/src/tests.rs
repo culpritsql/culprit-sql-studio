@@ -37,7 +37,7 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
 fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
     assert_eq!(
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
-        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
+        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign_key_check"]
     );
     type Selection = culprit_protocol::collection_selection::CollectionSelection<(), (), FileScope, (), ()>;
     let subject = CollectionSubject::Database;
