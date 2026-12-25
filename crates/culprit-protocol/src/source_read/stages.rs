@@ -113,7 +113,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {
-                Some(stage) => stage.needs_admission(),
+                Some(stage) => stage.needs_admission() && !stage.cannot_start(lifecycle),
                 None => self.has_room_for(focus) && focus.is_valid() && focus.follows(self),
             }
     }

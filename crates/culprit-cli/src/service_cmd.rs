@@ -502,6 +502,9 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        if event.refused_followup.as_ref().is_some_and(|refused| refused.repeated) {
+            return Ok(());
+        }
         if self.out.format() == Format::Json {
             self.out.event(serde_json::json!({"kind":"collection","event":event}))
         } else {
@@ -811,6 +814,21 @@ mod tests {
         let rule = event.diagnostic.unwrap().code_rule().expect("a stable source refusal rule");
         assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
         assert_eq!(records[0]["event"]["diagnostic"]["locator"], rule.as_str());
+    }
+
+    #[tokio::test]
+    async fn the_same_refusal_three_hours_in_a_row_gives_one_line() {
+        use super::*;
+        use culprit_protocol::RefusedFollowup;
+        let (_, mut event) = culprit_native_collector::collector::fleet::test_support::rejected_pool_capture().await;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
+        for repeated in [false, true, true] {
+            event.refused_followup = Some(RefusedFollowup { rest_hours: 1, missing_right: None, repeated });
+            reporter.collection(&event).unwrap();
+        }
+        assert_eq!(read_events(output).len(), 1);
     }
 
     #[test]

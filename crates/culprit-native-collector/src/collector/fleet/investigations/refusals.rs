@@ -1,7 +1,8 @@
 //! Follow-ups that a source refused because its login lacks a right, or because it doesn't support them.
 //!
-//! The same login gets the same answer, and every attempt takes a turn from another question of the pool. So the
-//! follow-up rests on that connection for a day. Only the process remembers it, and only for that saved connection.
+//! The same login gets the same answer, and every attempt costs the pool a turn. So the follow-up rests on that
+//! connection, and then it is asked again after every other question. Only the process remembers it, and only for that
+//! saved connection.
 
 use crate::collector::fleet::{
     admission_state::MAX_FOCUSED_FAMILIES,
@@ -9,12 +10,22 @@ use crate::collector::fleet::{
     work::WorkResult,
 };
 use culprit_core::telemetry::CollectionDescription;
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, error::SourceRefusal};
 use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
 use std::{collections::BTreeMap, time::Duration};
 
-/// A right that someone grants later is noticed after this time.
-pub(super) const REST: Duration = Duration::from_secs(24 * 60 * 60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// A right can be granted and a setting switched on without a restart, and whoever did it because an incident says so
+/// waits for the answer. Another release or role comes with a restart or a failover, which ends the rest earlier.
+pub(super) fn rest(issue: &DiagnosticAnalysisIssue) -> Duration {
+    use DiagnosticAnalysisIssue::Refused;
+    match issue {
+        _ if issue.lacks_permission() => HOUR,
+        Refused { refusal: SourceRefusal::SwitchedOff { .. } } => HOUR,
+        _ => HOUR * 24,
+    }
+}
 
 /// What the next incidents are told without asking again, if this one was refused for a reason that lasts. A failed
 /// login and a busy server give no such reason. Only the server itself can say that a login lacks a right, so a refusal
@@ -50,13 +61,16 @@ struct Refusal {
     server: Option<ServerRun>,
     issue: DiagnosticAnalysisIssue,
     at: Duration,
+    /// Afterwards it only tells that the next refusal is nothing new.
+    rests: bool,
 }
 
-/// One entry for each follow-up and connection, which is what the scheduler calls a family.
+/// One entry for each follow-up and connection, which is what the scheduler calls a family. It stays until an answer.
 #[derive(Default)]
 pub(super) struct Refusals(BTreeMap<String, Refusal>);
 
 impl Refusals {
+    /// Whether this says something new. A restart that changed nothing doesn't.
     pub fn remember(
         &mut self,
         family: &str,
@@ -64,7 +78,7 @@ impl Refusals {
         server: ServerRun,
         issue: DiagnosticAnalysisIssue,
         now: Duration,
-    ) {
+    ) -> bool {
         if self.0.len() >= MAX_FOCUSED_FAMILIES && !self.0.contains_key(family) {
             // The oldest would be asked again first anyway.
             let oldest = self.0.iter().min_by_key(|(_, refusal)| refusal.at).map(|(family, _)| family.clone());
@@ -73,16 +87,30 @@ impl Refusals {
             }
         }
         let server = (!issue.lacks_permission()).then_some(server);
-        self.0.insert(family.into(), Refusal { route_revision: route_revision.into(), server, issue, at: now });
+        let refusal = Refusal { route_revision: route_revision.into(), server, issue, at: now, rests: true };
+        let is_known = |known: &Refusal| known.route_revision == route_revision && known.issue == refusal.issue;
+        let is_new = !self.0.get(family).is_some_and(is_known);
+        self.0.insert(family.into(), refusal);
+        is_new
     }
 
-    pub fn forget_old(&mut self, now: Duration) {
-        self.0.retain(|_, refusal| now.saturating_sub(refusal.at) < REST);
+    pub fn end_rests(&mut self, now: Duration) {
+        for refusal in self.0.values_mut() {
+            refusal.rests &= now.saturating_sub(refusal.at) < rest(&refusal.issue);
+        }
+    }
+
+    pub fn forget(&mut self, family: &str) {
+        self.0.remove(family);
+    }
+
+    pub fn has(&self, family: &str, route_revision: &str) -> bool {
+        self.0.get(family).is_some_and(|refusal| refusal.route_revision == route_revision)
     }
 
     /// Another login or server comes with another revision of the saved connection.
     pub fn answer(&self, family: &str, route_revision: &str, server: &ServerRun) -> Option<&DiagnosticAnalysisIssue> {
-        let refusal = self.0.get(family).filter(|refusal| refusal.route_revision == route_revision)?;
+        let refusal = self.0.get(family).filter(|refusal| refusal.rests && refusal.route_revision == route_revision)?;
         refusal.server.as_ref().is_none_or(|refused| refused == server).then_some(&refusal.issue)
     }
 }

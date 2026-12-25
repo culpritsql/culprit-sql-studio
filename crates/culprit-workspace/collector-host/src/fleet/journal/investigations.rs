@@ -44,7 +44,11 @@ impl FocusedReceipt {
 pub enum FocusedStage {
     Outstanding,
     Completed,
-    Cancelled { key: String },
+    /// `refused` when the server refused it. The same question may be asked again then.
+    Cancelled {
+        key: String,
+        refused: bool,
+    },
 }
 
 struct StoredReceipt {
@@ -159,7 +163,9 @@ impl<D: ScheduleDomain> Files<D> {
             }
             (None, Some(receipt)) => Ok(Some(match &receipt.settlement {
                 FocusedSettlement::Completed { .. } => FocusedStage::Completed,
-                FocusedSettlement::Cancelled { .. } => FocusedStage::Cancelled { key: receipt.key },
+                FocusedSettlement::Cancelled { reason } => {
+                    FocusedStage::Cancelled { key: receipt.key, refused: reason.refused() }
+                }
             })),
             (None, None) => Ok(None),
             _ => Err(locate_error!(state_failed())),
@@ -214,8 +220,11 @@ impl<D: ScheduleDomain> Files<D> {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if let Some(receipt) = receipt(&transaction, &identity.episode_stage_key)? {
-            if !matches!(receipt.settlement, FocusedSettlement::Cancelled { .. })
-                || receipt.key == *key
+            let permits_another = match &receipt.settlement {
+                FocusedSettlement::Completed { .. } => false,
+                FocusedSettlement::Cancelled { reason } => receipt.key != *key || reason.refused(),
+            };
+            if !permits_another
                 || receipt.episode_id != identity.episode_id
                 || receipt.episode_stage_key != identity.episode_stage_key
             {

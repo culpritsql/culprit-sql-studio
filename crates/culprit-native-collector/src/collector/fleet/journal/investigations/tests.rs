@@ -320,6 +320,28 @@ async fn completed_receipt_survives_restart_and_rejects_a_new_parent_without_ret
     );
 }
 
+/// The incident goes on, so the question has the same key when the right has been granted.
+#[tokio::test]
+async fn a_question_that_the_server_refused_can_be_asked_again_in_the_same_words() {
+    let fixture = Fixture::new();
+    let (journal, mut scheduler) = fixture.initialize().await;
+    let intent = investigation_fixture().intent;
+    let stage = intent.episode_stage_key().unwrap();
+    let reason = DiagnosticAnalysisIssue::Refused {
+        refusal: culprit_model::error::SourceRefusal::missing_right("VIEW DATABASE STATE"),
+    };
+    for _ in 0..2 {
+        let job = enqueue(&fixture, &journal, &mut scheduler, &intent).await;
+        assert!(matches!(journal.focused_stage(&stage).await.unwrap(), Some(FocusedStage::Outstanding)));
+        let cancelled = scheduler.cancel_focused(&job.key, Duration::ZERO, wall(0)).unwrap();
+        scheduler.persisted(journal.cancel_focused(cancelled, reason.clone()).await.unwrap()).unwrap();
+        let Some(FocusedStage::Cancelled { key, refused: true }) = journal.focused_stage(&stage).await.unwrap() else {
+            panic!("a refused question")
+        };
+        assert_eq!(key, job.key);
+    }
+}
+
 #[tokio::test]
 async fn only_a_new_validated_intent_can_replace_a_never_started_cancellation() {
     let fixture = Fixture::new();

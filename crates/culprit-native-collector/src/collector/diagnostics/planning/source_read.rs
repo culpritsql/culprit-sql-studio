@@ -84,6 +84,10 @@ fn with_question(
     } else {
         DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }
     };
+    // What the server refused stays the reason until the question is asked again. A poll says nothing new about it.
+    if issue == DiagnosticAnalysisIssue::Queued && existing.is_some_and(|stage| stage.state.is_refused()) {
+        return Ok(None);
+    }
     let asked = episode.enroll_source_read(focus.clone())?;
     asked.transition_source_read(&focus, SourceReadStageState::Deferred { issue }).map(Some)
 }

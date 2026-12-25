@@ -175,10 +175,16 @@ impl RouteBindings {
         self.routes.get(target)
     }
 
-    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, issue: DiagnosticAnalysisIssue, now: Duration) {
-        if let Some(binding) = self.routes.get(&job.target) {
-            self.refusals.remember(&job.family, &binding.revision, ServerRun::of(&binding.source), issue, now);
-        }
+    /// False when this connection has given the same reason before, and has answered nothing in between.
+    pub(super) fn remember_refusal(&mut self, job: &FocusedJob, issue: DiagnosticAnalysisIssue, now: Duration) -> bool {
+        self.routes.get(&job.target).is_none_or(|binding| {
+            self.refusals.remember(&job.family, &binding.revision, ServerRun::of(&binding.source), issue, now)
+        })
+    }
+
+    /// Whether this server refused the same follow-up the last time that it was asked.
+    pub(super) fn was_refused(&self, job: &FocusedJob) -> bool {
+        self.get(&job.target).is_some_and(|binding| self.refusals.has(&job.family, &binding.revision))
     }
 
     /// Why this server didn't answer the same follow-up of an earlier incident, if that still holds.

@@ -51,7 +51,7 @@ impl Investigations {
     }
 
     /// An answer proves the route up to its own time, so what it raises can be asked at once. A refusal that the next
-    /// incidents would get too is remembered, and the event says once how long the follow-up rests.
+    /// incidents would get too is remembered, and the event says how long the follow-up rests.
     pub async fn completed_focus(
         &mut self,
         journal: &FleetJournal,
@@ -61,18 +61,21 @@ impl Investigations {
     ) -> Result<()> {
         if let (CollectionStatus::Complete, Some(source)) = (&result.event.status, &result.source) {
             self.bindings.answered(&job.target, source);
+            self.bindings.refusals.forget(&job.family);
         }
         let Some(issue) = refusals::lasting(result) else { return Ok(()) };
         let lacks_permission = issue.lacks_permission();
-        self.bindings.remember_refusal(job, issue, now);
+        let rest_hours = (refusals::rest(&issue).as_secs() / 3600) as u32;
+        let is_new = self.bindings.remember_refusal(job, issue, now);
         let missing_right = if lacks_permission {
             journal.focused_intent(&job.key).await?.and_then(|intent| intent.focus.missing_right())
         } else {
             None
         };
         result.event.refused_followup = Some(RefusedFollowup {
-            rest_hours: (refusals::REST.as_secs() / 3600) as u32,
+            rest_hours,
             missing_right: missing_right.map(|right| right.render()),
+            repeated: !is_new,
         });
         Ok(())
     }

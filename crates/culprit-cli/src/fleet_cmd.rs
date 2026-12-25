@@ -73,11 +73,12 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
     }
     let mut line = description(event);
     if let Some(refused) = &event.refused_followup {
-        let (connection, recipe, hours) = (&event.connection, &event.schedule, refused.rest_hours);
+        let (connection, recipe) = (&event.connection, &event.schedule);
+        let delay = culprit_model::format::duration(f64::from(refused.rest_hours) * 3_600_000.0);
         line = if event.error_code == Some(culprit_model::ErrorCode::PermissionDenied) {
-            culprit_model::t!("fleet.cli.followup_refused", connection = connection, recipe = recipe, hours = hours)
+            culprit_model::t!("fleet.cli.followup_refused", connection = connection, recipe = recipe, delay = delay)
         } else {
-            culprit_model::t!("fleet.cli.followup_unsupported", connection = connection, recipe = recipe, hours = hours)
+            culprit_model::t!("fleet.cli.followup_unsupported", connection = connection, recipe = recipe, delay = delay)
         };
         if let Some(right) = &refused.missing_right {
             line.push('\n');
@@ -293,27 +294,31 @@ mod tests {
             gap: None,
             untracked_sessions: None,
             resting_definitions: None,
-            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
+            refused_followup: Some(RefusedFollowup {
+                rest_hours: 1,
+                missing_right: Some("It needs a role.".into()),
+                repeated: false,
+            }),
             followup_delay_ms: None,
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
-            "shop refused mssql.worker-starvation because the login lacks a right. The collector won't send it to this \
-             connection again for 24 hours.\nIt needs a role."
+            "shop refused mssql.worker-starvation because the login lacks a right. The collector asks again in \
+             1 h at the earliest.\nIt needs a role."
         );
         let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
         let unsupported = FleetCollectionEvent {
             schedule: "mysql.metadata-locks".into(),
             error_code: Some(culprit_model::ErrorCode::Unsupported),
             diagnostic: refusal.clone().into_error().diagnostic().cloned(),
-            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: None }),
+            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: None, repeated: false }),
             ..event
         };
         assert_eq!(
             event_line(&unsupported, Format::Text).unwrap(),
             format!(
-                "shop can't answer mysql.metadata-locks. The collector won't send it to this connection again for 24 \
-                 hours, unless the server restarts.\n{}",
+                "shop can't answer mysql.metadata-locks. The collector asks again in 24 h at the earliest, or \
+                 when the server restarts.\n{}",
                 refusal.message().render()
             )
         );

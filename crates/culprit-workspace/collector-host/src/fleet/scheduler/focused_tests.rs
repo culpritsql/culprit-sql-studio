@@ -258,6 +258,7 @@ fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
         },
         cooldown_seconds: 60,
         first_seen_at: None,
+        refused_before: false,
     };
     assert!(value.is_valid());
     value

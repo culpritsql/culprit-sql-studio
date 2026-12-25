@@ -42,7 +42,7 @@ next_allowed_seconds?: number,
  */
 gap: TelemetryRange | null, 
 /**
- * Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+ * Only on an attempt that was refused. Until the next one, the incidents record the reason without an attempt.
  */
 refused_followup?: RefusedFollowup, 
 /**

@@ -860,6 +860,30 @@ fn work_that_ended_early_is_counted_by_its_reason() {
 }
 
 #[test]
+fn every_refused_follow_up_is_counted_also_when_the_log_has_nothing_new_to_say() {
+    use culprit_protocol::RefusedFollowup;
+    let health = health();
+    let mut refused = event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+    refused.schedule = "private-recipe-canary".into();
+    for (attempts, repeated) in [(1, false), (2, true), (3, true)] {
+        refused.refused_followup = Some(RefusedFollowup { rest_hours: 1, missing_right: None, repeated });
+        health.collection(&refused).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let mut lines = metrics.lines().filter(|line| line.starts_with("culprit_collector_followup_"));
+        let line = lines.next().unwrap();
+        assert!(line.starts_with("culprit_collector_followup_refused_total{"), "{line}");
+        assert!(
+            line.contains("schedule=\"private-recipe-canary\"") && line.ends_with(&format!(" {attempts}")),
+            "{line}"
+        );
+        assert_eq!(lines.next(), None, "no poll led to it, so it has no delay");
+        let stopped = "culprit_collector_stopped_operations_total{connection=\"private-connection-canary\",";
+        let stopped = format!("{stopped}reason=\"source-unavailable\"}} {attempts}\n");
+        assert!(metrics.contains(&stopped), "the docs say that both count it: {metrics}");
+    }
+}
+
+#[test]
 fn missing_native_evidence_on_a_later_capture_is_unknown_instead_of_reusing_old_healthy_scope() {
     let health = health();
     let mut captured = event(CollectionStatus::Complete);

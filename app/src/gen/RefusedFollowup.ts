@@ -8,4 +8,8 @@ export type RefusedFollowup = { rest_hours: number,
 /**
  * What the source requires, when the owner of the question knows it.
  */
-missing_right: string | null, };
+missing_right: string | null, 
+/**
+ * The same reason as at the attempt before, so a log has nothing new to say.
+ */
+repeated: boolean, };

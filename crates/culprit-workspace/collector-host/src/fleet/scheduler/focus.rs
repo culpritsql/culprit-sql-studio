@@ -27,6 +27,7 @@ pub fn focused_job<D>(
         budget: intent.budget.clone(),
         cooldown_seconds,
         first_seen_at,
+        refused_before: false,
     };
     if !job.is_valid() {
         return Err(locate_error!(state_failed()));
@@ -83,9 +84,9 @@ impl FocusedAdmission {
     pub fn first_seen_at(&self) -> Option<DateTime<Utc>> {
         self.job.first_seen_at.filter(|_| !self.asked)
     }
-    /// The newest incident goes first, then every other question in turn.
-    pub fn precedence(&self) -> (Option<DateTime<Utc>>, Reverse<u64>) {
-        (self.first_seen_at(), Reverse(self.turn))
+    /// The newest incident goes first, then every other question in turn, and last what the server refused before.
+    pub fn precedence(&self) -> (Option<DateTime<Utc>>, Reverse<bool>, Reverse<u64>) {
+        (self.first_seen_at(), Reverse(self.job.refused_before), Reverse(self.turn))
     }
 }
 

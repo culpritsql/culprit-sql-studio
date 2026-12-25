@@ -50,6 +50,30 @@ fn the_newest_incident_is_followed_up_first() {
     assert_eq!(first.key, job(&fleet, "newer", "page-target").key);
 }
 
+/// The rights of a whole pool may be missing, and nothing says that this time the server answers.
+#[test]
+fn a_question_that_was_refused_before_lets_every_other_one_go_first_and_still_gets_its_turn() {
+    let (fleet, mut scheduler, mut state) = quiet();
+    let refused = incident(&fleet, "refused", "page-target", 1).asked_again_after_a_refusal();
+    assert!(refused.is_valid() && !FocusedJob { first_seen_at: Some(wall(1)), ..refused.clone() }.is_valid());
+    enqueue(&mut scheduler, &mut state, refused, 1);
+    enqueue(&mut scheduler, &mut state, job(&fleet, "general", "blocker"), 2);
+    enqueue(&mut scheduler, &mut state, incident(&fleet, "new", "holder", 0), 2);
+    let mut order = Vec::new();
+    let mut at = 3;
+    while order.len() < 3 {
+        at += scheduler.wait(seconds(at)).as_secs() + 1;
+        match reserve(&mut scheduler, &mut state, at) {
+            Work::Scheduled(_) => finish(&mut scheduler, &mut state, at, Outcome::Complete),
+            Work::Focused(next) => {
+                answer(&mut scheduler, &mut state, &next, at);
+                order.push(next.recipe_id);
+            }
+        }
+    }
+    assert_eq!(order, ["holder", "blocker", "page-target"]);
+}
+
 #[test]
 fn a_new_incident_waits_fifteen_seconds_after_the_last_follow_up_of_its_kind_and_a_retry_waits_sixty() {
     for (seed, outcome, wait) in [("newer", true, 15), ("older", false, 60)] {

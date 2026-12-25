@@ -46,7 +46,7 @@ impl Investigations {
         started: tokio::time::Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool> {
-        self.bindings.refusals.forget_old(started.elapsed());
+        self.bindings.refusals.end_rests(started.elapsed());
         let prepared = planning::prepare(
             backend,
             journal,
@@ -77,7 +77,7 @@ impl Investigations {
         if limit.is_zero() || cancellation.is_cancelled() {
             return Ok(());
         }
-        self.bindings.refusals.forget_old(started.elapsed());
+        self.bindings.refusals.end_rests(started.elapsed());
         let stopped = CancellationToken::new();
         let work = Box::pin(self.plan_database(&mut owners, started, target, &stopped));
         let prepared = planning::within(limit, cancellation, &stopped, work).await;

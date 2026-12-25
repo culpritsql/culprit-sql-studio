@@ -248,6 +248,7 @@ impl<'a> Round<'a> {
             place.as_deref().map_or((0, None), |place| (place.target, place.question.clone()));
         let (targets, bindings) = (self.targets, self.bindings);
         let mut selected_resources = BTreeSet::new();
+        let mut refused_before = None;
         for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
             if self.is_over() {
                 return Ok(false);
@@ -280,8 +281,16 @@ impl<'a> Round<'a> {
                     place.question = Some(PlanningQuestionCursor::after(episode, question.selector()));
                     bindings.set_planning_position(place.clone());
                 }
-                if self.can_ask(outbox, target, episode, binding, question).await? {
-                    return Ok(true);
+                match self.can_ask(outbox, target, episode, binding, question).await? {
+                    // An incident has one question in work at a time, so its others go first.
+                    Some(candidate) if candidate.job.refused_before => {
+                        refused_before = refused_before.or(Some(candidate))
+                    }
+                    Some(candidate) => {
+                        self.prepared.push(candidate);
+                        return Ok(true);
+                    }
+                    None => {}
                 }
             }
             if let Some(place) = place.as_deref_mut() {
@@ -291,6 +300,7 @@ impl<'a> Round<'a> {
             }
             // One saved route owns each physical resource question. Refusal never probes its aliases.
         }
+        self.prepared.extend(refused_before);
         Ok(true)
     }
 
@@ -301,11 +311,11 @@ impl<'a> Round<'a> {
         episode: &DiagnosticEpisode,
         binding: &RouteBinding,
         question: &EpisodeQuestion<'_>,
-    ) -> Result<bool> {
+    ) -> Result<Option<PreparedInvestigation>> {
         let journal = self.evidence.journal;
         let requested = question.selector();
         if self.route(target, binding, &requested)?.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         if let EpisodeQuestion::Followup(stage) = question
             && matches!(
@@ -313,33 +323,34 @@ impl<'a> Round<'a> {
                 Some(FocusedStage::Outstanding | FocusedStage::Completed)
             )
         {
-            return Ok(false);
+            return Ok(None);
         }
         let population_stage = if requested.requires_original_population() {
             let stage = requested.population_stage_key(&episode.first.capture_ref(), &binding.source.target)?;
             // It gets one chance for all incidents of its poll, whatever comes of it. Their other questions follow.
             if self.populations.contains(&stage) || journal.focused_stage(&stage).await?.is_some() {
-                return Ok(false);
+                return Ok(None);
             }
             Some(stage)
         } else {
             None
         };
         let Some(focus) = self.evidence.focus(outbox, target, episode, binding, question.clone()).await? else {
-            return Ok(false);
+            return Ok(None);
         };
         // A trigger without its own original token cannot consume a valid sibling's population.
         if let Some(stage) = population_stage {
             self.populations.insert(stage);
         }
         let Some(route) = self.route(target, binding, &focus.selector())? else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(candidate) = self.evidence.question(outbox, target, &route, episode, binding, *focus).await? else {
-            return Ok(false);
+        let Some(mut candidate) = self.evidence.question(outbox, target, &route, episode, binding, *focus).await?
+        else {
+            return Ok(None);
         };
         if !self.seen.insert(candidate.intent.episode_stage_key()?) {
-            return Ok(false);
+            return Ok(None);
         }
         if let Some(issue) = self.bindings.refusal(&candidate.job).cloned() {
             if candidate.intent.focus.population_participant().is_none() {
@@ -350,10 +361,12 @@ impl<'a> Round<'a> {
                 let event = candidate.intent.record_attempt(None, SourceWorkState::NotStarted, outcome)?;
                 record_investigation(outbox, event).await?;
             }
-            return Ok(false);
+            return Ok(None);
         }
-        self.prepared.push(candidate);
-        Ok(true)
+        if self.bindings.was_refused(&candidate.job) {
+            candidate.job = candidate.job.asked_again_after_a_refusal();
+        }
+        Ok(Some(candidate))
     }
 
     fn route(
@@ -491,7 +504,8 @@ impl EvidencePlanner<'_> {
         }
         match self.journal.focused_stage(&intent.episode_stage_key()?).await? {
             Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Ok(None),
-            Some(FocusedStage::Cancelled { key }) if key == intent.key()? => return Ok(None),
+            // What the server refused may be asked again in the same words. The refusal itself decides when.
+            Some(FocusedStage::Cancelled { key, refused: false }) if key == intent.key()? => return Ok(None),
             _ => (),
         }
         if self.cancellation.is_cancelled() {

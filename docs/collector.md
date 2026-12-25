@@ -1412,14 +1412,20 @@ and the database wasn't asked, it backs off the affected schedule and leaves exi
 holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A
 zero query count alone cannot establish that proof.
 
-When the source refuses an investigation because the login lacks a right, the collector doesn't send that
-investigation to the same connection again for 24 hours. Each new incident records the missing permission
-as its reason, and the collector's log names the investigation and the missing right once. The next incident
-after a day asks once more, so a right that you grant later is noticed.
-An investigation that nobody may ask doesn't hold up the next question about the same incident.
-A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
-doesn't start it. When the server doesn't support an investigation, or isn't one that it is approved for, the wait is
-the same, and it also ends when the server restarts or changes its role. Each new incident then records that reason.
+When the source refuses an investigation because the login lacks a right or because a setting is off, the collector
+doesn't send that investigation to the same connection again for an hour. When the server doesn't support the
+investigation, isn't one that it is approved for or is read-only, the wait is 24 hours. Until then each incident records
+the reason without asking the server.
+
+After the wait the collector asks once more, also for an incident that is still going on. So a right that you grant, or a
+setting that you switch on, shows its effect within about an hour, and you don't have to restart anything. This attempt
+goes after every other question of the pool that is due. A restart of the collector or a changed connection ends the
+wait at once. So does a restart of the server or a change of its role, unless a right is missing.
+
+The collector's log names the investigation and the reason once. It says so again only when the reason or the connection
+has changed, or when the investigation was answered in between. `culprit_collector_followup_refused_total` counts every attempt.
+An investigation that is refused doesn't hold up the next question about the same incident. A failed login, a timeout or
+a busy server doesn't start this wait.
 
 SQL Server can refuse a login or a statement because the database, or its elastic pool, is at its limit: errors 10928,
 10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each
@@ -2893,6 +2899,11 @@ of the first read about it. It shows the latest such follow-up of each target an
 the recipe's ID. The JSON event of that follow-up has the same number as `followup_delay_ms`. The poll's time
 comes from the database's clock and the start of the read from the collector's, so a difference between the two shows up
 in it.
+
+`culprit_collector_followup_refused_total` has the same labels and counts only the follow-ups that got no answer because
+a right is missing, a setting is off or the server doesn't support the question.
+`culprit_collector_stopped_operations_total` counts each of them too, as `source-unavailable` among everything else of
+that connection that ended early, so don't add the two up.
 
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
 numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original

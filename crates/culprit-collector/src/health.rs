@@ -47,8 +47,8 @@ struct State {
     started: Instant,
     initialized: bool,
     schedules: BTreeMap<(String, String), Schedule>,
-    /// The latest one by target and recipe. A recipe isn't a schedule of its own.
-    followup_delays: BTreeMap<(String, String), FollowupDelay>,
+    /// By target and recipe. A recipe isn't a schedule of its own.
+    followups: BTreeMap<(String, String), Followup>,
     /// How often a read or other work ended early, by connection and reason. Follow-ups count too.
     stops: BTreeMap<(String, String), u64>,
     delivery_errors: BTreeMap<String, u64>,
@@ -196,9 +196,11 @@ fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
     now.checked_add(Duration::from_secs(event.next_allowed_seconds?.into()))
 }
 #[derive(Clone)]
-struct FollowupDelay {
+struct Followup {
     labels: String,
-    milliseconds: u64,
+    /// Of the latest one that followed a poll.
+    delay_ms: Option<u64>,
+    refused: u64,
 }
 #[derive(Clone)]
 struct OutboxHealth {
@@ -269,7 +271,7 @@ impl CollectorHealth {
                 started: Instant::now(),
                 initialized: false,
                 schedules,
-                followup_delays: BTreeMap::new(),
+                followups: BTreeMap::new(),
                 stops: BTreeMap::new(),
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
@@ -384,13 +386,7 @@ impl CollectorHealth {
     }
     /// Returns the gap when a server refuses this read for the first time, or for another reason than before.
     pub fn collection(&self, event: &FleetCollectionEvent) -> Result<Option<MonitoringGap>> {
-        let followup = match event.followup_delay_ms {
-            Some(milliseconds) => {
-                let key = (event.target.clone(), event.schedule.clone());
-                Some((FollowupDelay { labels: labels(&event.connection, &key), milliseconds }, key))
-            }
-            None => None,
-        };
+        let is_followup = event.followup_delay_ms.is_some() || event.refused_followup.is_some();
         let stopped = match event.status {
             CollectionStatus::Incomplete(stopped) => Some((event.connection.clone(), word(stopped)?)),
             CollectionStatus::Complete => None,
@@ -401,8 +397,12 @@ impl CollectorHealth {
                 .schedules
                 .iter()
                 .any(|((target, _), known)| *target == event.target && known.connection == event.connection);
-            if let Some((delay, key)) = followup.filter(|_| is_known) {
-                state.followup_delays.insert(key, delay);
+            if is_known && is_followup {
+                let key = (event.target.clone(), event.schedule.clone());
+                let labels = labels(&event.connection, &key);
+                let known = state.followups.entry(key).or_insert(Followup { labels, delay_ms: None, refused: 0 });
+                known.delay_ms = event.followup_delay_ms.or(known.delay_ms);
+                known.refused = known.refused.saturating_add(u64::from(event.refused_followup.is_some()));
             }
             if let Some(stopped) = stopped.filter(|_| is_known) {
                 let count = state.stops.entry(stopped).or_default();
@@ -592,9 +592,12 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        for FollowupDelay { labels, milliseconds } in state.followup_delays.values() {
-            writeln!(body, "culprit_collector_followup_delay_milliseconds{{{labels}}} {milliseconds}")
-                .map_err(|_| locate_error!(metric_error()))?;
+        for Followup { labels, delay_ms, refused } in state.followups.values() {
+            for (name, value) in [("delay_milliseconds", *delay_ms), ("refused_total", Some(*refused))] {
+                let Some(value) = value else { continue };
+                writeln!(body, "culprit_collector_followup_{name}{{{labels}}} {value}")
+                    .map_err(|_| locate_error!(metric_error()))?;
+            }
         }
         for ((connection, reason), count) in &state.stops {
             let connection = label(connection);

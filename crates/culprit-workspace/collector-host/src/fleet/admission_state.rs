@@ -38,8 +38,13 @@ pub struct FocusedJob {
     /// moment, so this question goes first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_seen_at: Option<DateTime<Utc>>,
+    /// The server refused this question before, and nothing says that it answers now. So every other one goes first.
+    pub refused_before: bool,
 }
 impl FocusedJob {
+    pub fn asked_again_after_a_refusal(self) -> Self {
+        Self { first_seen_at: None, refused_before: true, ..self }
+    }
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.key)
             && valid_digest(&self.episode_id)
@@ -53,6 +58,7 @@ impl FocusedJob {
             && self.budget.validate().is_ok()
             && valid_cooldown(self.cooldown_seconds)
             && self.first_seen_at.is_none_or(valid_wall)
+            && !(self.refused_before && self.first_seen_at.is_some())
             && focus_family_key(&self.target, &self.recipe_id).is_ok_and(|key| key == self.family)
     }
     pub fn matches(&self, intent: &IntentIdentity<'_>) -> bool {

@@ -450,6 +450,16 @@ pub enum DiagnosticAnalysisIssue {
 }
 
 impl DiagnosticAnalysisIssue {
+    /// The server answered that it won't do this read. The same question can get its answer once someone has changed
+    /// what the refusal names, unlike one whose read failed or whose evidence is gone.
+    pub fn refused(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused { .. }
+                | Self::SourceUnavailable { code: Some(ErrorCode::PermissionDenied | ErrorCode::Unsupported), .. }
+        )
+    }
+
     /// The source refused the login itself. A failed login, a timeout or a busy server is not this.
     pub fn lacks_permission(&self) -> bool {
         matches!(

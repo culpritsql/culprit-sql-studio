@@ -212,6 +212,7 @@ async fn a_question_about_the_tasks_that_fails_makes_room_for_the_general_one() 
 /// A remembered refusal costs no read. Each new incident still says once what is missing and gets its general question.
 async fn a_new_incident_after_a_refusal(code: ErrorCode) -> DiagnosticAnalysisIssue {
     let mut fixture = fixture(true, false).await;
+    fixture.inventory.targets[0].schedules[0].every_seconds = 30 * 60;
     also_asks(&mut fixture, FocusedRecipeKind::CurrentRequestWork);
     fixture.backend.focus_refusal = Some(code);
     let mut later = fixture.backend.activity.records.clone();
