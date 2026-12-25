@@ -153,7 +153,7 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
     native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,

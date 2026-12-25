@@ -553,7 +553,7 @@ fn fixture_policy(
         native_plan_extension: base.plan.native_plan_extension,
         native_plan_save_label: base.plan.native_plan_save_label,
         native_plan_save_hint: base.plan.native_plan_save_hint,
-        at_prefixed_compiled_parameters: base.plan.at_prefixed_compiled_parameters,
+        captured_parameters: base.plan.captured_parameters,
         primary_key_size_note: base.plan.primary_key_size_note,
         distributed_query_workers: base.plan.distributed_query_workers,
         plans_may_be_generic: base.plan.plans_may_be_generic,

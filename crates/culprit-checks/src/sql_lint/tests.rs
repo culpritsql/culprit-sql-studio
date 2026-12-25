@@ -122,7 +122,7 @@ static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: None,
     native_plan_save_label: KEY_TEXT,
     native_plan_save_hint: KEY_TEXT,
-    at_prefixed_compiled_parameters: false,
+    captured_parameters: None,
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,

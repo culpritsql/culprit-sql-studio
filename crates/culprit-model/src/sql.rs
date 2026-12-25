@@ -5,7 +5,10 @@ use crate::{dialect::lexical::skip_quoted_bytes, error_detail::LexError};
 pub use crate::dialect::lexical::{clean_identifier, identifier_parts};
 
 mod editor;
-pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query, prepare_editor_sql};
+pub use editor::{
+    CapturedEditorQuery, PreparedEditorSql, ReadStatementParameters, StatementParameters, prepare_captured_query,
+    prepare_editor_sql,
+};
 
 mod statement;
 pub use statement::{

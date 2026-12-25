@@ -593,7 +593,7 @@ mod tests {
         native_plan_extension: None,
         native_plan_save_label: "core.engines.refusal.cant",
         native_plan_save_hint: "core.engines.refusal.cant",
-        at_prefixed_compiled_parameters: false,
+        captured_parameters: None,
         primary_key_size_note: None,
         distributed_query_workers: false,
         plans_may_be_generic: false,

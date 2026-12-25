@@ -385,7 +385,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     native_plan_extension: Some("sqlplan"),
     native_plan_save_label: key!("ui.plans.share.save_sqlplan"),
     native_plan_save_hint: key!("ui.plans.share.save_sqlplan_hint"),
-    at_prefixed_compiled_parameters: true,
+    captured_parameters: Some(crate::captured_parameters::read),
     primary_key_size_note: None,
     distributed_query_workers: false,
     plans_may_be_generic: false,

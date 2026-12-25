@@ -259,7 +259,9 @@ pub struct PlanProfile {
     pub native_plan_extension: Option<&'static str>,
     pub native_plan_save_label: &'static str,
     pub native_plan_save_hint: &'static str,
-    pub at_prefixed_compiled_parameters: bool,
+    /// Reads the parameters that a captured statement carries in this engine's own notation. `None` if its statements
+    /// carry none.
+    pub captured_parameters: Option<crate::sql::ReadStatementParameters>,
     pub primary_key_size_note: Option<&'static str>,
     pub distributed_query_workers: bool,
     pub plans_may_be_generic: bool,
