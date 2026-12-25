@@ -138,13 +138,16 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
     others
 }
 
+/// The groups of a case, and everybody in it.
+type Concerned<'w, 'a, Row> = (Vec<&'w WaitGroup<'a, Row>>, Vec<Candidate<'a, Row>>);
+
 /// Everybody whom the case concerns, the most useful ones first.
 fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
     waits: &'w Waits<'a, RequestPoint<N, L>>,
     key: &ActivityKey,
     resource: Option<&ObservedWaitResource>,
-) -> (Vec<&'w WaitGroup<'a, RequestPoint<N, L>>>, Vec<Candidate<'a, RequestPoint<N, L>>>) {
+) -> Concerned<'w, 'a, RequestPoint<N, L>> {
     let own = session_party(&key.session);
     let wanted = |row: &RequestPoint<N, L>| resource.is_some_and(|resource| waits_for(row, resource));
     let concerns = |group: &&WaitGroup<'_, RequestPoint<N, L>>| {

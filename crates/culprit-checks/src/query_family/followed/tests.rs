@@ -1,4 +1,5 @@
 use super::*;
+use std::slice::from_ref;
 
 fn hash(schema: Option<&str>) -> StatementId {
     StatementId::HashOnly { hash: "0A".into(), schema: schema.map(Into::into) }
@@ -33,25 +34,25 @@ fn last(reads: &[&[StatementId]]) -> Vec<FollowedAs> {
 #[test]
 fn a_statement_goes_on_when_its_text_comes_or_goes() {
     let (by_hash, one) = (hash(None), text("one", None));
-    assert_eq!(last(&[&[by_hash.clone()]]), [goes_on(&by_hash)]);
-    assert_eq!(last(&[&[by_hash.clone()], &[one.clone()]]), [goes_on(&by_hash)]);
-    assert_eq!(last(&[&[one.clone()], &[by_hash.clone()]]), [goes_on(&one)]);
+    assert_eq!(last(&[from_ref(&by_hash)]), [goes_on(&by_hash)]);
+    assert_eq!(last(&[from_ref(&by_hash), from_ref(&one)]), [goes_on(&by_hash)]);
+    assert_eq!(last(&[from_ref(&one), from_ref(&by_hash)]), [goes_on(&one)]);
     // An hour without it changes nothing.
-    assert_eq!(last(&[&[by_hash.clone()], &[], &[one]]), [goes_on(&by_hash)]);
+    assert_eq!(last(&[from_ref(&by_hash), &[], &[one]]), [goes_on(&by_hash)]);
 }
 
 #[test]
 fn a_hash_belongs_to_nobody_once_it_can_be_two_statements() {
     let (by_hash, one, two) = (hash(None), text("one", None), text("two", None));
     let both = [one.clone(), two.clone()];
-    assert_eq!(last(&[&both, &[by_hash.clone()]]), [SEVERAL]);
-    assert_eq!(last(&[&both[..1], &both[1..], &[by_hash.clone()]]), [SEVERAL]);
+    assert_eq!(last(&[&both, from_ref(&by_hash)]), [SEVERAL]);
+    assert_eq!(last(&[&both[..1], &both[1..], from_ref(&by_hash)]), [SEVERAL]);
     // Both came after it, so it can be either of them.
-    assert_eq!(last(&[&[by_hash.clone()], &both]), both.each_ref().map(goes_on));
+    assert_eq!(last(&[from_ref(&by_hash), &both]), both.each_ref().map(goes_on));
     // The first text took it over. The second one is another statement, and from then on the hash can be both.
-    assert_eq!(last(&[&[by_hash.clone()], &both[..1], &both[1..]]), [goes_on(&two)]);
-    assert_eq!(last(&[&[by_hash.clone()], &both[..1], &both[1..], &both[..1]]), [goes_on(&by_hash)]);
-    assert_eq!(last(&[&[by_hash.clone()], &both[..1], &both[1..], &[by_hash.clone()]]), [SEVERAL]);
+    assert_eq!(last(&[from_ref(&by_hash), &both[..1], &both[1..]]), [goes_on(&two)]);
+    assert_eq!(last(&[from_ref(&by_hash), &both[..1], &both[1..], &both[..1]]), [goes_on(&by_hash)]);
+    assert_eq!(last(&[from_ref(&by_hash), &both[..1], &both[1..], from_ref(&by_hash)]), [SEVERAL]);
     // One read has both, and later the hash alone is still not the other one.
     let next_to_it = [one.clone(), by_hash.clone()];
     assert_eq!(last(&[&next_to_it]), [goes_on(&one), SEVERAL]);
@@ -62,11 +63,11 @@ fn a_hash_belongs_to_nobody_once_it_can_be_two_statements() {
 fn names_in_another_schema_mean_another_statement() {
     let (sales, stock) = (Some("sales"), Some("stock"));
     let of_sales = text("one", sales);
-    assert_eq!(last(&[&[of_sales.clone()], &[hash(stock)]]), [goes_on(&hash(stock))]);
-    assert_eq!(last(&[&[of_sales.clone()], &[hash(sales)]]), [goes_on(&of_sales)]);
-    assert_eq!(last(&[&[of_sales.clone()], &[hash(None)]]), [goes_on(&of_sales)]);
+    assert_eq!(last(&[from_ref(&of_sales), &[hash(stock)]]), [goes_on(&hash(stock))]);
+    assert_eq!(last(&[from_ref(&of_sales), &[hash(sales)]]), [goes_on(&of_sales)]);
+    assert_eq!(last(&[from_ref(&of_sales), &[hash(None)]]), [goes_on(&of_sales)]);
     // Only one of the two says enough.
-    assert_eq!(last(&[&[of_sales.clone()], &[hash(sales), hash(None)]]), [goes_on(&of_sales), SEVERAL]);
+    assert_eq!(last(&[from_ref(&of_sales), &[hash(sales), hash(None)]]), [goes_on(&of_sales), SEVERAL]);
     // The schema of the first one took the hash over, so another schema can't have it too.
     assert_eq!(last(&[&[hash(None)], &[hash(sales)], &[hash(stock)]]), [goes_on(&hash(stock))]);
     let without_hash = |schema: &str| StatementId::Text { schema: schema.into(), text_digest: "one".into() };

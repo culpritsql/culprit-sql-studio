@@ -471,7 +471,7 @@ async fn a_missing_focused_participant_keeps_original_evidence_and_unresolved_hi
     let revisions = harness.revisions(&later).await;
     assert_eq!(revisions.len(), 1);
     let episode = &revisions[0].episode;
-    assert_eq!(harness.checkpoint().await.episodes, [episode.clone()]);
+    assert_eq!(harness.checkpoint().await.episodes, std::slice::from_ref(&episode));
     assert_eq!(episode.first, initial.first);
     assert_eq!(episode.latest, initial.latest);
     assert_eq!((episode.lifecycle, &episode.recovery), (DiagnosticLifecycle::Active, &None), "others may wait soon");

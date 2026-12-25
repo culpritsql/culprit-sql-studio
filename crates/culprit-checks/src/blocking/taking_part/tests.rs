@@ -58,7 +58,7 @@ fn on_page(mut row: Point, id: &str, latch: &str) -> Point {
     row
 }
 
-fn roles<'t>(taken: &'t DerivedParticipants, role: Role) -> Vec<&'t str> {
+fn roles(taken: &DerivedParticipants, role: Role) -> Vec<&str> {
     taken.entries.iter().filter(|one| one.is(role)).map(DerivedParticipant::id).collect()
 }
 
