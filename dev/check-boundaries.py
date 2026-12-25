@@ -2470,6 +2470,34 @@ FILE_LOCKS = {f"std::fs::File::{name}" for name in ("lock", "lock_shared", "try_
 REQUIRED_CLIPPY_DISALLOWED_METHODS = FILE_LOCKS.union(f"libc::{name}" for name in LIBC_PROCESS_FNS)
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(types|methods)\b")
 
+# Where a read asks a server or a cloud service.
+READING = ("crates/engines/", "crates/culprit-cloud/")
+FOR_READING_TESTS = re.compile(r"/src/.*(?:test|fixture|scripted)")
+# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
+# of another isn't dropped.
+DROPPED_READ = re.compile(
+    r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
+    # `let Ok(..) = read.await`, also after `if` or `&&`.
+    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)")
+AWAITED_MATCH = re.compile(r"\bmatch\b[^;{}]*?\.await\s*\{")
+# An arm for the error that only says "nothing" or a fixed value. One that names the gap has more to it.
+SILENT_ARM = re.compile(r"\bErr\(_\w*\)\s*=>\s*(?:\{\s*\}|\{?\s*(?:return\s+)?(?:(?:Ok|Some)\()*(?:None|\(\)|true|false|\d[\w.]*"
+                        r"|[\w:]+::(?:new|default)\(\)|vec!\[\])\)*\s*[,;}])")
+# How many errors these files drop on purpose, because the unknown value gets its words elsewhere.
+DROPPED_READS = {
+    # A plan whose tables and types can't be proven is withheld as unavailable.
+    "crates/engines/mssql/knowledge/src/plan_cache/reads/cached_statements/details.rs": 1,
+    # The note says that the deadlock is undated, or may be older than the window.
+    "crates/engines/mysql/knowledge/src/reads/acquire/deadlocks.rs": 2,
+    # The process list also counts Culprit's sessions, and the summary says which part of a sample is missing.
+    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 4,
+    # The reason why there are no plans says that the statement history couldn't be checked.
+    "crates/engines/mysql/knowledge/src/reads/acquire/workload.rs": 1,
+    # Not a read: a stop that nobody confirmed in time counts as unconfirmed.
+    "crates/engines/mysql/provider/src/cancellation.rs": 1,
+    # The note about plans says how many statements got none.
+    "crates/engines/postgres/knowledge/src/reads/workload.rs": 2,
+}
 INSTANT_READER = "crates/culprit-model/src/wire_leaves.rs"
 INSTANT_PARSER = re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339|parse\s*::\s*<\s*(?:chrono\s*::\s*)?DateTime|DateTime\b[\w\s:<>]*::\s*from_str)\b")
 HTTP_AGENT_CONSTRUCTION = re.compile(
@@ -2743,6 +2771,25 @@ def verify_http_agent_boundary(root, rust):
                 ):
                     raise RuntimeError(location(rel, code, decl.start(),
                                                 f"ureq agent construction import outside culprit-http: {'::'.join(parts)}"))
+
+
+def verify_dropped_reads(root, rust):
+    """A failed read that looks like an empty one tells a person that all is well."""
+    for path in workspace_production_rust_paths(root, rust):
+        relative = path.relative_to(root)
+        if not relative.as_posix().startswith(READING) or FOR_READING_TESTS.search(relative.as_posix()):
+            continue
+        syntax = mask_tokens(rust.read(path).code, literals=True)
+        found = [match.start() for match in DROPPED_READ.finditer(syntax)]
+        for match in AWAITED_MATCH.finditer(syntax):
+            end = after_balanced(syntax, match.end(), BRACES, "{")
+            found += [arm.start() for arm in SILENT_ARM.finditer(syntax, match.end(), end)]
+        allowed = DROPPED_READS.get(relative.as_posix(), 0)
+        if len(found) < allowed:
+            raise RuntimeError(f"{relative} drops fewer errors than its {allowed} in DROPPED_READS: {len(found)}. Lower the number")
+        if len(found) > allowed:
+            raise RuntimeError("\n".join(location(relative, syntax, at, "this read drops its error. Return it, or say in the "
+                                                  "report what is missing (Coverage::read_rows)") for at in sorted(found)))
 
 
 def verify_instant_reader(root, rust):
@@ -4481,6 +4528,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_front_door_ownership(root, rust)
     verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
+    verify_dropped_reads(root, rust)
     verify_instant_reader(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)

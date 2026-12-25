@@ -2611,6 +2611,39 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
                 BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
 
+    def test_a_read_never_drops_its_error(self):
+        dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
+                   "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",
+                   "query(conn, SQL)\n    .await\n    .unwrap_or(false);", "query(conn, SQL).await.unwrap_or_else(|_| Vec::new());",
+                   "query(conn, SQL).await.map_or(0, |rows| rows.len());", "query(conn, SQL).await.map_or_else(|_| 0, count);",
+                   "query(conn, SQL).await.is_ok_and(|rows| rows.is_empty());", "query(conn, SQL).await.into_iter().flatten();",
+                   "match query(conn).await { Ok(n) => n, Err(e) if stops(&e) => return Err(e), Err(_) => 60 };",
+                   "match query(conn).await { Ok(row) => Some(row), Err(_) => { None } };",
+                   "match query(conn).await { Ok(rows) => rows, Err(_error) => Vec::new(), };",
+                   "match query(conn).await { Ok(rows) => keep(rows), Err(_) => {} }")
+        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;",
+                "timeout(budget, work).await.unwrap_or_else(|_| Err(timed_out()));", "let Ok(number) = text.parse() else { return };",
+                "let Ok(number) = text.parse() else { return }; query(conn, SQL).await?;", "// query(conn, SQL).await.ok()\n",
+                "match query(conn).await { Ok(row) => row, Err(_) => { coverage.partial(&SOURCE); None } };",
+                "match text.parse() { Ok(number) => number, Err(_) => 0 }; query(conn).await?;")
+        for package in ("engines/shop/knowledge", "culprit-cloud"):
+            self.write(f"crates/{package}/Cargo.toml", '[package]\nname = "shop"\n')
+            reads = f"crates/{package}/src/lib.rs"
+            for text in dropped:
+                self.write(reads, f"async fn read() {{ {text} }}")
+                with self.subTest(text), self.assertRaisesRegex(RuntimeError, r"src/lib\.rs:\d .*drops its error"):
+                    BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "#[cfg(test)]\nmod tests { async fn t() { q().await.ok(); } }\n"
+                       + "".join(f"async fn read{n}() {{ {text} }}\n" for n, text in enumerate(kept)))
+            BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "async fn read() { q().await.ok(); }")
+            for allowed, refused in ((0, "drops its error"), (2, r"drops fewer errors than its 2")):
+                with patch.dict(BOUNDARIES.DROPPED_READS, {reads: allowed}), self.assertRaisesRegex(RuntimeError, refused):
+                    BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            with patch.dict(BOUNDARIES.DROPPED_READS, {reads: 1}):
+                BOUNDARIES.verify_dropped_reads(self.root, BOUNDARIES.RustSources(self.root))
+            self.write(reads, "")
+
     def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
         http_lib = self.write(
             "crates/culprit-http/src/lib.rs",

@@ -37,7 +37,7 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         values = {"check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
-                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
+                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -61,7 +61,7 @@ class BudgetHistory(unittest.TestCase):
     def test_exact_counts_pass(self):
         self.assertEqual(self.check(), (False, "check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, "
                                                "guard-lines 10, name-lookups 0, one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
-                                               "one-engine-settings 0, secret-openings 0, swallowed-reads 0\n"))
+                                               "one-engine-settings 0, secret-openings 0\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -93,40 +93,6 @@ class BudgetHistory(unittest.TestCase):
             "fn read() { a.saved_route(name)?; a.optional_saved_route(&name)?; a.capture_saved_route(name, row)?; }\n"
             '#[test]\nfn reads() { a.saved_route("shop"); }\n')
         self.assertRefused("name-lookups: 2 now, and the limit is 0.")
-
-    def test_a_failed_read_that_looks_empty_counts(self):
-        source = self.root / "crates/engines/shop/knowledge/src"
-        source.mkdir(parents=True)
-        (source / "reads.rs").write_text(
-            "fn reads() { query(conn, SQL).await.unwrap_or_default(); query(conn, SQL)\n    .await\n"
-            "    .unwrap_or_default(); coverage.read_rows(&TRIGGERS, query(conn, SQL).await).unwrap_or_default();\n"
-            "    query_one(conn, SQL).await.ok().flatten(); }\n")
-        self.assertRefused("swallowed-reads: 3 now, and the limit is 0.")
-
-    def test_every_way_to_drop_a_failed_read_counts(self):
-        source = self.root / "crates/engines/shop/knowledge/src"
-        source.mkdir(parents=True)
-        dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
-                   "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",
-                   "query(conn, SQL)\n    .await\n    .unwrap_or(false);", "query(conn, SQL).await.unwrap_or_else(|_| Vec::new());",
-                   "query(conn, SQL).await.map_or(0, |rows| rows.len());", "query(conn, SQL).await.map_or_else(|_| 0, count);",
-                   "query(conn, SQL).await.is_ok_and(|rows| rows.is_empty());", "query(conn, SQL).await.into_iter().flatten();")
-        kept = ("let Ok(rows) = query(conn, SQL).await? else { return };", "query(conn, SQL).await.map(Some)?;",
-                "timeout(budget, work).await.unwrap_or_else(|_| Err(timed_out()));", "let Ok(number) = text.parse() else { return };",
-                "let Ok(number) = text.parse() else { return }; query(conn, SQL).await?;",
-                "// query(conn, SQL).await.ok()\n", "#[cfg(test)]\nmod tests { async fn t() { q().await.ok(); } }")
-        for texts, counted in ((dropped, 1), (kept, 0)):
-            for text in texts:
-                with self.subTest(text):
-                    (source / "reads.rs").write_text(text if text.startswith("#[") else f"async fn read() {{ {text} }}")
-                    self.assertEqual(budgets.swallowed_reads(self.root), counted)
-        (source / "reads.rs").write_text("")
-        (source / "test_support.rs").write_text(dropped[0])
-        self.assertEqual(budgets.swallowed_reads(self.root), 0)
-        cloud = self.root / "crates/culprit-cloud/src"
-        cloud.mkdir(parents=True)
-        (cloud / "metrics.rs").write_text(f"async fn read() {{ {dropped[0]} }}")
-        self.assertEqual(budgets.swallowed_reads(self.root), 1)
 
     def test_a_check_that_cuts_its_own_list_counts(self):
         source = self.root / "crates/clock/src"

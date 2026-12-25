@@ -27,12 +27,6 @@ GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boun
 # How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
 ROOM = {"guard-lines": 300}
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
-# A read whose error is dropped: taken for one that found nothing, or for a value nobody asked for. An error put in place
-# of another isn't dropped.
-SWALLOWED_READ = re.compile(
-    r"\.await\s*\.(?!unwrap_or_else\(\|\w+\|\s*Err\()(?:unwrap_or\w*|map_or\w*|ok|is_ok\w*|iter|into_iter)\("
-    # `let Ok(..) = read.await`, also after `if` or `&&`.
-    r"|\blet\s+Ok\((?:[^=;{}]|=>|==)*=(?![=>])[^;{}]*?\.await\b(?!\s*\?)")
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
@@ -145,15 +139,6 @@ def clock_files(root):
 
 def name_lookups(root):
     return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
-
-
-def swallowed_reads(root):
-    names = [name for name in tracked(root, "crates/engines", "crates/culprit-cloud")
-             if name.endswith(".rs") and not FOR_TESTS.search(name.split("/src/", 1)[-1])
-             # A server that only tests talk to.
-             and "/scripted" not in name]
-    return sum(len(SWALLOWED_READ.findall(rust.production_source((root / name).read_text(encoding="utf-8"))))
-               for name in names)
 
 
 def cut_lists(root):
@@ -276,7 +261,7 @@ COUNTS = {"check-names-as-text": check_names_as_text, "clock-files": clock_files
           "name-lookups": name_lookups,
           "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
           "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
-          "secret-openings": secret_openings, "swallowed-reads": swallowed_reads}
+          "secret-openings": secret_openings}
 
 
 def flat(counts):
