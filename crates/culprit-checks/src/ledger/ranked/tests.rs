@@ -1,6 +1,6 @@
 use super::{super::tests::*, *};
 use culprit_model::{
-    NativeIdentity, NativeQueryIdentity,
+    NativeIdentity, NativeQueryIdentity, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, FamilyMember, RecordedPeriod, StatementFamily, StatementId, WorkExtent},

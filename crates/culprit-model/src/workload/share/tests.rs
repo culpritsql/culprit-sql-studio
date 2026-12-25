@@ -74,6 +74,8 @@ fn a_share_has_both_amounts_and_says_which_hours_it_covers() {
     assert_eq!((share.from.as_str(), share.until.as_str()), ("2030-05-06T04:00:00Z", "2030-05-06T11:00:00Z"));
     assert_eq!((share.periods, share.expected_periods), (7, 7));
     assert_eq!((share.measure.unit(), WorkMeasure::Calls.unit()), (Unit::Ms, Unit::Count));
+    assert_eq!((WorkMeasure::Io.unit(), WorkMeasure::Planning.unit()), (Unit::Ms, Unit::Ms));
+    assert_eq!((WorkMeasure::LogBytes.unit(), WorkMeasure::TemporaryBytes.unit()), (Unit::Bytes, Unit::Bytes));
 }
 
 #[test]

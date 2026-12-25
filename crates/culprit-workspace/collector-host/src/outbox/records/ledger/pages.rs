@@ -148,6 +148,10 @@ fn code(measure: LedgerMeasure) -> u64 {
             WorkMeasure::Rows => 3,
             WorkMeasure::LogicalReads => 4,
             WorkMeasure::PhysicalReads => 5,
+            WorkMeasure::LogBytes => 13,
+            WorkMeasure::TemporaryBytes => 14,
+            WorkMeasure::Planning => 15,
+            WorkMeasure::Io => 16,
             WorkMeasure::Wait { class } => WAITS + wait_code(class),
         },
         LedgerMeasure::Failures => 6,
@@ -184,10 +188,7 @@ fn measures() -> impl Iterator<Item = LedgerMeasure> {
     use LedgerMeasure::{
         Failures, LongestRun, SecondsAtLimit, SecondsNearLimit, SecondsRead, Used, WaitingAtOnce, Work,
     };
-    use WorkMeasure::{Calls, Cpu, Elapsed, LogicalReads, PhysicalReads, Rows, Wait};
-    let work = [Elapsed, Cpu, Calls, Rows, LogicalReads, PhysicalReads].into_iter();
-    let waits = WaitClass::ALL.iter().map(|&class| Wait { class });
-    work.chain(waits).map(Work).chain([
+    WorkMeasure::all().map(Work).chain([
         Failures,
         LongestRun,
         WaitingAtOnce,

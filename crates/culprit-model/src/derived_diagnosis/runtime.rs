@@ -52,7 +52,8 @@ impl CapturedTotals {
         if rows.clone().into_iter().any(|row| !row.key.references.is_resolved()) {
             return Ok(None);
         }
-        let recorded = RecordedTotals { waits: None, ..RecordedTotals::nothing() };
+        // No shared name of a measure stands for these two yet.
+        let recorded = RecordedTotals { waits: None, planning_ms: None, io_ms: None, ..RecordedTotals::nothing() };
         let mut totals = Self {
             executions: 0,
             time_ms: Some(0.0),
@@ -86,6 +87,10 @@ impl CapturedTotals {
             recorded.rows = optional_total(recorded.rows, row.metric(&RuntimeMetricKey::Rows), n, counted);
             recorded.logical_reads = optional_total(recorded.logical_reads, logical, n, pages);
             recorded.physical_reads = optional_total(recorded.physical_reads, physical, n, pages);
+            let (log, temporary) =
+                (row.metric(&RuntimeMetricKey::LogBytes), row.metric(&RuntimeMetricKey::TemporaryBlocksWritten));
+            recorded.log_bytes = optional_total(recorded.log_bytes, log, n, bytes);
+            recorded.temporary_bytes = optional_total(recorded.temporary_bytes, temporary, n, bytes);
             let Some(query_id) = row.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref())
             else {
                 return Ok(None);
@@ -430,6 +435,14 @@ fn milliseconds(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
 
 fn counted(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
     (unit == RuntimeMetricUnit::Count).then_some(value)
+}
+
+fn bytes(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
+    match unit {
+        RuntimeMetricUnit::Bytes => Some(value),
+        RuntimeMetricUnit::Pages { bytes_per_page } => Some(value * f64::from(bytes_per_page)),
+        _ => None,
+    }
 }
 
 fn finite_sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {

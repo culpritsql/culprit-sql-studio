@@ -132,9 +132,8 @@ fn main_statements(intervals: &[RankedStatements]) -> BTreeSet<StatementId> {
 
 /// Every kind of wait that a statement had is a kind of work of its own.
 fn measures(candidates: &[Candidate<'_>]) -> BTreeSet<WorkMeasure> {
-    use WorkMeasure::{Calls, Cpu, Elapsed, LogicalReads, PhysicalReads, Rows};
     let waits = candidates.iter().filter_map(|candidate| candidate.work.totals.waits.as_ref());
-    [Elapsed, Cpu, Calls, Rows, LogicalReads, PhysicalReads]
+    WorkMeasure::WITHOUT_WAITS
         .into_iter()
         .chain(waits.flat_map(|waits| waits.known_ms.keys()).map(|class| WorkMeasure::Wait { class: *class }))
         .collect()

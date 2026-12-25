@@ -192,12 +192,21 @@ fn recorded(rows: &[RuntimeMeasurement<Infallible>]) -> RecordedTotals {
 
 #[test]
 fn a_period_adds_up_the_rows_and_reads_of_every_statement() {
-    use RuntimeMetricKey::{LogicalReads, PhysicalReads, Rows};
-    use RuntimeMetricUnit::Count;
+    use RuntimeMetricKey::{LogBytes, LogicalReads, PhysicalReads, Rows, TemporaryBlocksWritten};
+    use RuntimeMetricUnit::{Bytes, Count};
     let pages = RuntimeMetricUnit::Pages { bytes_per_page: 8192 };
     let first = measured("first", 2, &[(Rows, Count, 3.0), (LogicalReads, pages, 10.0), (PhysicalReads, pages, 1.0)]);
     let second = measured("second", 5, &[(Rows, Count, 1.0), (LogicalReads, pages, 4.0), (PhysicalReads, pages, 0.0)]);
-    let known = RecordedTotals { rows: Some(11.0), logical_reads: Some(40.0), physical_reads: Some(2.0), waits: None };
+    let known = RecordedTotals {
+        rows: Some(11.0),
+        logical_reads: Some(40.0),
+        physical_reads: Some(2.0),
+        log_bytes: None,
+        temporary_bytes: None,
+        planning_ms: None,
+        io_ms: None,
+        waits: None,
+    };
     assert_eq!(recorded(&[first.clone(), second.clone()]), known);
 
     // A statement that ran but has no such measure makes only that sum unknown.
@@ -206,8 +215,15 @@ fn a_period_adds_up_the_rows_and_reads_of_every_statement() {
     assert_eq!(recorded(&[first.clone(), second.clone(), no_reads]), partial);
     let never_ran = measured("fourth", 0, &[]);
     assert_eq!(recorded(&[first, second, never_ran]), known);
-    let other_unit = measured("fifth", 1, &[(Rows, pages, 1.0)]);
-    assert_eq!(recorded(&[other_unit]).rows, None);
+    let other_unit = measured("fifth", 1, &[(Rows, pages, 1.0), (LogBytes, Count, 1.0)]);
+    assert_eq!((recorded(&[other_unit.clone()]).rows, recorded(&[other_unit]).log_bytes), (None, None));
+
+    let writes = |name, runs, log, pages_written| {
+        measured(name, runs, &[(LogBytes, Bytes, log), (TemporaryBlocksWritten, pages, pages_written)])
+    };
+    let written = recorded(&[writes("sixth", 2, 100.0, 3.0), writes("seventh", 1, 5.0, 0.0)]);
+    assert_eq!((written.log_bytes, written.temporary_bytes), (Some(205.0), Some(49_152.0)));
+    assert_eq!((written.planning_ms, written.io_ms), (None, None), "nobody measured these");
 }
 
 /// The hours of one statement that waits for locks: its own lock waits and those of all statements.

@@ -132,6 +132,14 @@ pub struct RecordedTotals {
     pub rows: Option<f64>,
     pub logical_reads: Option<f64>,
     pub physical_reads: Option<f64>,
+    /// Bytes written to the transaction log.
+    pub log_bytes: Option<f64>,
+    /// Bytes written to temporary files. It isn't the space that they took at any one time.
+    pub temporary_bytes: Option<f64>,
+    /// Time spent on finding a plan, for a source that doesn't count it in the time of the runs.
+    pub planning_ms: Option<f64>,
+    /// Time spent on reading and writing data files, for a source that measures it apart from other waits.
+    pub io_ms: Option<f64>,
     /// `None` when some of the period's waits are missing or can't be counted.
     pub waits: Option<RecordedWaits>,
 }
@@ -168,6 +176,10 @@ impl RecordedTotals {
             rows: Some(0.0),
             logical_reads: Some(0.0),
             physical_reads: Some(0.0),
+            log_bytes: Some(0.0),
+            temporary_bytes: Some(0.0),
+            planning_ms: Some(0.0),
+            io_ms: Some(0.0),
             waits: Some(RecordedWaits::default()),
         }
     }
@@ -178,6 +190,10 @@ impl RecordedTotals {
         self.rows = sum(self.rows, other.rows);
         self.logical_reads = sum(self.logical_reads, other.logical_reads);
         self.physical_reads = sum(self.physical_reads, other.physical_reads);
+        self.log_bytes = sum(self.log_bytes, other.log_bytes);
+        self.temporary_bytes = sum(self.temporary_bytes, other.temporary_bytes);
+        self.planning_ms = sum(self.planning_ms, other.planning_ms);
+        self.io_ms = sum(self.io_ms, other.io_ms);
         self.waits = self.waits.take().zip(other.waits.as_ref()).and_then(|(total, next)| total.plus(next));
     }
 }

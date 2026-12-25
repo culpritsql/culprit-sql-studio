@@ -209,6 +209,16 @@ fn more_than_half_of_its_time_in_locks_makes_a_long_time_no_work_of_its_own() {
 }
 
 #[test]
+fn a_statement_that_waited_for_others_still_did_the_work_that_it_is_named_for() {
+    for measure in WorkMeasure::WITHOUT_WAITS {
+        let mut finding = held_up(WaitClass::Lock, 38_518.0, 46_000.0);
+        finding.facts.recorded_statement.as_mut().unwrap().shares[0].measure = measure;
+        let role = if measure == WorkMeasure::Elapsed { Role::Affected } else { Role::Contributor };
+        assert_eq!(only(&judged(&finding, Some(definition("51")))).0, [role], "{measure:?}");
+    }
+}
+
+#[test]
 fn waits_that_nobody_recorded_make_nobody_a_victim() {
     let mut finding = insert(|_| {});
     let recorded = finding.facts.recorded_statement.as_mut().unwrap();

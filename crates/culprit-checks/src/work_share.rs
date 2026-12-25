@@ -391,7 +391,11 @@ fn amounts(share: &RecordedShare) -> (String, String) {
 }
 
 fn amount(measure: WorkMeasure, value: f64) -> String {
-    if measure.unit() == Unit::Ms { format::duration(value) } else { format::count(value) }
+    match measure.unit() {
+        Unit::Ms => format::duration(value),
+        Unit::Bytes => format::bytes(value),
+        _ => format::count(value),
+    }
 }
 
 /// The words for the whole, such as all recorded waits for locks.
@@ -419,7 +423,12 @@ pub(crate) fn kind(measure: WorkMeasure) -> &'static str {
             WaitClass::Workers => "workers",
             WaitClass::Cpu | WaitClass::Rpc | WaitClass::Rows | WaitClass::Other => "other",
         },
-        WorkMeasure::Calls | WorkMeasure::Rows => "other",
+        WorkMeasure::Calls
+        | WorkMeasure::Rows
+        | WorkMeasure::LogBytes
+        | WorkMeasure::TemporaryBytes
+        | WorkMeasure::Planning
+        | WorkMeasure::Io => "other",
     }
 }
 

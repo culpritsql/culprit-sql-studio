@@ -123,7 +123,11 @@ fn did_the_work(recorded: &FindingStatement) -> bool {
             | WorkMeasure::Calls
             | WorkMeasure::Rows
             | WorkMeasure::LogicalReads
-            | WorkMeasure::PhysicalReads => true,
+            | WorkMeasure::PhysicalReads
+            | WorkMeasure::LogBytes
+            | WorkMeasure::TemporaryBytes
+            | WorkMeasure::Planning
+            | WorkMeasure::Io => true,
         })
 }
 

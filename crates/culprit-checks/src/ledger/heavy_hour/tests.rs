@@ -311,7 +311,7 @@ fn only_what_is_unusual_needs_an_earlier_time() {
 fn only_time_opens_an_incident() {
     let measures: Vec<_> = incident_measures().collect();
     assert!(measures.contains(&WorkMeasure::Elapsed) && measures.contains(&WAIT));
-    for never in [WorkMeasure::Calls, WorkMeasure::Rows, WorkMeasure::Cpu, WorkMeasure::LogicalReads] {
+    for never in WorkMeasure::WITHOUT_WAITS.into_iter().filter(|&measure| measure != WorkMeasure::Elapsed) {
         assert!(!measures.contains(&never), "{never:?}");
     }
 }

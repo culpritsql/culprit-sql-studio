@@ -109,23 +109,40 @@ fn every_kind_of_work_brings_its_largest_statements() {
     let base = || work(1.0, 1.0);
     let cpu = RecordedWork { cpu_ms: Some(5.0), ..base() };
     let with = |totals| RecordedWork { totals, ..base() };
-    let none = || RecordedTotals { rows: None, logical_reads: None, physical_reads: None, waits: None };
+    let none = || RecordedTotals {
+        rows: None,
+        logical_reads: None,
+        physical_reads: None,
+        log_bytes: None,
+        temporary_bytes: None,
+        planning_ms: None,
+        io_ms: None,
+        waits: None,
+    };
     let mut queries = busy(5);
     queries.extend([
         query("cpu", cpu),
         query("rows", with(RecordedTotals { rows: Some(5.0), ..none() })),
         query("logical", with(RecordedTotals { logical_reads: Some(5.0), ..none() })),
         query("physical", with(RecordedTotals { physical_reads: Some(5.0), ..none() })),
+        query("log", with(RecordedTotals { log_bytes: Some(5.0), ..none() })),
+        query("temporary", with(RecordedTotals { temporary_bytes: Some(5.0), ..none() })),
+        query("planning", with(RecordedTotals { planning_ms: Some(5.0), ..none() })),
+        query("io", with(RecordedTotals { io_ms: Some(5.0), ..none() })),
         query("calls", work(9.0, 1.0)),
         query("irregular", RecordedWork { longest_ms: Some(0.9), ..work(2.0, 1.0) }),
         query("one slow run", RecordedWork { longest_ms: Some(1.0), ..base() }),
     ]);
     // One run says nothing about regularity, and a statement needs another reason to be listed.
-    let expected = ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5", "cpu", "rows", "logical", "physical", "calls"];
+    let expected = [
+        ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5"],
+        ["cpu", "rows", "logical", "physical", "calls"],
+        ["log", "temporary", "planning", "io", "irregular"],
+    ];
     let ranked = ranked(&queries);
     let mut listed = ids(&ranked);
     listed.sort_unstable();
-    let mut expected: Vec<_> = expected.into_iter().chain(["irregular"]).collect();
+    let mut expected = expected.concat();
     expected.sort_unstable();
     assert_eq!(listed, expected);
     assert_eq!(ranked.omitted.as_ref().map(|rest| rest.statements), Some(1));

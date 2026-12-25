@@ -56,7 +56,8 @@ pub struct HourOfWork {
     pub whole_ms: f64,
 }
 
-/// Calls, rows, reads and CPU time never open an incident alone. Who waits for the statement notices only its time.
+/// Calls, rows, reads, CPU time, written bytes, planning and time in data files never open an incident alone. Who waits
+/// for the statement notices only its time.
 pub fn incident_measures() -> impl Iterator<Item = WorkMeasure> {
     let waits = WaitClass::ALL.iter().filter(|class| !matches!(class, WaitClass::Cpu | WaitClass::Other));
     std::iter::once(WorkMeasure::Elapsed).chain(waits.map(|&class| WorkMeasure::Wait { class }))

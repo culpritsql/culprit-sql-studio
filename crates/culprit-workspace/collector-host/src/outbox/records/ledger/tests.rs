@@ -230,15 +230,8 @@ fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
     let waits = [WaitClass::Io, WaitClass::Log, WaitClass::Lock, WaitClass::Latch, WaitClass::Cpu, WaitClass::Memory];
-    let work = [
-        WorkMeasure::Elapsed,
-        WorkMeasure::Cpu,
-        WorkMeasure::Calls,
-        WorkMeasure::Rows,
-        WorkMeasure::LogicalReads,
-        WorkMeasure::PhysicalReads,
-    ];
-    let measures: Vec<_> = work.into_iter().chain(waits.map(|class| WorkMeasure::Wait { class })).collect();
+    let measures: Vec<_> =
+        WorkMeasure::WITHOUT_WAITS.into_iter().chain(waits.map(|class| WorkMeasure::Wait { class })).collect();
     let full = |hour: i64| {
         let first = usize::try_from(hour).unwrap();
         let of = |at: usize| {

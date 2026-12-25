@@ -1,7 +1,7 @@
 //! The page of a closed hour of recorded statements.
 use crate::query_family::{call_pattern, recorded::TEXT_RULES};
 use culprit_model::{
-    Digest, Result, TelemetryInterval, UtcInstant, WaitClass,
+    Digest, Result, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
@@ -44,7 +44,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     let [period] = ranked.whole.as_slice() else { return Ok(None) };
     let Some((hour, covered)) = part_of_hour(&period.interval) else { return Ok(None) };
     // What isn't known of the whole isn't known of each statement either.
-    let measured: BTreeSet<_> = measures().filter(|&measure| period.work.amount(measure).is_some()).collect();
+    let measured: BTreeSet<_> = WorkMeasure::all().filter(|&measure| period.work.amount(measure).is_some()).collect();
     let mut page = HourPage {
         scope: read.scope,
         source: read.source,
@@ -103,12 +103,6 @@ fn part_of_hour(interval: &TelemetryInterval) -> Option<(UtcHour, Covered)> {
     let hour = UtcHour::containing(&from);
     let second = |at: &UtcInstant| u16::try_from(at.datetime().timestamp() - hour.0 * 3_600).ok();
     Some((hour, Covered::part(second(&from)?, second(&until)?).ok()?))
-}
-
-fn measures() -> impl Iterator<Item = WorkMeasure> {
-    use WorkMeasure::{Calls, Cpu, Elapsed, LogicalReads, PhysicalReads, Rows, Wait};
-    let waits = WaitClass::ALL.iter().map(|&class| Wait { class });
-    [Elapsed, Cpu, Calls, Rows, LogicalReads, PhysicalReads].into_iter().chain(waits)
 }
 
 fn amount_of(work: &RecordedWork, measure: WorkMeasure) -> Option<LedgerValue> {

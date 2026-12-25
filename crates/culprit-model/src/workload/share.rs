@@ -22,13 +22,36 @@ pub enum WorkMeasure {
     Rows,
     LogicalReads,
     PhysicalReads,
+    LogBytes,
+    TemporaryBytes,
+    Planning,
+    Io,
     Wait { class: WaitClass },
 }
 
 impl WorkMeasure {
+    pub const WITHOUT_WAITS: [Self; 10] = [
+        Self::Elapsed,
+        Self::Cpu,
+        Self::Calls,
+        Self::Rows,
+        Self::LogicalReads,
+        Self::PhysicalReads,
+        Self::LogBytes,
+        Self::TemporaryBytes,
+        Self::Planning,
+        Self::Io,
+    ];
+
+    /// Each kind of wait is a kind of work of its own.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::WITHOUT_WAITS.into_iter().chain(WaitClass::ALL.iter().map(|&class| Self::Wait { class }))
+    }
+
     pub fn unit(self) -> Unit {
         match self {
-            Self::Elapsed | Self::Cpu | Self::Wait { .. } => Unit::Ms,
+            Self::Elapsed | Self::Cpu | Self::Planning | Self::Io | Self::Wait { .. } => Unit::Ms,
+            Self::LogBytes | Self::TemporaryBytes => Unit::Bytes,
             Self::Calls | Self::Rows | Self::LogicalReads | Self::PhysicalReads => Unit::Count,
         }
     }
@@ -44,6 +67,10 @@ impl RecordedWork {
             WorkMeasure::Rows => self.totals.rows,
             WorkMeasure::LogicalReads => self.totals.logical_reads,
             WorkMeasure::PhysicalReads => self.totals.physical_reads,
+            WorkMeasure::LogBytes => self.totals.log_bytes,
+            WorkMeasure::TemporaryBytes => self.totals.temporary_bytes,
+            WorkMeasure::Planning => self.totals.planning_ms,
+            WorkMeasure::Io => self.totals.io_ms,
             WorkMeasure::Wait { class } => {
                 self.totals.waits.as_ref().map(|waits| waits.known_ms.get(&class).copied().unwrap_or(0.0))
             }
