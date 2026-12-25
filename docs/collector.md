@@ -1527,6 +1527,20 @@ saved baseline. Short requests can finish between polls.
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then late reads, and of those
 the one that is late by the most of its own periods. Everything else comes last.
+The first question about a new lock wait doesn't wait for the polls that are due, because a short wait is over before
+they are. It starts right after the poll that found the wait, once the pool has rested, if every poll behind it still
+starts within 75 seconds of its last one. Only one question does that until its database is polled again, and none
+while the load of the server may still be too high. In simulated hours with polls every 60 seconds:
+
+| Databases in the pool | Polls of 1 second: question after | Longest time between two polls | Polls of 2 seconds: question after | Longest time between two polls |
+|---|---|---|---|---|
+| 1 | 5 seconds | 61 seconds | 6 seconds | 62 seconds |
+| 2 | 5 seconds | 65 seconds | 6 seconds | 66 seconds |
+| 3 | 5 seconds | 65 seconds | 6 seconds | 66 seconds |
+
+The very first question after a start of the collector can wait for the polls that are due, which was 22 seconds at most
+in these hours.
+
 Polls can take all the time there is, for example when the disk of the collector is slow. So an investigation with a
 time limit of up to 30 seconds that has found no opening for 2 minutes goes before the polls once. Then each poll that
 is due gets its turn before another one does that.
