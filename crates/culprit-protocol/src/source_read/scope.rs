@@ -57,13 +57,18 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
             }
     }
 
-    /// Why [`Self::from_context`] refuses: a part that isn't recorded, or a server in a state the question excludes.
+    /// Why [`Self::from_context`] refuses: a part that isn't recorded, a database without an identity of its own, or a
+    /// server in a state the question excludes.
     pub fn refusal(question: impl ReadQuestion, context: &NativeReadContext) -> DiagnosticAnalysisIssue {
         if !Self::supports_target(question, &context.target) {
             return DiagnosticAnalysisIssue::Unsupported;
         }
+        let without_identity = context.target.database().is_some_and(|database| database.incarnation.is_none());
         match context.missing_part() {
             Some(part) => DiagnosticAnalysisIssue::MissingNativeIdentity { part },
+            None if without_identity && question.policy().authority == ReadAuthority::Logical => {
+                DiagnosticAnalysisIssue::Unsupported
+            }
             None => DiagnosticAnalysisIssue::SourceChanged,
         }
     }
@@ -165,5 +170,94 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
     }
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
         self.is_valid() && self.target().same_resource(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
+    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceKind};
+
+    const ENGINE: EngineId = EngineId::from_static("primary");
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct Question(ReadAuthority);
+    #[derive(PartialEq)]
+    enum NoPool {}
+    type Scope = SourceReadExecutionScope<NoPool>;
+
+    impl SharedReadAuthority for NoPool {
+        fn accepts_target(_: &SharedResourceIdentity) -> bool {
+            false
+        }
+        fn from_context(_: &NativeReadContext) -> Result<Self> {
+            unreachable!()
+        }
+        fn is_valid(&self) -> bool {
+            match *self {}
+        }
+        fn target(&self) -> &SharedResourceIdentity {
+            match *self {}
+        }
+        fn partition(&self) -> &SourcePartition {
+            match *self {}
+        }
+    }
+    impl ReadQuestion for Question {
+        type Dataset = ();
+        type SharedAuthority = NoPool;
+        fn admission_owner(&self) -> Option<EngineId> {
+            Some(ENGINE)
+        }
+        fn contract(self) -> QuestionDefinition<()> {
+            let policy = ReadPolicy {
+                order: 0,
+                authority: self.0,
+                source: ReadSource::Collection,
+                needs_live_episode: false,
+                prompt: None,
+                missing_right: None,
+            };
+            QuestionDefinition::Snapshot(SnapshotQuestion { policy, dataset: (), rows: SnapshotRows::Unscoped })
+        }
+        fn admit_before(self) -> Option<Self> {
+            None
+        }
+    }
+
+    fn server(incarnation: Option<&str>, epoch: Option<&str>, writable: bool) -> NativeReadContext {
+        let mut database = DatabaseIdentity::server(ENGINE, "orders", "fixture.invalid", 5432, None);
+        database.incarnation = incarnation.map(String::from);
+        let member = SharedResourceIdentity {
+            engine: ENGINE,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("cluster"),
+            native: NativeIdentity::new("member"),
+        };
+        NativeReadContext {
+            target: database.into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.map(String::from) },
+            observed_from: "2026-11-15T12:00:00Z".into(),
+            observed_until: "2026-11-15T12:00:01Z".into(),
+            database_writable: Some(writable),
+        }
+    }
+
+    /// The database of an ordinary server has no identity of its own. That was always so, and nothing changed there.
+    #[test]
+    fn a_question_that_a_server_can_never_answer_is_unsupported_and_not_a_changed_server() {
+        use crate::collector_fleet::MissingIdentity::Epoch;
+        let (logical, secondary) = (Question(ReadAuthority::Logical), Question(ReadAuthority::ReadableSecondary));
+        let ordinary = server(None, Some("started"), true);
+        assert!(Scope::from_context(logical, &ordinary).is_err());
+        assert_eq!(Scope::refusal(logical, &ordinary), DiagnosticAnalysisIssue::Unsupported);
+        assert!(Scope::from_context(logical, &server(Some("id"), Some("started"), true)).is_ok());
+        let without_start = DiagnosticAnalysisIssue::MissingNativeIdentity { part: Epoch };
+        assert_eq!(Scope::refusal(logical, &server(None, None, true)), without_start);
+        for incarnation in [None, Some("id")] {
+            let writable = server(incarnation, Some("started"), true);
+            assert_eq!(Scope::refusal(secondary, &writable), DiagnosticAnalysisIssue::SourceChanged);
+        }
     }
 }
