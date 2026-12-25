@@ -18,6 +18,10 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.report-settlement").expect("declared check ID"),

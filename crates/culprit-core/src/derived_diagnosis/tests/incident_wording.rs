@@ -73,7 +73,7 @@ fn added_context_requires_selected_receipts_before_deduplication_and_preserves_h
             ..Default::default()
         }
         .finish(
-            culprit_checks::case::Case::default().judge().verdict,
+            culprit_checks::case::Case::default().judge(culprit_check_kit::test_support::ANYBODY).verdict,
             saved.engine.clone(),
             original.clone(),
             &super::description(),

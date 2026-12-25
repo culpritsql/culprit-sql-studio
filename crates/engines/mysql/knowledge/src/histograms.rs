@@ -105,6 +105,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::MissingHistogram,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Query(QueryMeasure::Histograms)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_histogram.info.title"),

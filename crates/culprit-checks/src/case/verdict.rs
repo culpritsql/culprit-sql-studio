@@ -14,6 +14,7 @@ use culprit_protocol::{
     EvidenceOrigin,
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting, participants::DerivedParticipants,
+        responsibility::Responsibility,
     },
 };
 use std::{
@@ -44,12 +45,12 @@ pub(super) struct Waits {
 }
 
 /// `case` is as it is saved, so nothing is said that it no longer holds.
-pub(super) fn verdict(case: &Case, waits: Waits) -> CaseVerdict {
+pub(super) fn verdict(case: &Case, waits: Waits, rule: Responsibility) -> CaseVerdict {
     let status = case.attribution();
     CaseVerdict {
         status,
         headline: headline(case, status, &waits),
-        confidence: DerivedConfidence { level: level(status), reasons: reasons(case, status) },
+        confidence: DerivedConfidence { level: level(status), reasons: reasons(case, status, rule) },
         impact: waits.impact,
     }
 }
@@ -75,10 +76,16 @@ fn contributed(ends: &[End<'_>], status: Status) -> Option<Message> {
 }
 
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
-fn reasons(case: &Case, status: Status) -> Vec<culprit_model::LocalizedText> {
+fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_model::LocalizedText> {
     let mut ends = case.ends();
     ends.sort_by_key(|end| Reverse(end.status()));
-    let mut reasons = vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))];
+    let mut reasons = match (status, rule) {
+        (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => vec![words::status(status), unknown()],
+        (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
+        // Its title names what has to change.
+        (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
+        _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
+    };
     for End { entry, when, known, .. } in &ends {
         if case.edges_to(entry, when).any(|edge| edge.basis == DerivedWaitBasis::Concluded) {
             let reason = words::concluded(words::who(entry));

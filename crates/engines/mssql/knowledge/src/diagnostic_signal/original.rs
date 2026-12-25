@@ -2,8 +2,11 @@
 //! Query Store identities describe historical execution populations, never individual current executions.
 use crate::{
     dataset::IncidentFamily, query_store::failure::QueryHistoryFailure, request_work::participant::RequestObservation,
+    who,
 };
-use culprit_check_kit::incident_limit::{Extent, FailureLimit, FailureWeight, IncidentLimit, WaitLimit};
+use culprit_check_kit::incident_limit::{
+    Extent, FailureLimit, FailureWeight, IncidentLimit, RecordedTrouble, WaitLimit,
+};
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use serde::{Deserialize, Serialize};
@@ -44,15 +47,18 @@ impl From<QueryHistoryFailure<'_>> for MssqlOriginalCondition {
 
 impl MssqlOriginalCondition {
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub fn incident_limit(&self) -> IncidentLimit {
-        match self {
-            Self::OutOfMemory => IncidentLimit::Once("the server ran out of memory"),
-            Self::WorkerQueue => IncidentLimit::Wait(WaitLimit::WAIT),
-            Self::ExtendedEvent => IncidentLimit::Once("only events that count once become this condition"),
-            Self::CleanupBoundary { .. } => IncidentLimit::HOLDS_CLEANUP_BACK,
-            Self::TemporarySpace { .. } => IncidentLimit::TEMPORARY_SPACE,
-            Self::QueryHistory { .. } => IncidentLimit::Failures(FailureLimit::STATEMENT),
-        }
+    pub fn declared(&self) -> RecordedTrouble {
+        let (limit, responsible) = match self {
+            Self::OutOfMemory => (IncidentLimit::Once("the server ran out of memory"), who::OUT_OF_MEMORY),
+            Self::WorkerQueue => (IncidentLimit::Wait(WaitLimit::WAIT), culprit_check_kit::who::WORKERS),
+            Self::ExtendedEvent => {
+                (IncidentLimit::Once("only events that count once become this condition"), who::RECORDED_EVENT)
+            }
+            Self::CleanupBoundary { .. } => (IncidentLimit::HOLDS_CLEANUP_BACK, who::VERSIONS),
+            Self::TemporarySpace { .. } => (IncidentLimit::TEMPORARY_SPACE, who::TEMPORARY_SPACE),
+            Self::QueryHistory { .. } => (IncidentLimit::Failures(FailureLimit::STATEMENT), who::STOPPED_EXECUTIONS),
+        };
+        RecordedTrouble { limit, responsible }
     }
 
     pub fn investigation_label(&self) -> Option<Message> {

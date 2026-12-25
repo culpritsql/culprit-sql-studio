@@ -28,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::StorageCapacity,
         Category::Configuration,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Observed(Observation::Spaces, &CAPACITY_SOURCES)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.storage_capacity.info.title"),

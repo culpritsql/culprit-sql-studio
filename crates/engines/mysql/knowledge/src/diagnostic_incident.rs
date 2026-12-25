@@ -13,6 +13,7 @@ use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{NativeQueryIdentity, i18n::Message, message};
 use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequenceHeadroom};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -199,6 +200,24 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::MysqlDigestRegression { regression } => regression.recorded_details(),
             Self::ReplicationMemberChange { interval } => interval.recorded_details(),
             _ => Vec::new(),
+        }
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::ChannelStopped(_) => crate::who::CHANNEL,
+            Self::MysqlDigestRegression { .. } => culprit_check_kit::who::MEASURED_STATEMENT,
+            Self::ConnectionRefusals { .. } => crate::who::REFUSED_CONNECTIONS,
+            Self::InnodbPurgeBacklog { .. } => crate::who::OLD_VERSIONS,
+            Self::InnodbWaits { .. } => crate::who::STORAGE_ENGINE_WAITS,
+            Self::ReplicationMemberChange { .. } => crate::who::MEMBER_CHANGE,
+            // The column is what has to change.
+            Self::AutoIncrementBoundary { .. } => Responsibility::ItsSubject,
+            Self::ThreadPoolGroupStalled { .. } => crate::who::THREAD_POOL,
+            Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberUnreachable { .. }
+            | Self::GroupMemberError { .. } => crate::who::CLUSTER,
         }
     }
 

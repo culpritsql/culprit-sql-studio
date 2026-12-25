@@ -12,13 +12,16 @@ use culprit_model::{Fix, Result, Severity, SharedResourceKind, Unit, format, key
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        super::declaration(MssqlCheck::TierLimit, Category::Configuration, &[Requirement::TimeAtLimits], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.tier_limit.info.title"),
-                description: culprit_model::t!("check.tier_limit.info.description"),
-            }
-        });
+    let mut declaration = super::declaration(
+        MssqlCheck::TierLimit,
+        Category::Configuration,
+        crate::who::TIER_LIMIT,
+        &[Requirement::TimeAtLimits],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.tier_limit.info.title"),
+            description: culprit_model::t!("check.tier_limit.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::TierLimit);
     // An elastic pool and a managed instance have limits of their own, which all their databases share.
     declaration.judges = Judges::WholeServerToo;

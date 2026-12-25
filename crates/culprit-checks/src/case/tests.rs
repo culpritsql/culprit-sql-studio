@@ -1,5 +1,5 @@
 use super::{Case, CaseExplanation, JudgedExplanation, Role, Statement, Status};
-use crate::blocking::made_up_engine::{self, Point, request};
+use crate::blocking::made_up_engine::{self, ANYBODY, Point, request};
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind,
     derived_diagnosis::{
@@ -1169,7 +1169,7 @@ fn who_waited_longest_stays_even_if_nobody_knows_for_whom() {
         entry.sightings[0].wait = Some(DerivedSightingWait { wait_type: None, resources: vec![], elapsed_ms });
         entry
     };
-    let judged = case((0..40).map(waited)).judge();
+    let judged = case((0..40).map(waited)).judge(ANYBODY);
     assert_eq!((judged.participants.entries.len(), judged.participants.omitted_entries), (32, 8));
     assert!(judged.participants.get("1039").is_some() && judged.participants.get("1007").is_none());
     assert_eq!(judged.verdict.status, Status::Unestablished);
@@ -1180,10 +1180,10 @@ fn who_waited_longest_stays_even_if_nobody_knows_for_whom() {
 #[test]
 fn a_judged_case_says_whom_its_readings_disagree_about_and_can_carry_its_status() {
     let mut first = case([head("61"), affected("75")]);
-    let agreed = first.clone().judge();
+    let agreed = first.clone().judge(ANYBODY);
     assert_eq!((agreed.verdict.status, agreed.limitations.len()), (Status::ActorOnly, 0));
     first.merge(case([seen("61", Role::IntermediateBlocker, FIRST, Some(true))]).participants).unwrap();
-    let judged = first.judge();
+    let judged = first.judge(ANYBODY);
     let [said] = &judged.limitations[..] else { panic!("{:?}", judged.limitations) };
     assert!(said.render().contains("about 61."), "{}", said.render());
     assert!(judged.participants.allows(judged.verdict.status) && judged.participants.is_valid());
@@ -1208,12 +1208,12 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
     assert!(!told.has_claims());
     told.add(answer("first", Claim::Hypothesis, case([affected("75")]))).unwrap();
     assert!(told.has_claims());
-    assert_eq!(told.clone().judge().verdict.status, Status::Unestablished);
+    assert_eq!(told.clone().judge(ANYBODY).verdict.status, Status::Unestablished);
     told.add(answer("second", Claim::Supports, case([head("61"), affected("75")]))).unwrap();
     told.claim(Claim::Observed, say("Seen at last"));
     told.claim(Claim::Observed, say("Seen at last"));
     told.add_limitation(say("Shared limit"));
-    let JudgedExplanation { explanation, verdict } = told.judge();
+    let JudgedExplanation { explanation, verdict } = told.judge(ANYBODY);
     assert_eq!(verdict.status, Status::ActorOnly);
     let ids: Vec<_> = explanation.participants.entries.iter().map(DerivedParticipant::id).collect();
     assert_eq!(ids, ["75", "61"], "one session in two answers is one participant");
@@ -1243,7 +1243,7 @@ fn a_hypothesis_changes_neither_the_status_nor_the_confidence_nor_the_score() {
     let mut guessed = plain.clone();
     guessed.claim(Claim::Hypothesis, say("The lock could have grown to the whole table"));
     guessed.claim(Claim::Supports, say("Its plan writes to the table"));
-    assert_eq!(guessed.judge().verdict, plain.judge().verdict);
+    assert_eq!(guessed.judge(ANYBODY).verdict, plain.judge(ANYBODY).verdict);
 }
 
 #[test]
@@ -1253,7 +1253,7 @@ fn an_explanation_carries_the_limits_of_its_case() {
     let mut participants = DerivedParticipants::default();
     many.for_each(|entry| drop(participants.add(entry).unwrap()));
     told.add(IncidentExplanation { participants, ..Default::default() }).unwrap();
-    let judged = told.judge().explanation;
+    let judged = told.judge(ANYBODY).explanation;
     assert_eq!(judged.participants.entries.len(), MAX_PARTICIPANTS);
     assert_eq!((judged.participants.omitted_entries, judged.limitations.len()), (3, 1));
 }

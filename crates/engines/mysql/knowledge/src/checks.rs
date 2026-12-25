@@ -95,6 +95,7 @@ pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::ClusterHealth,
         Category::Configuration,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Additional(&[crate::reads::sources::CLUSTER_HEALTH.name])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.cluster_health.info.title"),
@@ -340,6 +341,7 @@ pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MysqlCheck::RowLockWaits,
         Category::Queries,
+        culprit_check_kit::who::LOCK_TIME,
         &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.row_lock_waits.info.title"),

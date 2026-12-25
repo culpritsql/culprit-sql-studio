@@ -8,7 +8,7 @@ use culprit_model::{
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
     wait_resources::ObservedWaitResource,
 };
-use culprit_protocol::blocking::SampledWait;
+use culprit_protocol::{blocking::SampledWait, derived_diagnosis::responsibility::Responsibility};
 use std::{borrow::Cow, time::Duration};
 
 /// From so many new errors between two reads on, a counter says that something is wrong now.
@@ -178,8 +178,19 @@ pub trait LimitedIncident {
     }
 }
 
+/// What an engine declares about something that its server recorded. It says all of it at once, so none can be forgotten.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordedTrouble {
+    /// From when on it opens an incident.
+    pub limit: IncidentLimit,
+    /// Who or what can be responsible for it, and what shows that.
+    pub responsible: Responsibility,
+}
+
 /// What the owner of a trouble says about it.
 pub trait Trouble {
+    /// Who or what can be responsible for it, and what shows that.
+    fn responsible(&self) -> Responsibility;
     /// From when on it opens an incident. `None` where nothing here has to decide that.
     fn incident_limit(&self) -> Option<IncidentLimit>;
     /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.

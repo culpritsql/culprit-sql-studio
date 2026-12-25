@@ -143,6 +143,10 @@ struct Policy {
     calls: Arc<AtomicUsize>,
 }
 impl Check for Policy {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(self.id).unwrap(),

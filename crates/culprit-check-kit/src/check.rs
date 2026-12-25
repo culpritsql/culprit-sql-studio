@@ -10,6 +10,7 @@ use culprit_model::{
     t,
 };
 
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use std::collections::BTreeMap;
 
 use crate::{
@@ -87,6 +88,8 @@ pub enum SavedHours {
 pub struct CheckDecl {
     pub id: CheckId,
     pub category: Category,
+    /// Who or what can be responsible for the problem, and what a reader is told as long as nobody is known.
+    pub responsible: Responsibility,
     pub text: fn() -> CheckText,
     pub applicability: Applicability,
     pub judges: Judges,
@@ -106,12 +109,14 @@ impl CheckDecl {
     pub fn new(
         check: impl ListedCheck,
         category: Category,
+        responsible: Responsibility,
         requires: &'static [Requirement<'static>],
         text: fn() -> CheckText,
     ) -> Self {
         Self {
             id: check.id(),
             category,
+            responsible,
             text,
             applicability: Applicability::All,
             judges: Judges::OneDatabase,
@@ -577,6 +582,7 @@ mod tests {
         let mut declaration = CheckDecl::new(
             SharedCheck::HeavyQuery,
             Category::Queries,
+            crate::who::MEASURED_STATEMENT,
             &[Requirement::Query(QueryMeasure::Work), Requirement::Settings],
             || CheckText { title: String::new(), description: String::new() },
         );
@@ -605,7 +611,9 @@ mod tests {
     fn a_missing_share_is_only_told_where_everybodys_work_was_measured() {
         use culprit_model::workload::share::WorkMeasure::{Cpu, Elapsed};
         let text = || CheckText { title: String::new(), description: String::new() };
-        let judging = |requires| CheckDecl::new(SharedCheck::WorkShare, Category::Queries, requires, text);
+        let judging = |requires| {
+            CheckDecl::new(SharedCheck::WorkShare, Category::Queries, crate::who::MEASURED_STATEMENT, requires, text)
+        };
         let time = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed]))]);
         let both = judging(&[Requirement::Query(QueryMeasure::Shares(&[Elapsed, Cpu]))]);
         let work = |cpu_ms| RecordedWork { elapsed_ms: Some(5_000.0), cpu_ms, ..RecordedWork::nothing() };

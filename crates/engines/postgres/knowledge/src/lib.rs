@@ -144,4 +144,5 @@ pub mod plan_capture;
 pub mod plan_labels;
 pub mod plan_tables;
 pub mod probe;
+pub mod who;
 pub(crate) use family::row_helpers;

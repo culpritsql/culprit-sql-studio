@@ -32,6 +32,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::SequenceCapacity,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Separate(&[
             Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY]),
             Requirement::IndexCatalog,

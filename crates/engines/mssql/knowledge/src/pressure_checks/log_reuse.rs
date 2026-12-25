@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::LogReuseBlocked,
         Category::Configuration,
+        crate::who::LOG_REUSE,
         &[Requirement::Observed(Observation::Spaces, &[LOG_CAPACITY_SOURCE])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.log_reuse_blocked.info.title"),

@@ -6,6 +6,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::ActivityPoint;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use ts_rs::TS;
@@ -75,6 +76,11 @@ impl OwnSignal for PostgresDiagnosticSignal {
 }
 
 impl Trouble for PostgresDiagnosticSignal {
+    fn responsible(&self) -> Responsibility {
+        let Self::TransactionMetadataWait { .. } = self;
+        crate::who::METADATA
+    }
+
     /// PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
     fn incident_limit(&self) -> Option<IncidentLimit> {
         let Self::TransactionMetadataWait { .. } = self;

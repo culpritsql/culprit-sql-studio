@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     blocking::made_up_engine::{
-        ENGINE, Point, after_request, behind_unseen, capture, chain_read, focus_on, idle_session, in_transaction,
-        index, receipt, request, session_owner, text_of, waited_for, waits_on, with_memory,
+        ANYBODY, ENGINE, Point, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
+        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_on, with_memory,
     },
     case::Case as WholeCase,
 };
@@ -292,7 +292,7 @@ fn a_blocker_that_runs_two_requests_lends_the_statement_of_neither() {
     assert_eq!((whole.waited, whole.state), (Some(false), Some(DerivedSessionState::Running)));
     let mut case = WholeCase::default();
     case.merge(taken).unwrap();
-    assert_eq!(case.judge().verdict.status, Status::ActorOnly);
+    assert_eq!(case.judge(ANYBODY).verdict.status, Status::ActorOnly);
 
     // A read that left somebody out doesn't know whether one of the requests waited.
     let taken = read(&rows, false, &rows[0].key, None);
@@ -366,7 +366,7 @@ fn a_blocker_that_only_one_of_two_readings_names_is_in_the_case_whichever_came_f
     let edges = |readings: [&DerivedParticipants; 2]| {
         let mut case = WholeCase::default();
         readings.into_iter().for_each(|reading| case.merge(reading.clone()).unwrap());
-        case.judge().participants.edges.len()
+        case.judge(ANYBODY).participants.edges.len()
     };
     assert_eq!((edges([&nameless, &named]), edges([&named, &nameless])), (1, 1));
     assert_eq!((edges([&nameless, &nameless]), edges([&named, &named])), (0, 1));
@@ -556,7 +556,7 @@ fn judged_for(waited_for: &str, end: Point, lock: LockTaker) -> (DerivedParticip
     result.chain.answers[0].lock = Some(lock);
     let mut case = WholeCase::default();
     case.merge(read_with(&rows, &result)).unwrap();
-    let judged = case.judge();
+    let judged = case.judge(ANYBODY);
     assert!(judged.participants.is_valid());
     (judged.participants, judged.verdict.status)
 }
@@ -639,7 +639,7 @@ fn a_head_that_goes_on_between_the_poll_and_the_read_is_named_without_a_confirme
     for readings in [vec![&first, &later], vec![&later, &first], vec![&first]] {
         let mut case = WholeCase::default();
         readings.into_iter().for_each(|taken| case.merge(taken.clone()).unwrap());
-        let judged = case.judge();
+        let judged = case.judge(ANYBODY);
         assert_eq!(judged.verdict.status, Status::ActorOnly);
         let head = judged.participants.get("61").unwrap();
         let is_blamed =

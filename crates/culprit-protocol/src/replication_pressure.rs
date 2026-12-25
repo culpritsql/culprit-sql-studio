@@ -1,4 +1,5 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
+use crate::derived_diagnosis::responsibility::Responsibility;
 use crate::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
@@ -58,6 +59,8 @@ pub trait ReplicationMeasurement: Copy + Serialize {
     fn minimum_growth(self) -> u64;
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
     fn verification(self) -> culprit_model::i18n::Message;
+    /// Who or what can hold up the replica.
+    fn responsible(self) -> Responsibility;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())
@@ -101,6 +104,10 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
 
     fn title(&self) -> culprit_model::i18n::Message {
         self.gauge.change(&self.subject, self.baseline.value.get(), self.confirmation.value.get())
+    }
+
+    fn responsible(&self) -> Responsibility {
+        self.gauge.responsible()
     }
 
     fn guidance(&self) -> culprit_model::i18n::Message {

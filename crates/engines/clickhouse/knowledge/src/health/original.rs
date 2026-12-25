@@ -5,7 +5,7 @@ use crate::{
     },
     health::check::DECLARATION,
 };
-use culprit_check_kit::incident_limit::IncidentLimit;
+use culprit_check_kit::incident_limit::RecordedTrouble;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
@@ -81,8 +81,8 @@ impl ClickHouseOriginalCondition {
         self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
     }
 
-    pub fn incident_limit(&self) -> IncidentLimit {
-        self.incident.incident_limit()
+    pub fn declared(&self) -> RecordedTrouble {
+        RecordedTrouble { limit: self.incident.incident_limit(), responsible: self.incident.responsible() }
     }
 
     pub fn investigation_label(&self) -> Message {

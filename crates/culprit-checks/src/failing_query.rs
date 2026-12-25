@@ -26,6 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::FailingQuery,
         Category::Queries,
+        culprit_check_kit::who::FAILED_STATEMENT,
         &[Requirement::Query(QueryMeasure::Failures)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.failing_query.info.title"),

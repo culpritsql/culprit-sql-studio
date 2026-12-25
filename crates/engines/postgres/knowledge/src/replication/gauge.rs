@@ -1,7 +1,7 @@
 //! An observed change in retained or unreplayed WAL is a byte gauge, not a rate.
 use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::{NativeRecordIdentity, derived_diagnosis::responsibility::Responsibility};
 
 #[derive(
     serde::Serialize,
@@ -48,6 +48,14 @@ impl PostgresReplicationGauge {
         match self {
             Self::RetainedWal => culprit_model::message!("incident.trend.slot.verify"),
             Self::SenderReplayBytes => culprit_model::message!("incident.trend.sender.verify"),
+        }
+    }
+
+    /// Who or what can hold up the replica, and what shows that.
+    pub fn responsible(self) -> Responsibility {
+        match self {
+            Self::RetainedWal => crate::who::LOST_SLOT,
+            Self::SenderReplayBytes => culprit_check_kit::who::REPLICA,
         }
     }
 

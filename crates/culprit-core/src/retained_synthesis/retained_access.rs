@@ -165,6 +165,12 @@ mod tests {
             fn required_capabilities(&self, roster: &Roster) -> std::collections::BTreeSet<culprit_model::Capability> {
                 self.0.required_capabilities(roster)
             }
+            fn responsible(
+                &self,
+                check: &culprit_model::CheckId,
+            ) -> Result<culprit_protocol::derived_diagnosis::responsibility::Responsibility> {
+                self.0.responsible(check)
+            }
             fn build(&self, input: ReportInput<'_>) -> Result<Report> {
                 let mut report = self.0.build(input)?;
                 report.snapshot.id = "different-observation".into();

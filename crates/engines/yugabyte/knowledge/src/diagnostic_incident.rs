@@ -10,6 +10,7 @@ use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{UtcInstant, i18n::MessageValue, native_counters::NativeCounterSet};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
@@ -121,6 +122,14 @@ impl NativeIncident for YugabyteDiagnosticIncident {
 
     fn group_namespace(&self) -> Option<&'static str> {
         matches!(self, Self::TempFileLimit { .. }).then_some("diagnostic-temporary-file-limit-v1")
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::YsqlStorageWait { .. } => crate::who::STORAGE_WAIT,
+            Self::TserverMemoryLimit { .. } => crate::who::MEMORY_LIMIT,
+            Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => crate::who::ENDED_QUERY,
+        }
     }
 
     fn title(&self) -> Message {

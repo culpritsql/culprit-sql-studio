@@ -102,7 +102,7 @@ fn incident(
             evidence: vec![original.clone()],
         })
         .unwrap();
-    let unknown = nobody.judge();
+    let unknown = nobody.judge(culprit_checks::case::who::LOCK_HOLDER);
     DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         engine: target.engine(),

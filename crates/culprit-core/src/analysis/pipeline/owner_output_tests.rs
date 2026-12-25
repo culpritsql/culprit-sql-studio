@@ -22,6 +22,10 @@ fn fixture_id() -> culprit_model::CheckId {
 }
 
 impl Check for FixedFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         engines.restrict(CheckInfo {
             id: fixture_id(),
@@ -144,6 +148,7 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
         declaration: CheckDecl::new(
             FixtureCheck::Fixture,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
             || CheckText { title: "Test".into(), description: "Test".into() },
         ),

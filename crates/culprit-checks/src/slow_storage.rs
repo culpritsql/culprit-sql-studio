@@ -21,6 +21,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::SlowStorage,
         Category::Configuration,
+        culprit_check_kit::who::STORAGE,
         &[Requirement::Pressure { signal: None, timed_files: true, complete: true }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.slow_storage.info.title"),

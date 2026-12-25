@@ -237,10 +237,13 @@ fn the_cases_that_a_list_has_no_room_for_keep_their_ids() {
     let slots = Contributions::default();
     let scan = Scan::open(fixture.base(), profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
     let run = |cases| {
-        let declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
-            title: "External example".into(),
-            description: "External diagnosis used by the embedding application.".into(),
-        });
+        let declaration =
+            CheckDecl::new(ExternalCheck::Example, Category::Queries, crate::who::MEASURED_STATEMENT, &[], || {
+                crate::CheckText {
+                    title: "External example".into(),
+                    description: "External diagnosis used by the embedding application.".into(),
+                }
+            });
         let found =
             external_consumer::Detector { declaration, cases, visits: Mutex::new(Vec::new()) }.run(&scan).unwrap();
         let listed: Vec<_> = found.listed.into_iter().map(|finding| finding.id.to_string()).collect();
@@ -261,10 +264,12 @@ fn only_a_check_that_says_so_judges_a_whole_server_and_its_finding_names_it() {
         native: NativeIdentity::new("db-host-1"),
     };
     let run = |judges, whole_server| {
-        let mut declaration = CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || crate::CheckText {
-            title: "External example".into(),
-            description: "External diagnosis used by the embedding application.".into(),
-        });
+        let responsible = crate::who::MEASURED_STATEMENT;
+        let mut declaration =
+            CheckDecl::new(ExternalCheck::Example, Category::Queries, responsible, &[], || crate::CheckText {
+                title: "External example".into(),
+                description: "External diagnosis used by the embedding application.".into(),
+            });
         declaration.judges = judges;
         let about = Contributions { whole_server, ..Default::default() };
         let scan = Scan::open(fixture.base(), profile::engine(), &about, &AnalysisPolicies::default()).unwrap();
@@ -281,7 +286,14 @@ fn only_a_check_that_says_so_judges_a_whole_server_and_its_finding_names_it() {
 
     // A check that says nothing about servers finds nothing there, and doesn't claim that all is well either.
     assert_eq!(
-        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[], || unreachable!()).judges,
+        CheckDecl::new(
+            ExternalCheck::Example,
+            Category::Queries,
+            crate::who::MEASURED_STATEMENT,
+            &[],
+            || unreachable!()
+        )
+        .judges,
         Judges::OneDatabase
     );
     assert_eq!(run(Judges::OneDatabase, Some(server(SharedResourceKind::Instance))), Err(false));
@@ -307,13 +319,16 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     let base = fixture.base();
     let slots = Contributions::default();
     let scan = Scan::open(base, profile::engine(), &slots, &AnalysisPolicies::default()).unwrap();
-    let mut declaration =
-        CheckDecl::new(ExternalCheck::Example, Category::Queries, &[Requirement::Source(SOURCE.name)], || {
-            crate::CheckText {
-                title: "External example".into(),
-                description: "External diagnosis used by the embedding application.".into(),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        ExternalCheck::Example,
+        Category::Queries,
+        crate::who::MEASURED_STATEMENT,
+        &[Requirement::Source(SOURCE.name)],
+        || crate::CheckText {
+            title: "External example".into(),
+            description: "External diagnosis used by the embedding application.".into(),
+        },
+    );
     declaration.refine_role = Some(FindingRole::HeavyQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

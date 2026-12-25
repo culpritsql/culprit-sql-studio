@@ -31,6 +31,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         MssqlCheck::MissingIndex,
         Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_index.info.title"),

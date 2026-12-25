@@ -249,7 +249,7 @@ impl Synthesizer for AffectedSession {
         let TelemetryRecord::Activity(observation) = &activity.records()[0].record else { panic!("activity") };
         let mut case = Case::default();
         case.add(affected(observation, activity.reference(0)?))?;
-        let case = case.judge();
+        let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
         let case = DerivedCase::new(case.verdict, Vec::new(), case.participants);
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };

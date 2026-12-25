@@ -1,3 +1,4 @@
+use crate::blocking::made_up_engine::ANYBODY;
 use crate::case::{
     Case, Role, Statement, Status,
     tests::{FIRST, LATER, affected, case, edge, head, look, seen, supported, with},
@@ -49,7 +50,7 @@ fn only_waits_that_lead_back_at_one_moment_are_a_ring() {
 
 #[test]
 fn what_each_member_waited_with_is_a_candidate_no_matter_who_was_rolled_back() {
-    let judged = waiting([victim("62"), member("61")], &[("62", "61", FIRST), ("61", "62", FIRST)]).judge();
+    let judged = waiting([victim("62"), member("61")], &[("62", "61", FIRST), ("61", "62", FIRST)]).judge(ANYBODY);
     assert_eq!(judged.verdict.status, Status::CandidatesOnly);
     for entry in &judged.participants.entries {
         let [Statement::Supported { support, .. }] = entry.statements.as_slice() else { panic!("{entry:?}") };
@@ -65,7 +66,7 @@ fn what_each_member_waited_with_is_a_candidate_no_matter_who_was_rolled_back() {
 fn a_member_without_its_sql_is_known_as_a_member_only() {
     let mut without = [member("61"), member("62")];
     without.iter_mut().for_each(|entry| entry.statements.clear());
-    let judged = waiting(without, &[("62", "61", FIRST), ("61", "62", FIRST)]).judge();
+    let judged = waiting(without, &[("62", "61", FIRST), ("61", "62", FIRST)]).judge(ANYBODY);
     assert_eq!(judged.verdict.status, Status::ActorOnly);
 }
 
@@ -75,7 +76,7 @@ fn a_statement_of_another_moment_and_who_waits_outside_get_no_support() {
     let Statement::Current { statement } = &mut earlier.statements[0] else { panic!("what it ran") };
     statement.observed_at = Some(LATER.into());
     let waits = [("60", "61", FIRST), ("61", "62", FIRST), ("62", "61", FIRST)];
-    let judged = waiting([affected("60"), earlier, member("62")], &waits).judge();
+    let judged = waiting([affected("60"), earlier, member("62")], &waits).judge(ANYBODY);
     let candidates: Vec<_> = judged
         .participants
         .entries
@@ -92,7 +93,7 @@ fn the_headline_names_the_head_beside_a_ring_unless_more_is_known_of_the_ring() 
         [(with(head("70"), supported("s")), "Session 70", "Session 61"), (head("70"), "Session 61", "Session 70")]
     {
         let waits = [("62", "61", FIRST), ("61", "62", FIRST)];
-        let judged = waiting([head, member("61"), member("62")], &waits).judge();
+        let judged = waiting([head, member("61"), member("62")], &waits).judge(ANYBODY);
         assert_eq!(judged.verdict.status, Status::CandidatesOnly);
         let said = judged.verdict.headline.as_ref().map(Message::render).unwrap();
         assert!(said.contains(named) && !said.contains(other), "{said}");

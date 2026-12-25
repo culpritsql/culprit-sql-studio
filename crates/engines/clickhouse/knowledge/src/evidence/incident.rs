@@ -1,10 +1,11 @@
 //! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
 use super::async_failures::AsyncInsertStatus;
 use super::*;
-use crate::reads::source_id;
+use crate::{reads::source_id, who};
 use culprit_check_kit::incident_limit::{Extent, FailureLimit, IncidentLimit};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::message;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,46 @@ pub enum ClickHouseIncident {
 }
 
 impl ClickHouseIncident {
+    /// Who or what can be responsible for it, and what shows that.
+    pub fn responsible(self) -> Responsibility {
+        match self {
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GlobalWorkerQueueDelay => who::NODE_LOAD,
+            Self::GrowingMergeQueue | Self::PartsLimit => who::PARTS,
+            Self::MemoryLimit
+            | Self::DiskSpace
+            | Self::ConcurrencyLimit
+            | Self::TaskSchedulingFailure
+            | Self::DeadlockAvoided
+            | Self::Timeout
+            | Self::RejectedQuery
+            | Self::QueryLimit
+            | Self::ReadOnlyWrite
+            | Self::AsyncInsertFailure
+            | Self::MaterializedViewFailure => who::FAILED_QUERY,
+            Self::SlowMaterializedView
+            | Self::DistributedQueryRegression
+            | Self::ExternalSort
+            | Self::ExternalAggregation
+            | Self::ExternalJoin
+            | Self::ExternalDistinct
+            | Self::ExternalSet
+            | Self::PackedPartWriterSpill => culprit_check_kit::who::MEASURED_STATEMENT,
+            Self::MemoryOvercommitWait
+            | Self::WorkerQueueWait
+            | Self::CpuSlotWait
+            | Self::ThreadPoolLockWait
+            | Self::ReadWriteLockWait => who::WAITING_QUERY,
+            Self::MutationFailure | Self::ReplicationRetry | Self::DistributedSendBlocked | Self::ReplicaDelay => {
+                who::REPLICATION
+            }
+            Self::Keeper
+            | Self::ReplicaUnavailable
+            | Self::NetworkFailure
+            | Self::ReplicaReadOnly
+            | Self::ReplicaSessionExpired => who::CLUSTER,
+        }
+    }
+
     /// The query itself did what is reported here. In all other cases it failed, got slower or had to wait, and
     /// something else can be the reason.
     pub fn is_the_work_of_the_query(self) -> bool {

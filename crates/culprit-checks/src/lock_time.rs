@@ -40,6 +40,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::LockTime,
         Category::Queries,
+        culprit_check_kit::who::LOCK_TIME,
         &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Lock))],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.lock_time.info.title"),

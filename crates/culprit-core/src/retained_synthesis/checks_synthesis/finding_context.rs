@@ -66,7 +66,8 @@ impl FindingContext<'_> {
                 let queries = &report.snapshot.workload.as_ref()?.queries;
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;
-            let (projected, case) = with_its_case(public, text, measured, &self.looked_at)?;
+            let rule = self.pipeline.responsible(&finding.check)?;
+            let (projected, case) = with_its_case(public, text, measured, &self.looked_at, rule)?;
             self.rows.admit(finding, identity, projected, case, links)?;
         }
         Ok(())

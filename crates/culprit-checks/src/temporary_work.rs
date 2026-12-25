@@ -23,6 +23,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl::new(
         SharedCheck::TempSpill,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::TemporaryWork)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.temp_spill.info.title"),

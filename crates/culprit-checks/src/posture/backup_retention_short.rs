@@ -8,6 +8,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     ..CheckDecl::new(
         SharedCheck::BackupRetentionShort,
         Category::Posture,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Posture(PostureMeasure::BackupRetention)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.backup_retention_short.info.title"),

@@ -11,6 +11,9 @@ use culprit_model::UtcInstant;
 struct Pool(Option<&'static str>);
 
 impl Trouble for Pool {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_check_kit::who::WORKERS
+    }
     fn incident_limit(&self) -> Option<IncidentLimit> {
         Some(IncidentLimit::Wait(WaitLimit::WAIT))
     }

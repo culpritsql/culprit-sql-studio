@@ -1,6 +1,6 @@
 //! An incident that goes on for hours is seen at every poll. Its answer has to stay small and keep what each look taught.
 use crate::{
-    blocking::made_up_engine::{self, Point},
+    blocking::made_up_engine::{self, ANYBODY, Point},
     case::{
         Case, CaseExplanation, JudgedCase, JudgedExplanation, Originals, Role, Statement, Status,
         tests::{FIRST, OWN_TRANSACTION, case, edge, job_of, look, native, proven_for, row, with},
@@ -96,7 +96,7 @@ fn go_on(before: Option<JudgedExplanation>, poll: Case) -> JudgedExplanation {
         None => CaseExplanation::default(),
     };
     next.add(answer(poll)).unwrap();
-    let judged = next.judge();
+    let judged = next.judge(ANYBODY);
     let taken = &judged.explanation.participants;
     assert!(taken.is_valid() && taken.allows(judged.verdict.status), "{taken:#?}");
     judged
@@ -207,7 +207,7 @@ fn judged(looks: impl IntoIterator<Item = Case>) -> JudgedCase {
     for look in looks {
         all.merge(look.participants).unwrap();
     }
-    all.judge()
+    all.judge(ANYBODY)
 }
 
 fn times(entry: &DerivedParticipant) -> Vec<String> {
@@ -338,7 +338,7 @@ fn the_wait_that_a_proof_is_about_is_the_last_to_go() {
             full.connect(DerivedWaitEdge { elapsed_ms, ..waits(&waiter.to_string(), "61", at, "8") }).unwrap();
         }
     }
-    let kept = full.judge();
+    let kept = full.judge(ANYBODY);
     assert_eq!((kept.participants.edges.len(), kept.participants.omitted_edges), (MAX_WAIT_EDGES, 24));
     assert_eq!(kept.verdict.status, Status::StatementConfirmed);
 }
@@ -383,7 +383,7 @@ fn of_one_page_the_first_the_last_and_the_largest_crowd_are_counted() {
     for (at, waiters) in [(0, 3), (1, 5), (2, 40), (3, 40), (4, 2)] {
         known.share(waited(at, waiters)).unwrap();
     }
-    let kept = known.judge().participants.shared_waits;
+    let kept = known.judge(ANYBODY).participants.shared_waits;
     let mut counted: Vec<_> = kept.iter().map(|wait| (wait.observed_at.clone(), wait.by_type[0].waiters)).collect();
     counted.sort();
     assert_eq!(counted, [(minute(0), 3), (minute(2), 40), (minute(4), 2)]);

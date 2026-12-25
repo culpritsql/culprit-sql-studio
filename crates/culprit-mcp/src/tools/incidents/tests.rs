@@ -260,7 +260,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
     let mut case = culprit_checks::case::Case::default();
     let holder = session("61", Role::Holder, original.clone());
     case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
-    let case = case.judge();
+    let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     IncidentReadReport {
         database: database.clone(),
         from: "2020-01-01T11:55:00Z".into(),
@@ -964,7 +964,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
         evidence: vec![row_of("75")],
     })
     .unwrap();
-    let judged = case.judge();
+    let judged = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     incident.case = DerivedCase::new(judged.verdict, Vec::new(), judged.participants);
     let value = presentation::value(&report).unwrap();
     let row = &value["incidents"][0];

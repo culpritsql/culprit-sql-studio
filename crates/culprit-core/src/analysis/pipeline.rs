@@ -42,7 +42,7 @@ mod mysql;
 mod operational_reports;
 pub use operational_reports::shared_sections;
 pub(crate) mod postgres_cleanup;
-use culprit_protocol::capture_history as recorded_operational;
+use culprit_protocol::{capture_history as recorded_operational, derived_diagnosis::responsibility::Responsibility};
 mod replication;
 mod runtime_populations;
 mod statement_work;
@@ -295,6 +295,13 @@ impl Pipeline {
         &self.checks
     }
 
+    /// What the check of a finding declared about who or what can be responsible. An error if nobody registered it.
+    pub(crate) fn responsible(&self, check: &culprit_model::CheckId) -> culprit_model::Result<Responsibility> {
+        let registered = self.checks.iter().find(|registered| registered.id() == check);
+        let refused = || culprit_model::locate_error!(culprit_model::EngineRefusal::InvalidSource.into());
+        registered.map(RegisteredCheck::responsible).ok_or_else(refused)
+    }
+
     pub fn run_admitted(
         &self,
         snapshot: Snapshot,
@@ -302,7 +309,7 @@ impl Pipeline {
         engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
         let mut report = self.run_with_contributions(snapshot, roster, engine, &Contributions::default())?;
-        super::cases::answer(&mut report, engine.grammar());
+        super::cases::answer(&mut report, self, engine.grammar());
         Ok(report)
     }
 
@@ -336,7 +343,7 @@ impl Pipeline {
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
         let access = culprit_model::engine_access::EngineAccess::admitted(engine);
         let mut report = pipeline.run_in(snapshot, access, engines, &Contributions::default())?;
-        super::cases::answer(&mut report, engine.grammar());
+        super::cases::answer(&mut report, &pipeline, engine.grammar());
         Ok(report)
     }
 

@@ -14,6 +14,7 @@ prefixes = [
   "provider.clickhouse.pressure.",
   "provider.clickhouse.replication.",
   "view.current_request_work.clickhouse.",
+  "who.clickhouse.",
 ]
 keys = [
   "provider.clickhouse.activity_context",
@@ -214,6 +215,7 @@ prefixes = [
   "view.unanswered.",
   "view.waits.query_store.",
   "view.worker_starvation.",
+  "who.mssql.",
 ]
 keys = [
   "check.connection_churn.detail.mssql",
@@ -617,6 +619,7 @@ prefixes = [
   "view.sql_lint.create_index.mysql.",
   "view.sql_lint.drop_index.mysql.",
   "view.sql_lint.mysql_online_ddl.",
+  "who.mysql.",
 ]
 keys = [
   "check.config.my_cnf_and_restart",
@@ -845,6 +848,7 @@ prefixes = [
   "view.sql_lint.set_not_null.",
   "view.sql_lint.unvalidated_constraint.",
   "view.transaction_metadata.",
+  "who.postgres.",
 ]
 keys = [
   "check.config.restart_needed",
@@ -1147,6 +1151,7 @@ prefixes = [
   "check.terminated_queries.",
   "incident.native.ysql.",
   "incident.ysql.",
+  "who.yugabyte.",
 ]
 keys = [
   "common.bring_back.yugabyte",

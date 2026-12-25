@@ -18,6 +18,7 @@ pub mod own_scans;
 pub mod reads;
 pub mod sql_lint;
 pub mod wait_policy;
+pub mod who;
 
 #[cfg(test)]
 mod tests;

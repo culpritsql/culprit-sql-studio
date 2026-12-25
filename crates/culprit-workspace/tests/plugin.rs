@@ -181,6 +181,10 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
 struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),

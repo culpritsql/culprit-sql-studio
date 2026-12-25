@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::CompilationPolicy,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
             Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),
             Requirement::Incomplete(culprit_model::key!("evidence.compilation_policy_historical")),

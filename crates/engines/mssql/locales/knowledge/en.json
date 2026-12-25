@@ -3094,5 +3094,20 @@
   "view.worker_starvation.unassigned": "{count, plural, one {# THREADPOOL wait had no checked request attribution; its query and database remain unknown.} other {# THREADPOOL waits had no checked request attribution; their queries and databases remain unknown.}}",
   "view.worker_starvation.units": "Tasks, assigned workers, reserved workers, CPU use and live DOP are different measurements. Parallel and preemptive contributions can overlap and must not be added.",
   "view.worker_starvation.verify": "Compare a later qualified worker point and the original incident recovery evidence on the same native member and generation. A quiet or missing detail sample alone does not resolve the earlier incident.",
-  "view.worker_starvation.worker_unverified": "Some native task/worker bindings lacked reciprocal identity, tick or state facts. These tasks are retained but do not count as assigned workers."
+  "view.worker_starvation.worker_unverified": "Some native task/worker bindings lacked reciprocal identity, tick or state facts. These tasks are retained but do not count as assigned workers.",
+  "who.mssql.compiling": "SQL Server says that a request waited for its turn to compile. It doesn't say which compilations were ahead of it.",
+  "who.mssql.escalations": "SQL Server counts how often it locked a whole table instead of its rows. It doesn't say for which statement.",
+  "who.mssql.event": "The event names the request that failed. It doesn't say what caused the failure.",
+  "who.mssql.hot_rows": "SQL Server counts how long statements waited for locks in this index. It doesn't say who had them. If a poll saw one of these waits, its incident names the session.",
+  "who.mssql.job": "SQL Server recorded that the job failed. What made it fail stands in the history of the job.",
+  "who.mssql.log_rate": "The service limits how fast this database may write its log. Which statements wrote the most at that time isn't confirmed.",
+  "who.mssql.log_reuse": "SQL Server says what it waits for before it can reuse the log. It doesn't name the session or the job behind it.",
+  "who.mssql.memory": "No reading shows who had the memory while this request waited for it.",
+  "who.mssql.movement": "SQL Server says why the data movement stopped. It doesn't say which person or job stopped it.",
+  "who.mssql.out_of_memory": "SQL Server recorded that it ran out of memory. It doesn't say which request used the most of it.",
+  "who.mssql.page": "No reading shows which task had the page. Most page waits end before a second look.",
+  "who.mssql.stopped": "Query Store says that these executions didn't finish. It doesn't say who or what stopped them.",
+  "who.mssql.temporary_space": "No reading shows which session filled the space.",
+  "who.mssql.tier": "The counters show which limit was reached. They don't say which statement used the most of it.",
+  "who.mssql.versions": "No reading shows the transaction that keeps the old row versions."
 }

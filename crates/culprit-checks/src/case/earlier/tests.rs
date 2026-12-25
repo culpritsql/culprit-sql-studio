@@ -4,6 +4,7 @@ use super::super::{
         FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, look, native, proven_for, responsible, seen, with,
     },
 };
+use crate::blocking::made_up_engine::ANYBODY;
 use culprit_model::{
     derived_diagnosis::DerivedClaimKind as Claim,
     i18n::{Message, MessageValue},
@@ -37,7 +38,7 @@ fn first_answer() -> JudgedExplanation {
     answer.add(said).unwrap();
     answer.claim(Claim::Observed, waited("75", 4_000.0));
     answer.claim(Claim::Hypothesis, "It may happen again.".into());
-    answer.judge()
+    answer.judge(ANYBODY)
 }
 
 fn after(earlier: JudgedExplanation) -> CaseExplanation {
@@ -47,7 +48,7 @@ fn after(earlier: JudgedExplanation) -> CaseExplanation {
 fn next_answer(add: impl FnOnce(&mut CaseExplanation)) -> JudgedExplanation {
     let mut next = after(first_answer());
     add(&mut next);
-    next.judge()
+    next.judge(ANYBODY)
 }
 
 #[test]
@@ -76,12 +77,12 @@ fn a_proof_for_another_moment_confirms_nothing_whichever_of_the_two_the_earlier_
     for (first, later) in [(as_head(), in_the_middle()), (in_the_middle(), as_head())] {
         let mut before = CaseExplanation::default();
         before.add(answer(first)).unwrap();
-        let before = before.judge();
+        let before = before.judge(ANYBODY);
         let saved = serde_json::to_string(&before.explanation.participants).unwrap();
         let saved = answer(serde_json::from_str(&saved).unwrap());
         let mut next = CaseExplanation::after(saved, before.verdict.impact, Originals::AllAreHere).unwrap();
         next.add(answer(later)).unwrap();
-        let next = next.judge();
+        let next = next.judge(ANYBODY);
         assert_eq!(next.verdict.status, Status::ActorOnly);
         assert!(next.explanation.participants.entries[0].statements.contains(&proof()), "it stays, for its own moment");
     }
@@ -96,7 +97,7 @@ fn nothing_grows_if_the_same_is_said_again_and_again() {
         let again = IncidentExplanation { participants: blocked(), ..IncidentExplanation::default() };
         next.add(again).unwrap();
         next.claim(Claim::Observed, waited("75", 60_000.0 * f64::from(minutes)));
-        let next = next.judge();
+        let next = next.judge(ANYBODY);
         assert_eq!(next.explanation.participants, answer.explanation.participants);
         assert_eq!(next.explanation.claims.len(), 2);
         assert_eq!(next.explanation.claims[0].1, waited("75", 60_000.0 * f64::from(minutes)), "the last measurement");
@@ -148,7 +149,7 @@ fn if_every_linked_original_is_here_only_the_participants_come_from_the_earlier_
     let JudgedExplanation { explanation, verdict } = first.clone();
     let next = CaseExplanation::after(explanation, verdict.impact, Originals::AllAreHere).unwrap();
     assert!(!next.has_claims());
-    let next = next.judge();
+    let next = next.judge(ANYBODY);
     assert_eq!(next.verdict, first.verdict);
     assert_eq!(next.explanation.participants, first.explanation.participants);
     let said = &next.explanation;
@@ -176,7 +177,7 @@ fn a_later_proof_that_contradicts_the_earlier_answer_takes_the_confirmation_away
         assert_eq!(said.iter().filter(|limit| is_said(limit)).count(), 1, "{said:?}");
         let mut next = after(other);
         next.add(read("s")).unwrap();
-        other = next.judge();
+        other = next.judge(ANYBODY);
     }
 }
 
@@ -185,11 +186,11 @@ fn an_answer_that_there_was_no_room_for_is_missed_from_then_on() {
     let limit = message!("view.synthesis.limit.earlier_answer_not_kept");
     let mut next = CaseExplanation::default();
     next.miss_the_earlier_answer();
-    let mut answer = next.judge();
+    let mut answer = next.judge(ANYBODY);
     for originals in [Originals::AllAreHere, Originals::SomeAreGone] {
         assert_eq!(answer.explanation.limitations.iter().filter(|said| **said == limit).count(), 1);
         let JudgedExplanation { explanation, verdict } = answer;
-        answer = CaseExplanation::after(explanation, verdict.impact, originals).unwrap().judge();
+        answer = CaseExplanation::after(explanation, verdict.impact, originals).unwrap().judge(ANYBODY);
     }
     assert!(answer.explanation.limitations.contains(&limit));
 }

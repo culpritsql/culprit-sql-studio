@@ -14,6 +14,10 @@ pub(super) struct CaptureFinding {
     pub many: bool,
 }
 impl Check for CaptureFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID"),

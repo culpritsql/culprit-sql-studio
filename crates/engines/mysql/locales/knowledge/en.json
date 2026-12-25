@@ -433,5 +433,12 @@
   "view.waits.source.performance_schema_days_ago": "performance_schema totals since {server} started {n, plural, one {{count} day} other {{count} days}} ago",
   "view.waits.source.performance_schema_hours_ago": "performance_schema totals since {server} started {n, plural, one {{count} hour} other {{count} hours}} ago",
   "view.waits.source.performance_schema_minutes_ago": "performance_schema totals since {server} started {n, plural, one {{count} minute} other {{count} minutes}} ago",
-  "view.waits.source.slow_log_last": "Lock time per statement from the slow query log, {window}"
+  "view.waits.source.slow_log_last": "Lock time per statement from the slow query log, {window}",
+  "who.mysql.channel": "The channel and its error are known. Which change or setting led to the error isn't confirmed.",
+  "who.mysql.cluster": "A member lost its connection to the others. No statement and no session of this database does that. Look at the network, the host and the log of the member.",
+  "who.mysql.connections": "The server counts the connections that it refused. It doesn't say which application held the others.",
+  "who.mysql.innodb": "InnoDB counts how often it had to wait. It doesn't say which statement made it wait.",
+  "who.mysql.member": "The member is known. Whether somebody restarted it or it lost its connection stands in its own log.",
+  "who.mysql.old_versions": "The server counts old row versions. No reading shows the transaction that keeps them.",
+  "who.mysql.thread_pool": "The group is known. The server doesn't say which of its statements keeps the others waiting."
 }

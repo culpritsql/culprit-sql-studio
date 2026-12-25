@@ -11,6 +11,10 @@ use culprit_model::{
 struct BigTables;
 
 impl Check for BigTables {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.big-table").expect("declared check ID"),
@@ -63,6 +67,10 @@ impl Check for BigTables {
 struct NeedsQueryStore;
 
 impl Check for NeedsQueryStore {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.qs-only").expect("declared check ID"),
@@ -113,6 +121,10 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
 fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     struct Impostor;
     impl Check for Impostor {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: culprit_model::CheckId::parse("unused-index").expect("declared check ID"),
@@ -205,6 +217,10 @@ fn a_refinement_extension_records_exactly_the_findings_it_changes() {
 fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explicit_opt_in() {
     struct ObservationalQueryPolicy;
     impl Check for ObservationalQueryPolicy {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: culprit_model::CheckId::parse("acme.query-tag-audit").expect("declared check ID"),

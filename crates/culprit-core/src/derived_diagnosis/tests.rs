@@ -158,7 +158,7 @@ pub(crate) fn incident() -> DerivedIncident {
     };
     let messages =
         DerivedIncidentMessages::for_entry(&entry, None, None, culprit_model::message!("view.synthesis.verify"));
-    let unknown = culprit_checks::case::Case::default().judge();
+    let unknown = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
     DerivedIncident {
         analysis_id: description().analysis_id,
         engine: culprit_portable_roster::engine_ids::MSSQL,

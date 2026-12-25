@@ -11,6 +11,7 @@ use super::{
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
     own_signals::OwnSignal,
+    who,
 };
 use culprit_checks::blocking::{nobody_waits_for, stopped_waiting};
 use culprit_model::{
@@ -24,6 +25,7 @@ pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnos
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::AskedRequests;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
@@ -232,6 +234,17 @@ culprit_knowledge_roster::engine_signals! {
 }
 
 impl Trouble for DiagnosticSignal {
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::OriginalObservation { condition, .. } => condition.responsible(),
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => who::LONG_REQUEST,
+            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
+            | Self::LockWait { .. } => who::LOCK_HOLDER,
+            Self::ClientResultOutput { .. } => who::CLIENT,
+            Self::Engine(signal) => signal.responsible(),
+        }
+    }
+
     fn incident_limit(&self) -> Option<IncidentLimit> {
         match self {
             Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),

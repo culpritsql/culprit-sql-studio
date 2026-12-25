@@ -24,6 +24,7 @@ impl CountedCheck {
             declaration: CheckDecl::new(
                 ReplayCheck::Counted,
                 Category::Queries,
+                culprit_check_kit::who::MEASURED_STATEMENT,
                 &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
                 || culprit_check_kit::CheckText {
                     title: "Replay".into(),

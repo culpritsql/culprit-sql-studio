@@ -1,6 +1,6 @@
 //! The answer about each chain that is on the screen. The same rules put it together as an incident's: only the rows come
 //! from the live view, where one look is all there is and nobody keeps it.
-use super::{Case, JudgedCase};
+use super::{Case, JudgedCase, who};
 use crate::blocking::{SeenAt, taking_part};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, NativeIdentity, Result,
@@ -80,7 +80,7 @@ fn of_chain<Native, C: BlockingClassifier + ?Sized>(
         let receipts = receipts(&rows, &sessions, read, look)?;
         case.merge(around(waiter, &rows, &receipts, classifier, read)?)?;
     }
-    let JudgedCase { participants, verdict, .. } = case.judge();
+    let JudgedCase { participants, verdict, .. } = case.judge(who::LOCK_HOLDER);
     Ok(DerivedCase::new(verdict, Vec::new(), participants))
 }
 

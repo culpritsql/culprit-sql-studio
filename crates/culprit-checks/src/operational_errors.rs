@@ -24,6 +24,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::OperationalErrors,
         Category::Maintenance,
+        culprit_check_kit::who::FAILED_STATEMENT,
         &[Requirement::Observed(Observation::OperationalCounters, &[])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.operational_errors.info.title"),

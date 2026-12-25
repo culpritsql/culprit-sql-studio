@@ -44,6 +44,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::LargeRows,
         Category::Maintenance,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Tables(TableMeasure::RowSize)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.large_rows.info.title"),

@@ -163,6 +163,10 @@ impl UnboundFix {
 }
 
 impl culprit_core::Check for UnboundFix {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: Self::check_id(),
@@ -590,6 +594,10 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
 impl culprit_core::Check for ReadGate {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("paused-report-read").expect("declared check ID"),
@@ -1128,7 +1136,7 @@ impl SweepWarehouse {
             DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT name FROM dbo.orders".into()));
         let mut case = culprit_checks::case::Case::default();
         case.add(DerivedParticipant::without_session(statement, DerivedWhen::Unknown, None, ref_a.clone())).unwrap();
-        let case = case.judge();
+        let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
         let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
         )
@@ -1813,6 +1821,10 @@ impl Provider for CanarySweepProvider {
 struct CanaryFindingCheck;
 
 impl culprit_core::Check for CanaryFindingCheck {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.canary-table").unwrap(),
@@ -2927,6 +2939,10 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     struct AllSubjectVerifyCheck;
 
     impl culprit_core::Check for AllSubjectVerifyCheck {
+        fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+            culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+        }
+
         fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
             culprit_model::finding::CheckInfo {
                 id: culprit_model::CheckId::parse("test.all-subjects").unwrap(),

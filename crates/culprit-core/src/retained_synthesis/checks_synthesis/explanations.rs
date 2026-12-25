@@ -256,7 +256,7 @@ impl<'a> IncidentExplanations<'a> {
         for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
-        Ok(case.judge())
+        Ok(case.judge(episode.signal.responsible()))
     }
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,

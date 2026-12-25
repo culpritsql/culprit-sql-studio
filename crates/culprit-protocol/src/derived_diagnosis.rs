@@ -25,6 +25,7 @@ mod incidents;
 pub use incidents::DerivedIncident;
 pub mod messages;
 pub mod participants;
+pub mod responsibility;
 pub use participants::DerivedParticipants;
 pub mod validation;
 pub use case::{

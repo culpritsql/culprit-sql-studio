@@ -7,6 +7,7 @@ use culprit_check_kit::{
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity, RequestWork};
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -218,6 +219,16 @@ impl OwnSignal for MssqlDiagnosticSignal {
 }
 
 impl Trouble for MssqlDiagnosticSignal {
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::RequestMemory { .. } => crate::who::MEMORY,
+            Self::CompilationAdmission { .. } => crate::who::COMPILING,
+            Self::WorkerStarvation { .. } => culprit_check_kit::who::WORKERS,
+            Self::LogRateGovernance { .. } => crate::who::LOG_RATE,
+            Self::PageWait { .. } | Self::PageTaskWait { .. } => crate::who::PAGE,
+        }
+    }
+
     fn contended_resource(&self) -> Option<&ObservedWaitResource> {
         match self {
             Self::PageWait { resource, .. } => Some(resource),

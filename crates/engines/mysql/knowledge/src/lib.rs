@@ -91,3 +91,4 @@ pub mod metadata_locks;
 
 pub mod failure_advice;
 pub mod recorded_statements;
+pub mod who;

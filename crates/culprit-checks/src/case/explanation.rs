@@ -3,7 +3,7 @@
 use super::{Case, JudgedCase, earlier};
 use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::Message};
 use culprit_protocol::derived_diagnosis::{
-    CaseVerdict, explanation::IncidentExplanation, participants::DerivedParticipants,
+    CaseVerdict, explanation::IncidentExplanation, participants::DerivedParticipants, responsibility::Responsibility,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,12 +72,13 @@ impl CaseExplanation {
         !self.words.claims.is_empty() || self.earlier.as_ref().is_some_and(|earlier| !earlier.claims.is_empty())
     }
 
-    pub fn judge(self) -> JudgedExplanation {
+    /// `rule` is what the signal of this incident declared.
+    pub fn judge(self, rule: Responsibility) -> JudgedExplanation {
         let Self { words: mut explanation, case, earlier } = self;
         if let Some(earlier) = earlier {
             earlier::add_unsaid(&mut explanation, earlier);
         }
-        let JudgedCase { participants, verdict, limitations } = case.judge();
+        let JudgedCase { participants, verdict, limitations } = case.judge(rule);
         limitations.into_iter().for_each(|limitation| explanation.add_limitation(limitation));
         explanation.participants = participants;
         // What was seen comes first, and what is only possible last.

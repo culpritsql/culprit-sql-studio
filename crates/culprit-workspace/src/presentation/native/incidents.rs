@@ -141,7 +141,7 @@ mod tests {
                 .unwrap();
         let mut case = culprit_checks::case::Case::default();
         case.add(participant).unwrap();
-        let case = case.judge();
+        let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
         let incident = DerivedIncident {
             analysis_id: digest(b"incident-agent-step-test"),
             engine,

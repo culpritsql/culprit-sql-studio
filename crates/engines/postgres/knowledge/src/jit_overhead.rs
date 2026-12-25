@@ -20,13 +20,16 @@ use culprit_model::workload::{Cadence, QueryStat, Workload};
 use culprit_model::{Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(PostgresCheck::JitOverhead, Category::Queries, &[Requirement::Query(QueryMeasure::Jit)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.jit_overhead.info.title"),
-                description: culprit_model::t!("check.jit_overhead.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        PostgresCheck::JitOverhead,
+        Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
+        &[Requirement::Query(QueryMeasure::Jit)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.jit_overhead.info.title"),
+            description: culprit_model::t!("check.jit_overhead.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

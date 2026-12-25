@@ -130,7 +130,7 @@ fn reader(host: &Host, wait: bool, foreign: bool) -> Arc<Reader> {
     })
 }
 fn no_case() -> DerivedCase {
-    let judged = Case::default().judge();
+    let judged = Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
     DerivedCase::new(judged.verdict, vec![], judged.participants)
 }
 
@@ -149,7 +149,7 @@ fn case_of(reference: DiagnosticEvidenceRef, sql: DefinitionPayload) -> DerivedC
     participant.evidence = vec![reference];
     let mut case = Case::default();
     case.add(participant).unwrap();
-    let judged = case.judge();
+    let judged = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     DerivedCase::new(judged.verdict, vec![], judged.participants)
 }
 

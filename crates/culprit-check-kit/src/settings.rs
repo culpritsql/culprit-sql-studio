@@ -19,6 +19,7 @@ pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::Config,
         Category::Configuration,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Settings, Requirement::ConfigurationApplicability],
         || crate::CheckText {
             title: culprit_model::t!("check.config.info.title"),

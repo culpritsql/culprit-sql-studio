@@ -22,6 +22,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         MssqlCheck::LastActualPlans,
         Category::Configuration,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[
             Requirement::SettingsGroup(crate::read_sources::catalog::SCOPED_SETTINGS.id),
             Requirement::Query(QueryMeasure::Work),

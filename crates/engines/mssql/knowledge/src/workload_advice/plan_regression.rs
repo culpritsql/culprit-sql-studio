@@ -29,6 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
         MssqlCheck::PlanRegression,
         FindingRole::PlanRegression,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::PlanVariants)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.plan_regression.info.title"),

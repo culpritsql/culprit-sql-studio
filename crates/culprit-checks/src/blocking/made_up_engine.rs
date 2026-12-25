@@ -25,6 +25,8 @@ use culprit_protocol::{
     blocking::{BlockingClassifier, HeadKind},
 };
 
+pub(crate) use culprit_check_kit::test_support::ANYBODY;
+
 pub(crate) struct MadeUpEngine {
     /// Whether the wait a session reports names the lock it waits for.
     pub waits_name_locks: bool,

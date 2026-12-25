@@ -14,6 +14,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = super::declaration(
         MssqlCheck::CompilePressure,
         Category::Configuration,
+        crate::who::COMPILING,
         &[Requirement::Pressure {
             signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),
             timed_files: false,

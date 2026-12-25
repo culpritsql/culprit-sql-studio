@@ -8,6 +8,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     ..CheckDecl::new(
         SharedCheck::PasswordAuthEnabled,
         Category::Posture,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Posture(PostureMeasure::PasswordAuth)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.password_auth_enabled.info.title"),

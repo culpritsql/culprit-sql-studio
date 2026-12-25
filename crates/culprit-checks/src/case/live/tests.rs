@@ -7,7 +7,7 @@ use crate::{
         },
         taking_part,
     },
-    case::{Case, JudgedCase, Role, Status},
+    case::{Case, JudgedCase, Role, Status, who},
     test_grammar::STATEMENT_GRAMMAR,
 };
 use culprit_model::{
@@ -133,7 +133,7 @@ fn the_screen_and_the_collector_give_the_same_answer_for_the_same_rows() {
     let index = index(&rows);
     let mut case = Case::default();
     case.merge(taking_part(&SeenAt::new(&index, &receipts, AT, true), &rows[1].key, None, &ENGINE).unwrap()).unwrap();
-    let JudgedCase { verdict, participants, .. } = case.judge();
+    let JudgedCase { verdict, participants, .. } = case.judge(who::LOCK_HOLDER);
 
     let live = judged(&rows.iter().map(on_screen).collect::<Vec<_>>(), true);
     assert!(live.is_valid());

@@ -13,6 +13,7 @@ use culprit_model::{
 };
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -174,6 +175,20 @@ impl NativeIncident for PostgresDiagnosticIncident {
         match self {
             Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
             _ => Vec::new(),
+        }
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::SlotLost(_) => crate::who::LOST_SLOT,
+            Self::PostgresCleanupHorizon { .. } => crate::who::OLD_ROWS,
+            Self::PostgresReplicationErrors { .. } => crate::who::REPLICATION_ERRORS,
+            // The sequence is what has to change.
+            Self::SequenceBoundary { .. } => Responsibility::ItsSubject,
+            Self::ChecksumFailure { .. } => crate::who::DAMAGED_DATA,
+            Self::ArchiveFailure { .. } => crate::who::ARCHIVING,
+            Self::TimescaleMaterializationLate { .. } => crate::who::LATE_REFRESH,
+            Self::TimescaleJobFailed { .. } => crate::who::BACKGROUND_JOB,
         }
     }
 

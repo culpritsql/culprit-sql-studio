@@ -28,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         MssqlCheck::MemoryQueue,
         Category::Configuration,
+        crate::who::MEMORY,
         &[Requirement::CurrentDatabaseQueue(signal_id::MEMORY_GRANTS_PENDING)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.memory_queue.info.title"),

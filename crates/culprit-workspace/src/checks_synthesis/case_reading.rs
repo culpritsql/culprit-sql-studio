@@ -16,7 +16,7 @@ use culprit_protocol::{
 pub(crate) fn judged(answer: &IncidentExplanation) -> JudgedExplanation {
     let mut case = CaseExplanation::default();
     case.add(answer.clone()).unwrap();
-    case.judge()
+    case.judge(culprit_check_kit::test_support::ANYBODY)
 }
 
 pub(crate) trait TakingPart {

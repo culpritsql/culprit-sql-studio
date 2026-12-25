@@ -106,6 +106,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::WorkShare,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::Shares(MEASURES))],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.work_share.info.title"),

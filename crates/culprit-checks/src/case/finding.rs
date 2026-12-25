@@ -26,6 +26,7 @@ use culprit_protocol::{
             DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedWhen,
             MAX_PARTICIPANT_BYTES, ResponsiblePart, ResponsibleStatement,
         },
+        responsibility::Responsibility,
     },
 };
 
@@ -41,19 +42,19 @@ pub fn has_room_for(recorded: &FindingStatement) -> bool {
 }
 
 /// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
-/// which the check had its evidence.
+/// which the check had its evidence, and `rule` is what the check declared.
 pub fn of_finding<Facts>(
     finding: &Finding<Facts>,
     facts: &FindingFacts,
     text: Option<DefinedQuery>,
     measured: Option<DiagnosticEvidenceRef>,
     looked_at: &DerivedWhen,
+    rule: Responsibility,
 ) -> Result<DerivedCase> {
     let mut case = Case::default();
     let mut claims = Vec::new();
     let (mut shares, mut over_day) = (Vec::new(), Vec::new());
     let subject = finding.subject.kind;
-    let mut asks_who = facts.recorded_statement.is_some() || subject == SubjectKind::Query;
     match (&facts.recorded_statement, text) {
         (Some(recorded), text) => {
             shares.clone_from(&recorded.shares);
@@ -82,16 +83,13 @@ pub fn of_finding<Facts>(
     {
         let (kind, proof) = (DerivedPartKind::Setting, DerivedPartProof::FoundByCheck);
         case.blame(ResponsiblePart::new(kind, &finding.subject.name, proof, vec![value])?)?;
-        asks_who = true;
     }
-    let judged = case.judge();
-    let reasons =
-        if asks_who && !judged.participants.is_empty() { judged.verdict.confidence.reasons } else { Vec::new() };
+    let judged = case.judge(rule);
     let verdict = CaseVerdict {
         status: judged.verdict.status,
         // The title says it.
         headline: None,
-        confidence: DerivedConfidence { level: finding.confidence, reasons },
+        confidence: DerivedConfidence { level: finding.confidence, reasons: judged.verdict.confidence.reasons },
         impact: DerivedImpact { score: verdict::within_scale(finding.impact.score), waiting: None, shares, over_day },
     };
     Ok(DerivedCase::new(verdict, claims, judged.participants))

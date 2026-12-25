@@ -1,12 +1,13 @@
 use super::{MOST_NAMES, MOST_REASONS, Waits};
 use crate::{
-    blocking::made_up_engine,
+    blocking::made_up_engine::{self, ANYBODY},
     case::{
         Case, JudgedCase, Role, Status,
         tests::{
             FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen,
             supported, with,
         },
+        who, words,
     },
 };
 use culprit_model::{
@@ -14,10 +15,14 @@ use culprit_model::{
     derived_diagnosis::{DerivedPartKind, DerivedWaitBasis},
     finding::Confidence,
     i18n::Message,
+    message,
 };
 use culprit_protocol::activity::CountedWaiters;
-use culprit_protocol::derived_diagnosis::participants::{
-    DerivedPartProof, DerivedParticipant, DerivedSharedWait, DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
+use culprit_protocol::derived_diagnosis::{
+    participants::{
+        DerivedPartProof, DerivedParticipant, DerivedSharedWait, DerivedSightingWait, DerivedUnproven, DerivedWaitCount,
+    },
+    responsibility::Responsibility,
 };
 
 fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipant {
@@ -117,7 +122,7 @@ fn waits_of_one_page_count_everybody_and_nobody_twice() {
 #[test]
 fn a_cut_case_says_that_more_of_them_waited() {
     let judged = |n: u32| {
-        let judged = case((0..n).map(|at| waited(&(100 + at).to_string(), FIRST, Some(1_000)))).judge();
+        let judged = case((0..n).map(|at| waited(&(100 + at).to_string(), FIRST, Some(1_000)))).judge(ANYBODY);
         let waiting = judged.verdict.impact.waiting.unwrap();
         (waiting.requests, waiting.at_least)
     };
@@ -138,7 +143,7 @@ fn how_sure_the_answer_is_follows_what_is_proven() {
         (case([affected("75")]), Status::Unestablished, Confidence::Low),
     ];
     for (case, status, level) in cases {
-        let verdict = case.judge().verdict;
+        let verdict = case.judge(ANYBODY).verdict;
         assert_eq!((verdict.status, verdict.confidence.level), (status, level));
         let first = verdict.confidence.reasons[0].message();
         assert_eq!(first.render(), crate::case::words::status(status).render());
@@ -149,7 +154,7 @@ fn how_sure_the_answer_is_follows_what_is_proven() {
 #[test]
 fn a_session_that_only_contributed_is_never_called_responsible() {
     let first = |entries: Vec<DerivedParticipant>| {
-        let verdict = case(entries).judge().verdict;
+        let verdict = case(entries).judge(ANYBODY).verdict;
         assert_eq!((verdict.status, verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
         verdict.confidence.reasons[0].text().to_owned()
     };
@@ -168,7 +173,7 @@ fn a_session_that_only_contributed_is_never_called_responsible() {
 
 #[test]
 fn the_reasons_name_what_speaks_for_a_statement_and_why_a_proof_is_missing() {
-    let reasons = |entry: DerivedParticipant| case([entry]).judge().verdict.confidence.reasons;
+    let reasons = |entry: DerivedParticipant| case([entry]).judge(ANYBODY).verdict.confidence.reasons;
     let current = reasons(head("61"));
     assert_eq!(current.len(), 1, "what it runs now is no reason: {current:?}");
     let said = reasons(with(head("61"), supported("s")).unproven_because(DerivedUnproven::Ended));
@@ -177,7 +182,7 @@ fn the_reasons_name_what_speaks_for_a_statement_and_why_a_proof_is_missing() {
     assert_eq!(said.last().unwrap().text(), ended);
     // Many heads with the same reasons are told once, and never more than six sentences.
     let heads = (0..9).map(|at| with(head(&(61 + at).to_string()), supported("s")));
-    let many = case(heads).judge().verdict.confidence.reasons;
+    let many = case(heads).judge(ANYBODY).verdict.confidence.reasons;
     assert!(many.len() <= MOST_REASONS, "{many:?}");
     let mut once: Vec<_> = many.iter().map(|reason| reason.text()).collect();
     once.dedup();
@@ -188,23 +193,24 @@ fn the_reasons_name_what_speaks_for_a_statement_and_why_a_proof_is_missing() {
 fn the_headline_names_who_kept_others_waiting_and_how_long() {
     let mut blocked = case([head("61"), affected("75")]);
     blocked.connect(edge("75", "61", 40_000)).unwrap();
-    let said = headline(&blocked.judge()).unwrap();
+    let said = headline(&blocked.judge(ANYBODY)).unwrap();
     assert!(said.contains("Session 61 kept 1 request waiting") && said.contains("40"), "{said}");
-    let unmeasured = case([head("61"), waited("75", FIRST, None)]).judge();
+    let unmeasured = case([head("61"), waited("75", FIRST, None)]).judge(ANYBODY);
     assert!(headline(&unmeasured).unwrap().ends_with("kept 1 request waiting."), "{unmeasured:?}");
-    let holder = case([seen("61", Role::Holder, FIRST, Some(false))]).judge();
+    let holder = case([seen("61", Role::Holder, FIRST, Some(false))]).judge(ANYBODY);
     assert_eq!(headline(&holder).unwrap(), "Others waited for Session 61.");
-    assert_eq!(headline(&case([affected("75")]).judge()), None);
+    assert_eq!(headline(&case([affected("75")]).judge(ANYBODY)), None);
 }
 
 #[test]
 fn a_blocker_that_may_have_waited_itself_is_named_with_that_doubt() {
-    let judged = case([seen("61", Role::LastKnownBlocker, FIRST, None), waited("75", FIRST, Some(2_000))]).judge();
+    let judged =
+        case([seen("61", Role::LastKnownBlocker, FIRST, None), waited("75", FIRST, Some(2_000))]).judge(ANYBODY);
     assert_eq!(judged.verdict.status, Status::Unestablished);
     let said = headline(&judged).unwrap();
     assert!(said.contains("Session 61") && said.contains("isn't known"), "{said}");
-    let known =
-        case([seen("61", Role::LastKnownBlocker, FIRST, None), head("62"), waited("75", FIRST, Some(2_000))]).judge();
+    let known = case([seen("61", Role::LastKnownBlocker, FIRST, None), head("62"), waited("75", FIRST, Some(2_000))])
+        .judge(ANYBODY);
     let said = headline(&known).unwrap();
     assert!(said.contains("Session 62") && !said.contains("Session 61"), "{said}");
 }
@@ -213,7 +219,7 @@ fn a_blocker_that_may_have_waited_itself_is_named_with_that_doubt() {
 fn a_headline_names_three_and_counts_the_rest() {
     let named = |n: usize| {
         let heads = (0..n).map(|at| head(&(61 + at).to_string()));
-        headline(&case(heads.chain([waited("75", FIRST, None)])).judge()).unwrap()
+        headline(&case(heads.chain([waited("75", FIRST, None)])).judge(ANYBODY)).unwrap()
     };
     assert_eq!(MOST_NAMES, 3);
     let three = named(3);
@@ -226,22 +232,54 @@ fn a_headline_names_three_and_counts_the_rest() {
 fn a_responsible_part_is_the_headline_before_its_worker() {
     let mut job = case([head("61")]);
     job.blame(job_of("61")).unwrap();
-    assert!(headline(&job.judge()).unwrap().contains("nightly"));
+    assert!(headline(&job.judge(ANYBODY)).unwrap().contains("nightly"));
     let mut limit = case([affected("75")]);
     limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
-    assert!(headline(&limit.judge()).unwrap().contains("nightly"));
+    assert!(headline(&limit.judge(ANYBODY)).unwrap().contains("nightly"));
+}
+
+/// Its check or its signal has to say what is missing. "Nobody knows" alone helps nobody.
+#[test]
+fn as_long_as_nobody_is_known_the_declared_sentence_says_what_is_missing() {
+    let said = |entries: Vec<DerivedParticipant>, rule: Responsibility| -> Vec<String> {
+        let reasons = case(entries).judge(rule).verdict.confidence.reasons;
+        reasons.iter().map(|reason| reason.text().to_owned()).collect()
+    };
+    let missing = message!("view.case.who.lock").render();
+    let unknown = said(vec![affected("75")], who::LOCK_HOLDER);
+    assert_eq!(unknown, [words::status(Status::Unestablished).render(), missing.clone()]);
+    let known = said(vec![affected("75"), head("61")], who::LOCK_HOLDER);
+    assert!(!known.contains(&missing), "{known:?}");
+    let nobody = Responsibility::Nobody { reason: || message!("view.case.who.deadlock") };
+    assert_eq!(said(vec![affected("75")], nobody), [message!("view.case.who.deadlock").render()]);
+    assert!(said(vec![affected("75")], Responsibility::ItsSubject).is_empty(), "its title names what has to change");
+}
+
+#[test]
+fn what_nobody_declared_confirms_nothing() {
+    const ONLY_WORK: Responsibility = who::MEASURED_STATEMENT;
+    let proven = case([with(head("61"), responsible(native("61"), OWN_TRANSACTION))]);
+    assert_eq!(proven.clone().judge(who::LOCK_HOLDER).verdict.status, Status::StatementConfirmed);
+    let judged = proven.judge(ONLY_WORK);
+    assert_eq!(judged.verdict.status, Status::ActorOnly);
+    assert_eq!(judged.participants.entries[0].statements.len(), 1, "what it ran is still shown");
+    let mut limit = case([affected("75")]);
+    limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
+    assert_eq!(limit.clone().judge(who::STORAGE).verdict.status, Status::PartConfirmed);
+    let judged = limit.judge(ONLY_WORK);
+    assert_eq!((judged.verdict.status, judged.participants.parts.len()), (Status::Unestablished, 0));
 }
 
 #[test]
 fn those_whom_the_server_only_counted_are_part_of_the_cost_and_of_the_headline() {
     let nameless = case([counted(head("61"), 14, Some(40_000))]);
     assert_eq!(cost(&nameless), (Some(14), Some(40_000), cost(&case([waited("75", FIRST, Some(40_000))])).2));
-    let judged = nameless.judge();
+    let judged = nameless.judge(ANYBODY);
     assert_eq!((judged.verdict.status, judged.verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
     assert!(judged.verdict.impact.waiting.as_ref().unwrap().at_least);
     let said = headline(&judged).unwrap();
     assert!(said.starts_with("Session 61 kept at least 14 requests waiting. The longest had waited 40"), "{said}");
-    let untimed = headline(&case([counted(head("61"), 1, None)]).judge()).unwrap();
+    let untimed = headline(&case([counted(head("61"), 1, None)]).judge(ANYBODY)).unwrap();
     assert_eq!(untimed, "Session 61 kept at least 1 request waiting.");
 }
 
@@ -249,13 +287,13 @@ fn those_whom_the_server_only_counted_are_part_of_the_cost_and_of_the_headline()
 fn a_named_waiter_is_one_of_the_counted_ones_and_is_never_added_to_them() {
     let with_names = |count: u32, longest: u64| {
         let found = case([counted(head("61"), count, Some(longest)), waited("75", FIRST, Some(3_000)), affected("76")]);
-        let found = found.judge();
+        let found = found.judge(ANYBODY);
         let waiting = found.verdict.impact.waiting.clone().unwrap();
         (waiting.requests, waiting.longest_ms.unwrap().get(), waiting.at_least)
     };
     assert_eq!(with_names(14, 9_000), (14, 9_000, true));
     assert_eq!(with_names(1, 1_000), (2, 3_000, true));
-    let nobody = case([counted(head("61"), 0, None), waited("75", FIRST, Some(3_000))]).judge();
+    let nobody = case([counted(head("61"), 0, None), waited("75", FIRST, Some(3_000))]).judge(ANYBODY);
     assert!(!nobody.verdict.impact.waiting.as_ref().unwrap().at_least);
     assert!(headline(&nobody).unwrap().starts_with("Session 61 kept 1 request waiting"));
     assert_eq!(cost(&case([counted(head("61"), 0, None)])), (None, None, 22.0));
@@ -279,7 +317,7 @@ fn a_blocker_that_only_follows_from_the_others_is_never_more_than_supported() {
                 })
                 .unwrap();
         }
-        let verdict = blocked.judge().verdict;
+        let verdict = blocked.judge(ANYBODY).verdict;
         let reasons = verdict.confidence.reasons.iter().map(|reason| reason.message().render());
         let said = reasons.filter(|reason| reason.contains("didn't name the blocker of this wait itself")).count();
         (verdict.status, verdict.confidence.level, said)

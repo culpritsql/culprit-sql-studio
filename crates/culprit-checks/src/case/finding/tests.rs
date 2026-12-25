@@ -1,6 +1,6 @@
 use super::{has_room_for, of_finding, of_recorded_work};
 use crate::{
-    blocking::made_up_engine,
+    blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
     work_share::{WorkShareDiagnosis, room::make_room},
 };
@@ -100,7 +100,7 @@ fn hour() -> DerivedWhen {
 }
 
 fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
-    of_finding(finding, &finding.facts, text, Some(measured()), &hour()).unwrap()
+    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY).unwrap()
 }
 
 fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
@@ -331,7 +331,8 @@ fn the_query_of_a_source_without_whole_statements_is_what_the_check_found() {
 fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed() {
     for kind in [SubjectKind::Table, SubjectKind::Index, SubjectKind::Database, SubjectKind::Setting] {
         let finding = Finding { confidence: Confidence::High, ..about(kind, "app.orders") };
-        let case = of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour()).unwrap();
+        let case =
+            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY).unwrap();
         let (roles, known) = only(&case);
         assert_eq!((case.status, roles), (Status::Unestablished, vec![Role::Affected]), "{kind:?}");
         let Statement::Suffered { statement } = known else { panic!("{known:?}") };
@@ -345,7 +346,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
 fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     let setting = |confidence, read: DiagnosticEvidenceRef| {
         let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
-        of_finding(&finding, &finding.facts, None, Some(read), &hour()).unwrap()
+        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY).unwrap()
     };
     let own = || {
         let key = NativeRecordIdentity::Setting {
@@ -362,7 +363,7 @@ fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     assert!(setting(Confidence::Medium, own()).participants.is_empty());
     assert!(setting(Confidence::High, measured()).participants.is_empty());
     let finding = Finding { confidence: Confidence::High, ..about(SubjectKind::Setting, "work_memory") };
-    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour()).unwrap();
+    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY).unwrap();
     assert_eq!(slowed.status, Status::PartConfirmed, "also if it says which statement had the trouble");
     assert!(matches!(only(&slowed), (_, Statement::Suffered { .. })));
 }
@@ -377,7 +378,7 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
         if family.members.len() == 2 && family.id.label() == "0A"));
     // Without any row that measured it, nothing can be shown as evidence.
     let finding = insert(|_| {});
-    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour()).unwrap();
+    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY).unwrap();
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
 }
 
@@ -413,7 +414,7 @@ fn incident_of(finding: &Finding) -> JudgedExplanation {
     let said = IncidentExplanation::default();
     let mut incident = CaseExplanation::default();
     incident.add(of_recorded_work(said, recorded, Some(definition("41")), measured(), &hour()).unwrap()).unwrap();
-    incident.judge()
+    incident.judge(ANYBODY)
 }
 
 #[test]
@@ -466,17 +467,17 @@ fn an_incident_keeps_its_shares_until_another_hour_is_measured() {
     let after = |answer: JudgedExplanation| {
         CaseExplanation::after(answer.explanation, answer.verdict.impact, Originals::SomeAreGone).unwrap()
     };
-    let unread = after(first.clone()).judge();
+    let unread = after(first.clone()).judge(ANYBODY);
     assert_eq!(unread.verdict.impact, first.verdict.impact);
     let newer = incident_of(&held_up(WaitClass::Lock, 38_518.0, 40_000.0)).verdict.impact.shares;
     let mut next = after(unread);
     next.add(IncidentExplanation { shares: newer.clone(), ..IncidentExplanation::default() }).unwrap();
-    let impact = next.judge().verdict.impact;
+    let impact = next.judge(ANYBODY).verdict.impact;
     assert_ne!(newer, first.verdict.impact.shares);
     assert_eq!(impact.shares, newer);
     // An answer that had measured nothing says nothing about how bad it was.
-    let mut unmeasured = after(CaseExplanation::default().judge());
+    let mut unmeasured = after(CaseExplanation::default().judge(ANYBODY));
     let small: Vec<_> = newer.into_iter().map(|share| RecordedShare { own: share.whole / 100.0, ..share }).collect();
     unmeasured.add(IncidentExplanation { shares: small, ..IncidentExplanation::default() }).unwrap();
-    assert_eq!(unmeasured.judge().verdict.impact.score.round(), 10.0);
+    assert_eq!(unmeasured.judge(ANYBODY).verdict.impact.score.round(), 10.0);
 }

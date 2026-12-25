@@ -161,12 +161,16 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(SharedCheck::Deadlocks, Category::Queries, &[Requirement::Deadlocks], || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        SharedCheck::Deadlocks,
+        Category::Queries,
+        culprit_check_kit::who::DEADLOCK,
+        &[Requirement::Deadlocks],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.deadlocks.info.title"),
             description: culprit_model::t!("check.deadlocks.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
     declaration.judges = Judges::RecordsOfAServerToo;

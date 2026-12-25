@@ -39,6 +39,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         SharedCheck::UnstableQuery,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[Requirement::Query(QueryMeasure::Variance)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.unstable_query.info.title"),

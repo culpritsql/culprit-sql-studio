@@ -30,6 +30,10 @@ impl Check for GrantFinding {
         CaptureFinding { many: false }.info_in(engines)
     }
 
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        CaptureFinding { many: false }.responsible()
+    }
+
     fn run_in(
         &self,
         snapshot: &SnapshotDraft,

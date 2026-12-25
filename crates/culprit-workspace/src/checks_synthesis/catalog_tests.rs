@@ -62,6 +62,10 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
     }
@@ -85,6 +89,10 @@ struct CatalogLinkWitness {
 }
 
 impl Check for CatalogLinkWitness {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             category: culprit_model::finding::Category::Indexes,

@@ -136,7 +136,9 @@ mod tests {
     use crate::{
         blocking::{
             SeenAt,
-            made_up_engine::{ENGINE, Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on},
+            made_up_engine::{
+                ANYBODY, ENGINE, Point, focus_on, idle_session, index, receipt, request, session_owner, waits_on,
+            },
         },
         case::Case,
     };
@@ -197,7 +199,7 @@ mod tests {
     fn judged(taken: DerivedParticipants) -> (DerivedParticipants, Status) {
         let mut case = Case::default();
         case.merge(taken).unwrap();
-        let judged = case.judge();
+        let judged = case.judge(ANYBODY);
         (judged.participants, judged.verdict.status)
     }
 

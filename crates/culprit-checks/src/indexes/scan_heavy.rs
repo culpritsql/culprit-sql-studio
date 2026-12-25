@@ -24,13 +24,16 @@ struct QueryTouch<'a> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(SharedCheck::ScanHeavy, Category::Indexes, &[Requirement::Tables(TableMeasure::Scans)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.scan_heavy.info.title"),
-                description: culprit_model::t!("check.scan_heavy.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        SharedCheck::ScanHeavy,
+        Category::Indexes,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
+        &[Requirement::Tables(TableMeasure::Scans)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.scan_heavy.info.title"),
+            description: culprit_model::t!("check.scan_heavy.info.description"),
+        },
+    );
     declaration.applicability = Applicability::OptIn;
     declaration.capabilities = &[Capability::TableStats];
     declaration.refine_role = Some(FindingRole::ScanHeavy);

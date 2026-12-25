@@ -25,6 +25,7 @@ pub static WAL: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     ..CheckDecl::new(
         SqliteCheck::SqliteWal,
         Category::Maintenance,
+        culprit_check_kit::who::CLEANUP,
         &[Requirement::Additional(&[reads::WAL_FILE])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.sqlite_wal.info.title"),
@@ -38,12 +39,16 @@ pub static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     dashboard_slot: Some(DashboardSignalSlot::LoggedErrors),
     capabilities: &[Capability::QueryLog],
 
-    ..CheckDecl::new(SqliteCheck::LoggedErrors, Category::Queries, &[Requirement::Additional(&[])], || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        SqliteCheck::LoggedErrors,
+        Category::Queries,
+        culprit_check_kit::who::FAILED_STATEMENT,
+        &[Requirement::Additional(&[])],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.logged_errors.info.title"),
             description: culprit_model::t!("check.logged_errors.info.description"),
-        }
-    })
+        },
+    )
 });
 
 pub fn bind_wal<'a>(origin: SectionProvenance, sample: Option<&'a SqliteFileHealth>) -> impl Check + 'a {

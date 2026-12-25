@@ -133,7 +133,7 @@ impl Synthesizer for ControlledAnalysis {
                 inputs: vec![reference],
                 unlinked_inputs: None,
                 case: {
-                    let judged = culprit_checks::case::Case::default().judge();
+                    let judged = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
                     DerivedCase::new(judged.verdict, vec![], judged.participants)
                 },
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,

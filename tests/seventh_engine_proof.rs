@@ -639,6 +639,7 @@ mod evidence {
         let measured = MeasuredAccessCheck(CheckDecl::new(
             SeventhCheck::MeasuredAccess,
             Category::Queries,
+            culprit_check_kit::who::MEASURED_STATEMENT,
             &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {
                 title: "Measured access".into(),

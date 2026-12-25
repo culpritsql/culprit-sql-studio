@@ -156,13 +156,16 @@ impl Context<'_> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl =
-        CheckDecl::new(SharedCheck::HeavyQuery, Category::Queries, &[Requirement::Query(QueryMeasure::Work)], || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.heavy_query.info.title"),
-                description: culprit_model::t!("check.heavy_query.info.description"),
-            }
-        });
+    let mut decl = CheckDecl::new(
+        SharedCheck::HeavyQuery,
+        Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
+        &[Requirement::Query(QueryMeasure::Work)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.heavy_query.info.title"),
+            description: culprit_model::t!("check.heavy_query.info.description"),
+        },
+    );
     decl.refine_role = Some(FindingRole::HeavyQuery);
     decl
 });

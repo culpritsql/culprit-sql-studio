@@ -1,0 +1,116 @@
+//! Who or what can be responsible for the troubles that every engine has, and what a reader is told as long as nobody is
+//! found. An engine declares the same for its own.
+use culprit_model::{
+    derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
+    message,
+};
+use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
+/// Somebody waited for a lock.
+pub const LOCK_HOLDER: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Statement(StatementEvidence::QueuedRequest),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::LastKnownBlocker),
+        Suspect::Session(Role::Holder),
+        Suspect::Part(DerivedPartKind::Job, PartEvidence::RanAsParticipant),
+        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::RanAsParticipant),
+    ],
+    unknown: || message!("view.case.who.lock"),
+};
+
+/// The time that a statement waited for locks was added up. Nothing says who held them.
+pub const LOCK_TIME: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::Holder),
+    ],
+    unknown: || message!("view.case.who.lock_time"),
+};
+
+/// Everybody in it held what another one needed.
+pub const DEADLOCK: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Session(Role::IntermediateBlocker)],
+    unknown: || message!("view.case.who.deadlock"),
+};
+
+/// A request that has run for long.
+pub const LONG_REQUEST: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Session(Role::HeadBlocker),
+        Suspect::Session(Role::LastKnownBlocker),
+        Suspect::Session(Role::Contributor),
+    ],
+    unknown: || message!("view.case.who.long_request"),
+};
+
+/// The server waits until the application takes its rows.
+pub const CLIENT: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Contributor)], unknown: || message!("view.case.who.client") };
+
+/// A statement stands out by its own work.
+pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("view.case.who.measured_statement"),
+};
+
+/// A statement failed.
+pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
+        Suspect::Session(Role::Contributor),
+    ],
+    unknown: || message!("view.case.who.failed_statement"),
+};
+
+/// Somebody opens connections all the time.
+pub const CONNECTIONS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Session(Role::Contributor), Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck)],
+    unknown: || message!("view.case.who.connections"),
+};
+
+/// An old transaction keeps the server from removing old rows.
+pub const CLEANUP: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Session(Role::Holder),
+        Suspect::Statement(StatementEvidence::StatementTransaction),
+        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
+    ],
+    unknown: || message!("view.case.who.cleanup"),
+};
+
+/// A replica is behind.
+pub const REPLICA: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
+        Suspect::Session(Role::Contributor),
+        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
+    ],
+    unknown: || message!("view.case.who.replica"),
+};
+
+/// The storage answers slowly.
+pub const STORAGE: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::MeasuredWork),
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
+    ],
+    unknown: || message!("view.case.who.storage"),
+};
+
+/// There are no workers left.
+pub const WORKERS: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementReservation),
+        Suspect::Session(Role::Holder),
+        Suspect::Session(Role::Contributor),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
+        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
+    ],
+    unknown: || message!("view.case.who.workers"),
+};

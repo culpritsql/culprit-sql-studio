@@ -853,6 +853,10 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
 struct CheckScopeProbe(std::sync::Mutex<Vec<Vec<EngineId>>>);
 
 impl crate::Check for CheckScopeProbe {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.0.lock().unwrap().push(engines.roster().engines().map(|owner| owner.id()).collect());
         culprit_model::finding::CheckInfo {

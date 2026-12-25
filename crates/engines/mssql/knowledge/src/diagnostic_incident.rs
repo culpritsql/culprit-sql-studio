@@ -3,6 +3,7 @@ use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -103,6 +104,13 @@ impl NativeIncident for MssqlDiagnosticIncident {
         match self {
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
             Self::AgentJobFailed { .. } => IncidentRecovery::PointOnly,
+        }
+    }
+
+    fn responsible(&self) -> Responsibility {
+        match self {
+            Self::MovementSuspended { .. } => crate::who::SUSPENDED_MOVEMENT,
+            Self::AgentJobFailed { .. } => crate::who::AGENT_JOB,
         }
     }
 

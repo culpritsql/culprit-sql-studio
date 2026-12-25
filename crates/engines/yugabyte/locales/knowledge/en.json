@@ -71,5 +71,8 @@
   "view.maintenance_progress.metric.ysql_done": "Indexed-table rows processed",
   "view.maintenance_progress.metric.ysql_estimate": "Estimated indexed-table rows",
   "view.waits.note.yugabyte": "DocDB storage timings and RPC times can overlap; they are not exclusive shares of statement time. Use native metrics or sample YSQL sessions.",
-  "view.waits.source.yugabyte": "YSQL native metrics in their recorded node/cluster scope"
+  "view.waits.source.yugabyte": "YSQL native metrics in their recorded node/cluster scope",
+  "who.yugabyte.ended": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time.",
+  "who.yugabyte.memory": "The server reached its memory limit. Its counters don't say which statement used the most of it.",
+  "who.yugabyte.storage": "YugabyteDB says that the request waited for storage. It doesn't say which other work kept the storage busy."
 }

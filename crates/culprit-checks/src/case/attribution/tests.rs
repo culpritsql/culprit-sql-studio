@@ -1,6 +1,6 @@
 //! A proof explains one wait. Each test has two looks at the same session, and asks what is known of which one.
 use crate::{
-    blocking::made_up_engine::{self, Point},
+    blocking::made_up_engine::{self, ANYBODY, Point},
     case::{
         Case, JudgedCase, Role, Statement, Status,
         tests::{
@@ -28,11 +28,11 @@ fn both(one: &Case, other: &Case) -> [JudgedCase; 3] {
         let mut case = Case::default();
         case.merge(first).unwrap();
         case.merge(later.participants.clone()).unwrap();
-        let judged = case.judge();
+        let judged = case.judge(ANYBODY);
         assert!(judged.participants.is_valid() && judged.participants.allows(judged.verdict.status), "{judged:?}");
         judged
     };
-    let saved = serde_json::to_string(&one.clone().judge().participants).unwrap();
+    let saved = serde_json::to_string(&one.clone().judge(ANYBODY).participants).unwrap();
     [
         after(one.participants.clone(), other),
         after(other.participants.clone(), one),
@@ -193,7 +193,7 @@ fn a_proof_about_one_thing_does_not_explain_a_wait_for_another_one_at_the_same_m
         for resource in waits {
             known.connect(waits_for(FIRST, resource.clone())).unwrap();
         }
-        known.judge()
+        known.judge(ANYBODY)
     };
     let kind = Some(DerivedWaitResource::Lock { lock: "PAGE".into() });
     for waits in [&[identified("7")][..], &[identified("8"), identified("7")], &[None], &[identified("8"), kind]] {
@@ -223,7 +223,7 @@ fn a_wait_that_has_to_go_takes_the_confirmation_with_it() {
             let waiter = known.add(affected(&(1_000 + at).to_string())).unwrap();
             known.connect(edge(&waiter, "70", 60_000)).unwrap();
         }
-        known.judge()
+        known.judge(ANYBODY)
     };
     assert_eq!(waiting(3).verdict.status, Status::StatementConfirmed);
     let cut = waiting(40);
@@ -343,13 +343,13 @@ fn a_dispute_stays_one_if_the_wait_that_shows_the_other_proof_had_to_go() {
     };
     let mut both = ran("a", identified("7"));
     both.merge(ran("b", identified("7")).participants).unwrap();
-    let mut saved = both.judge();
+    let mut saved = both.judge(ANYBODY);
     assert_eq!(saved.verdict.status, Status::CandidatesOnly);
     saved.participants.edges.clear();
     let mut again = Case::default();
     again.merge(saved.participants).unwrap();
     again.merge(ran("a", identified("7")).participants).unwrap();
-    let judged = again.judge();
+    let judged = again.judge(ANYBODY);
     assert_eq!(judged.verdict.status, Status::CandidatesOnly);
     let statements = &judged.participants.get("61").unwrap().statements;
     let proven = statements.iter().filter(|known| !matches!(known, Statement::Current { .. })).collect::<Vec<_>>();
@@ -360,7 +360,8 @@ fn a_dispute_stays_one_if_the_wait_that_shows_the_other_proof_had_to_go() {
 #[test]
 fn a_session_can_do_work_with_several_statements() {
     let worked = |id: &str| responsible(native(id), DerivedStatementProof::MeasuredWork);
-    let judged = case([with(with(seen("61", Role::Contributor, FIRST, None), worked("a")), worked("b"))]).judge();
+    let judged =
+        case([with(with(seen("61", Role::Contributor, FIRST, None), worked("a")), worked("b"))]).judge(ANYBODY);
     assert_eq!(judged.verdict.status, Status::StatementConfirmed);
     assert!(judged.limitations.is_empty());
 }

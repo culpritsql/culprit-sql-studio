@@ -63,6 +63,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::MemoryGrant,
         Category::Queries,
+        culprit_check_kit::who::MEASURED_STATEMENT,
         &[
             Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),
             Requirement::Incomplete(culprit_model::key!("evidence.statement_grants_historical")),

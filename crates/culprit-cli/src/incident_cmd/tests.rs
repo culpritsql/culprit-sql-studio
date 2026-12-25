@@ -92,7 +92,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     holder.client_process_id = Some("4294967296".into());
     let mut case = culprit_checks::case::Case::default();
     case.add(holder.supported(&DerivedStatementSupport::HeldScarceResource)).unwrap();
-    let case = case.judge();
+    let case = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     let incident = DerivedIncident {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         analysis_id: digest(b"controlled formatter analysis"),

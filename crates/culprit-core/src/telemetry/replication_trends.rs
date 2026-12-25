@@ -8,6 +8,7 @@ use culprit_check_kit::incident_limit::IncidentLimit;
 pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::replication_pressure::{
     ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
 };
@@ -55,6 +56,9 @@ impl ReplicationMeasurement for ReplicationGauge {
     }
     fn verification(self) -> culprit_model::i18n::Message {
         ask_its_owner!(self, gauge => gauge.verification())
+    }
+    fn responsible(self) -> Responsibility {
+        ask_its_owner!(self, gauge => gauge.responsible())
     }
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
         ask_its_owner!(self, gauge => gauge.change(subject, before, after))

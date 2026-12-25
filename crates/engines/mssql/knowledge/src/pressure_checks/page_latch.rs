@@ -54,6 +54,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         MssqlCheck::LastPageInsert,
         Category::Indexes,
+        crate::who::PAGE,
         &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.last_page_insert.info.title"),

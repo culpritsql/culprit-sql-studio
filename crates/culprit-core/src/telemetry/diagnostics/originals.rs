@@ -6,7 +6,8 @@ use super::{
     TS, TelemetryRecord, invalid,
 };
 use crate::telemetry::NativeDataset;
-use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident};
+use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
+use culprit_check_kit::who;
 use culprit_checks::work_share::incident;
 use culprit_model::{
     Digest,
@@ -17,6 +18,7 @@ use culprit_model::{
     workload::heavy::HeavyStatement,
 };
 use culprit_mssql::dataset::DatasetRules;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
@@ -168,22 +170,32 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    /// From when on this trouble opens an incident. Each engine declares the limit of its own.
+    /// Each engine declares what it recorded itself. What every engine can record is declared here.
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn incident_limit(&self) -> IncidentLimit {
-        match self {
-            Self::Provider { incident } => incident.incident_limit(),
-            Self::ClickHouse(condition) => condition.incident_limit(),
-            Self::Mssql(condition) => condition.incident_limit(),
-            Self::DeadlockEvent => IncidentLimit::Once("the server ended the work of one of them"),
+    fn declared(&self) -> RecordedTrouble {
+        let (limit, responsible) = match self {
+            Self::Provider { incident } => (incident.incident_limit(), incident.native().responsible()),
+            Self::ClickHouse(condition) => return condition.declared(),
+            Self::Mssql(condition) => return condition.declared(),
+            Self::DeadlockEvent => (IncidentLimit::Once("the server ended the work of one of them"), who::DEADLOCK),
             Self::MysqlError | Self::PostgresFailure => {
-                IncidentLimit::Once("only failures that count once become this condition")
+                (IncidentLimit::Once("only failures that count once become this condition"), who::FAILED_STATEMENT)
             }
-            Self::RepeatedFailure { .. } => IncidentLimit::SAME_EVENT,
-            Self::HeavyStatement { .. } => {
-                IncidentLimit::Decided("it needed far more of an hour than in the hours before")
-            }
-        }
+            Self::RepeatedFailure { .. } => (IncidentLimit::SAME_EVENT, who::FAILED_STATEMENT),
+            Self::HeavyStatement { .. } => (
+                IncidentLimit::Decided("it needed far more of an hour than in the hours before"),
+                who::MEASURED_STATEMENT,
+            ),
+        };
+        RecordedTrouble { limit, responsible }
+    }
+
+    pub(crate) fn incident_limit(&self) -> IncidentLimit {
+        self.declared().limit
+    }
+
+    pub(super) fn responsible(&self) -> Responsibility {
+        self.declared().responsible
     }
 
     pub fn investigation_label(&self) -> Message {

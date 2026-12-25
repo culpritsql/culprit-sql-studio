@@ -1209,6 +1209,10 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.offline-analysis").expect("declared check ID"),
@@ -2014,6 +2018,10 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
 struct RevokeDuringAnalysis(crate::store::Store);
 
 impl culprit_core::Check for RevokeDuringAnalysis {
+    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject
+    }
+
     fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("fixture.revoke").expect("declared check ID"),

@@ -102,7 +102,7 @@ async fn capture_wide_findings_retain_all_original_clocks_without_fabricating_a_
     let (fixture, request, mut diagnosis) = two_original_diagnosis().await;
     let finding = &mut diagnosis.findings[0];
     finding.inputs.clear();
-    let judged = culprit_checks::case::Case::default().judge();
+    let judged = culprit_checks::case::Case::default().judge(culprit_checks::case::who::LOCK_HOLDER);
     finding.case = culprit_protocol::derived_diagnosis::DerivedCase::new(judged.verdict, vec![], judged.participants);
     publish(&fixture, diagnosis).await;
     let report =

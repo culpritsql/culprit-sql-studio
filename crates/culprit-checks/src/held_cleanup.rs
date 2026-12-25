@@ -29,6 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::HeldCleanup,
         Category::Maintenance,
+        culprit_check_kit::who::CLEANUP,
         &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.held_cleanup.info.title"),

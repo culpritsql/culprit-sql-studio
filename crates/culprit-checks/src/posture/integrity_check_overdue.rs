@@ -8,6 +8,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     ..CheckDecl::new(
         SharedCheck::IntegrityCheckOverdue,
         Category::Posture,
+        culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
         &[Requirement::Posture(PostureMeasure::IntegrityCheck)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.integrity_check_overdue.info.title"),

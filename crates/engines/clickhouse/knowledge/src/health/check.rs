@@ -25,6 +25,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         ClickhouseCheck::ClickhouseHealth,
         Category::Maintenance,
+        crate::who::HEALTH,
         &[Requirement::Additional(crate::evidence::CLICKHOUSE_INCIDENT_SOURCES)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("provider.clickhouse.check"),

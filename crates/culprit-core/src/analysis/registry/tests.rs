@@ -126,6 +126,7 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
             ..CheckDecl::new(
                 ObservedCheck::Any,
                 Category::Queries,
+                culprit_check_kit::who::MEASURED_STATEMENT,
                 &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
                 || culprit_check_kit::CheckText {
                     title: "Observer".into(),

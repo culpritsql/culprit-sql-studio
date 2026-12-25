@@ -1,5 +1,6 @@
 use super::{ScanEvidence, ScanRows};
 use crate::{
+    blocking::made_up_engine::ANYBODY,
     case::{Status, of_finding},
     test_grammar::STATEMENT_GRAMMAR,
     work_share::WorkShareDiagnosis,
@@ -50,7 +51,7 @@ fn evidence(scan: &FixtureScan, finding: &Finding) -> ScanEvidence {
 fn judged(scan: &FixtureScan, finding: &Finding) -> DerivedCase {
     let ScanEvidence { text, measured } = evidence(scan, finding);
     let looked_at = with_rows(scan, |rows| rows.looked_at());
-    of_finding(finding, &finding.facts, text, measured, &looked_at).unwrap()
+    of_finding(finding, &finding.facts, text, measured, &looked_at, ANYBODY).unwrap()
 }
 
 #[test]

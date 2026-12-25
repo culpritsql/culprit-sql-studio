@@ -13,6 +13,7 @@ use culprit_model::{
     engine_access::{CheckPlans, EngineAccess},
     finding::CheckInfo,
 };
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 
 /// One ordered registration for a Kit diagnosis or an embedding application’s extension.
 #[derive(Clone)]
@@ -37,6 +38,14 @@ impl RegisteredCheck {
         match &self.0 {
             Registration::Builtin(check) => &check.declaration().id,
             Registration::Extension { id, .. } => id,
+        }
+    }
+
+    /// Who or what can be responsible for the problem that it finds.
+    pub(crate) fn responsible(&self) -> Responsibility {
+        match &self.0 {
+            Registration::Builtin(check) => check.declaration().responsible,
+            Registration::Extension { check, .. } => check.responsible(),
         }
     }
 

@@ -5,6 +5,7 @@ use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
     StateSnapshotDescription,
@@ -85,6 +86,17 @@ impl MysqlReplicationGauge {
             Self::ChannelLag => culprit_model::message!("incident.trend.channel.verify"),
             Self::CertificationQueue | Self::ApplierQueue => culprit_model::message!("incident.trend.group.verify"),
             Self::GaleraReceiveQueue | Self::GaleraSendQueue => culprit_model::message!("incident.trend.galera.verify"),
+        }
+    }
+
+    /// Who or what can hold up the replica, and what shows that.
+    pub fn responsible(self) -> Responsibility {
+        match self {
+            Self::ChannelLag
+            | Self::CertificationQueue
+            | Self::ApplierQueue
+            | Self::GaleraReceiveQueue
+            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
         }
     }
 

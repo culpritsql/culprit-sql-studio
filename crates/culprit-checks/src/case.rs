@@ -20,6 +20,7 @@ use culprit_protocol::{
             DerivedParticipants, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedStatementProof,
             DerivedWaitEdge, DerivedWhen, ResponsiblePart,
         },
+        responsibility::{Responsibility, Suspect},
     },
 };
 
@@ -39,6 +40,7 @@ pub mod scan;
 mod tests;
 mod verdict;
 pub mod words;
+pub use culprit_check_kit::who;
 pub use explanation::{CaseExplanation, JudgedExplanation};
 pub use finding::{has_room_for, of_finding, of_recorded_work};
 
@@ -118,9 +120,11 @@ impl Case {
         case.omitted_edges = case.omitted_edges.saturating_add(edges);
     }
 
-    /// Everything is decided: what is confirmed, and what had to go so that it can be saved.
-    pub fn judge(mut self) -> JudgedCase {
+    /// Everything is decided: what is confirmed, and what had to go so that it can be saved. `rule` is what the check or
+    /// the signal behind this case declared. A proof that it doesn't name confirms nothing.
+    pub fn judge(mut self, rule: Responsibility) -> JudgedCase {
         let mut limitations = Vec::new();
+        self.keep_declared(rule);
         self.settle();
         self.drop_what_counts_for_nothing();
         if !self.disagreements.is_empty() {
@@ -138,8 +142,21 @@ impl Case {
         // The wait that connected a proof with another look can be one of those that had to go.
         self.drop_what_counts_for_nothing();
         limitations.extend(self.disputes());
-        let verdict = verdict::verdict(&self, waits);
+        let verdict = verdict::verdict(&self, waits, rule);
         JudgedCase { verdict, participants: self.participants, limitations }
+    }
+
+    fn keep_declared(&mut self, rule: Responsibility) {
+        for entry in &mut self.participants.entries {
+            for known in &mut entry.statements {
+                if let Statement::Responsible { statement } | Statement::Disputed { statement, .. } = known
+                    && !rule.expects(Suspect::Statement(statement.proof().kind()))
+                {
+                    *known = Statement::Previous { statement: statement.statement().clone() };
+                }
+            }
+        }
+        self.participants.parts.retain(|part| rule.expects(Suspect::Part(part.kind(), part.proof().kind())));
     }
 
     /// Who worked for a responsible job or for maintenance has to be the one who held up the others at that same time.

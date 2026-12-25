@@ -263,6 +263,12 @@ mod tests {
         ) -> std::collections::BTreeSet<culprit_model::Capability> {
             self.0.required_capabilities(roster)
         }
+        fn responsible(
+            &self,
+            check: &culprit_model::CheckId,
+        ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::responsibility::Responsibility> {
+            self.0.responsible(check)
+        }
         fn build(&self, input: ReportInput<'_>) -> culprit_model::Result<crate::Report> {
             self.0.build(input)
         }
@@ -328,7 +334,7 @@ mod tests {
         assert!(unranked.participants.is_empty() && !unranked.claims.is_empty());
         let mut answer = case::CaseExplanation::default();
         answer.add(of_hour(&recorded, &opened, engine, Some(&pipeline)).unwrap()).unwrap();
-        let case::JudgedExplanation { explanation, verdict } = answer.judge();
+        let case::JudgedExplanation { explanation, verdict } = answer.judge(case::who::MEASURED_STATEMENT);
         assert_eq!(verdict.status, DerivedAttributionStatus::StatementConfirmed, "{:#?}", explanation.participants);
         assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
         let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };

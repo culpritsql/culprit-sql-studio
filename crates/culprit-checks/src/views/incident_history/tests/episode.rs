@@ -55,6 +55,9 @@ impl ReplicationMeasurement for Never {
     fn verification(self) -> Message {
         match self {}
     }
+    fn responsible(self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+        match self {}
+    }
 }
 impl SharedReadAuthority for Never {
     fn accepts_target(_: &SharedResourceIdentity) -> bool {
