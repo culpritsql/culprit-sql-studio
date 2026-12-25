@@ -749,7 +749,7 @@ fn source_completion_retains_one_actual_result_capture_and_never_completes_the_w
     };
     let mut history = Vec::new();
     answer.append_history(&mut history);
-    assert!(history[0].render().starts_with("Query Store returned no query"), "{history:?}");
+    assert!(history[0].render().starts_with("Nothing was compiled in the hour before the read"), "{history:?}");
     assert!(complete(&original.source, &original.focus.basis.capture_ref()).is_err());
     let mut wrong = result.clone();
     wrong.source_scope_id = digest(b"foreign-result-scope");
